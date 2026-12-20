@@ -1,0 +1,294 @@
+﻿[CmdletBinding()]
+param(
+    [ValidateSet('Draft', 'Strict')]
+    [string]$Stage = 'Draft',
+
+    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+)
+
+$ErrorActionPreference = 'Stop'
+
+$desktopRoot = Join-Path $RepoRoot 'src\L4D2Mods.Desktop'
+if (-not (Test-Path $desktopRoot)) {
+    throw "Desktop project directory not found: $desktopRoot"
+}
+
+$violations = New-Object System.Collections.Generic.List[string]
+
+function Add-Violation {
+    param([string]$Rule, [string]$Path, [string]$Detail)
+    $rel = [System.IO.Path]::GetRelativePath($RepoRoot, $Path)
+    $violations.Add("[$Rule] ${rel}: $Detail")
+}
+
+function Get-XamlKeysAndTypes {
+    param([string]$FilePath)
+    $map = @{}
+    [xml]$xml = Get-Content -LiteralPath $FilePath -Raw -Encoding UTF8
+    $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+    $ns.AddNamespace('x', 'http://schemas.microsoft.com/winfx/2006/xaml')
+    $nodes = $xml.SelectNodes('//*[@x:Key]', $ns)
+    foreach ($node in $nodes) {
+        $keyAttr = $node.Attributes['x:Key']
+        if ($null -eq $keyAttr) {
+            $keyAttr = $node.Attributes['Key', 'http://schemas.microsoft.com/winfx/2006/xaml']
+        }
+        if ($null -ne $keyAttr -and -not [string]::IsNullOrWhiteSpace($keyAttr.Value)) {
+            $map[$keyAttr.Value] = $node.LocalName
+        }
+    }
+    return $map
+}
+
+function Test-HasForbiddenEmoji {
+    param([string]$Text)
+    # U+1F300..U+1FAFF (surrogate pairs) and U+2600..U+27BF (BMP dingbats/misc symbols)
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = [int][char]$Text[$i]
+        if ($ch -ge 0x2600 -and $ch -le 0x27BF) {
+            return ('U+{0:X4}' -f $ch)
+        }
+        if ([char]::IsHighSurrogate($Text[$i]) -and ($i + 1) -lt $Text.Length -and [char]::IsLowSurrogate($Text[$i + 1])) {
+            $cp = [char]::ConvertToUtf32($Text[$i], $Text[$i + 1])
+            $i++
+            if ($cp -ge 0x1F300 -and $cp -le 0x1FAFF) {
+                return ('U+{0:X4}' -f $cp)
+            }
+        }
+    }
+    return $null
+}
+
+# ==============================================================================
+# Rule 1: Token parity between Themes/Tokens.Safehouse.xaml and Themes/Tokens.Ceda.xaml
+# ==============================================================================
+$safehouseTokenPath = Join-Path $desktopRoot 'Themes\Tokens.Safehouse.xaml'
+$cedaTokenPath = Join-Path $desktopRoot 'Themes\Tokens.Ceda.xaml'
+
+if (-not (Test-Path $safehouseTokenPath)) {
+    Add-Violation 'R1-TokenParity' $safehouseTokenPath 'Missing Themes/Tokens.Safehouse.xaml'
+}
+if (-not (Test-Path $cedaTokenPath)) {
+    Add-Violation 'R1-TokenParity' $cedaTokenPath 'Missing Themes/Tokens.Ceda.xaml'
+}
+
+$safehouseKeys = @{}
+$cedaKeys = @{}
+if ((Test-Path $safehouseTokenPath) -and (Test-Path $cedaTokenPath)) {
+    try {
+        $safehouseKeys = Get-XamlKeysAndTypes $safehouseTokenPath
+        $cedaKeys = Get-XamlKeysAndTypes $cedaTokenPath
+
+        foreach ($k in $safehouseKeys.Keys) {
+            if (-not $cedaKeys.ContainsKey($k)) {
+                Add-Violation 'R1-TokenParity' $cedaTokenPath "Key '$k' exists in Safehouse but missing in Ceda"
+            } elseif ($cedaKeys[$k] -ne $safehouseKeys[$k]) {
+                Add-Violation 'R1-TokenParity' $cedaTokenPath "Key '$k' type mismatch: Safehouse=$($safehouseKeys[$k]), Ceda=$($cedaKeys[$k])"
+            }
+        }
+        foreach ($k in $cedaKeys.Keys) {
+            if (-not $safehouseKeys.ContainsKey($k)) {
+                Add-Violation 'R1-TokenParity' $safehouseTokenPath "Key '$k' exists in Ceda but missing in Safehouse"
+            }
+        }
+    } catch {
+        Add-Violation 'R1-TokenParity' $safehouseTokenPath "Failed to parse token XAML: $($_.Exception.Message)"
+    }
+
+    # Token files must not contain DynamicResource references (ADR §4.2)
+    foreach ($tokenFile in @($safehouseTokenPath, $cedaTokenPath)) {
+        $tokenText = Get-Content -LiteralPath $tokenFile -Raw -Encoding UTF8
+        if ($tokenText -match '\{DynamicResource\b') {
+            Add-Violation 'R1-TokenLiteralOnly' $tokenFile 'DynamicResource is forbidden inside Tokens.*.xaml'
+        }
+    }
+}
+
+if ($Stage -eq 'Strict') {
+    $legacyThemePath = Join-Path $desktopRoot 'Themes\SafehouseTheme.xaml'
+    if (Test-Path $legacyThemePath) {
+        Add-Violation 'R1-LegacyCleanup' $legacyThemePath 'Legacy Themes/SafehouseTheme.xaml must be removed in Strict stage'
+    }
+    if ($safehouseKeys.Count -eq 0) {
+        Add-Violation 'R1-TokenParity' $safehouseTokenPath 'Strict stage requires populated theme token keys'
+    }
+}
+
+# ==============================================================================
+# Collect all defined resource keys across App.xaml and Themes/**/*.xaml
+# ==============================================================================
+$definedKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+$allXamlFiles = Get-ChildItem -Path $desktopRoot -Recurse -Filter '*.xaml' | Where-Object {
+    $_.FullName -notmatch '\\(bin|obj)\\'
+}
+
+foreach ($xf in $allXamlFiles) {
+    $rel = [System.IO.Path]::GetRelativePath($desktopRoot, $xf.FullName).Replace('\', '/')
+    if ($Stage -eq 'Strict' -and $rel -ieq 'Themes/SafehouseTheme.xaml') {
+        continue
+    }
+    try {
+        $keys = Get-XamlKeysAndTypes $xf.FullName
+        foreach ($k in $keys.Keys) {
+            [void]$definedKeys.Add($k)
+        }
+    } catch {
+        Add-Violation 'R2-XamlParse' $xf.FullName "XML parse failed: $($_.Exception.Message)"
+    }
+}
+
+# Determine which XAML files are subject to v3.0 strict lint in this stage
+$lintedXamlFiles = $allXamlFiles | Where-Object {
+    $rel = [System.IO.Path]::GetRelativePath($desktopRoot, $_.FullName).Replace('\', '/')
+    if ($Stage -eq 'Strict') {
+        return $true
+    }
+    # Draft stage: enforce strictly on v3.0 migrated/new directories & dictionaries, exempt legacy MainWindow.xaml and SafehouseTheme.xaml
+    return ($rel -inotlike 'MainWindow.xaml') -and ($rel -inotlike 'Themes/SafehouseTheme.xaml')
+}
+
+# ==============================================================================
+# Rule 2, 3, 4: DynamicResource definition check, StaticResource Brush/Color ban,
+#               Hex literal ban, Effect / Forever / HexToBrush / Emoji bans
+# ==============================================================================
+foreach ($xf in $lintedXamlFiles) {
+    $rel = [System.IO.Path]::GetRelativePath($desktopRoot, $xf.FullName).Replace('\', '/')
+    $content = Get-Content -LiteralPath $xf.FullName -Raw -Encoding UTF8
+    # Strip XML comments before scanning patterns
+    $clean = [System.Text.RegularExpressions.Regex]::Replace($content, '<!--[\s\S]*?-->', '')
+
+    $isTokenFile = $rel -imatch '^Themes/Tokens\.[^/]+\.xaml$'
+    $isIconsFile = $rel -ieq 'Themes/Icons.xaml'
+    $isAppXaml = $rel -ieq 'App.xaml'
+    # Phase 2a mechanically-split legacy Views carry an explicit opt-in marker honored ONLY in Draft stage.
+    # Strict stage ignores this marker completely and enforces 100% of rules on every XAML file.
+    $isDraftLegacyView = ($Stage -eq 'Draft') -and ($content -match '<!--\s*verify-ui:phase2a-legacy\s*-->')
+
+    # Rule 2a: Every {DynamicResource Key} must be defined
+    $dynMatches = [System.Text.RegularExpressions.Regex]::Matches($clean, '\{DynamicResource\s+(?:ResourceKey=)?([A-Za-z0-9_.-]+)\s*\}')
+    foreach ($m in $dynMatches) {
+        $refKey = $m.Groups[1].Value
+        if (-not $definedKeys.Contains($refKey)) {
+            Add-Violation 'R2-DynamicResource' $xf.FullName "Undefined DynamicResource key '$refKey'"
+        }
+    }
+
+    # Rule 2b: StaticResource Brush.* / Color.* forbidden outside Tokens.*.xaml
+    if (-not $isTokenFile) {
+        $staticBrushMatches = [System.Text.RegularExpressions.Regex]::Matches($clean, '\{StaticResource\s+(?:ResourceKey=)?((?:Brush|Color)\.[A-Za-z0-9_.-]+)\s*\}')
+        foreach ($m in $staticBrushMatches) {
+            Add-Violation 'R2-StaticBrushBan' $xf.FullName "Use DynamicResource instead of StaticResource for '$($m.Groups[1].Value)'"
+        }
+    }
+
+    if ($isDraftLegacyView) {
+        continue
+    }
+
+    # Rule 3: Hex literals forbidden outside Tokens.*.xaml and Icons.xaml
+    if (-not $isTokenFile -and -not $isIconsFile) {
+        $hexMatches = [System.Text.RegularExpressions.Regex]::Matches($clean, '#[0-9A-Fa-f]{6,8}\b')
+        if ($hexMatches.Count -gt 0) {
+            $sample = ($hexMatches | Select-Object -First 3 | ForEach-Object { $_.Value }) -join ', '
+            Add-Violation 'R3-HexLiteral' $xf.FullName "Found $($hexMatches.Count) hex literal(s) ($sample); use theme Brush.* tokens"
+        }
+    }
+
+    # Rule 4a: Effects forbidden everywhere
+    if ($clean -match '<\s*(?:DropShadowEffect|BlurEffect)\b|\.\s*Effect\s*>|\sEffect\s*=') {
+        Add-Violation 'R4-NoEffect' $xf.FullName 'WPF Effect / DropShadowEffect / BlurEffect is forbidden (use ElevationBorder)'
+    }
+
+    # Rule 4b: Infinite animations forbidden
+    if ($clean -match 'RepeatBehavior\s*=\s*"Forever"') {
+        Add-Violation 'R4-NoForeverAnim' $xf.FullName 'RepeatBehavior="Forever" is forbidden'
+    }
+
+    # Rule 4c: HexToBrush forbidden (exempt App.xaml converter declaration during Draft stage)
+    if ($clean -match '\bHexToBrush\b' -and -not ($Stage -eq 'Draft' -and $isAppXaml)) {
+        Add-Violation 'R4-NoHexToBrush' $xf.FullName 'HexToBrush is forbidden (use Tone + Badge / DynamicResource)'
+    }
+
+    # Rule 4d: Emoji codepoints forbidden in migrated XAML
+    $emoji = Test-HasForbiddenEmoji $clean
+    if ($null -ne $emoji) {
+        Add-Violation 'R4-NoEmoji' $xf.FullName "Forbidden Emoji/symbol codepoint detected ($emoji); use Icon.* Geometry"
+    }
+}
+
+# Strict stage additional C# checks (Emoji & Hex color literals in ViewModels)
+if ($Stage -eq 'Strict') {
+    $csFiles = Get-ChildItem -Path $desktopRoot -Recurse -Filter '*.cs' | Where-Object {
+        $_.FullName -notmatch '\\(bin|obj)\\'
+    }
+    foreach ($cf in $csFiles) {
+        $text = Get-Content -LiteralPath $cf.FullName -Raw -Encoding UTF8
+        $emoji = Test-HasForbiddenEmoji $text
+        if ($null -ne $emoji) {
+            Add-Violation 'R4-NoEmojiCs' $cf.FullName "Forbidden Emoji/symbol codepoint detected ($emoji)"
+        }
+        $relCs = [System.IO.Path]::GetRelativePath($desktopRoot, $cf.FullName).Replace('\', '/')
+        if ($relCs -imatch '^ViewModels/' -and $relCs -inotlike '*DemoData.cs') {
+            $hexCs = [System.Text.RegularExpressions.Regex]::Matches($text, '"#[0-9A-Fa-f]{6,8}"')
+            if ($hexCs.Count -gt 0) {
+                Add-Violation 'R3-HexInVm' $cf.FullName "Found $($hexCs.Count) hex color literal(s) in ViewModel; use Tone enum"
+            }
+        }
+    }
+}
+
+# ==============================================================================
+# Rule 5: AncestorType=Window DataContext.XxxCommand bindings must exist on MainViewModel
+# ==============================================================================
+$vmCommandSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+$vmFiles = Get-ChildItem -Path (Join-Path $desktopRoot 'ViewModels') -Filter 'MainViewModel*.cs'
+foreach ($vf in $vmFiles) {
+    $vmText = Get-Content -LiteralPath $vf.FullName -Raw -Encoding UTF8
+    # Match [RelayCommand] (with optional args) followed by method declaration
+    $cmdMatches = [System.Text.RegularExpressions.Regex]::Matches(
+        $vmText,
+        '\[RelayCommand(?:\([^\]]*\))?\]\s*(?:\[[^\]]+\]\s*)*(?:public|private|internal|protected)?\s*(?:async\s+)?[\w<>\?\.]+\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(')
+    foreach ($cm in $cmdMatches) {
+        $methodName = $cm.Groups['name'].Value
+        if ($methodName.EndsWith('Async', [System.StringComparison]::Ordinal)) {
+            $methodName = $methodName.Substring(0, $methodName.Length - 5)
+        }
+        [void]$vmCommandSet.Add("${methodName}Command")
+    }
+    # Match explicit ICommand / IRelayCommand properties
+    $propCmdMatches = [System.Text.RegularExpressions.Regex]::Matches(
+        $vmText,
+        'public\s+(?:[\w<>\?\.]*Command[\w<>\?\.]*)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*Command)\b')
+    foreach ($pm in $propCmdMatches) {
+        [void]$vmCommandSet.Add($pm.Groups['name'].Value)
+    }
+}
+
+foreach ($xf in $allXamlFiles) {
+    $content = Get-Content -LiteralPath $xf.FullName -Raw -Encoding UTF8
+    $clean = [System.Text.RegularExpressions.Regex]::Replace($content, '<!--[\s\S]*?-->', '')
+    $bindingMatches = [System.Text.RegularExpressions.Regex]::Matches(
+        $clean,
+        '\{Binding\s+[^}]*DataContext\.(?<cmd>[A-Za-z_][A-Za-z0-9_]*Command)\b[^}]*AncestorType\s*=\s*(?:\{x:Type\s+)?Window\}?[^}]*\}')
+    foreach ($bm in $bindingMatches) {
+        $cmdName = $bm.Groups['cmd'].Value
+        if (-not $vmCommandSet.Contains($cmdName)) {
+            Add-Violation 'R5-WindowCommand' $xf.FullName "Window DataContext command '$cmdName' does not exist on MainViewModel"
+        }
+    }
+}
+
+# ==============================================================================
+# Report
+# ==============================================================================
+Write-Host "verify-ui.ps1 [Stage=$Stage] scanned $($lintedXamlFiles.Count) XAML file(s), $($definedKeys.Count) resource key(s), $($vmCommandSet.Count) MainViewModel command(s)."
+if ($violations.Count -gt 0) {
+    Write-Host "FAILED with $($violations.Count) violation(s):" -ForegroundColor Red
+    foreach ($v in $violations) {
+        Write-Host "  - $v" -ForegroundColor Red
+    }
+    exit 1
+}
+
+Write-Host "PASS: 0 violations." -ForegroundColor Green
+exit 0

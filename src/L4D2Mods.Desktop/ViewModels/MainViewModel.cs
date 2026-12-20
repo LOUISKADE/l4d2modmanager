@@ -1,0 +1,798 @@
+using System.Diagnostics;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Desktop.Coordinators;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Environment;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
+using L4D2Mods.Infrastructure.Persistence;
+using L4D2Mods.Infrastructure.Prefetch;
+using L4D2Mods.Infrastructure.Profiles;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Watching;
+
+namespace L4D2Mods.Desktop.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private static readonly TimeSpan DefaultSearchDebounceDelay = TimeSpan.FromMilliseconds(120);
+
+    private readonly ProfilePersistenceCoordinator _profilePersistence;
+    private readonly IWorkspaceStateStore _workspaceStateStore;
+    private readonly WorkspaceAutoSaveCoordinator _workspaceAutoSave;
+    private readonly IConflictAnalyzer _conflictAnalyzer;
+    private readonly bool _usesDefaultConflictAnalyzer;
+    private readonly ILibraryScanCoordinator _scanCoordinator;
+    private readonly IDiskSpaceProbe? _diskSpaceProbe;
+    private readonly IDialogService _dialogService;
+    private readonly IShellService _shellService;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly Func<string?, GameDetectionResult> _detectGame;
+    private readonly OperationTargetGuard _targetGuard = new();
+    private readonly BusyOperationCoordinator _busyCoordinator;
+    private readonly DraftConflictPreviewCoordinator _previewCoordinator = new();
+    private readonly ConflictRebuildCoordinator _conflictRebuildCoordinator = new();
+    private readonly StartupRecoveryCoordinator _recoveryCoordinator;
+    private readonly IAddonWatchController _watchController;
+    private readonly AddonWatchNotificationCoordinator _watchNotification = new();
+    private readonly SearchDebounceCoordinator _modSearchDebouncer;
+    private readonly SearchDebounceCoordinator _conflictSearchDebouncer;
+    private readonly SearchDebounceCoordinator _profilePickerSearchDebouncer;
+    private readonly SynchronizationContext? _uiSyncContext;
+    private readonly WorkshopMetadataClient _workshopClient = new();
+    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<WorkshopSyncResult>> _fetchWorkshopMetadata;
+    private readonly SteamSubscriptionReader _subscriptionReader = new();
+    private readonly WorkshopPrefetcher _prefetcher;
+    private readonly ConflictOverrideService _overrideService;
+    private readonly SafehousePluginService _pluginService = new();
+    private readonly SteamWorkshopUnsubscriber _unsubscriber = new();
+    private readonly CrashAnalyzer _crashAnalyzer = new();
+    private readonly List<ModItemViewModel> _allMods = new();
+    private readonly List<ConflictItemViewModel> _allConflicts = new();
+    private readonly HashSet<string> _ignoredConflictKeys = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _overrideApplyGate = new(1, 1);
+
+    private ProfileLoadOutcome? _lastProfileLoadOutcome;
+    private bool _suppressWorkspaceAutoSave;
+    private bool _suppressFilterRefresh;
+    private int _shutdownExecuted;
+    private string _lastObservedDraftDigest = WorkspaceStateStore.EmptyContentDigest;
+    private bool _lastToastWasFreshDraftPreviewSuccess;
+    private GameInstallation? _installation;
+    private GameDetectionResult? _lastDetection;
+    private AddonListDocument? _baselineDocument;
+    private ConflictReport? _lastConflictReport;
+    private CancellationTokenSource? _prefetchCts;
+    private CancellationTokenSource? _monitorCts;
+    private string? _manualRootOverride;
+    private string? _editingProfileId;
+    private string? _verifiedLoadedPackSha256;
+    private L4D2Mods.Core.Packing.ModPackManifest? _loadedManifest;
+
+    public event Action? CrashPopupRequested;
+
+    /// <summary>最近活动日志服务接缝（v3.0 §6.10；默认接入 <see cref="ActivityLogService"/> 持久化至 ui_activity.json）。</summary>
+    public IActivityLog Activity { get; }
+
+    /// <summary>v3.0 运行时主题服务（供壳层与诊断设置页复用）。</summary>
+    internal ThemeService ThemeService { get; }
+
+    /// <summary>v3.0 缩略图预览模式服务（供主窗口与诊断设置页复用）。</summary>
+    internal PreviewModeService PreviewModeService { get; }
+
+    public MainViewModel() : this(
+        conflictAnalyzer: null,
+        workspaceStateStore: null,
+        detectGame: null,
+        recoveryService: null,
+        watchController: null,
+        searchDebounceDelay: null,
+        fetchWorkshopMetadata: null,
+        scanCoordinator: null,
+        profileStore: null,
+        diskSpaceProbe: null,
+        dialogService: null,
+        shellService: null,
+        fileDialogService: null,
+        activityLog: null,
+        overrideService: null,
+        themeService: null,
+        previewModeService: null)
+    {
+    }
+
+    public MainViewModel(
+        IConflictAnalyzer? conflictAnalyzer,
+        IWorkspaceStateStore? workspaceStateStore = null,
+        Func<string?, GameDetectionResult>? detectGame = null,
+        IOperationRecoveryService? recoveryService = null,
+        IAddonWatchController? watchController = null,
+        TimeSpan? searchDebounceDelay = null,
+        Func<IReadOnlyList<string>, CancellationToken, Task<WorkshopSyncResult>>? fetchWorkshopMetadata = null,
+        ILibraryScanCoordinator? scanCoordinator = null,
+        ProfileStore? profileStore = null,
+        IDiskSpaceProbe? diskSpaceProbe = null,
+        IDialogService? dialogService = null,
+        IShellService? shellService = null,
+        IFileDialogService? fileDialogService = null,
+        IActivityLog? activityLog = null,
+        ConflictOverrideService? overrideService = null,
+        ThemeService? themeService = null,
+        PreviewModeService? previewModeService = null)
+    {
+        _usesDefaultConflictAnalyzer = conflictAnalyzer is null;
+        _conflictAnalyzer = conflictAnalyzer ?? new ConflictAnalyzer();
+        _scanCoordinator = scanCoordinator ?? new LibraryScanCoordinator();
+        _diskSpaceProbe = diskSpaceProbe;
+        ThemeService = themeService ?? new ThemeService();
+        PreviewModeService = previewModeService ?? new PreviewModeService();
+        _dialogService = dialogService ?? new ModalDialogService(Confirm, DispatchToUi);
+        _shellService = shellService ?? new ShellService();
+        _fileDialogService = fileDialogService ?? new FileDialogService();
+        Activity = activityLog ?? new ActivityLogService(dispatchToUi: DispatchToUi);
+        _overrideService = overrideService ?? new ConflictOverrideService();
+        _profilePersistence = new ProfilePersistenceCoordinator(profileStore);
+        _workspaceStateStore = workspaceStateStore ?? new WorkspaceStateStore();
+        _detectGame = detectGame ?? (manualPath => new GameProbe().Detect(manualPath, probeWriteCapability: false));
+        _workspaceAutoSave = new WorkspaceAutoSaveCoordinator(_workspaceStateStore);
+        _busyCoordinator = new BusyOperationCoordinator(OnBusyCoordinatorStateChanged);
+        _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService());
+        _fetchWorkshopMetadata = fetchWorkshopMetadata ?? ((ids, ct) => _workshopClient.FetchAndCacheAsync(ids, ct));
+        _prefetcher = new WorkshopPrefetcher(workDirectory: null, diskSpaceProbe: _diskSpaceProbe);
+        _uiSyncContext = SynchronizationContext.Current;
+
+        var effectiveDebounce = searchDebounceDelay ??
+            ((_uiSyncContext is not null || System.Windows.Application.Current?.Dispatcher is not null)
+                ? DefaultSearchDebounceDelay
+                : TimeSpan.Zero);
+        _modSearchDebouncer = new SearchDebounceCoordinator(ApplyFilter, effectiveDebounce, DispatchToUi);
+        _conflictSearchDebouncer = new SearchDebounceCoordinator(ApplyConflictFilter, effectiveDebounce, DispatchToUi);
+        _profilePickerSearchDebouncer = new SearchDebounceCoordinator(ApplyProfilePickerFilter, effectiveDebounce, DispatchToUi);
+
+        _watchController = watchController ?? new AddonWatchController();
+        _watchController.BatchReady += OnAddonWatchBatchReady;
+
+        Confirm.OpenStateChanged += OnShellChildModalStateChanged;
+        Palette.OpenStateChanged += OnShellChildModalStateChanged;
+        DraftApplied += OnProfileDraftApplied;
+        DraftDiscarded += OnProfileDraftDiscarded;
+        PropertyChanged += OnShellAndHomeDependencyChanged;
+        ((System.Collections.Specialized.INotifyCollectionChanged)Activity.Items).CollectionChanged += OnActivityItemsChanged;
+
+        LoadProfiles();
+        LoadCapabilities();
+        LatestCrashReport = _crashAnalyzer.LoadLatest();
+    }
+
+    private void DispatchToUi(Action action)
+    {
+        if (_uiSyncContext is not null)
+        {
+            if (SynchronizationContext.Current == _uiSyncContext)
+            {
+                action();
+            }
+            else
+            {
+                _uiSyncContext.Post(_ => action(), null);
+            }
+
+            return;
+        }
+
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted)
+        {
+            if (dispatcher.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                dispatcher.BeginInvoke(action);
+            }
+
+            return;
+        }
+
+        action();
+    }
+
+    // ==================== ENVIRONMENT ====================
+    [ObservableProperty] private bool _hasInstallation;
+    [ObservableProperty] private bool _hasTrustedSnapshot;
+    [ObservableProperty] private bool _isGameDirectoryReadOnly;
+    [ObservableProperty] private string _installRootText = "正在定位 Left 4 Dead 2…";
+    [ObservableProperty] private string _gameDataText = "-";
+    [ObservableProperty] private string _steamRootText = "-";
+    [ObservableProperty] private string _buildIdText = "-";
+    [ObservableProperty] private string _accountText = "-";
+    [ObservableProperty] private string _accountEvidenceText = "-";
+    [ObservableProperty] private string _writeCapabilityText = "未探测（只读扫描模式）";
+    [ObservableProperty] private bool _isGameRunning;
+    [ObservableProperty] private string _gameRunStatusText = "游戏未运行";
+    [ObservableProperty] private string _databasePathText = IndexStore.DefaultDatabasePath;
+    [ObservableProperty] private bool _isReadOnlyMode;
+
+    partial void OnHasTrustedSnapshotChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanExportNow));
+        OnPropertyChanged(nameof(CanUndoLastApply));
+    }
+
+    partial void OnIsGameRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PendingSummaryText));
+        // 游戏运行状态变化时实时同步冲突混搭矩阵的锁定态（§6.7）
+        if (_allConflicts.Count > 0)
+        {
+            RebuildConflictSubjects(allowReorder: false);
+        }
+    }
+
+    // ==================== STATS ====================
+    [ObservableProperty] private int _totalModCount;
+    [ObservableProperty] private int _enabledModCount;
+    [ObservableProperty] private int _workshopModCount;
+    [ObservableProperty] private int _localModCount;
+    [ObservableProperty] private int _brokenModCount;
+    [ObservableProperty] private int _remoteUpdateCount;
+    [ObservableProperty] private int _conflictPathCount;
+    [ObservableProperty] private int _conflictModCount;
+    [ObservableProperty] private string _totalSizeText = "0 MB";
+
+    // ==================== INITIALIZATION & SCAN ====================
+    [RelayCommand]
+    public async Task RefreshAllAsync()
+    {
+        await LoadAndIndexAsync(_manualRootOverride);
+    }
+
+    public async Task LoadAndIndexAsync(string? manualPath)
+    {
+        await LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
+    }
+
+    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush)
+    {
+        // 若仅有草稿预检在途，允许切目录或刷新取消旧预检并接管；若已有其他扫描/写入在途则互斥。
+        if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
+        {
+            return;
+        }
+
+        if (!skipPreFlush && _targetGuard.HasTrustedSnapshot)
+        {
+            FlushWorkspaceBeforeTransition();
+        }
+
+        _previewCoordinator.CancelActivePreview();
+        _conflictRebuildCoordinator.CancelActive();
+        var lease = BeginBusy("load-index", "正在定位 Left 4 Dead 2 安装与索引库…");
+        StatusLine = "正在扫描…";
+
+        var swTotal = Stopwatch.StartNew();
+        var switchedDirectory = false;
+        GameInstallation? detectedInstallation = null;
+
+        try
+        {
+            var swProbe = Stopwatch.StartNew();
+            var detection = await Task.Run(() => _detectGame(manualPath));
+            swProbe.Stop();
+            var probeMs = swProbe.Elapsed.TotalMilliseconds;
+            _lastDetection = detection;
+
+            SteamRootText = detection.SteamRoot ?? "未检测到 Steam";
+            IsGameRunning = detection.GameRunState == GameRunState.Running;
+            GameRunStatusText = IsGameRunning ? "L4D2 运行中" : "游戏未运行";
+            AccountText = detection.Account.IsKnown
+                ? $"{detection.Account.SteamId64} ({detection.Account.Confidence})"
+                : "账号未知";
+            AccountEvidenceText = detection.Account.Evidence;
+
+            DiagnosticLogs.Clear();
+            foreach (var d in detection.Diagnostics)
+            {
+                DiagnosticLogs.Add(d);
+            }
+
+            if (_lastProfileLoadOutcome is { DiagnosticLine: { Length: > 0 } profileDiag })
+            {
+                DiagnosticLogs.Add(profileDiag);
+            }
+
+            detectedInstallation = detection.Preferred;
+            if (detectedInstallation is null)
+            {
+                ClearInstallationUiSnapshot(
+                    nextInstallation: null,
+                    isIndexReadOnly: false,
+                    indexReadOnlyReason: null,
+                    resetWorkspaceCoordinator: true);
+                await SwitchWatcherSafelyAsync(null);
+                InstallRootText = "未找到 Left 4 Dead 2 安装（请点击「手选游戏目录」）";
+                GameDataText = "-";
+                BuildIdText = "-";
+                StatusLine = "未找到游戏目录";
+                ShowToast("未自动找到 Left 4 Dead 2，请在「环境与诊断」中手动选择游戏目录。", "warning");
+                return;
+            }
+
+            var installation = detectedInstallation;
+            switchedDirectory = _targetGuard.BeginInstallationContext(installation);
+            if (switchedDirectory)
+            {
+                // 切换游戏目录时立刻清空上一目录的 UI 快照与跨目录上下文，避免中途失败或只读缺索引时新旧混用
+                ClearInstallationUiSnapshot(
+                    nextInstallation: installation,
+                    isIndexReadOnly: false,
+                    indexReadOnlyReason: null,
+                    resetWorkspaceCoordinator: true);
+            }
+            else
+            {
+                _previewCoordinator.BeginLibraryTransition(installation.InstallRoot);
+            }
+
+            _installation = installation;
+            HasInstallation = true;
+            _manualRootOverride = installation.InstallRoot;
+            InstallRootText = installation.InstallRoot;
+            GameDataText = installation.GameDataRoot;
+            BuildIdText = installation.BuildId ?? "未知（手工路径）";
+
+            UpdateBusy(lease, "正在执行单轮目录发现、SQLite 增量索引与 VPK 冲突分析…");
+
+            var cachedWorkshopMeta = _workshopClient.LoadCache();
+
+            // D2 薄委托：将单轮目录发现、SQLite 增量索引（含 A1 只读精确查找）、效果标注、联机分类、
+            // 冲突分析与作用域 CachingVpkReader 缓存释放统一委托给纯 Infrastructure 协调器。
+            var scanOutcome = await _scanCoordinator.ScanAsync(new LibraryScanRequest
+            {
+                Installation = installation,
+                DatabasePath = IndexStore.DefaultDatabasePath,
+                CachedWorkshopMetadata = cachedWorkshopMeta,
+                ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
+                VerifyDigests = true,
+                MaxDegreeOfParallelism = 1,
+            });
+
+            var indexResult = scanOutcome.IndexResult;
+            var mods = scanOutcome.Mods;
+            var dbPath = scanOutcome.DatabasePath;
+            var baseline = scanOutcome.BaselineDocument;
+            var hasTrustedSnapshot = scanOutcome.HasTrustedSnapshot;
+            var isIndexReadOnly = scanOutcome.IsIndexReadOnly;
+            var knownInstallCount = scanOutcome.KnownInstallationCount;
+            var readOnlyReason = isIndexReadOnly
+                ? (hasTrustedSnapshot
+                    ? $"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照"
+                    : OperationTargetGuard.ReadOnlyMissingIndexMessage)
+                : null;
+
+            DatabasePathText = dbPath;
+            IsReadOnlyMode = isIndexReadOnly;
+
+            if (!hasTrustedSnapshot)
+            {
+                // 只读模式当前目录无匹配索引：清空上一目录 UI 快照，绝不覆盖当前目录已持久化在磁盘的草稿！
+                ClearInstallationUiSnapshot(
+                    nextInstallation: installation,
+                    isIndexReadOnly: true,
+                    indexReadOnlyReason: readOnlyReason,
+                    resetWorkspaceCoordinator: true);
+                InstallRootText = installation.InstallRoot;
+                GameDataText = installation.GameDataRoot;
+                BuildIdText = installation.BuildId ?? "未知（手工路径）";
+                DatabasePathText = dbPath;
+                StatusLine = OperationTargetGuard.ReadOnlyMissingIndexMessage;
+                ShowToast(OperationTargetGuard.ReadOnlyMissingIndexMessage, "warning");
+
+                swTotal.Stop();
+                LatestScanTelemetry = scanOutcome.BuildTelemetry(
+                    probeMs: probeMs,
+                    totalMs: swTotal.Elapsed.TotalMilliseconds);
+                DiagnosticLogs.Add(LatestScanTelemetry.FormatSanitizedSummary());
+
+                await SwitchWatcherSafelyAsync(installation);
+                _watchController.AcknowledgeLoadedAddonListSha256(installation.InstallRoot, baseline.Exists ? baseline.Sha256 : null);
+                LoadCapabilities();
+                await RunStartupRecoveryInspectionAsync(installation, forceOpenIfActionable: false);
+                return;
+            }
+
+            var scopeReport = scanOutcome.ScopeReport!;
+            var conflictReport = scanOutcome.ConflictReport!;
+            var effectByKey = scanOutcome.EffectsByKey;
+            var conflictsByMod = scanOutcome.ConflictsByMod;
+
+            var swUiCommit = Stopwatch.StartNew();
+
+            _installation = installation;
+            _baselineDocument = baseline;
+            _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
+            HasInstallation = true;
+            HasTrustedSnapshot = true;
+            IsReadOnlyMode = isIndexReadOnly;
+            SyncWriteCapabilityDisplay();
+
+            var scopeByKey = scopeReport.Items.ToDictionary(i => i.StableKey, StringComparer.Ordinal);
+            var prevSelectedKey = switchedDirectory ? null : SelectedMod?.StableKey;
+            _allMods.Clear();
+            foreach (var mod in mods)
+            {
+                scopeByKey.TryGetValue(mod.StableKey, out var scopeInfo);
+                effectByKey.TryGetValue(mod.StableKey, out var effect);
+                WorkshopItemMetadata? wMeta = null;
+                if (!string.IsNullOrWhiteSpace(mod.WorkshopId))
+                {
+                    cachedWorkshopMeta.TryGetValue(mod.WorkshopId, out wMeta);
+                }
+
+                var paths = conflictsByMod.TryGetValue(mod.StableKey, out var pList)
+                    ? (IReadOnlyList<string>)pList
+                    : Array.Empty<string>();
+
+                _allMods.Add(new ModItemViewModel(
+                    mod,
+                    scopeInfo,
+                    effect,
+                    wMeta,
+                    paths,
+                    RecalculatePending,
+                    RecalculatePickedCount));
+            }
+
+            // A3 按安装目录隔离加载工作区状态（仅单安装时自动归属旧版 v1 数据，多安装保留旧数据供用户显式导入）
+            var allowAutoAttributeLegacy = detection.Candidates.Count <= 1 && knownInstallCount <= 1;
+            var restoredDraftCount = 0;
+            WorkspaceLoadResult workspaceLoad;
+            _suppressWorkspaceAutoSave = true;
+            try
+            {
+                workspaceLoad = _workspaceAutoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
+                var savedWorkspace = workspaceLoad.Snapshot ?? new WorkspaceStateSnapshot();
+                _ignoredConflictKeys.Clear();
+                foreach (var k in savedWorkspace.IgnoredConflictKeys)
+                {
+                    _ignoredConflictKeys.Add(k);
+                }
+
+                if (savedWorkspace.DraftOverrides.Count > 0)
+                {
+                    foreach (var m in _allMods)
+                    {
+                        if (savedWorkspace.DraftOverrides.TryGetValue(m.StableKey, out var savedEnabled)
+                            && savedEnabled != m.DiskEnabled)
+                        {
+                            m.SetDraftSilent(savedEnabled);
+                            restoredDraftCount++;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _suppressWorkspaceAutoSave = false;
+            }
+
+            _lastObservedDraftDigest = WorkspaceStateStore.ComputeContentDigest(BuildCurrentWorkspaceSnapshot());
+            RefreshWorkspacePersistenceProperties();
+
+            var patchModDiskEnabled = _allMods.FirstOrDefault(m =>
+                string.Equals(m.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase))?.DiskEnabled == true;
+            _previewCoordinator.CommitDiskReport(installation, conflictReport, conflictsByMod, patchModDiskEnabled);
+
+            swUiCommit.Stop();
+            var conflictGroupMs = await RebuildConflictsFromActiveReportAsync(migrateMatchedLegacyKeys: true);
+            swUiCommit.Start();
+
+            ActiveOverrideRuleCount = _overrideService.LoadRules().Count;
+            HasOrphanOverridePatchFile = ActiveOverrideRuleCount == 0
+                && File.Exists(Path.Combine(installation.AddonsRoot, ConflictOverrideService.PatchFileName));
+            RefreshMissingOverrideSourceStatus();
+            RefreshSafehousePluginState();
+            UpdateStats();
+            _suppressWorkspaceAutoSave = true;
+            try
+            {
+                RecalculatePending();
+            }
+            finally
+            {
+                _suppressWorkspaceAutoSave = false;
+            }
+
+            RecalculatePickedCount();
+            _modSearchDebouncer.CancelPending();
+            ApplyFilter();
+            _profilePickerSearchDebouncer.CancelPending();
+            ApplyProfilePickerFilter();
+            RebuildProfileCards();
+
+            var portableWarning = AppDataPaths.PortableDataWarning;
+            if (!string.IsNullOrWhiteSpace(portableWarning))
+            {
+                ShowToast(portableWarning, "warning");
+            }
+            else if (workspaceLoad.IsAllCorrupted)
+            {
+                ShowToast($"工作区进度文件及所有备份均无法解析（{workspaceLoad.ErrorMessage}），已保留原文件未覆盖。", "error");
+            }
+            else if (workspaceLoad.IsRecovered)
+            {
+                var srcName = Path.GetFileName(workspaceLoad.SourcePath ?? "备份");
+                ShowToast($"工作区主文件异常，已自动从备份「{srcName}」恢复（{restoredDraftCount} 项草稿 / {_ignoredConflictKeys.Count} 项已忽略冲突）。", "warning");
+            }
+            else if (workspaceLoad.HasUnassignedLegacyState)
+            {
+                ShowToast("检测到旧版全局工作区草稿（当前存在多个安装目录，未自动套用）；可在底部点击「导入旧版草稿」显式导入当前目录。", "info");
+            }
+            else if (restoredDraftCount > 0)
+            {
+                ShowToast($"已自动恢复当前目录上次未提交的 {restoredDraftCount} 项修改草稿。", "info");
+            }
+
+            SelectedMod = FilteredMods.FirstOrDefault(m => m.StableKey == prevSelectedKey)
+                          ?? FilteredMods.FirstOrDefault();
+
+            swUiCommit.Stop();
+            swTotal.Stop();
+
+            LatestScanTelemetry = scanOutcome.BuildTelemetry(
+                probeMs: probeMs,
+                conflictGroupMs: conflictGroupMs,
+                uiCommitMs: swUiCommit.Elapsed.TotalMilliseconds,
+                totalMs: swTotal.Elapsed.TotalMilliseconds,
+                conflictGroupCount: _allConflicts.Count);
+            DiagnosticLogs.Add(LatestScanTelemetry.FormatSanitizedSummary());
+
+            // C4：刷新完成后清除待刷新横幅并同步已加载 addonlist.txt 基线 SHA-256，
+            // 消除自写配置/补丁后监听轮询延迟引发的假阳性横幅，同时保留对外部改动（含回退旧内容）的灵敏捕获。
+            var loadedAddonListSha256 = baseline.Exists ? baseline.Sha256 : null;
+            _watchNotification.SetCurrentInstallation(installation.InstallRoot);
+            _watchNotification.ClearAfterRefresh(loadedAddonListSha256);
+            SyncExternalWatchProperties();
+            await SwitchWatcherSafelyAsync(installation);
+            _watchController.AcknowledgeLoadedAddonListSha256(installation.InstallRoot, loadedAddonListSha256);
+
+            if (readOnlyReason is not null)
+            {
+                StatusLine = readOnlyReason;
+                ShowToast(readOnlyReason, "warning");
+            }
+            else if (indexResult is not null)
+            {
+                StatusLine = $"库内 {mods.Count} 项（解析 {indexResult.Inspected} / 复用 {indexResult.Reused}，{indexResult.Elapsed.TotalMilliseconds:F0} ms）";
+                foreach (var d in indexResult.Diagnostics)
+                {
+                    DiagnosticLogs.Add($"[index] {d}");
+                }
+            }
+
+            LoadCapabilities();
+
+            // 0) B2 启动/切目录只读自检（绝不自动回滚；无未完成操作时零弹窗、零干扰）
+            await RunStartupRecoveryInspectionAsync(installation, forceOpenIfActionable: false);
+
+            // 1) 自动检测 Steam 本地 550_subscriptions.vdf 中的新订阅 / 待更新项（D 通道）
+            await RefreshPendingSubscriptionsAsync(installation);
+
+            // 2) 若还有未拉取过工坊名称的条目，自动在后台静默补全一次（不阻塞首屏，离线自动跳过）
+            var missingMetaIds = _allMods
+                .Where(m => m.IsWorkshop && !string.IsNullOrWhiteSpace(m.WorkshopId) && !m.HasWorkshopTitle)
+                .Select(m => m.WorkshopId!)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            if (missingMetaIds.Count > 0)
+            {
+                _ = SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (switchedDirectory)
+            {
+                ClearInstallationUiSnapshot(
+                    nextInstallation: detectedInstallation,
+                    isIndexReadOnly: false,
+                    indexReadOnlyReason: null,
+                    resetWorkspaceCoordinator: true);
+                await SwitchWatcherSafelyAsync(null);
+            }
+
+            StatusLine = $"扫描失败：{ex.Message}";
+            ShowToast($"扫描异常：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    private void ClearInstallationUiSnapshot(
+        GameInstallation? nextInstallation,
+        bool isIndexReadOnly,
+        string? indexReadOnlyReason,
+        bool resetWorkspaceCoordinator)
+    {
+        _installation = nextInstallation;
+        _baselineDocument = null;
+        _lastConflictReport = null;
+        _targetGuard.MarkNoTrustedSnapshot(nextInstallation, isIndexReadOnly, indexReadOnlyReason);
+        _previewCoordinator.ClearReport(nextInstallation?.InstallRoot);
+        _conflictRebuildCoordinator.CancelActive();
+        _modSearchDebouncer.CancelPending();
+        _conflictSearchDebouncer.CancelPending();
+        _profilePickerSearchDebouncer.CancelPending();
+        _watchNotification.SetCurrentInstallation(nextInstallation?.InstallRoot);
+        SyncExternalWatchProperties();
+
+        if (resetWorkspaceCoordinator)
+        {
+            _workspaceAutoSave.ResetForNoInstallation();
+        }
+
+        if (nextInstallation is null)
+        {
+            _recoveryCoordinator.ResetForNoInstallation();
+            SyncStartupRecoveryProperties();
+        }
+
+        _suppressWorkspaceAutoSave = true;
+        try
+        {
+            _allMods.Clear();
+            _allConflicts.Clear();
+            _ignoredConflictKeys.Clear();
+            FilteredMods.Clear();
+            FilteredConflicts.Clear();
+            ConflictSubjects.Clear();
+            _stickySubjectOrder.Clear();
+            ProfilePickerMods.Clear();
+            PendingSyncItems.Clear();
+            ImportItems.Clear();
+
+            SelectedMod = null;
+            SelectedConflict = null;
+            SelectedConflictSubject = null;
+            LatestPatchReceipt = null;
+            BenignConflictCount = 0;
+            PendingOverridePreview = null;
+            IsOverrideConfirmOpen = false;
+            ActiveOverrideRuleCount = 0;
+            HasOrphanOverridePatchFile = false;
+            HasMissingOverrideSourceWarning = false;
+            MissingOverrideSourceSummary = string.Empty;
+            PendingProfile = null;
+            PendingProfileDiverged = false;
+            LastJournalPath = null;
+            LoadedPackPath = null;
+            LoadedPackSummary = null;
+            LoadedPackSpaceSummary = null;
+            HasLoadedPackSpaceWarning = false;
+            HasLoadedPack = false;
+            CanCommitImport = false;
+            MissingWorkshopCountInLoadedPack = 0;
+            _verifiedLoadedPackSha256 = null;
+            _loadedManifest = null;
+            PendingSyncBannerText = string.Empty;
+
+            HasInstallation = nextInstallation is not null;
+            HasTrustedSnapshot = false;
+            IsReadOnlyMode = isIndexReadOnly;
+            IsDraftConflictPreview = false;
+            IsDraftConflictPreviewStale = false;
+            UncheckedConflictModCount = 0;
+            ConflictPathCount = 0;
+            ConflictModCount = 0;
+            PickedModCount = 0;
+            PickedTotalSizeText = "0 MB";
+            IsVmtFixInstalled = false;
+            CoopFastJoinState = CoopFastJoinState.NotInstalled;
+
+            SyncWriteCapabilityDisplay();
+            RefreshConflictBannerPresentation();
+            RefreshWorkspacePersistenceProperties();
+            UpdateStats();
+            RebuildProfileCards();
+            RecalculatePending();
+            OnPropertyChanged(nameof(HasPendingSync));
+            OnPropertyChanged(nameof(CanUndoLastApply));
+        }
+        finally
+        {
+            _suppressWorkspaceAutoSave = false;
+            _lastObservedDraftDigest = WorkspaceStateStore.EmptyContentDigest;
+        }
+    }
+
+    private void SyncWriteCapabilityDisplay()
+    {
+        IsGameDirectoryReadOnly = _targetGuard.GameDirectoryWriteCapability == WriteCapability.ReadOnly;
+        WriteCapabilityText = _targetGuard.GameDirectoryWriteCapability switch
+        {
+            WriteCapability.Writable => "可写（已实测）",
+            WriteCapability.ReadOnly => $"游戏目录不可写：{_targetGuard.GameDirectoryWriteProblem ?? "无写入权限"}（只读查看仍可用）",
+            _ => IsReadOnlyMode
+                ? "游戏目录未探测（当前仅索引库处于只读模式）"
+                : "未探测（只读扫描模式）",
+        };
+    }
+
+    private void UpdateStats()
+    {
+        TotalModCount = _allMods.Count;
+        EnabledModCount = _allMods.Count(m => m.DraftEnabled);
+        WorkshopModCount = _allMods.Count(m => m.Source == ModSource.Workshop);
+        LocalModCount = _allMods.Count(m => m.Source == ModSource.Local);
+        BrokenModCount = _allMods.Count(m => m.HasProblem);
+        RemoteUpdateCount = _allMods.Count(m => m.HasRemoteUpdate);
+
+        var bytes = _allMods.Sum(m => m.Mod.TotalBytes);
+        TotalSizeText = bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
+            : $"{bytes / 1024.0 / 1024.0:F1} MB";
+    }
+
+    /// <summary>异步释放文件监听与后台协调器（供自动化测试或异步生命周期调用）。</summary>
+    public async Task ShutdownWatchersAsync()
+    {
+        if (Interlocked.Exchange(ref _shutdownExecuted, 1) != 0)
+        {
+            return;
+        }
+
+        StopGameMonitor();
+        _modSearchDebouncer.Dispose();
+        _conflictSearchDebouncer.Dispose();
+        _profilePickerSearchDebouncer.Dispose();
+        _conflictRebuildCoordinator.Dispose();
+        _watchController.BatchReady -= OnAddonWatchBatchReady;
+
+        try
+        {
+            await _watchController.DisposeAsync();
+        }
+        catch
+        {
+            // 退出清理阶段吞掉句柄释放异常，确保窗口正常关闭
+        }
+    }
+
+    /// <summary>窗口真正关闭（Closed）时调用，最小化到托盘绝不触发；同步等待句柄释放且避免 UI 线程死锁。</summary>
+    public void ShutdownOnExit()
+    {
+        if (Interlocked.Exchange(ref _shutdownExecuted, 1) != 0)
+        {
+            return;
+        }
+
+        StopGameMonitor();
+        _modSearchDebouncer.Dispose();
+        _conflictSearchDebouncer.Dispose();
+        _profilePickerSearchDebouncer.Dispose();
+        _conflictRebuildCoordinator.Dispose();
+        _watchController.BatchReady -= OnAddonWatchBatchReady;
+
+        try
+        {
+            Task.Run(() => _watchController.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // 退出清理兜底
+        }
+    }
+}

@@ -1,0 +1,217 @@
+<UserControl x:Class="L4D2Mods.Desktop.Views.Shell.TitleBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:L4D2Mods.Desktop.Controls"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <Border Background="{DynamicResource Brush.Surface.Sunken}"
+            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+            BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
+            SnapsToDevicePixels="True">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="232" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Minimal Brand Mark (Brand Crimson / CEDA Amber) -->
+            <StackPanel Grid.Column="0"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="14,0,8,0"
+                        IsHitTestVisible="False">
+                <Border Width="20"
+                        Height="20"
+                        CornerRadius="{StaticResource Radius.S}"
+                        Background="{DynamicResource Brush.Brand}"
+                        Margin="0,0,8,0"
+                        SnapsToDevicePixels="True">
+                    <TextBlock Text="4"
+                               FontFamily="{StaticResource Font.Ui}"
+                               FontSize="{StaticResource FontSize.Body}"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource Brush.Text.Primary}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="LEFT 4 DEAD 2"
+                           FontFamily="{StaticResource Font.Ui}"
+                           FontSize="{StaticResource FontSize.Body}"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource Brush.Text.Primary}"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="安全屋"
+                           FontFamily="{StaticResource Font.Ui}"
+                           FontSize="{StaticResource FontSize.BodyS}"
+                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                           Margin="8,0,0,0"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Center: Command Palette Trigger (Ctrl+K) -->
+            <Button Grid.Column="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Width="356"
+                    Height="26"
+                    Padding="10,0"
+                    Style="{StaticResource Style.Button}"
+                    Background="{DynamicResource Brush.Surface.Base}"
+                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                    HorizontalContentAlignment="Stretch"
+                    WindowChrome.IsHitTestVisibleInChrome="True"
+                    AutomationProperties.Name="打开命令面板（Ctrl+K）"
+                    ToolTip="搜索 MOD、跳转页面或执行操作（Ctrl+K）"
+                    Command="{Binding ToggleCommandPaletteCommand}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <controls:Icon Grid.Column="0"
+                                   Data="{StaticResource Icon.Search}"
+                                   Size="13"
+                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="搜索 MOD、跳转页面或执行操作…"
+                               FontSize="{StaticResource FontSize.BodyS}"
+                               FontWeight="Normal"
+                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Border Grid.Column="2"
+                            Background="{DynamicResource Brush.Surface.Sunken}"
+                            BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                            CornerRadius="{StaticResource Radius.S}"
+                            Padding="5,1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="Ctrl K"
+                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   FontWeight="Normal"
+                                   Foreground="{DynamicResource Brush.Text.Tertiary}" />
+                    </Border>
+                </Grid>
+            </Button>
+
+            <!-- Right: Status Pill (Background Failure / Live Telemetry) + Window Chrome Buttons -->
+            <StackPanel Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Stretch">
+
+                <!-- B4 Background Sync Failure Pill (clickable non-modal popover trigger) -->
+                <Button VerticalAlignment="Center"
+                        Height="26"
+                        Margin="0,0,8,0"
+                        Padding="10,0"
+                        Style="{StaticResource Style.Button.Danger}"
+                        Background="{DynamicResource Brush.Signal.Danger.Soft}"
+                        BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        AutomationProperties.Name="查看后台同步异常详情"
+                        ToolTip="后台工坊同步未完成，点击查看详情或重试"
+                        Visibility="{Binding HasBackgroundIssue, Converter={StaticResource BoolToVis}}"
+                        Command="{Binding ToggleBackgroundStatusPopoverCommand}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <controls:Icon Data="{StaticResource Icon.Warning}"
+                                       Size="13"
+                                       Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
+                                       Margin="0,0,6,0" />
+                        <TextBlock Text="工坊同步失败 · 点此查看"
+                                   FontSize="{StaticResource FontSize.BodyS}"
+                                   Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <!-- Normal Live Telemetry Pill -->
+                <Border VerticalAlignment="Center"
+                        Height="26"
+                        Margin="0,0,8,0"
+                        Padding="10,0"
+                        CornerRadius="{StaticResource Radius.S}"
+                        Background="{DynamicResource Brush.Surface.Base}"
+                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                        IsHitTestVisible="False"
+                        Visibility="{Binding HasBackgroundIssue, Converter={StaticResource InvBoolToVis}}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="6"
+                                 Height="6"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,6,0">
+                            <Ellipse.Style>
+                                <Style TargetType="{x:Type Ellipse}">
+                                    <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Ok}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsGameRunning}" Value="True">
+                                            <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Pending}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding GameRunStatusText}"
+                                   FontSize="{StaticResource FontSize.BodyS}"
+                                   Foreground="{DynamicResource Brush.Text.Secondary}"
+                                   VerticalAlignment="Center" />
+                        <Border Width="{DynamicResource Dpi.HairlineValue}"
+                                Height="12"
+                                Background="{DynamicResource Brush.Stroke.Default}"
+                                Margin="8,0"
+                                VerticalAlignment="Center" />
+                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource Brush.Text.Primary}"
+                                   VerticalAlignment="Center"
+                                   Text="{Binding EnabledModCount}" />
+                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   VerticalAlignment="Center"
+                                   Text="{Binding TotalModCount, StringFormat='/{0}'}" />
+                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   VerticalAlignment="Center"
+                                   Text="{Binding TotalSizeText, StringFormat=' · {0}'}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Native Window Chrome Caption Buttons (Segoe MDL2 Assets) -->
+                <Button Style="{StaticResource Style.Button.WindowCaption}"
+                        FontFamily="Segoe MDL2 Assets"
+                        FontSize="10"
+                        Content="&#xE921;"
+                        ToolTip="最小化"
+                        AutomationProperties.Name="最小化窗口"
+                        Click="OnMinimizeClick" />
+                <Button Style="{StaticResource Style.Button.WindowCaption}"
+                        ToolTip="最大化 / 还原"
+                        AutomationProperties.Name="最大化或还原窗口"
+                        Click="OnMaximizeRestoreClick">
+                    <TextBlock x:Name="MaxRestoreGlyph"
+                               Text="&#xE922;"
+                               FontFamily="Segoe MDL2 Assets"
+                               FontSize="10"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Center" />
+                </Button>
+                <Button Style="{StaticResource Style.Button.WindowClose}"
+                        FontFamily="Segoe MDL2 Assets"
+                        FontSize="10"
+                        Content="&#xE8BB;"
+                        ToolTip="关闭"
+                        AutomationProperties.Name="关闭窗口"
+                        Click="OnCloseClick" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

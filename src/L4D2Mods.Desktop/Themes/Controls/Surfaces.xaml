@@ -1,0 +1,154 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ==================== BASE CARD & SUNKEN WELL ==================== -->
+    <Style x:Key="Style.Border.Card" TargetType="{x:Type Border}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <Style x:Key="Style.Border.Sunken" TargetType="{x:Type Border}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Subtle}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- ==================== BORDER ELEVATION PRESETS (0 EFFECT) ==================== -->
+    <Style x:Key="Style.Border.Elevation1" TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
+    </Style>
+
+    <Style x:Key="Style.Border.Elevation2" TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+    </Style>
+
+    <Style x:Key="Style.Border.Elevation3" TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.L}" />
+    </Style>
+
+    <!-- ==================== MULTI-RING ELEVATION CONTAINERS (ADR D5 / SECTION 4.8: 0 EFFECT) ==================== -->
+    <Style x:Key="Style.Elevation1" TargetType="{x:Type ContentControl}">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ContentControl}">
+                    <Grid>
+                        <!-- Outer key shadow ring (1px expansion, 0 blur, 0 Effect) -->
+                        <Border Margin="-1,-1,-1,-2"
+                                CornerRadius="7"
+                                Background="{DynamicResource Brush.Shadow.Ambient}"
+                                IsHitTestVisible="False" />
+                        <Border Background="{DynamicResource Brush.Surface.Raised}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{StaticResource Radius.M}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        CornerRadius="{StaticResource Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <ContentPresenter />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Style.Elevation2" TargetType="{x:Type ContentControl}">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ContentControl}">
+                    <Grid>
+                        <!-- Multi-layer zero-blur shadow rings matching consensus .elev2 -->
+                        <Border Margin="-2,5,-2,-9"
+                                CornerRadius="8"
+                                Background="{DynamicResource Brush.Shadow.Ambient}"
+                                Opacity="0.65"
+                                IsHitTestVisible="False" />
+                        <Border Margin="-1,2,-1,-4"
+                                CornerRadius="7"
+                                Background="{DynamicResource Brush.Shadow.Ambient}"
+                                IsHitTestVisible="False" />
+                        <Border Margin="-1"
+                                CornerRadius="7"
+                                Background="{DynamicResource Brush.Shadow.Key}"
+                                IsHitTestVisible="False" />
+                        <Border Background="{DynamicResource Brush.Surface.Overlay}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{StaticResource Radius.M}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        CornerRadius="{StaticResource Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <ContentPresenter />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Style.Elevation3" TargetType="{x:Type ContentControl}">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ContentControl}">
+                    <Grid>
+                        <!-- Multi-layer zero-blur shadow rings matching consensus .elev3 (Dock / Modal / Palette) -->
+                        <Border Margin="-4,6,-4,-14"
+                                CornerRadius="14"
+                                Background="{DynamicResource Brush.Shadow.Ambient}"
+                                Opacity="0.55"
+                                IsHitTestVisible="False" />
+                        <Border Margin="-2,2,-2,-6"
+                                CornerRadius="12"
+                                Background="{DynamicResource Brush.Shadow.Ambient}"
+                                IsHitTestVisible="False" />
+                        <Border Margin="-1"
+                                CornerRadius="11"
+                                Background="{DynamicResource Brush.Shadow.Key}"
+                                IsHitTestVisible="False" />
+                        <Border Background="{DynamicResource Brush.Surface.Overlay}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Strong}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{StaticResource Radius.L}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        CornerRadius="{StaticResource Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <ContentPresenter />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

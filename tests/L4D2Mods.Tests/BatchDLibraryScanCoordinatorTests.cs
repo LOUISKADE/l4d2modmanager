@@ -1,0 +1,296 @@
+using System.Text;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Vpk;
+using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
+using Xunit;
+
+namespace L4D2Mods.Tests;
+
+/// <summary>
+/// Batch D2 纯 Infrastructure 模组库扫描协调器（ILibraryScanCoordinator / LibraryScanCoordinator）端到端测试：
+/// 覆盖单轮作用域缓存 1.00x 物理打开、坏包短路、脱敏遥测、A1 只读精确查找零回退、
+/// 自定义可延迟 IConflictAnalyzer 注入与取消传播。
+/// </summary>
+public sealed class BatchDLibraryScanCoordinatorTests : IDisposable
+{
+    private readonly string _root;
+    private readonly GameInstallation _installA;
+    private readonly GameInstallation _installB;
+    private readonly string _dbPath;
+
+    public BatchDLibraryScanCoordinatorTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), $"l4d2mods-batchd-d2-{Guid.NewGuid():N}");
+        _installA = CreateInstall("InstallA");
+        _installB = CreateInstall("InstallB");
+        _dbPath = Path.Combine(_root, "data", "catalog.db");
+    }
+
+    private GameInstallation CreateInstall(string name)
+    {
+        var installRoot = Path.Combine(_root, name);
+        var gameData = Path.Combine(installRoot, "left4dead2");
+        Directory.CreateDirectory(Path.Combine(gameData, "addons", "workshop"));
+        var install = new GameInstallation
+        {
+            SteamLibraryRoot = _root,
+            InstallRoot = installRoot,
+            GameDataRoot = gameData,
+            InstallDirectoryName = name,
+            ManifestValid = true,
+            IsUsable = true,
+        };
+        File.WriteAllText(install.AddonListPath, "\"AddonList\"\r\n{\r\n}\r\n", new UTF8Encoding(false));
+        return install;
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            try { Directory.Delete(_root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class CountingSnapshotReader : IVpkSnapshotReader
+    {
+        private readonly ValvePakVpkReader _inner = new();
+        public int OpenCalls;
+
+        public VpkSummary Read(string filePath, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref OpenCalls);
+            return _inner.Read(filePath, cancellationToken);
+        }
+
+        public IReadOnlyList<string> ListEntries(string filePath, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref OpenCalls);
+            return _inner.ListEntries(filePath, cancellationToken);
+        }
+
+        public IReadOnlyList<VpkEntryRef> ListEntryDetails(string filePath, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref OpenCalls);
+            return _inner.ListEntryDetails(filePath, cancellationToken);
+        }
+
+        public VpkDirectorySnapshot ReadWithEntries(string filePath, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref OpenCalls);
+            return _inner.ReadWithEntries(filePath, cancellationToken);
+        }
+    }
+
+    private sealed class GateConflictAnalyzer : IConflictAnalyzer
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ConflictReport> Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ConflictReport Analyze(
+            GameInstallation installation,
+            IReadOnlyDictionary<string, bool>? enabledOverrides = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            CancellationToken cancellationToken = default) =>
+            AnalyzeAsync(installation, enabledOverrides, titleByKey, cancellationToken).GetAwaiter().GetResult();
+
+        public async Task<ConflictReport> AnalyzeAsync(
+            GameInstallation installation,
+            IReadOnlyDictionary<string, bool>? enabledOverrides = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            return await Gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    [Fact]
+    public async Task ScanAsync_runs_single_session_pipeline_with_exact_1x_opens_and_sanitized_telemetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, "weapon_a.vpk"), new Dictionary<string, byte[]>
+        {
+            ["models/weapons/v_rifle.mdl"] = Encoding.UTF8.GetBytes("MODEL-A"),
+            ["materials/models/weapons/v_rifle.vmt"] = Encoding.UTF8.GetBytes("MAT-A"),
+        });
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, "weapon_b.vpk"), new Dictionary<string, byte[]>
+        {
+            ["models/weapons/v_rifle.mdl"] = Encoding.UTF8.GetBytes("MODEL-B-CONFLICT"),
+        });
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installA.WorkshopAddonsRoot, "990001.vpk"), new Dictionary<string, byte[]>
+        {
+            ["missions/custom_camp.txt"] = Encoding.UTF8.GetBytes("\"mission\" { \"Name\" \"Test\" }"),
+        });
+        File.WriteAllBytes(Path.Combine(_installA.AddonsRoot, "corrupt_mod.vpk"), Encoding.UTF8.GetBytes("NOT-A-VPK"));
+
+        File.WriteAllText(
+            _installA.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"weapon_a.vpk\"\t\t\"1\"\r\n\t\"weapon_b.vpk\"\t\t\"1\"\r\n\t\"workshop\\990001.vpk\"\t\t\"1\"\r\n\t\"corrupt_mod.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+
+        var countingReader = new CountingSnapshotReader();
+        var coordinator = new LibraryScanCoordinator();
+        var outcome = await coordinator.ScanAsync(new LibraryScanRequest
+        {
+            Installation = _installA,
+            DatabasePath = _dbPath,
+            BaseVpkReaderFactory = () => countingReader,
+            CachedWorkshopMetadata = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal)
+            {
+                ["990001"] = new WorkshopItemMetadata { WorkshopId = "990001", Title = "Friendly Workshop Campaign" },
+            },
+            VerifyDigests = true,
+            MaxDegreeOfParallelism = 1,
+        }, ct);
+
+        Assert.True(outcome.HasTrustedSnapshot);
+        Assert.False(outcome.IsIndexReadOnly);
+        Assert.NotNull(outcome.IndexResult);
+        Assert.Equal(4, outcome.Mods.Count);
+        Assert.Equal(3, outcome.EffectsByKey.Count);
+        Assert.Equal(3, outcome.AnalyzedMods);
+        Assert.Equal(1, outcome.SkippedMods);
+
+        // 单轮扫描内：3 完好包 + 1 坏包各仅物理打开 1 次（总计严格 4 次），坏包短路命中 >= 1
+        Assert.Equal(4, countingReader.OpenCalls);
+        Assert.Equal(4, outcome.VpkMetrics.PhysicalOpens);
+        Assert.True(outcome.VpkMetrics.FailureShortCircuits >= 1);
+
+        Assert.NotNull(outcome.ScopeReport);
+        Assert.NotNull(outcome.ConflictReport);
+        Assert.Single(outcome.ConflictReport!.Conflicts);
+        Assert.Equal(2, outcome.ConflictsByMod.Count);
+        Assert.Equal("Friendly Workshop Campaign", outcome.TitleByKey["workshop:990001"]);
+
+        var telemetry = outcome.BuildTelemetry(probeMs: 5, conflictGroupMs: 2, uiCommitMs: 3, totalMs: 50, conflictGroupCount: 1);
+        var sanitized = telemetry.FormatSanitizedSummary();
+        Assert.StartsWith("[perf] ", sanitized, StringComparison.Ordinal);
+        Assert.Contains("opens=4", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("weapon_a", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Friendly Workshop", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(_root, sanitized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ScanAsync_in_readonly_mode_enforces_A1_exact_install_lookup_without_fallback_or_writes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, "only_in_a.vpk"), new Dictionary<string, byte[]>
+        {
+            ["materials/a.vmt"] = Encoding.UTF8.GetBytes("A"),
+        });
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\r\n{\r\n\t\"only_in_a.vpk\"\t\t\"1\"\r\n}\r\n", new UTF8Encoding(false));
+
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installB.AddonsRoot, "only_in_b.vpk"), new Dictionary<string, byte[]>
+        {
+            ["materials/b.vmt"] = Encoding.UTF8.GetBytes("B"),
+        });
+        File.WriteAllText(_installB.AddonListPath, "\"AddonList\"\r\n{\r\n\t\"only_in_b.vpk\"\t\t\"1\"\r\n}\r\n", new UTF8Encoding(false));
+
+        // 1) 仅先对 InstallA 建库，并由另一个 IndexStore 持有写锁模拟多实例只读模式
+        var coordinator = new LibraryScanCoordinator();
+        var initialA = await coordinator.ScanAsync(new LibraryScanRequest
+        {
+            Installation = _installA,
+            DatabasePath = _dbPath,
+        }, ct);
+        Assert.True(initialA.HasTrustedSnapshot);
+        Assert.Single(initialA.Mods);
+
+        using (var lockHolder = new IndexStore(_dbPath))
+        {
+            lockHolder.Initialize();
+            Assert.False(lockHolder.IsReadOnly);
+
+            // 2) 未入库的 InstallB：只读模式必须返回 HasTrustedSnapshot=false、零回退到 A、零写入、零物理打开
+            var countingB = new CountingSnapshotReader();
+            var readOnlyB = await coordinator.ScanAsync(new LibraryScanRequest
+            {
+                Installation = _installB,
+                DatabasePath = _dbPath,
+                BaseVpkReaderFactory = () => countingB,
+            }, ct);
+
+            Assert.True(readOnlyB.IsIndexReadOnly);
+            Assert.False(readOnlyB.HasTrustedSnapshot);
+            Assert.Null(readOnlyB.MatchedInstallationId);
+            Assert.Empty(readOnlyB.Mods);
+            Assert.Null(readOnlyB.ScopeReport);
+            Assert.Null(readOnlyB.ConflictReport);
+            Assert.Equal(0, countingB.OpenCalls);
+            Assert.Single(lockHolder.ListInstallations()); // 确认未写入 B 记录
+
+            // 3) 已入库的 InstallA：只读模式精确命中 A，返回 A 的快照且零写入
+            var readOnlyA = await coordinator.ScanAsync(new LibraryScanRequest
+            {
+                Installation = _installA,
+                DatabasePath = _dbPath,
+            }, ct);
+
+            Assert.True(readOnlyA.IsIndexReadOnly);
+            Assert.True(readOnlyA.HasTrustedSnapshot);
+            Assert.NotNull(readOnlyA.MatchedInstallationId);
+            var modA = Assert.Single(readOnlyA.Mods);
+            Assert.Contains("only_in_a.vpk", modA.PrimaryPath, StringComparison.OrdinalIgnoreCase);
+            Assert.Single(lockHolder.ListInstallations());
+        }
+    }
+
+    [Fact]
+    public async Task ScanAsync_supports_custom_conflict_analyzer_and_propagates_cancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, "cancel_test.vpk"), new Dictionary<string, byte[]>
+        {
+            ["materials/c.vmt"] = Encoding.UTF8.GetBytes("C"),
+        });
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\r\n{\r\n\t\"cancel_test.vpk\"\t\t\"1\"\r\n}\r\n", new UTF8Encoding(false));
+
+        var coordinator = new LibraryScanCoordinator();
+
+        // 1) 自定义 IConflictAnalyzer 延迟返回
+        var customAnalyzer = new GateConflictAnalyzer();
+        var scanTask = coordinator.ScanAsync(new LibraryScanRequest
+        {
+            Installation = _installA,
+            DatabasePath = _dbPath,
+            ConflictAnalyzerOverride = customAnalyzer,
+        }, ct);
+
+        await customAnalyzer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var injectedReport = new ConflictReport
+        {
+            TotalMods = 1,
+            EnabledMods = 1,
+            AnalyzedMods = 1,
+            TotalEntries = 1,
+            Elapsed = TimeSpan.FromMilliseconds(1),
+            Conflicts = Array.Empty<ResourceConflict>(),
+            Diagnostics = new[] { "injected-custom-report" },
+        };
+        customAnalyzer.Gate.TrySetResult(injectedReport);
+
+        var outcome = await scanTask;
+        Assert.Same(injectedReport, outcome.ConflictReport);
+
+        // 2) 在途取消必须快速抛出 OperationCanceledException
+        var cancelAnalyzer = new GateConflictAnalyzer();
+        using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var cancelledTask = coordinator.ScanAsync(new LibraryScanRequest
+        {
+            Installation = _installA,
+            DatabasePath = _dbPath,
+            ConflictAnalyzerOverride = cancelAnalyzer,
+        }, cancelCts.Token);
+
+        await cancelAnalyzer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        cancelCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledTask);
+    }
+}

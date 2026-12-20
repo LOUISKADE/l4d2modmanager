@@ -1,0 +1,875 @@
+<UserControl x:Class="L4D2Mods.Desktop.Views.Share.ShareView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:L4D2Mods.Desktop.Controls"
+             xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <Grid Margin="24,20,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Page Header & Mode Segmented Switch -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+            <Border DockPanel.Dock="Right"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource Brush.Surface.Sunken}"
+                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                    BorderThickness="{DynamicResource Dpi.Hairline}"
+                    CornerRadius="{StaticResource Radius.S}"
+                    Padding="2"
+                    SnapsToDevicePixels="True">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                 GroupName="ShareMode"
+                                 Padding="12,4"
+                                 IsChecked="{Binding ShareSubTab, Converter={StaticResource EqToBool}, ConverterParameter=Export, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ctrl:Icon Data="{StaticResource Icon.Package}" Size="14" Margin="0,0,6,0" />
+                            <TextBlock Text="打包分享" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                 GroupName="ShareMode"
+                                 Padding="12,4"
+                                 Margin="2,0,0,0"
+                                 IsChecked="{Binding ShareSubTab, Converter={StaticResource EqToBool}, ConverterParameter=Import, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ctrl:Icon Data="{StaticResource Icon.Download}" Size="14" Margin="0,0,6,0" />
+                            <TextBlock Text="导入收包" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+            </Border>
+
+            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="联机分享" Style="{StaticResource Style.Text.Title}" />
+                <TextBlock Text="将配置打包发给朋友，或把朋友发来的 .l4d2pack / 清单拖入窗口任意位置预检安装。只校验和写入 MOD，不触碰游戏本体。"
+                           Style="{StaticResource Style.Text.Muted}"
+                           Margin="0,3,0,0"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- ==================== SUB-TAB 1: 打包分享（三步同页） ==================== -->
+        <Grid Grid.Row="1"
+              Visibility="{Binding ShareSubTab, Converter={StaticResource EqToVis}, ConverterParameter=Export}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="400" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Step 1: 选定打包范围（左侧紧凑虚拟化选择器） -->
+            <Border Grid.Column="0" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
+                <Grid>
+                    <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                            BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                            CornerRadius="{StaticResource Radius.M}"
+                            IsHitTestVisible="False" />
+                    <DockPanel Margin="16,14,16,14" LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <!-- Step 1 Header -->
+                            <DockPanel Margin="0,0,0,10">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding PickedModCount}"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               Foreground="{DynamicResource Brush.Text.Primary}"
+                                               FontWeight="SemiBold"
+                                               Typography.NumeralAlignment="Tabular" />
+                                    <TextBlock Text=" 项  ·  " Style="{StaticResource Style.Text.Muted}" />
+                                    <TextBlock Text="{Binding PickedTotalSizeText}"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               Foreground="{DynamicResource Brush.Text.Primary}"
+                                               FontWeight="SemiBold"
+                                               Typography.NumeralAlignment="Tabular" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="22" Height="22"
+                                            CornerRadius="{StaticResource Radius.Full}"
+                                            BorderBrush="{DynamicResource Brush.Stroke.Strong}"
+                                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                                            Margin="0,0,8,0">
+                                        <TextBlock Text="1"
+                                                   Style="{StaticResource Style.Text.Mono}"
+                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="打包哪些 MOD" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- Quick Scope Pick Row + Search -->
+                            <DockPanel Margin="0,0,0,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource Style.Button}"
+                                            Padding="10,0"
+                                            ToolTip="只勾选地图和全员必需 MOD，剔除个人外观，联机包体积最小（推荐）"
+                                            Command="{Binding PickCoopRequiredForProfileCommand}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ctrl:Icon Data="{StaticResource Icon.Nav.Share}" Size="13" Margin="0,0,5,0" />
+                                            <TextBlock Text="仅影响全员" VerticalAlignment="Center" />
+                                            <TextBlock Text=" 推荐"
+                                                       FontSize="{StaticResource FontSize.BodyS}"
+                                                       Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
+                                                       Margin="4,0,0,0"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource Style.Button}"
+                                            Content="按当前启用"
+                                            Margin="6,0,0,0"
+                                            Command="{Binding PickFromCurrentEnabledCommand}" />
+                                    <Button Style="{StaticResource Style.Button.Ghost}"
+                                            Content="全选"
+                                            Padding="8,0"
+                                            Margin="4,0,0,0"
+                                            Command="{Binding PickAllVisibleForProfileCommand}" />
+                                    <Button Style="{StaticResource Style.Button.Ghost}"
+                                            Content="清空"
+                                            Padding="8,0"
+                                            Margin="2,0,0,0"
+                                            Command="{Binding ClearAllPickedForProfileCommand}" />
+                                </StackPanel>
+
+                                <Grid Margin="0,0,10,0">
+                                    <TextBox Style="{StaticResource Style.TextBox.Search}"
+                                             Padding="28,0,8,0"
+                                             Text="{Binding ProfilePickerSearch, UpdateSourceTrigger=PropertyChanged}" />
+                                    <ctrl:Icon Data="{StaticResource Icon.Search}"
+                                               Size="13"
+                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                               HorizontalAlignment="Left"
+                                               VerticalAlignment="Center"
+                                               Margin="9,0,0,0"
+                                               IsHitTestVisible="False" />
+                                    <TextBlock Text="搜索名称、替换效果或工坊 ID…"
+                                               Style="{StaticResource Style.Text.Muted}"
+                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                               VerticalAlignment="Center"
+                                               Margin="29,0,8,0"
+                                               IsHitTestVisible="False"
+                                               Visibility="{Binding ProfilePickerSearch, Converter={StaticResource InvNullToVis}}" />
+                                </Grid>
+                            </DockPanel>
+
+                            <!-- Saved Profile Quick Chips -->
+                            <DockPanel Visibility="{Binding HasNoProfiles, Converter={StaticResource InvBoolToVis}}">
+                                <TextBlock DockPanel.Dock="Left"
+                                           Text="套用方案："
+                                           Style="{StaticResource Style.Text.Muted}"
+                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                                <ItemsControl ItemsSource="{Binding Profiles}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource Style.Button}"
+                                                    Content="{Binding Name}"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    Margin="0,0,6,4"
+                                                    Command="{Binding DataContext.PickFromSavedProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <!-- Pixel-Virtualized Picker List (No Outer ScrollViewer) -->
+                        <Border Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True">
+                            <ListBox Style="{StaticResource Style.ListBox.Flat}"
+                                     ItemsSource="{Binding ProfilePickerMods}"
+                                     ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:ModItemViewModel}">
+                                        <Grid Margin="10,0,12,0" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <CheckBox Grid.Column="0"
+                                                      Style="{StaticResource Style.CheckBox.Box}"
+                                                      AutomationProperties.Name="{Binding DisplayName, StringFormat='加入本次分享：{0}'}"
+                                                      IsChecked="{Binding IsPickedForProfile, Mode=TwoWay}"
+                                                      Margin="0,0,10,0" />
+
+                                            <ctrl:Thumbnail Grid.Column="1"
+                                                            Width="40"
+                                                            Height="32"
+                                                            BucketWidth="128"
+                                                            Source="{Binding PreviewPath}"
+                                                            Margin="0,0,10,0" />
+
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding DisplayName}"
+                                                           Style="{StaticResource Style.Text.Body}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding EffectSubtitle}"
+                                                           Style="{StaticResource Style.Text.Muted}"
+                                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <ctrl:Badge Grid.Column="3"
+                                                        Margin="0,0,10,0"
+                                                        Tone="{Binding ScopeTone}"
+                                                        Text="{Binding ScopeText}"
+                                                        IconData="{StaticResource Icon.Nav.Share}"
+                                                        Visibility="{Binding IsExceptionScopeBadge, Converter={StaticResource BoolToVis}}" />
+
+                                            <TextBlock Grid.Column="4"
+                                                       Text="{Binding SizeText}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       MinWidth="60"
+                                                       TextAlignment="Right"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+                    </DockPanel>
+                </Grid>
+            </Border>
+
+            <!-- Steps 2 & 3: 核对预估、打包方式与生成交付 -->
+            <Border Grid.Column="2" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
+                <Grid>
+                    <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                            BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                            CornerRadius="{StaticResource Radius.M}"
+                            IsHitTestVisible="False" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="18,16,18,18">
+                            <!-- Step 2 Header -->
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
+                                <Border Width="22" Height="22"
+                                        CornerRadius="{StaticResource Radius.Full}"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Strong}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                                        Margin="0,0,8,0">
+                                    <TextBlock Text="2"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               FontSize="{StaticResource FontSize.Caption}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="核对体积与打包方式" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <!-- Live Summary & Risk Panel -->
+                            <Border Style="{StaticResource Style.Border.Sunken}" Padding="12,10" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="已选条目" Style="{StaticResource Style.Text.Muted}" Foreground="{DynamicResource Brush.Text.Tertiary}" />
+                                            <TextBlock Style="{StaticResource Style.Text.Title}"
+                                                       FontFamily="{StaticResource Font.Mono}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Margin="0,2,0,0">
+                                                <Run Text="{Binding PickedModCount, Mode=OneWay}" />
+                                                <Run Text=" 项" FontSize="{StaticResource FontSize.BodyS}" FontFamily="{StaticResource Font.Ui}" Foreground="{DynamicResource Brush.Text.Secondary}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <Border Grid.Column="1"
+                                                BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                                BorderThickness="{DynamicResource Dpi.Hairline.Left}"
+                                                Padding="12,0,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="预计总体积" Style="{StaticResource Style.Text.Muted}" Foreground="{DynamicResource Brush.Text.Tertiary}" />
+                                                <TextBlock Text="{Binding PickedTotalSizeText}"
+                                                           Style="{StaticResource Style.Text.Title}"
+                                                           FontFamily="{StaticResource Font.Mono}"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+
+                                    <Border Margin="0,10,0,0"
+                                            Padding="0,8,0,0"
+                                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                            BorderThickness="{DynamicResource Dpi.Hairline.Top}">
+                                        <DockPanel>
+                                            <ctrl:Icon DockPanel.Dock="Left"
+                                                       Data="{StaticResource Icon.Info}"
+                                                       Size="13"
+                                                       Margin="0,2,6,0"
+                                                       VerticalAlignment="Top">
+                                                <ctrl:Icon.Style>
+                                                    <Style TargetType="{x:Type ctrl:Icon}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Tertiary}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ExportRiskTone}" Value="{x:Static vm:Tone.Pending}">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ExportRiskTone}" Value="{x:Static vm:Tone.Danger}">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Danger}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ctrl:Icon.Style>
+                                            </ctrl:Icon>
+                                            <TextBlock Text="{Binding ExportRiskSummaryText}"
+                                                       TextWrapping="Wrap">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.BodyS}">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ExportRiskTone}" Value="{x:Static vm:Tone.Pending}">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding ExportRiskTone}" Value="{x:Static vm:Tone.Danger}">
+                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Danger.Fg}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Pack Name Input -->
+                            <TextBlock Text="联机包名称" Style="{StaticResource Style.Text.Muted}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource Style.TextBox}"
+                                     Text="{Binding ExportPackName, UpdateSourceTrigger=PropertyChanged}"
+                                     Margin="0,0,0,14" />
+
+                            <!-- Export Mode Radio Cards -->
+                            <TextBlock Text="打包格式" Style="{StaticResource Style.Text.Muted}" Margin="0,0,0,6" />
+
+                            <RadioButton GroupName="ExpMode"
+                                         IsChecked="{Binding ExportWithFiles, Mode=TwoWay}"
+                                         Cursor="Hand"
+                                         Margin="0,0,0,8">
+                                <RadioButton.Template>
+                                    <ControlTemplate TargetType="RadioButton">
+                                        <Border x:Name="Card"
+                                                Background="{DynamicResource Brush.Surface.Sunken}"
+                                                BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                                CornerRadius="{StaticResource Radius.M}"
+                                                Padding="12,10"
+                                                SnapsToDevicePixels="True">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid Grid.Column="0" Width="14" Height="14" Margin="0,2,10,0" VerticalAlignment="Top">
+                                                    <Ellipse x:Name="Ring" Stroke="{DynamicResource Brush.Stroke.Strong}" StrokeThickness="1.5" />
+                                                    <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource Brush.Accent.Primary}" Opacity="0" />
+                                                </Grid>
+                                                <StackPanel Grid.Column="1">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="完整离线包 (.l4d2pack)" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                        <TextBlock Text="推荐"
+                                                                   FontSize="{StaticResource FontSize.BodyS}"
+                                                                   Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
+                                                                   Margin="8,0,0,0"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <TextBlock Text="把 MOD 本体 VPK 与 SHA-256 校验一并打入，朋友拖进来就能直接安装。"
+                                                               Style="{StaticResource Style.Text.Muted}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,3,0,0" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
+                                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Brush.Accent.Primary}" />
+                                                <Setter TargetName="Dot" Property="Opacity" Value="1" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </RadioButton.Template>
+                            </RadioButton>
+
+                            <RadioButton GroupName="ExpMode"
+                                         IsChecked="{Binding ExportManifestOnly, Mode=TwoWay}"
+                                         Cursor="Hand"
+                                         Margin="0,0,0,18">
+                                <RadioButton.Template>
+                                    <ControlTemplate TargetType="RadioButton">
+                                        <Border x:Name="Card"
+                                                Background="{DynamicResource Brush.Surface.Sunken}"
+                                                BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                                CornerRadius="{StaticResource Radius.M}"
+                                                Padding="12,10"
+                                                SnapsToDevicePixels="True">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid Grid.Column="0" Width="14" Height="14" Margin="0,2,10,0" VerticalAlignment="Top">
+                                                    <Ellipse x:Name="Ring" Stroke="{DynamicResource Brush.Stroke.Strong}" StrokeThickness="1.5" />
+                                                    <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource Brush.Accent.Primary}" Opacity="0" />
+                                                </Grid>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock Text="轻量联机清单 (.l4d2mods.json)" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="仅数 KB，不含 VPK 本体。适合全工坊超大合集，朋友导入后可一键拉取缺失项。"
+                                                               Style="{StaticResource Style.Text.Muted}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,3,0,0" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
+                                                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Brush.Accent.Primary}" />
+                                                <Setter TargetName="Dot" Property="Opacity" Value="1" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </RadioButton.Template>
+                            </RadioButton>
+
+                            <!-- Step 3 Header + Single Primary CTA -->
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
+                                <Border Width="22" Height="22"
+                                        CornerRadius="{StaticResource Radius.Full}"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Strong}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                                        Margin="0,0,8,0">
+                                    <TextBlock Text="3"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               FontSize="{StaticResource FontSize.Caption}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="生成并分享" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Button Style="{StaticResource Style.Button.Primary}"
+                                    MinHeight="36"
+                                    FontSize="{StaticResource FontSize.Body}"
+                                    IsEnabled="{Binding CanExportNow}"
+                                    Command="{Binding ExportCurrentProfileCommand}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ctrl:Icon Data="{StaticResource Icon.Package}" Size="15" Margin="0,0,7,0" />
+                                    <TextBlock Text="{Binding ExportButtonLabel}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- In-place Export Success Receipt -->
+                            <Border Margin="0,12,0,0"
+                                    Padding="12,10"
+                                    Background="{DynamicResource Brush.Signal.Ok.Soft}"
+                                    BorderBrush="{DynamicResource Brush.Signal.Ok.Line}"
+                                    BorderThickness="{DynamicResource Dpi.Hairline}"
+                                    CornerRadius="{StaticResource Radius.M}"
+                                    Visibility="{Binding HasLastExport, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Icon Data="{StaticResource Icon.Check}"
+                                                   Size="14"
+                                                   Foreground="{DynamicResource Brush.Signal.Ok}"
+                                                   Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding LastExportedFileName}"
+                                                   Style="{StaticResource Style.Text.Body}"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding LastExportedSummary}"
+                                               Style="{StaticResource Style.Text.Muted}"
+                                               Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding LastExportedPath}"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               FontSize="{StaticResource FontSize.Caption}"
+                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding LastExportedPath}"
+                                               Margin="0,3,0,0" />
+                                    <TextBlock Text="{Binding LastExportedSpaceSummary}"
+                                               Style="{StaticResource Style.Text.BodyS}"
+                                               Foreground="{DynamicResource Brush.Text.Secondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,3,0,0"
+                                               Visibility="{Binding HasLastExportSpaceSummary, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Padding="10,0"
+                                                Command="{Binding OpenInExplorerCommand}"
+                                                CommandParameter="{Binding LastExportedPath}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Icon Data="{StaticResource Icon.Folder}" Size="13" Margin="0,0,5,0" />
+                                                <TextBlock Text="打开文件夹" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Padding="10,0"
+                                                Margin="8,0,0,0"
+                                                Command="{Binding CopyShareInstructionsCommand}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Icon Data="{StaticResource Icon.Copy}" Size="13" Margin="0,0,5,0" />
+                                                <TextBlock Text="复制给朋友的说明" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ==================== SUB-TAB 2: 导入收包（预检分组与原位落地） ==================== -->
+        <Border Grid.Row="1"
+                Style="{StaticResource Style.Border.Card}"
+                ClipToBounds="True"
+                Visibility="{Binding ShareSubTab, Converter={StaticResource EqToVis}, ConverterParameter=Import}">
+            <Grid>
+                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                        CornerRadius="{StaticResource Radius.M}"
+                        IsHitTestVisible="False" />
+
+                <!-- Idle Dropzone State -->
+                <Grid Margin="20" Visibility="{Binding HasLoadedPack, Converter={StaticResource InvBoolToVis}}">
+                    <Border Background="{DynamicResource Brush.Surface.Sunken}"
+                            CornerRadius="{StaticResource Radius.L}" />
+                    <Rectangle Stroke="{DynamicResource Brush.Stroke.Strong}"
+                               StrokeThickness="1.5"
+                               StrokeDashArray="6 5"
+                               RadiusX="10"
+                               RadiusY="10"
+                               IsHitTestVisible="False" />
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520" Margin="28">
+                        <Border Width="48" Height="48"
+                                HorizontalAlignment="Center"
+                                Background="{DynamicResource Brush.Surface.Raised}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{StaticResource Radius.M}"
+                                Margin="0,0,0,14">
+                            <ctrl:Icon Data="{StaticResource Icon.Package}"
+                                       Size="22"
+                                       Foreground="{DynamicResource Brush.Text.Secondary}" />
+                        </Border>
+                        <TextBlock Text="把 .l4d2pack 离线包 或 .l4d2mods.json 清单拖到窗口任意位置"
+                                   Style="{StaticResource Style.Text.TitleS}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="拖进来只做安全预检（SHA-256 校验、路径防穿越与多卷磁盘空间预估），确认后才写入，绝不覆盖现有 Steam 原件。"
+                                   Style="{StaticResource Style.Text.Muted}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,16" />
+                        <Button Style="{StaticResource Style.Button}"
+                                HorizontalAlignment="Center"
+                                Padding="16,0"
+                                MinHeight="32"
+                                Command="{Binding PickPackToImportCommand}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ctrl:Icon Data="{StaticResource Icon.Folder}" Size="14" Margin="0,0,6,0" />
+                                <TextBlock Text="选择联机包或清单…" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Loaded Pack Precheck & Commit State -->
+                <DockPanel Margin="18,16,18,16"
+                           LastChildFill="True"
+                           Visibility="{Binding HasLoadedPack, Converter={StaticResource BoolToVis}}">
+                    <!-- Top Loaded Summary + Grouped Counters -->
+                    <StackPanel DockPanel.Dock="Top">
+                        <DockPanel Margin="0,0,0,8">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource Style.Button}"
+                                        Padding="10,0"
+                                        Command="{Binding PickPackToImportCommand}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Icon Data="{StaticResource Icon.Folder}" Size="13" Margin="0,0,5,0" />
+                                        <TextBlock Text="换一个" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource Style.Button.Ghost}"
+                                        Content="清空"
+                                        Margin="6,0,0,0"
+                                        Command="{Binding ClearLoadedPackCommand}" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <ctrl:Badge Tone="{Binding LoadedPackHeaderTone}"
+                                            Text="{Binding LoadedPackName}"
+                                            ShowDot="True" />
+                                <ctrl:Badge Tone="Pending"
+                                            Text="{Binding ImportUnverifiedBadgeText}"
+                                            ShowDot="True"
+                                            Margin="8,0,0,0"
+                                            ToolTip="部分条目在清单中缺少 SHA-256 摘要，仅校验结构可读，未验证与来源内容完全一致。"
+                                            Visibility="{Binding HasImportUnverifiedDigest, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="{Binding LoadedPackSummary}"
+                                   Style="{StaticResource Style.Text.Body}"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding LoadedPackPath}"
+                                   Style="{StaticResource Style.Text.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,0,0" />
+
+                        <!-- Batch D Multi-Volume Disk Space Estimate -->
+                        <Border Margin="0,8,0,0"
+                                Padding="10,7"
+                                CornerRadius="{StaticResource Radius.S}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                Visibility="{Binding HasLoadedPackSpaceSummary, Converter={StaticResource BoolToVis}}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Subtle}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding LoadedPackSpaceTone}" Value="{x:Static vm:Tone.Pending}">
+                                            <Setter Property="Background" Value="{DynamicResource Brush.Signal.Pending.Soft}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Pending.Line}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding LoadedPackSpaceSummary}"
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.BodyS}">
+                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding LoadedPackSpaceTone}" Value="{x:Static vm:Tone.Pending}">
+                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Border>
+
+                        <!-- 4-Column Precheck Grouped Counters -->
+                        <Border Margin="0,12,0,0"
+                                Background="{DynamicResource Brush.Surface.Sunken}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{StaticResource Radius.M}"
+                                ClipToBounds="True">
+                            <UniformGrid Columns="4">
+                                <Border Padding="12,10">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ImportReuseCount}"
+                                                   Style="{StaticResource Style.Text.Title}"
+                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Ok}" Margin="0,0,6,0" />
+                                            <TextBlock Text="本地已有 · 复用" Style="{StaticResource Style.Text.Muted}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Padding="12,10"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Left}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ImportCopyCount}"
+                                                   Style="{StaticResource Style.Text.Title}"
+                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Patched}" Margin="0,0,6,0" />
+                                            <TextBlock Text="从包里复制" Style="{StaticResource Style.Text.Muted}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Padding="12,10"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Left}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ImportNeedDownloadCount}"
+                                                   Style="{StaticResource Style.Text.Title}"
+                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Pending}" Margin="0,0,6,0" />
+                                            <TextBlock Text="需工坊下载" Style="{StaticResource Style.Text.Muted}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Padding="12,10"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Left}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding ImportBlockedOrDiffCount}"
+                                                   Style="{StaticResource Style.Text.Title}"
+                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Danger}" Margin="0,0,6,0" />
+                                            <TextBlock Text="差异 / 拦截" Style="{StaticResource Style.Text.Muted}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                        </Border>
+
+                        <!-- In-Place Prefetch Progress -->
+                        <Border Margin="0,10,0,0"
+                                Padding="12,9"
+                                Style="{StaticResource Style.Border.Sunken}"
+                                Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource Style.Button.Ghost}"
+                                            Content="取消下载"
+                                            MinHeight="22"
+                                            Padding="8,0"
+                                            Command="{Binding CancelPrefetchCommand}" />
+                                    <TextBlock Text="{Binding PrefetchProgressText}"
+                                               Style="{StaticResource Style.Text.Mono}"
+                                               Foreground="{DynamicResource Brush.Text.Primary}"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding PrefetchPercent}" Height="4" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Bottom Commit Action Bar -->
+                    <Border DockPanel.Dock="Bottom"
+                            Margin="0,12,0,0"
+                            Padding="0,12,0,0"
+                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                            BorderThickness="{DynamicResource Dpi.Hairline.Top}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource Style.Button}"
+                                        Padding="12,0"
+                                        MinHeight="34"
+                                        Margin="0,0,8,0"
+                                        Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding IsNotBusy}"
+                                        Command="{Binding DownloadMissingFromLoadedPackCommand}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Icon Data="{StaticResource Icon.Cloud}" Size="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding MissingWorkshopCountInLoadedPack, StringFormat='云端下载缺失的 {0} 个工坊 MOD'}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Style="{StaticResource Style.Button.Primary}"
+                                        Padding="16,0"
+                                        MinHeight="34"
+                                        FontSize="{StaticResource FontSize.Body}"
+                                        IsEnabled="{Binding IsNotBusy}"
+                                        Visibility="{Binding CanCommitImport, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding CommitLoadedPackCommand}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Icon Data="{StaticResource Icon.Check}" Size="14" Margin="0,0,6,0" />
+                                        <TextBlock Text="{Binding CommitImportButtonLabel}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <TextBlock Text="写入前自动快照，异常即回滚；若全部文件本机已有、仅启停不同，主按钮仍可直接应用方案配置。"
+                                       Style="{StaticResource Style.Text.Muted}"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,12,0" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Pixel-Virtualized Import Items List -->
+                    <Border Margin="0,12,0,0" Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True">
+                        <ListBox Style="{StaticResource Style.ListBox.Flat}"
+                                 ItemsSource="{Binding ImportItems}"
+                                 ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:ImportItemViewModel}">
+                                    <Grid Margin="12,8,12,8" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}"
+                                                       Style="{StaticResource Style.Text.Body}"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Reason}"
+                                                       Style="{StaticResource Style.Text.Muted}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+
+                                        <ctrl:Badge Grid.Column="1"
+                                                    Tone="{Binding ActionTone}"
+                                                    Text="{Binding ActionText}"
+                                                    ShowDot="True"
+                                                    Margin="0,0,10,0" />
+
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding SizeText}"
+                                                   Style="{StaticResource Style.Text.Mono}"
+                                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   MinWidth="58"
+                                                   TextAlignment="Right"
+                                                   VerticalAlignment="Center" />
+
+                                        <Button Grid.Column="3"
+                                                Style="{StaticResource Style.Button.Ghost}"
+                                                Padding="8,0"
+                                                Margin="8,0,0,0"
+                                                Visibility="{Binding CanOpenWorkshop, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding DataContext.OpenWorkshopPageCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding WorkshopId}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Icon Data="{StaticResource Icon.External}" Size="12" Margin="0,0,4,0" />
+                                                <TextBlock Text="工坊页" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

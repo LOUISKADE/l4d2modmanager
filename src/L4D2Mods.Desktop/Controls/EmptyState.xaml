@@ -1,0 +1,141 @@
+<UserControl x:Class="L4D2Mods.Desktop.Controls.EmptyState"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="clr-namespace:L4D2Mods.Desktop.Controls"
+             Focusable="False"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <Grid HorizontalAlignment="Center"
+          VerticalAlignment="Center"
+          MaxWidth="380"
+          Margin="24">
+        <StackPanel HorizontalAlignment="Center">
+            <Border Width="44"
+                    Height="44"
+                    Margin="0,0,0,12"
+                    HorizontalAlignment="Center"
+                    Background="{DynamicResource Brush.Surface.Sunken}"
+                    BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                    BorderThickness="{DynamicResource Dpi.Hairline}"
+                    CornerRadius="{StaticResource Radius.M}"
+                    SnapsToDevicePixels="True">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IconData, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <ctrl:Icon Data="{Binding IconData, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                           Size="20"
+                           StrokeThickness="1.5"
+                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+            </Border>
+
+            <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                       FontSize="{StaticResource FontSize.TitleS}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource Brush.Text.Primary}"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Title, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Title, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <TextBlock Margin="0,6,0,0"
+                       Text="{Binding Description, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                       FontSize="{StaticResource FontSize.BodyS}"
+                       Foreground="{DynamicResource Brush.Text.Secondary}"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Description, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Description, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <Button Margin="0,14,0,0"
+                    HorizontalAlignment="Center"
+                    Content="{Binding ActionText, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                    Command="{Binding ActionCommand, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                    CommandParameter="{Binding ActionCommandParameter, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
+                    Foreground="{DynamicResource Brush.Text.Primary}"
+                    Background="{DynamicResource Brush.Surface.Raised}"
+                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                    BorderThickness="{DynamicResource Dpi.Hairline}"
+                    FontSize="{StaticResource FontSize.BodyS}"
+                    FontWeight="SemiBold"
+                    Padding="12,5"
+                    Cursor="Hand">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="{StaticResource Radius.S}"
+                                            SnapsToDevicePixels="True">
+                                        <Grid>
+                                            <Border x:Name="HoverLayer"
+                                                    Background="{DynamicResource Brush.Surface.Hover}"
+                                                    CornerRadius="{StaticResource Radius.S}"
+                                                    Opacity="0"
+                                                    IsHitTestVisible="False" />
+                                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="HoverLayer" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.45" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ActionText, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding ActionText, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

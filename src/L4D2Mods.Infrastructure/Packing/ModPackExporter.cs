@@ -1,0 +1,432 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Packing;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Persistence;
+using L4D2Mods.Infrastructure.Scanning;
+
+namespace L4D2Mods.Infrastructure.Packing;
+
+public sealed record ExportResult
+{
+    public required bool Success { get; init; }
+    public required string OutputPath { get; init; }
+    public required bool WithFiles { get; init; }
+    public int ItemCount { get; init; }
+    public int MemberCount { get; init; }
+    public long TotalBytes { get; init; }
+    public DiskSpaceEstimate? DiskSpaceEstimate { get; init; }
+    public string? Error { get; init; }
+    public required IReadOnlyList<string> Log { get; init; }
+}
+
+/// <summary>
+/// 导出联机包（规格 7.2）。
+///
+/// 纯清单：只写 <c>manifest.json</c>，成员只有名字与指纹占位 —— 接收端需要自己订阅。
+/// 带文件：ZIP 容器，载荷放 <c>payload/&lt;sha256&gt;.vpk</c>，相同字节只存一次。
+///
+/// 只导出**当前启用**的包；停用项不进清单，避免接收端被无关内容干扰。
+/// </summary>
+public sealed class ModPackExporter
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private readonly ModScanner _scanner = new();
+    private readonly AddonListReader _addonListReader = new();
+    private readonly DiskSpaceEstimator _diskSpaceEstimator;
+
+    public ModPackExporter()
+        : this(diskSpaceProbe: null, safetyMarginBytes: null)
+    {
+    }
+
+    public ModPackExporter(IDiskSpaceProbe? diskSpaceProbe, long? safetyMarginBytes = null)
+    {
+        _diskSpaceEstimator = new DiskSpaceEstimator(
+            diskSpaceProbe,
+            safetyMarginBytes ?? DiskSpaceEstimator.DefaultSafetyMarginBytes);
+    }
+
+    /// <summary>纯只读预估导出所需目标卷与暂存卷空间（不写盘、不算大文件摘要）。</summary>
+    public DiskSpaceEstimate EstimateExportSpace(
+        GameInstallation installation,
+        string outputPath,
+        bool withFiles,
+        IReadOnlySet<string>? selectedStableKeys = null)
+    {
+        var (manifest, payloads, _) = BuildManifest(installation, name: "estimate", selectedStableKeys: selectedStableKeys);
+        var manifestBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(manifest, JsonOptions));
+
+        if (!withFiles)
+        {
+            return _diskSpaceEstimator.Evaluate(new[]
+            {
+                new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Target, Bytes = manifestBytes, Label = "纯清单文件" },
+                new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Staging, Bytes = Math.Max(4096L, manifestBytes), Label = "纯清单原子暂存" },
+            });
+        }
+
+        var payloadBytes = payloads.Sum(p => p.Member.Bytes);
+        var zipOverhead = ComputeZipStagingOverhead(payloadBytes, payloads.Count, manifestBytes);
+        return _diskSpaceEstimator.Evaluate(new[]
+        {
+            new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Target, Bytes = payloadBytes, Label = "导出载荷数据" },
+            new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Staging, Bytes = zipOverhead, Label = "ZIP 暂存清单与目录开销" },
+        });
+    }
+
+    /// <summary>只构建清单，不写盘、不算大文件摘要。支持单选/多选（<paramref name="selectedStableKeys"/>）或整套已启用方案。</summary>
+    public (ModPackManifest Manifest, IReadOnlyList<(ModPackMember Member, string AbsolutePath)> Payloads, List<string> Log)
+        BuildManifest(
+            GameInstallation installation,
+            string name,
+            string? mode = null,
+            IReadOnlySet<string>? selectedStableKeys = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null)
+    {
+        var log = new List<string>();
+        var groups = _scanner.Discover(installation, log);
+        var addonList = _addonListReader.Read(installation.AddonListPath);
+
+        var items = new List<ModPackItem>();
+        var payloads = new List<(ModPackMember, string)>();
+
+        foreach (var group in groups)
+        {
+            var listed = addonList.Find(group.RelativeKey);
+            if (selectedStableKeys is not null)
+            {
+                if (!selectedStableKeys.Contains(group.Key))
+                {
+                    continue;
+                }
+            }
+            else if (listed?.Enabled != true)
+            {
+                continue;
+            }
+
+            var displayName = titleByKey is not null && titleByKey.TryGetValue(group.Key, out var knownTitle) && !string.IsNullOrWhiteSpace(knownTitle)
+                ? knownTitle
+                : Path.GetFileNameWithoutExtension(group.Primary.Name);
+            var members = new List<ModPackMember>();
+
+            foreach (var (file, role) in EnumerateGroupFilesWithRole(group))
+            {
+                var member = new ModPackMember
+                {
+                    Name = Path.GetFileName(file.FullName),
+                    Role = role,
+                    Sha256 = string.Empty,
+                    Bytes = file.Length,
+                    Payload = null,
+                };
+                members.Add(member);
+                payloads.Add((member, file.FullName));
+            }
+
+            items.Add(new ModPackItem
+            {
+                Key = group.Key,
+                WorkshopId = ModScanner.ResolveWorkshopId(group),
+                Source = group.Source == ModSource.Workshop ? "workshop" : "local",
+                Title = displayName,
+                // 用户明确勾选/单独导出时，接收端需要的是「可用」的分享包，因此强制启用；
+                // 只有「整套当前方案」导出才沿用磁盘上的启停状态（并已过滤掉停用项）。
+                Enabled = selectedStableKeys is not null ? true : (listed?.Enabled ?? true),
+                Scope = "review",
+                Evidence = "unknown",
+                VersionState = "unknown",
+                Members = members,
+            });
+        }
+
+        log.Add($"导出条目 {items.Count} 个，物理成员 {payloads.Count} 个。");
+        log.Add("scope 一律先标 review：没有作者声明或实测证据前，不猜「全员需要」还是「仅房主」。");
+
+        var manifest = new ModPackManifest
+        {
+            PackId = Guid.NewGuid().ToString(),
+            Revision = 1,
+            Name = name,
+            CreatedUtc = DateTimeOffset.UtcNow.ToString("O"),
+            Purpose = "coop",
+            Mode = mode,
+            Items = items,
+        };
+
+        return (manifest, payloads, log);
+    }
+
+    public ExportResult Export(
+        GameInstallation installation,
+        string outputPath,
+        string name,
+        bool withFiles = false,
+        long maxBytes = 0,
+        string? mode = null,
+        IReadOnlySet<string>? selectedStableKeys = null,
+        IReadOnlyDictionary<string, string>? titleByKey = null)
+    {
+        var log = new List<string>();
+        var (manifest, payloads, buildLog) = BuildManifest(installation, name, mode, selectedStableKeys, titleByKey);
+        log.AddRange(buildLog);
+
+        if (manifest.Items.Count == 0)
+        {
+            return new ExportResult
+            {
+                Success = false,
+                OutputPath = outputPath,
+                WithFiles = withFiles,
+                Error = "没有可导出的条目。",
+                Log = log,
+            };
+        }
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+
+        if (!withFiles)
+        {
+            // 纯清单：先校验目标/暂存卷空间，再写临时文件并原子替换
+            var text = JsonSerializer.Serialize(manifest, JsonOptions);
+            var textBytes = Encoding.UTF8.GetByteCount(text);
+            var manifestSpace = _diskSpaceEstimator.Evaluate(new[]
+            {
+                new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Target, Bytes = textBytes, Label = "纯清单文件" },
+                new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Staging, Bytes = Math.Max(4096L, textBytes), Label = "纯清单原子暂存" },
+            });
+            log.Add(manifestSpace.Summary);
+            if (!manifestSpace.HasSufficientSpace)
+            {
+                return new ExportResult
+                {
+                    Success = false,
+                    OutputPath = outputPath,
+                    WithFiles = false,
+                    ItemCount = manifest.Items.Count,
+                    MemberCount = payloads.Count,
+                    TotalBytes = payloads.Sum(p => p.Item1.Bytes),
+                    DiskSpaceEstimate = manifestSpace,
+                    Error = manifestSpace.InsufficientSpaceMessage,
+                    Log = log,
+                };
+            }
+
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var tempJson = outputPath + $".l4d2mods-{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(tempJson, text, new UTF8Encoding(false));
+                File.Move(tempJson, outputPath, overwrite: true);
+            }
+            catch
+            {
+                if (File.Exists(tempJson)) File.Delete(tempJson);
+                throw;
+            }
+
+            log.Add($"已写出纯清单 {text.Length} 字符；成员未附带文件，接收端需自行订阅或导入。");
+
+            return new ExportResult
+            {
+                Success = true,
+                OutputPath = outputPath,
+                WithFiles = false,
+                ItemCount = manifest.Items.Count,
+                MemberCount = payloads.Count,
+                TotalBytes = payloads.Sum(p => p.Item1.Bytes),
+                DiskSpaceEstimate = manifestSpace,
+                Log = log,
+            };
+        }
+
+        // 带文件：先流式算摘要，再打包到临时文件并原子重命名
+        var totalBytes = payloads.Sum(p => p.Item1.Bytes);
+        // 与导入端使用同一个默认硬上限，避免导出端生成一个接收端必然拒收的超大包。
+        var effectiveMaxBytes = maxBytes > 0 ? maxBytes : ModPackInspector.DefaultMaxTotalBytes;
+        if (totalBytes > effectiveMaxBytes)
+        {
+            return new ExportResult
+            {
+                Success = false,
+                OutputPath = outputPath,
+                WithFiles = true,
+                TotalBytes = totalBytes,
+                Error = $"载荷 {totalBytes / 1024 / 1024} MB 超过上限 {effectiveMaxBytes / 1024 / 1024} MB；请减少勾选项、用 --max-bytes 显式放宽（需接收端同样放宽），或改用纯清单。",
+                Log = log,
+            };
+        }
+
+        var byHash = new Dictionary<string, (string Path, long Bytes)>(StringComparer.Ordinal);
+        var updatedItems = new List<ModPackItem>();
+        // ModPackMember 是值相等的 record：不同目录下同名同大小的两个成员会相等。
+        // 用对象身份建立映射，避免把 A 的字节/摘要算到 B 的名下（旧实现按值比较会取错来源）。
+        var sourceByMember = new Dictionary<ModPackMember, string>(ReferenceEqualityComparer.Instance);
+        foreach (var (member, path) in payloads)
+        {
+            sourceByMember[member] = path;
+        }
+
+        foreach (var item in manifest.Items)
+        {
+            var newMembers = new List<ModPackMember>();
+
+            foreach (var member in item.Members)
+            {
+                var source = sourceByMember[member];
+
+                string hash;
+                using (var fs = File.OpenRead(source))
+                {
+                    hash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                }
+
+                byHash.TryAdd(hash, (source, member.Bytes));
+
+                newMembers.Add(member with
+                {
+                    Sha256 = hash,
+                    Payload = $"payload/{hash}.vpk",
+                });
+            }
+
+            updatedItems.Add(item with { Members = newMembers, VersionState = "known" });
+        }
+
+        manifest = manifest with { Items = updatedItems };
+        var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
+        var manifestJsonBytes = Encoding.UTF8.GetByteCount(manifestJson);
+        var uniquePayloadBytes = byHash.Values.Sum(v => v.Bytes);
+        var zipOverheadBytes = ComputeZipStagingOverhead(uniquePayloadBytes, byHash.Count, manifestJsonBytes);
+
+        // 写 ZIP 暂存包前先核验目标/暂存卷空间；不足时零写入干净返回。
+        var zipSpace = _diskSpaceEstimator.Evaluate(new[]
+        {
+            new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Target, Bytes = uniquePayloadBytes, Label = "去重后载荷数据" },
+            new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Staging, Bytes = zipOverheadBytes, Label = "ZIP 暂存清单与目录开销" },
+        });
+        log.Add(zipSpace.Summary);
+        if (!zipSpace.HasSufficientSpace)
+        {
+            return new ExportResult
+            {
+                Success = false,
+                OutputPath = outputPath,
+                WithFiles = true,
+                ItemCount = manifest.Items.Count,
+                MemberCount = byHash.Count,
+                TotalBytes = totalBytes,
+                DiskSpaceEstimate = zipSpace,
+                Error = zipSpace.InsufficientSpaceMessage,
+                Log = log,
+            };
+        }
+
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var tempZip = outputPath + $".l4d2mods-{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var zip = ZipFile.Open(tempZip, ZipArchiveMode.Create))
+            {
+                var manifestEntry = zip.CreateEntry("manifest.json", CompressionLevel.Optimal);
+                using (var stream = manifestEntry.Open())
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                {
+                    writer.Write(manifestJson);
+                }
+
+                foreach (var (hash, info) in byHash)
+                {
+                    var entry = zip.CreateEntry($"payload/{hash}.vpk", CompressionLevel.Fastest);
+                    using var target = entry.Open();
+                    using var source = File.OpenRead(info.Path);
+                    source.CopyTo(target);
+                }
+            }
+
+            File.Move(tempZip, outputPath, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(tempZip))
+            {
+                try { File.Delete(tempZip); } catch { }
+            }
+
+            throw;
+        }
+
+        log.Add($"已打包 {manifest.Items.Count} 个条目、{byHash.Count} 份唯一载荷（去重后）。");
+
+        return new ExportResult
+        {
+            Success = true,
+            OutputPath = outputPath,
+            WithFiles = true,
+            ItemCount = manifest.Items.Count,
+            MemberCount = byHash.Count,
+            TotalBytes = totalBytes,
+            DiskSpaceEstimate = zipSpace,
+            Log = log,
+        };
+    }
+
+    private static long ComputeZipStagingOverhead(long payloadBytes, int entryCount, long manifestBytes)
+    {
+        var framing = Math.Max(64L * 1024, (long)entryCount * 512 + payloadBytes / 200);
+        return DiskSpaceEstimator.SaturatingAdd(manifestBytes, framing);
+    }
+
+    private static IEnumerable<(FileInfo File, string Role)> EnumerateGroupFilesWithRole(ModGroup group)
+    {
+        if (group.IndexFile is not null)
+        {
+            yield return (group.IndexFile, "directory");
+            foreach (var (_, file) in group.Volumes)
+            {
+                yield return (file, "archive");
+            }
+
+            yield break;
+        }
+
+        if (group.SingleFile is not null)
+        {
+            yield return (group.SingleFile, "vpk");
+            yield break;
+        }
+
+        foreach (var (_, file) in group.Volumes)
+        {
+            yield return (file, "archive");
+        }
+    }
+
+    public static string SerializeManifest(ModPackManifest manifest) =>
+        JsonSerializer.Serialize(manifest, JsonOptions);
+
+    public static ModPackManifest? DeserializeManifest(string json) =>
+        JsonSerializer.Deserialize<ModPackManifest>(json, JsonOptions);
+}

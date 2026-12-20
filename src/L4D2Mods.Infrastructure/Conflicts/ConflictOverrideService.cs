@@ -1,0 +1,2035 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
+using ValvePak;
+
+namespace L4D2Mods.Infrastructure.Conflicts;
+
+public enum OverrideTier
+{
+    /// <summary>第一档：纯贴图/材质/音效/图标，可安全一键生成无损覆盖补丁。</summary>
+    SafeCosmetic = 0,
+
+    /// <summary>第二档：3D 模型，需整套模型文件一并纳入并强提示风险。</summary>
+    ModelCaution = 1,
+
+    /// <summary>第三档：脚本/地图/逻辑文件，禁止强行混盖，只能二选一。</summary>
+    BlockedLogic = 2,
+}
+
+public sealed record OverridePreview
+{
+    public required OverrideTier Tier { get; init; }
+    public required bool Allowed { get; init; }
+    public required string ConflictPath { get; init; }
+    public IReadOnlyList<string> ConflictPaths { get; init; } = Array.Empty<string>();
+    public required string WinnerStableKey { get; init; }
+    public required string WinnerVpkPath { get; init; }
+    public required string WinnerDisplayName { get; init; }
+    public required IReadOnlyList<string> LoserDisplayNames { get; init; }
+    public required IReadOnlyList<string> FilesToBundle { get; init; }
+    public required string RiskBadgeText { get; init; }
+    public required string FinalEffectHeadline { get; init; }
+    public required string CoveredDetail { get; init; }
+    public required string RiskWarning { get; init; }
+    public string? BlockReason { get; init; }
+}
+
+public sealed record OverrideRuleRecord
+{
+    public required string ConflictPath { get; init; }
+    public required string WinnerStableKey { get; init; }
+    public string? WinnerVpkPath { get; init; }
+    public required string WinnerDisplayName { get; init; }
+    public required IReadOnlyList<string> LoserDisplayNames { get; init; }
+    public required IReadOnlyList<string> BundledFiles { get; init; }
+    public required DateTimeOffset CreatedUtc { get; init; }
+}
+
+public sealed record OverrideApplyResult
+{
+    public required bool Success { get; init; }
+    public string? PatchVpkPath { get; init; }
+    public int TotalBundledFiles { get; init; }
+    public int ActiveRuleCount { get; init; }
+    public string? Error { get; init; }
+    public string? OperationId { get; init; }
+    public string? JournalPath { get; init; }
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// 纯本地、零 AI 依赖的无损冲突覆盖补丁引擎。
+/// 严格执行三档安全边界：
+/// - 贴图/材质/音效：自动解析 .vmt 依赖贴图并提取到 _00_l4d2mods_override.vpk；
+/// - 3D 模型：自动拉齐同前缀 .mdl/.vvd/.vtx/.phy 整套文件，但必须向用户强警告；
+/// - 脚本/地图/任务：硬拦截，禁止强行混盖。
+/// 绝不修改任何原版 Steam 或本地 VPK，随时可一键清除补丁 100% 复原。
+///
+/// 跨文件事务不变量（B1）：
+/// - 固定锁序：始终先取清单锁（Lock 1: _manifestPath），再取配置锁（Lock 2: addonlist）；
+/// - 写前保存三文件前后摘要与已校验前镜像备份，并写父操作 journal；
+/// - 三文件落盘后全部复核 SHA-256 才标记 completed；
+/// - 崩溃恢复严格基于磁盘实际内容摘要与路径白名单，幂等且不覆盖第三方外部修改。
+/// </summary>
+public sealed class ConflictOverrideService
+{
+    public const string PatchFileName = "_00_l4d2mods_override.vpk";
+    internal const string StagedPatchPrefix = "._l4d2mods_override_";
+    internal const string OverrideJournalFolderName = "override-journal";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private static readonly Regex VmtTextureRefRegex = new(
+        "\"\\$(?:basetexture|basetexture2|bumpmap|bumpmap2|detail|selfillummask|envmapmask|phongexponenttexture|lightwarptexture)\"\\s+\"([^\"]+)\"",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private readonly string _manifestPath;
+    private readonly string _workDir;
+
+    public ConflictOverrideService(string? manifestPath = null, string? workDirectory = null)
+    {
+        _manifestPath = Path.GetFullPath(manifestPath ?? DefaultManifestPath);
+        _workDir = Path.GetFullPath(
+            workDirectory
+            ?? Path.GetDirectoryName(_manifestPath)
+            ?? AddonListApplier.DefaultWorkDirectory);
+    }
+
+    public static string DefaultManifestPath =>
+        L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("override_patch_manifest.json");
+
+    public string ManifestPath => _manifestPath;
+
+    public string WorkDirectory => _workDir;
+
+    public string OverrideJournalDirectory => Path.Combine(_workDir, OverrideJournalFolderName);
+
+    public static OverrideTier ClassifyTier(string entryPath)
+    {
+        var lower = entryPath.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+        var ext = Path.GetExtension(lower);
+
+        // 第三档：脚本、地图、任务、配置 —— 硬拦截
+        if (lower.StartsWith("scripts/", StringComparison.Ordinal)
+            || lower.StartsWith("maps/", StringComparison.Ordinal)
+            || lower.StartsWith("missions/", StringComparison.Ordinal)
+            || lower.StartsWith("cfg/", StringComparison.Ordinal)
+            || lower.StartsWith("console/", StringComparison.Ordinal)
+            || ext is ".nut" or ".bsp" or ".nav" or ".cfg")
+        {
+            return OverrideTier.BlockedLogic;
+        }
+
+        // 第二档：3D 模型 —— 允许但必须强警告
+        if (lower.StartsWith("models/", StringComparison.Ordinal)
+            || ext is ".mdl" or ".vvd" or ".vtx" or ".phy" or ".ani")
+        {
+            return OverrideTier.ModelCaution;
+        }
+
+        // 第一档：贴图、材质、音效、音乐、粒子、UI
+        if (lower.StartsWith("materials/", StringComparison.Ordinal)
+            || lower.StartsWith("sound/", StringComparison.Ordinal)
+            || lower.StartsWith("particles/", StringComparison.Ordinal)
+            || ext is ".vtf" or ".vmt" or ".wav" or ".mp3" or ".tga" or ".dds")
+        {
+            return OverrideTier.SafeCosmetic;
+        }
+
+        return OverrideTier.BlockedLogic;
+    }
+
+    /// <summary>生成单个冲突路径的后果预览（兼容旧调用）。</summary>
+    public OverridePreview BuildPreview(
+        string conflictPath,
+        string winnerStableKey,
+        string winnerVpkPath,
+        string winnerDisplayName,
+        IReadOnlyList<string> loserDisplayNames) =>
+        BuildGroupPreview(new[] { conflictPath }, winnerStableKey, winnerVpkPath, winnerDisplayName, loserDisplayNames);
+
+    /// <summary>生成同一冲突组内多个关联文件（如 .vmt + .vtf 或同枪多条开火音效）的一揽子覆盖补丁预览。</summary>
+    public OverridePreview BuildGroupPreview(
+        IReadOnlyList<string> conflictPaths,
+        string winnerStableKey,
+        string winnerVpkPath,
+        string winnerDisplayName,
+        IReadOnlyList<string> loserDisplayNames)
+    {
+        var normalizedPaths = conflictPaths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Replace('\\', '/').TrimStart('/').ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var groupKey = string.Join("|", normalizedPaths);
+        var tier = normalizedPaths.Select(ClassifyTier).DefaultIfEmpty(OverrideTier.BlockedLogic).Max();
+        var losersText = string.Join("、", loserDisplayNames);
+
+        if (tier == OverrideTier.BlockedLogic)
+        {
+            return new OverridePreview
+            {
+                Tier = tier,
+                Allowed = false,
+                ConflictPath = groupKey,
+                ConflictPaths = normalizedPaths,
+                WinnerStableKey = winnerStableKey,
+                WinnerVpkPath = winnerVpkPath,
+                WinnerDisplayName = winnerDisplayName,
+                LoserDisplayNames = loserDisplayNames,
+                FilesToBundle = Array.Empty<string>(),
+                RiskBadgeText = "禁止强行混盖（逻辑/地图文件）",
+                FinalEffectHeadline = "无法安全兼容共存，请二选一",
+                CoveredDetail = $"冲突文件 {normalizedPaths.FirstOrDefault()} 属于游戏脚本或地图核心文件。",
+                RiskWarning = "强行用外部脚本或地图文件覆盖另一方，极易导致地图机关卡死、剧情不触发或联机失败。请直接点击「保留这个（停用其他冲突 MOD）」。",
+                BlockReason = "为防止破坏地图或脚本逻辑，已拦截对该类文件生成覆盖补丁。",
+            };
+        }
+
+        var allBundled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in normalizedPaths)
+        {
+            foreach (var dep in ResolveDependencyPaths(winnerVpkPath, path, ClassifyTier(path)))
+            {
+                allBundled.Add(dep);
+            }
+        }
+
+        var filesToBundle = allBundled.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+
+        if (tier == OverrideTier.ModelCaution)
+        {
+            return new OverridePreview
+            {
+                Tier = tier,
+                Allowed = true,
+                ConflictPath = groupKey,
+                ConflictPaths = normalizedPaths,
+                WinnerStableKey = winnerStableKey,
+                WinnerVpkPath = winnerVpkPath,
+                WinnerDisplayName = winnerDisplayName,
+                LoserDisplayNames = loserDisplayNames,
+                FilesToBundle = filesToBundle,
+                RiskBadgeText = "中等风险 · 3D 模型整套覆盖",
+                FinalEffectHeadline = $"两个 MOD 同时保留；该模型位置将强行显示「{winnerDisplayName}」的模型",
+                CoveredDetail = $"「{losersText}」中的同名 3D 模型会被盖住（其地图与其余非冲突内容保留）；已自动打包整套 {filesToBundle.Count} 个模型文件防错乱。",
+                RiskWarning = "注意：1) 若该模型依赖自定义动作骨骼或脚本，单独抽模型可能出现动作错位或紫黑贴图；2) 若联机房开启严格一致性校验（sv_consistency 1），可能被服务器提示模型不一致。随时可点击「清除覆盖补丁」一键还原，绝不修改原 VPK。",
+            };
+        }
+
+        return new OverridePreview
+        {
+            Tier = tier,
+            Allowed = true,
+            ConflictPath = groupKey,
+            ConflictPaths = normalizedPaths,
+            WinnerStableKey = winnerStableKey,
+            WinnerVpkPath = winnerVpkPath,
+            WinnerDisplayName = winnerDisplayName,
+            LoserDisplayNames = loserDisplayNames,
+            FilesToBundle = filesToBundle,
+            RiskBadgeText = "低风险 · 贴图/音效无损优先补丁",
+            FinalEffectHeadline = $"两个 MOD 同时保留；这组 {normalizedPaths.Count} 个冲突资源将一并强行生效「{winnerDisplayName}」的版本",
+            CoveredDetail = $"「{losersText}」的同名贴图/音效会被盖住，但它的地图关卡及其他内容完全不受影响。已自动识别并一揽子打包 {filesToBundle.Count} 个关联文件（含 .vmt 引用贴图防紫黑格）。",
+            RiskWarning = "提示：1) 如果被盖住的地图原本在该贴图上画了剧情彩蛋或过关文字，将会被新贴图遮挡；2) 补丁存放在独立的 addons\\_00_l4d2mods_override.vpk，绝不改动原 MOD 文件，随时可一键清除复原。",
+        };
+    }
+
+    public OverrideApplyResult ApplyOverride(
+        GameInstallation installation,
+        OverridePreview preview,
+        bool requireGameStopped = true) =>
+        ApplyOverrideInternal(installation, preview, requireGameStopped, faultInjector: null);
+
+    internal OverrideApplyResult ApplyOverrideInternal(
+        GameInstallation installation,
+        OverridePreview preview,
+        bool requireGameStopped,
+        Action<CommitCheckpoint>? faultInjector)
+    {
+        if (!preview.Allowed)
+        {
+            return new OverrideApplyResult { Success = false, Error = preview.BlockReason ?? "该类型冲突禁止生成覆盖补丁。" };
+        }
+
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再生成覆盖补丁。" };
+        }
+
+        if (!File.Exists(preview.WinnerVpkPath))
+        {
+            return new OverrideApplyResult { Success = false, Error = $"找不到胜出方 VPK：{preview.WinnerVpkPath}" };
+        }
+
+        var incomingPaths = ExtractNormalizedConflictPaths(preview);
+        if (incomingPaths.Count == 0)
+        {
+            return new OverrideApplyResult { Success = false, Error = "未指定任何有效的冲突资源路径。" };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+
+        try
+        {
+            // 固定锁序：Lock 1（补丁清单锁）→ Lock 2（addonlist 配置锁），全事务持锁防中间窗口与不可重入自锁
+            using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override");
+            if (!manifestLock.IsHeld)
+            {
+                throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
+            }
+
+            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            if (!configLock.IsHeld)
+            {
+                throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
+            }
+
+            var existingRules = ReadRulesForUpdate(patchPath);
+            var incomingSet = new HashSet<string>(incomingPaths, StringComparer.OrdinalIgnoreCase);
+            var nextRules = new List<OverrideRuleRecord>();
+            var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warnings = new List<string>();
+
+            foreach (var oldRule in existingRules)
+            {
+                var memberPaths = SplitConflictPaths(oldRule.ConflictPath);
+                if (memberPaths.Count == 0) continue;
+
+                var remaining = memberPaths.Where(p => !incomingSet.Contains(p)).ToList();
+                if (remaining.Count == 0)
+                {
+                    // Completely superseded by the new selection.
+                    continue;
+                }
+
+                if (memberPaths.Count == 1)
+                {
+                    var singlePath = remaining[0];
+                    if (!string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath))
+                    {
+                        if (File.Exists(oldRule.WinnerVpkPath))
+                        {
+                            var refreshedDeps = ResolveDependencyPaths(oldRule.WinnerVpkPath, singlePath, ClassifyTier(singlePath), throwOnReadError: true);
+                            nextRules.Add(oldRule with { ConflictPath = singlePath, BundledFiles = refreshedDeps });
+                        }
+                        else if (File.Exists(patchPath) && PatchContainsAllEntries(patchPath, oldRule.BundledFiles))
+                        {
+                            // G5：历史胜出方已被退订/删除，但现有补丁仍保留其完整提取文件，安全复用并发出可读提醒
+                            nextRules.Add(oldRule with { ConflictPath = singlePath });
+                            fallbackFromExistingPatch.Add(singlePath);
+                            warnings.Add($"历史规则「{singlePath}」（胜出方：{oldRule.WinnerDisplayName}）的原 VPK 已不存在，已从现有补丁复用其文件；可随时单独移除该失效规则。");
+                        }
+                        else
+                        {
+                            throw new IOException(
+                                $"历史规则「{singlePath}」（胜出方：{oldRule.WinnerDisplayName}）的原 VPK 已不存在（{oldRule.WinnerVpkPath}），且现有补丁缺少其文件；请先单独移除该失效规则或清除补丁后重试。");
+                        }
+                    }
+                    else
+                    {
+                        nextRules.Add(oldRule with { ConflictPath = singlePath });
+                        fallbackFromExistingPatch.Add(singlePath);
+                    }
+                }
+                else if (remaining.Count == memberPaths.Count
+                         && (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath)))
+                {
+                    // 未受本次修改影响的旧版分组规则：原 VPK 缺失或未记录时从现有补丁安全复用
+                    if (!File.Exists(patchPath) || !PatchContainsAllEntries(patchPath, oldRule.BundledFiles))
+                    {
+                        throw new IOException(
+                            $"旧版分组规则「{oldRule.ConflictPath}」的原 VPK 已不存在且现有补丁缺少其文件，请先单独移除该规则或清除补丁后重试。");
+                    }
+
+                    nextRules.Add(oldRule);
+                    fallbackFromExistingPatch.Add(oldRule.ConflictPath);
+                    if (!string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath))
+                    {
+                        warnings.Add($"旧版分组规则「{oldRule.ConflictPath}」（胜出方：{oldRule.WinnerDisplayName}）的原 VPK 已不存在，已从现有补丁复用其文件；可随时单独移除该失效规则。");
+                    }
+                }
+                else
+                {
+                    // Legacy grouped rule (either partial overlap, or no overlap with WinnerVpkPath available):
+                    // expand remaining paths into clean per-path rules with recalculated dependencies.
+                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                    {
+                        throw new IOException(
+                            $"旧版分组规则「{oldRule.ConflictPath}」缺少可用的胜出方 VPK，无法安全拆分部分重叠的旧规则；已保留原有补丁和规则清单，请先清除旧补丁或补回原 VPK 后重试。");
+                    }
+
+                    foreach (var remPath in remaining)
+                    {
+                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
+                        nextRules.Add(new OverrideRuleRecord
+                        {
+                            ConflictPath = remPath,
+                            WinnerStableKey = oldRule.WinnerStableKey,
+                            WinnerVpkPath = oldRule.WinnerVpkPath,
+                            WinnerDisplayName = oldRule.WinnerDisplayName,
+                            LoserDisplayNames = oldRule.LoserDisplayNames,
+                            BundledFiles = deps,
+                            CreatedUtc = oldRule.CreatedUtc,
+                        });
+                    }
+                }
+            }
+
+            // Add per-path records for every path in the new selection with freshly resolved dependencies.
+            var now = DateTimeOffset.UtcNow;
+            foreach (var targetPath in incomingPaths)
+            {
+                var deps = ResolveDependencyPaths(preview.WinnerVpkPath, targetPath, ClassifyTier(targetPath), throwOnReadError: true);
+                nextRules.Add(new OverrideRuleRecord
+                {
+                    ConflictPath = targetPath,
+                    WinnerStableKey = preview.WinnerStableKey,
+                    WinnerVpkPath = preview.WinnerVpkPath,
+                    WinnerDisplayName = preview.WinnerDisplayName,
+                    LoserDisplayNames = preview.LoserDisplayNames,
+                    BundledFiles = deps,
+                    CreatedUtc = now,
+                });
+            }
+
+            var finalRules = DeduplicateAndOrderRules(nextRules);
+            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
+
+            var kind = File.Exists(patchPath) ? OverrideOperationKind.Update : OverrideOperationKind.Create;
+            var (opId, journalPath) = CommitPatchWithLocksHeld(
+                installation,
+                patchPath,
+                kind,
+                finalRules,
+                mergedFiles,
+                requireGameStopped: false,
+                faultInjector);
+
+            return new OverrideApplyResult
+            {
+                Success = true,
+                PatchVpkPath = patchPath,
+                TotalBundledFiles = mergedFiles.Count,
+                ActiveRuleCount = finalRules.Count,
+                OperationId = opId,
+                JournalPath = journalPath,
+                Warnings = warnings,
+            };
+        }
+        catch (SimulatedCrashException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new OverrideApplyResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>
+    /// 安全移除指定的单条或多条覆盖规则（含历史胜出方 VPK 已退订删除的失效规则）。
+    /// 若剩余规则为空则自动执行事务性清除；否则重建补丁并保留其余未受影响规则。
+    /// </summary>
+    public OverrideApplyResult RemoveRules(
+        GameInstallation installation,
+        IEnumerable<string> conflictPathsToRemove,
+        bool requireGameStopped = true) =>
+        RemoveRulesInternal(installation, conflictPathsToRemove, requireGameStopped, faultInjector: null);
+
+    internal OverrideApplyResult RemoveRulesInternal(
+        GameInstallation installation,
+        IEnumerable<string> conflictPathsToRemove,
+        bool requireGameStopped,
+        Action<CommitCheckpoint>? faultInjector)
+    {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再修改覆盖补丁。" };
+        }
+
+        var targets = new HashSet<string>(
+            conflictPathsToRemove
+                .SelectMany(SplitConflictPaths)
+                .Where(p => !string.IsNullOrWhiteSpace(p)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (targets.Count == 0)
+        {
+            return new OverrideApplyResult { Success = false, Error = "未指定需要移除的覆盖规则路径。" };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+
+        try
+        {
+            using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override-remove");
+            if (!manifestLock.IsHeld)
+            {
+                throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
+            }
+
+            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            if (!configLock.IsHeld)
+            {
+                throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
+            }
+
+            var existingRules = ReadRulesForUpdate(patchPath);
+            var remainingRules = new List<OverrideRuleRecord>();
+            var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warnings = new List<string>();
+            var removedAny = false;
+
+            foreach (var oldRule in existingRules)
+            {
+                var memberPaths = SplitConflictPaths(oldRule.ConflictPath);
+                if (memberPaths.Count == 0)
+                {
+                    continue;
+                }
+
+                var remaining = memberPaths.Where(p => !targets.Contains(p)).ToList();
+                if (remaining.Count == 0)
+                {
+                    removedAny = true;
+                    continue;
+                }
+
+                if (remaining.Count < memberPaths.Count)
+                {
+                    removedAny = true;
+                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                    {
+                        throw new IOException(
+                            $"旧版分组规则「{oldRule.ConflictPath}」缺少可用的胜出方 VPK，无法仅移除其中部分路径；请移除该整组规则或清除全部补丁。");
+                    }
+
+                    foreach (var remPath in remaining)
+                    {
+                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
+                        remainingRules.Add(new OverrideRuleRecord
+                        {
+                            ConflictPath = remPath,
+                            WinnerStableKey = oldRule.WinnerStableKey,
+                            WinnerVpkPath = oldRule.WinnerVpkPath,
+                            WinnerDisplayName = oldRule.WinnerDisplayName,
+                            LoserDisplayNames = oldRule.LoserDisplayNames,
+                            BundledFiles = deps,
+                            CreatedUtc = oldRule.CreatedUtc,
+                        });
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) && File.Exists(oldRule.WinnerVpkPath))
+                    {
+                        if (memberPaths.Count == 1)
+                        {
+                            var singlePath = memberPaths[0];
+                            var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, singlePath, ClassifyTier(singlePath), throwOnReadError: true);
+                            remainingRules.Add(oldRule with { ConflictPath = singlePath, BundledFiles = deps });
+                        }
+                        else
+                        {
+                            foreach (var remPath in remaining)
+                            {
+                                var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
+                                remainingRules.Add(new OverrideRuleRecord
+                                {
+                                    ConflictPath = remPath,
+                                    WinnerStableKey = oldRule.WinnerStableKey,
+                                    WinnerVpkPath = oldRule.WinnerVpkPath,
+                                    WinnerDisplayName = oldRule.WinnerDisplayName,
+                                    LoserDisplayNames = oldRule.LoserDisplayNames,
+                                    BundledFiles = deps,
+                                    CreatedUtc = oldRule.CreatedUtc,
+                                });
+                            }
+                        }
+                    }
+                    else if (File.Exists(patchPath) && PatchContainsAllEntries(patchPath, oldRule.BundledFiles))
+                    {
+                        remainingRules.Add(oldRule);
+                        fallbackFromExistingPatch.Add(oldRule.ConflictPath);
+                        if (!string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath))
+                        {
+                            warnings.Add($"历史规则「{oldRule.ConflictPath}」（胜出方：{oldRule.WinnerDisplayName}）的原 VPK 已不存在，本次已从现有补丁保留其文件。");
+                        }
+                    }
+                    else
+                    {
+                        throw new IOException($"保留规则「{oldRule.ConflictPath}」缺少可用的源 VPK 与现有补丁条目。");
+                    }
+                }
+            }
+
+            if (!removedAny)
+            {
+                return new OverrideApplyResult
+                {
+                    Success = true,
+                    PatchVpkPath = File.Exists(patchPath) ? patchPath : null,
+                    ActiveRuleCount = existingRules.Count,
+                    Warnings = new[] { "未找到匹配的覆盖规则，无需修改补丁。" },
+                };
+            }
+
+            if (remainingRules.Count == 0)
+            {
+                var (clearOpId, clearJournalPath) = CommitPatchWithLocksHeld(
+                    installation,
+                    patchPath,
+                    OverrideOperationKind.Clear,
+                    Array.Empty<OverrideRuleRecord>(),
+                    files: null,
+                    requireGameStopped: false,
+                    faultInjector);
+                return new OverrideApplyResult
+                {
+                    Success = true,
+                    ActiveRuleCount = 0,
+                    TotalBundledFiles = 0,
+                    OperationId = clearOpId,
+                    JournalPath = clearJournalPath,
+                    Warnings = warnings,
+                };
+            }
+
+            var finalRules = DeduplicateAndOrderRules(remainingRules);
+            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
+            var (opId, journalPath) = CommitPatchWithLocksHeld(
+                installation,
+                patchPath,
+                OverrideOperationKind.Update,
+                finalRules,
+                mergedFiles,
+                requireGameStopped: false,
+                faultInjector);
+
+            return new OverrideApplyResult
+            {
+                Success = true,
+                PatchVpkPath = patchPath,
+                TotalBundledFiles = mergedFiles.Count,
+                ActiveRuleCount = finalRules.Count,
+                OperationId = opId,
+                JournalPath = journalPath,
+                Warnings = warnings,
+            };
+        }
+        catch (SimulatedCrashException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new OverrideApplyResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>一键清除管理器生成的覆盖补丁，100% 还原无补丁状态。</summary>
+    public OverrideApplyResult ClearAllOverrides(GameInstallation installation, bool requireGameStopped = true) =>
+        ClearAllOverridesInternal(installation, requireGameStopped, faultInjector: null);
+
+    internal OverrideApplyResult ClearAllOverridesInternal(
+        GameInstallation installation,
+        bool requireGameStopped,
+        Action<CommitCheckpoint>? faultInjector)
+    {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再清除补丁。" };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+        try
+        {
+            using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override");
+            if (!manifestLock.IsHeld)
+            {
+                throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
+            }
+
+            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            if (!configLock.IsHeld)
+            {
+                throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
+            }
+
+            var (opId, journalPath) = CommitPatchWithLocksHeld(
+                installation,
+                patchPath,
+                OverrideOperationKind.Clear,
+                Array.Empty<OverrideRuleRecord>(),
+                files: null,
+                requireGameStopped: false,
+                faultInjector);
+
+            return new OverrideApplyResult
+            {
+                Success = true,
+                ActiveRuleCount = 0,
+                TotalBundledFiles = 0,
+                OperationId = opId,
+                JournalPath = journalPath,
+            };
+        }
+        catch (SimulatedCrashException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new OverrideApplyResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>只读扫描清单中记录的胜出方 VPK 已在磁盘上消失的历史规则。</summary>
+    public IReadOnlyList<OverrideRuleRecord> FindRulesWithMissingSource()
+    {
+        return LoadRules()
+            .Where(r => !string.IsNullOrWhiteSpace(r.WinnerVpkPath) && !File.Exists(r.WinnerVpkPath))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 按父操作日志执行幂等崩溃恢复（重新按规范锁序 Lock 1 → Lock 2 获取锁并实时核验磁盘三文件 SHA-256）。
+    /// </summary>
+    public OverrideRecoveryResult RecoverJournal(
+        GameInstallation installation,
+        string journalPath,
+        bool requireGameStopped = true) =>
+        RecoverJournalInternal(installation, journalPath, requireGameStopped, recoveryFaultInjector: null);
+
+    internal OverrideRecoveryResult RecoverJournalInternal(
+        GameInstallation installation,
+        string journalPath,
+        bool requireGameStopped,
+        Action<RecoveryCheckpoint>? recoveryFaultInjector)
+    {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedGameRunning,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                Message = "L4D2 正在运行，请先退出游戏后再执行恢复。",
+            };
+        }
+
+        using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override-recover");
+        if (!manifestLock.IsHeld)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedLockHeld,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                LockOwner = manifestLock.OwnerInfo,
+                Message = $"另一个进程正在操作覆盖补丁（{manifestLock.OwnerInfo}），请稍后重试。",
+            };
+        }
+
+        using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-recover-addonlist");
+        if (!configLock.IsHeld)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedLockHeld,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                LockOwner = configLock.OwnerInfo,
+                Message = $"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），请稍后重试。",
+            };
+        }
+
+        return RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector);
+    }
+
+    public static OverridePatchJournal? ReadOverrideJournal(string journalPath)
+    {
+        try
+        {
+            if (!File.Exists(journalPath))
+            {
+                return null;
+            }
+
+            using var stream = new FileStream(journalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return JsonSerializer.Deserialize<OverridePatchJournal>(reader.ReadToEnd(), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private (string OperationId, string JournalPath) CommitPatchWithLocksHeld(
+        GameInstallation installation,
+        string patchPath,
+        OverrideOperationKind kind,
+        IReadOnlyList<OverrideRuleRecord> rules,
+        Dictionary<string, byte[]>? files,
+        bool requireGameStopped,
+        Action<CommitCheckpoint>? faultInjector)
+    {
+        var reader = new AddonListReader();
+        var config = reader.Read(installation.AddonListPath);
+        if (!config.Exists || config.Problem is not null)
+        {
+            throw new IOException(config.Problem ?? "缺少 addonlist.txt，无法登记补丁。");
+        }
+
+        var operationId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24];
+        Directory.CreateDirectory(OverrideJournalDirectory);
+        var artifactsDir = Path.Combine(OverrideJournalDirectory, operationId);
+        Directory.CreateDirectory(artifactsDir);
+
+        var journalPath = Path.Combine(OverrideJournalDirectory, $"{operationId}.json");
+        var normalizedInstallRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
+        var log = new List<string>();
+
+        var patchBefore = CaptureFileState(patchPath);
+        var manifestBefore = CaptureFileState(_manifestPath);
+        var configBefore = CaptureFileState(installation.AddonListPath);
+
+        // 1. 计算配置编辑计划与三文件目标摘要
+        AddonEditResult? configEdit = null;
+        var configChangePlanned = false;
+        var configAfter = configBefore;
+
+        if (files is not null || config.Find(PatchFileName)?.Enabled == true)
+        {
+            var computed = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [PatchFileName] = files is not null });
+            if (computed.Warnings.Count > 0)
+            {
+                throw new IOException("addonlist.txt 无法安全编辑：" + string.Join("；", computed.Warnings));
+            }
+
+            if (computed.Changed)
+            {
+                configEdit = computed;
+                configChangePlanned = true;
+                configAfter = new FileStateDigest
+                {
+                    Exists = true,
+                    Sha256 = computed.NewSha256,
+                    Length = computed.Bytes.Length,
+                };
+            }
+        }
+
+        // 2. 在本地暂存补丁与清单并计算目标摘要（此时尚未修改任何目标文件）
+        string? patchStagedPath = null;
+        FileStateDigest patchAfter;
+        if (files is not null)
+        {
+            Directory.CreateDirectory(installation.AddonsRoot);
+            patchStagedPath = Path.Combine(installation.AddonsRoot, $"{StagedPatchPrefix}{operationId}.staged.tmp");
+            VpkPatchWriter.WriteVpk1(patchStagedPath, files);
+            var verify = new ValvePakVpkReader().Read(patchStagedPath);
+            if (!verify.Succeeded || verify.EntryCount != files.Count)
+            {
+                TryDeleteFile(patchStagedPath);
+                throw new IOException($"补丁校验失败：{verify.Error}");
+            }
+
+            patchAfter = CaptureFileState(patchStagedPath);
+            log.Add($"已暂存并校验补丁 VPK（{files.Count} 个条目，sha256={Short(patchAfter.Sha256)}）");
+        }
+        else
+        {
+            patchAfter = new FileStateDigest { Exists = false };
+            log.Add("目标为清除覆盖补丁 VPK。");
+        }
+
+        var manifestBytes = new UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(rules, JsonOptions));
+        var manifestStagedPath = Path.Combine(artifactsDir, "manifest.after.tmp");
+        File.WriteAllBytes(manifestStagedPath, manifestBytes);
+        var manifestAfter = CaptureFileState(manifestStagedPath);
+
+        // 3. 写前保存受控前镜像备份并校验摘要
+        string? patchBackupPath = null;
+        if (patchBefore.Exists)
+        {
+            patchBackupPath = Path.Combine(artifactsDir, "patch.before.bak");
+            File.Copy(patchPath, patchBackupPath, overwrite: true);
+            if (!CaptureFileState(patchBackupPath).Matches(patchBefore))
+            {
+                throw new IOException("补丁前镜像备份写后校验不一致，已中止写入。");
+            }
+        }
+
+        string? manifestBackupPath = null;
+        if (manifestBefore.Exists)
+        {
+            manifestBackupPath = Path.Combine(artifactsDir, "manifest.before.bak");
+            File.Copy(_manifestPath, manifestBackupPath, overwrite: true);
+            if (!CaptureFileState(manifestBackupPath).Matches(manifestBefore))
+            {
+                throw new IOException("规则清单前镜像备份写后校验不一致，已中止写入。");
+            }
+        }
+
+        // 若计划改写 addonlist.txt，在写 Prepared/Staged 父日志前预分配子操作 ID 与子日志路径，
+        // 确保即使在 ApplyWithLockHeld 落盘后、父日志推进到 ConfigWritten 前被强杀，重启仍能准确合并父子并安全回滚。
+        string? plannedChildOpId = null;
+        string? plannedChildJournalPath = null;
+        if (configChangePlanned)
+        {
+            plannedChildOpId = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..22];
+            plannedChildJournalPath = Path.Combine(_workDir, "journal", $"{plannedChildOpId}.json");
+        }
+
+        var journal = new OverridePatchJournal
+        {
+            SchemaVersion = 1,
+            OperationId = operationId,
+            Kind = kind,
+            NormalizedInstallRoot = normalizedInstallRoot,
+            InstallRoot = installation.InstallRoot,
+            Stage = OverridePatchStage.Prepared,
+            StartedUtc = DateTimeOffset.UtcNow,
+            PatchBefore = patchBefore,
+            PatchAfter = patchAfter,
+            ManifestBefore = manifestBefore,
+            ManifestAfter = manifestAfter,
+            ConfigBefore = configBefore,
+            ConfigAfter = configAfter,
+            ConfigChangePlanned = configChangePlanned,
+            PatchBackupPath = patchBackupPath,
+            PatchStagedPath = patchStagedPath,
+            ManifestBackupPath = manifestBackupPath,
+            ManifestStagedPath = manifestStagedPath,
+            ConfigChildOperationId = plannedChildOpId,
+            ConfigChildJournalPath = plannedChildJournalPath,
+            Log = log.ToArray(),
+        };
+        WriteOverrideJournalAtomic(journalPath, journal);
+        faultInjector?.Invoke(CommitCheckpoint.AfterPreparedJournal);
+
+        journal = journal with
+        {
+            Stage = OverridePatchStage.Staged,
+            Log = log.ToArray(),
+        };
+        WriteOverrideJournalAtomic(journalPath, journal);
+        faultInjector?.Invoke(CommitCheckpoint.AfterArtifactsStaged);
+
+        var applier = new AddonListApplier(_workDir);
+
+        try
+        {
+            // 4. 改写 addonlist.txt（如需要）——使用锁已持有的内部路径避免同线程锁重入
+            if (configChangePlanned && configEdit is not null)
+            {
+                var applyRes = applier.ApplyWithLockHeld(
+                    installation,
+                    configEdit,
+                    requireGameStopped,
+                    preAllocatedOperationId: plannedChildOpId);
+                if (!applyRes.Success)
+                {
+                    throw new IOException(applyRes.Error ?? "写入 addonlist.txt 失败。");
+                }
+
+                if (reader.Read(installation.AddonListPath).Find(PatchFileName)?.Enabled != (files is not null))
+                {
+                    throw new IOException("无法确认补丁在 addonlist.txt 中的登记状态。");
+                }
+
+                faultInjector?.Invoke(CommitCheckpoint.AfterConfigAppliedBeforeParentJournal);
+
+                log.Add($"已更新 addonlist.txt（子操作 {applyRes.OperationId}）");
+                journal = journal with
+                {
+                    Stage = OverridePatchStage.ConfigWritten,
+                    ConfigChildOperationId = applyRes.OperationId,
+                    ConfigChildJournalPath = applyRes.JournalPath,
+                    Log = log.ToArray(),
+                };
+                WriteOverrideJournalAtomic(journalPath, journal);
+                faultInjector?.Invoke(CommitCheckpoint.AfterConfigWritten);
+            }
+
+            // 5. 替换或删除补丁 VPK（前镜像已安全备份在 override-journal\<opId>\patch.before.bak）
+            if (files is null)
+            {
+                if (File.Exists(patchPath))
+                {
+                    File.Delete(patchPath);
+                }
+
+                log.Add("已移除补丁 VPK。");
+            }
+            else
+            {
+                if (File.Exists(patchPath))
+                {
+                    File.Replace(patchStagedPath!, patchPath, null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(patchStagedPath!, patchPath);
+                }
+
+                log.Add("已原子替换补丁 VPK。");
+            }
+
+            journal = journal with
+            {
+                Stage = OverridePatchStage.PatchApplied,
+                Log = log.ToArray(),
+            };
+            WriteOverrideJournalAtomic(journalPath, journal);
+            faultInjector?.Invoke(CommitCheckpoint.AfterPatchReplaced);
+
+            // 6. 原子写入规则清单
+            SaveRulesFromBytes(manifestBytes);
+            log.Add($"已更新规则清单（{rules.Count} 条规则）。");
+            journal = journal with
+            {
+                Stage = OverridePatchStage.ManifestWritten,
+                Log = log.ToArray(),
+            };
+            WriteOverrideJournalAtomic(journalPath, journal);
+            faultInjector?.Invoke(CommitCheckpoint.AfterManifestWritten);
+
+            // 7. 最终三文件全部落盘 SHA-256 核验通过后，才标记完成并清理备份/暂存
+            var finalPatch = CaptureFileState(patchPath);
+            var finalManifest = CaptureFileState(_manifestPath);
+            var finalConfig = CaptureFileState(installation.AddonListPath);
+            if (!finalPatch.Matches(patchAfter) || !finalManifest.Matches(manifestAfter) || !finalConfig.Matches(configAfter))
+            {
+                throw new IOException("三文件写后一致性核验未通过，正在尝试回滚。");
+            }
+
+            log.Add("三文件最终 SHA-256 核验全部通过。");
+            journal = journal with
+            {
+                Stage = OverridePatchStage.Completed,
+                FinishedUtc = DateTimeOffset.UtcNow,
+                Log = log.ToArray(),
+            };
+            WriteOverrideJournalAtomic(journalPath, journal);
+            faultInjector?.Invoke(CommitCheckpoint.BeforeCleanup);
+
+            CleanupOperationArtifacts(journal, installation);
+            return (operationId, journalPath);
+        }
+        catch (SimulatedCrashException)
+        {
+            // 模拟进程强杀：跳过 catch/finally，原样留下磁盘半写现场与未收口日志供重启恢复验证
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var rollback = RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector: null, preferRollbackOnFailure: true, failureReason: ex.Message);
+            if (!rollback.Success)
+            {
+                throw new IOException($"补丁提交失败（{ex.Message}），自动回滚未完成：{rollback.Message}", ex);
+            }
+
+            throw;
+        }
+    }
+
+    internal enum FileMatchRelation
+    {
+        MatchesBefore = 0,
+        MatchesAfter = 1,
+        MatchesBoth = 2,
+        ExternalModified = 3,
+    }
+
+    internal sealed record OverrideJournalInspection
+    {
+        public required bool ParseSucceeded { get; init; }
+        public OverridePatchJournal? Journal { get; init; }
+        public required bool MatchesInstallation { get; init; }
+        public required bool PathsConfined { get; init; }
+        public string? ConfinementError { get; init; }
+        public required bool HasLeftoverArtifacts { get; init; }
+        public required bool BackupsVerifiedForRollback { get; init; }
+        public string? BackupError { get; init; }
+        public FileMatchRelation PatchRelation { get; init; }
+        public FileMatchRelation ManifestRelation { get; init; }
+        public FileMatchRelation ConfigRelation { get; init; }
+        public IReadOnlyList<string> ExternalModifiedFiles { get; init; } = Array.Empty<string>();
+    }
+
+    internal OverrideJournalInspection InspectJournalCore(GameInstallation installation, string journalPath)
+    {
+        var journal = ReadOverrideJournal(journalPath);
+        if (journal is null
+            || journal.SchemaVersion != 1
+            || string.IsNullOrWhiteSpace(journal.OperationId)
+            || string.IsNullOrWhiteSpace(journal.NormalizedInstallRoot)
+            || journal.PatchBefore is null
+            || journal.PatchAfter is null
+            || journal.ManifestBefore is null
+            || journal.ManifestAfter is null
+            || journal.ConfigBefore is null
+            || journal.ConfigAfter is null)
+        {
+            return new OverrideJournalInspection
+            {
+                ParseSucceeded = false,
+                MatchesInstallation = true,
+                PathsConfined = false,
+                ConfinementError = "父操作日志损坏或缺少必需字段。",
+                HasLeftoverArtifacts = false,
+                BackupsVerifiedForRollback = false,
+            };
+        }
+
+        var expectedRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
+        if (!string.Equals(journal.NormalizedInstallRoot, expectedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return new OverrideJournalInspection
+            {
+                ParseSucceeded = true,
+                Journal = journal,
+                MatchesInstallation = false,
+                PathsConfined = true,
+                HasLeftoverArtifacts = false,
+                BackupsVerifiedForRollback = false,
+            };
+        }
+
+        var confinementError = ValidateJournalPathConfinement(journal, installation);
+        if (confinementError is not null)
+        {
+            return new OverrideJournalInspection
+            {
+                ParseSucceeded = true,
+                Journal = journal,
+                MatchesInstallation = true,
+                PathsConfined = false,
+                ConfinementError = confinementError,
+                HasLeftoverArtifacts = false,
+                BackupsVerifiedForRollback = false,
+            };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+        var patchRel = ClassifyFileRelation(CaptureFileState(patchPath), journal.PatchBefore, journal.PatchAfter);
+        var manifestRel = ClassifyFileRelation(CaptureFileState(_manifestPath), journal.ManifestBefore, journal.ManifestAfter);
+        var configRel = ClassifyFileRelation(CaptureFileState(installation.AddonListPath), journal.ConfigBefore, journal.ConfigAfter);
+
+        var external = new List<string>();
+        if (patchRel == FileMatchRelation.ExternalModified) external.Add(PatchFileName);
+        if (manifestRel == FileMatchRelation.ExternalModified) external.Add(Path.GetFileName(_manifestPath));
+        if (configRel == FileMatchRelation.ExternalModified) external.Add("addonlist.txt");
+
+        var hasLeftovers = HasConfinedLeftoverArtifacts(journal, installation);
+        var backupError = ValidateRollbackBackups(journal, installation, patchRel, manifestRel, configRel);
+
+        return new OverrideJournalInspection
+        {
+            ParseSucceeded = true,
+            Journal = journal,
+            MatchesInstallation = true,
+            PathsConfined = true,
+            HasLeftoverArtifacts = hasLeftovers,
+            BackupsVerifiedForRollback = backupError is null,
+            BackupError = backupError,
+            PatchRelation = patchRel,
+            ManifestRelation = manifestRel,
+            ConfigRelation = configRel,
+            ExternalModifiedFiles = external,
+        };
+    }
+
+    internal OverrideRecoveryResult RecoverJournalWithLocksHeld(
+        GameInstallation installation,
+        string journalPath,
+        Action<RecoveryCheckpoint>? recoveryFaultInjector,
+        bool preferRollbackOnFailure = false,
+        string? failureReason = null)
+    {
+        var log = new List<string>();
+        var inspection = InspectJournalCore(installation, journalPath);
+
+        if (!inspection.ParseSucceeded || inspection.Journal is null)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                Message = inspection.ConfinementError ?? "父操作日志无法解析，已保留现场未作改动。",
+            };
+        }
+
+        var journal = inspection.Journal;
+        if (!inspection.MatchesInstallation)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                Message = "日志归属的游戏目录与当前安装不一致，拒绝跨目录操作。",
+            };
+        }
+
+        if (!inspection.PathsConfined)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                Message = inspection.ConfinementError ?? "日志包含越界路径，已拒绝恢复并保留现场。",
+            };
+        }
+
+        // 正常终态且无残留临时/备份文件：严格幂等零操作
+        if (journal.Stage is OverridePatchStage.Completed or OverridePatchStage.RolledBack
+            && !inspection.HasLeftoverArtifacts)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = true,
+                Action = OverrideRecoveryAction.AlreadyClean,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                Message = "该操作已完成收口，无需额外恢复。",
+            };
+        }
+
+        // 任一文件被外部修改：拒绝自动覆写，保留现场
+        if (inspection.ExternalModifiedFiles.Count > 0)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedExternalModification,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                ExternalModifiedFiles = inspection.ExternalModifiedFiles,
+                Message = $"检测到外部改动（{string.Join("、", inspection.ExternalModifiedFiles)}），已停止自动恢复以保留现场。",
+            };
+        }
+
+        var allAtAfter = IsAtAfter(inspection.PatchRelation)
+                         && IsAtAfter(inspection.ManifestRelation)
+                         && IsAtAfter(inspection.ConfigRelation);
+        var allAtBefore = IsAtBefore(inspection.PatchRelation)
+                          && IsAtBefore(inspection.ManifestRelation)
+                          && IsAtBefore(inspection.ConfigRelation);
+
+        // 情况 A：三文件均已处于本次写入的目标态（且并非由提交期异常强制回滚）→ 补齐收口 Completed + 清理残留
+        if (allAtAfter && !preferRollbackOnFailure && journal.Stage != OverridePatchStage.RolledBack)
+        {
+            if (journal.ConfigChangePlanned && !string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath))
+            {
+                new AddonListApplier(_workDir).FinalizeVerifiedWithLockHeld(
+                    journal.ConfigChildJournalPath,
+                    installation.AddonListPath);
+            }
+
+            var cleaned = CleanupOperationArtifacts(journal, installation);
+            if (journal.Stage != OverridePatchStage.Completed)
+            {
+                log.Add("恢复核验确认三文件已全部匹配目标摘要，已补齐收口为 Completed。");
+                WriteOverrideJournalAtomic(journalPath, journal with
+                {
+                    Stage = OverridePatchStage.Completed,
+                    FinishedUtc = journal.FinishedUtc ?? DateTimeOffset.UtcNow,
+                    Log = journal.Log.Concat(log).ToArray(),
+                });
+            }
+
+            return new OverrideRecoveryResult
+            {
+                Success = true,
+                Action = OverrideRecoveryAction.FinalizedCompleted,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = cleaned,
+                OperationId = journal.OperationId,
+                Message = "已核验三文件均已完整生效，并清理残留临时文件。",
+                Log = log,
+            };
+        }
+
+        // 情况 B：三文件均仍处于写入前原态 → 仅清理残留并标记 RolledBack
+        if (allAtBefore)
+        {
+            if (journal.ConfigChangePlanned
+                && !string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath)
+                && File.Exists(journal.ConfigChildJournalPath))
+            {
+                var child = AddonListApplier.ReadJournal(journal.ConfigChildJournalPath);
+                if (child is not null && child.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack))
+                {
+                    new AddonListApplier(_workDir).RevertWithLockHeld(
+                        journal.ConfigChildJournalPath,
+                        installation.AddonListPath);
+                }
+            }
+
+            var cleaned = CleanupOperationArtifacts(journal, installation);
+            if (journal.Stage != OverridePatchStage.RolledBack)
+            {
+                log.Add("恢复核验确认目标文件均处于写入前原态，已清理残留并标记为已回滚。");
+                WriteOverrideJournalAtomic(journalPath, journal with
+                {
+                    Stage = OverridePatchStage.RolledBack,
+                    FinishedUtc = journal.FinishedUtc ?? DateTimeOffset.UtcNow,
+                    Error = failureReason ?? journal.Error,
+                    Log = journal.Log.Concat(log).ToArray(),
+                });
+            }
+
+            return new OverrideRecoveryResult
+            {
+                Success = true,
+                Action = OverrideRecoveryAction.CleanedUpBefore,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = cleaned,
+                OperationId = journal.OperationId,
+                Message = "磁盘文件保持在写入前原状态，已清理未完成操作的临时残留。",
+                Log = log,
+            };
+        }
+
+        // 情况 C：混合半写态 → 回滚至 Before 之前，必须先核验全部所需备份完整且哈希吻合
+        if (!inspection.BackupsVerifiedForRollback)
+        {
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+                ChangedTargetFiles = false,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                Message = inspection.BackupError ?? "恢复所需的前镜像备份缺失或摘要不符，已保留现场未做部分回滚。",
+            };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+        var changedAnyTarget = false;
+
+        try
+        {
+            // 1) 回滚清单（如当前为 After）
+            if (inspection.ManifestRelation == FileMatchRelation.MatchesAfter)
+            {
+                RestoreFileFromBeforeBackup(_manifestPath, journal.ManifestBefore, journal.ManifestBackupPath);
+                changedAnyTarget = true;
+                log.Add("已按前镜像备份恢复规则清单。");
+                recoveryFaultInjector?.Invoke(RecoveryCheckpoint.AfterManifestRestored);
+            }
+
+            // 2) 回滚补丁 VPK（如当前为 After）
+            if (inspection.PatchRelation == FileMatchRelation.MatchesAfter)
+            {
+                RestoreFileFromBeforeBackup(patchPath, journal.PatchBefore, journal.PatchBackupPath);
+                changedAnyTarget = true;
+                log.Add("已按前镜像备份恢复补丁 VPK。");
+                recoveryFaultInjector?.Invoke(RecoveryCheckpoint.AfterPatchRestored);
+            }
+
+            // 3) 回滚 addonlist.txt（如计划了配置改动且当前为 After）
+            if (journal.ConfigChangePlanned && inspection.ConfigRelation == FileMatchRelation.MatchesAfter)
+            {
+                var applier = new AddonListApplier(_workDir);
+                var revertRes = applier.RevertWithLockHeld(journal.ConfigChildJournalPath!, installation.AddonListPath);
+                if (!revertRes.Success)
+                {
+                    throw new IOException($"addonlist.txt 子操作回滚失败：{revertRes.Error}");
+                }
+
+                changedAnyTarget = true;
+                log.Add($"已通过子操作 {journal.ConfigChildOperationId} 恢复 addonlist.txt。");
+                recoveryFaultInjector?.Invoke(RecoveryCheckpoint.AfterConfigRestored);
+            }
+
+            // 4) 回滚后再次三文件全量核验 SHA-256
+            var verifyPatch = CaptureFileState(patchPath);
+            var verifyManifest = CaptureFileState(_manifestPath);
+            var verifyConfig = CaptureFileState(installation.AddonListPath);
+            if (!verifyPatch.Matches(journal.PatchBefore)
+                || !verifyManifest.Matches(journal.ManifestBefore)
+                || !verifyConfig.Matches(journal.ConfigBefore))
+            {
+                throw new IOException("回滚后三文件摘要复核未全部匹配写入前状态。");
+            }
+
+            var cleaned = CleanupOperationArtifacts(journal, installation);
+            log.Add("三文件已全部恢复到写入前摘要并清理临时备份。");
+
+            WriteOverrideJournalAtomic(journalPath, journal with
+            {
+                Stage = OverridePatchStage.RolledBack,
+                FinishedUtc = DateTimeOffset.UtcNow,
+                Error = failureReason ?? journal.Error,
+                Log = journal.Log.Concat(log).ToArray(),
+            });
+
+            return new OverrideRecoveryResult
+            {
+                Success = true,
+                Action = OverrideRecoveryAction.RolledBackToBefore,
+                ChangedTargetFiles = changedAnyTarget,
+                CleanedUpArtifacts = cleaned,
+                OperationId = journal.OperationId,
+                Message = "已将未完成的补丁操作安全回滚到修改前状态，三文件摘要复核一致。",
+                Log = log,
+            };
+        }
+        catch (SimulatedCrashException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log.Add($"回滚异常：{ex.GetType().Name}: {ex.Message}");
+            WriteOverrideJournalAtomic(journalPath, journal with
+            {
+                Stage = OverridePatchStage.Failed,
+                Error = ex.Message,
+                Log = journal.Log.Concat(log).ToArray(),
+            });
+
+            return new OverrideRecoveryResult
+            {
+                Success = false,
+                Action = OverrideRecoveryAction.Failed,
+                ChangedTargetFiles = changedAnyTarget,
+                CleanedUpArtifacts = false,
+                OperationId = journal.OperationId,
+                Message = $"恢复执行失败：{ex.Message}",
+                Log = log,
+            };
+        }
+    }
+
+    private string? ValidateJournalPathConfinement(OverridePatchJournal journal, GameInstallation installation)
+    {
+        if (string.IsNullOrWhiteSpace(journal.OperationId)
+            || journal.OperationId.Contains("..", StringComparison.Ordinal)
+            || journal.OperationId.IndexOfAny(new[] { '/', '\\', ':' }) >= 0
+            || journal.OperationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return $"操作 ID 非法或包含路径穿越字符：{journal.OperationId}";
+        }
+
+        var opArtifactsDir = Path.Combine(OverrideJournalDirectory, journal.OperationId);
+        if (!AddonListApplier.IsPathWithinDirectory(opArtifactsDir, OverrideJournalDirectory))
+        {
+            return $"操作目录越界：{opArtifactsDir}";
+        }
+
+        var configJournalDir = Path.Combine(_workDir, "journal");
+
+        if (!string.IsNullOrWhiteSpace(journal.PatchStagedPath))
+        {
+            if (!AddonListApplier.IsPathWithinDirectory(journal.PatchStagedPath, installation.AddonsRoot))
+            {
+                return $"暂存补丁路径越界：{journal.PatchStagedPath}";
+            }
+
+            var stagedName = Path.GetFileName(journal.PatchStagedPath);
+            if (!stagedName.StartsWith(StagedPatchPrefix, StringComparison.OrdinalIgnoreCase)
+                || !stagedName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"暂存补丁文件名不符合受控规范：{stagedName}";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(journal.PatchBackupPath)
+            && !AddonListApplier.IsPathWithinDirectory(journal.PatchBackupPath, opArtifactsDir))
+        {
+            return $"补丁备份路径越界：{journal.PatchBackupPath}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(journal.ManifestBackupPath)
+            && !AddonListApplier.IsPathWithinDirectory(journal.ManifestBackupPath, opArtifactsDir))
+        {
+            return $"清单备份路径越界：{journal.ManifestBackupPath}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(journal.ManifestStagedPath)
+            && !AddonListApplier.IsPathWithinDirectory(journal.ManifestStagedPath, opArtifactsDir))
+        {
+            return $"暂存清单路径越界：{journal.ManifestStagedPath}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath))
+        {
+            if (!AddonListApplier.IsPathWithinDirectory(journal.ConfigChildJournalPath, configJournalDir)
+                || !journal.ConfigChildJournalPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"配置子日志路径越界：{journal.ConfigChildJournalPath}";
+            }
+        }
+
+        return null;
+    }
+
+    private string? ValidateRollbackBackups(
+        OverridePatchJournal journal,
+        GameInstallation installation,
+        FileMatchRelation patchRel,
+        FileMatchRelation manifestRel,
+        FileMatchRelation configRel)
+    {
+        if (manifestRel == FileMatchRelation.MatchesAfter && journal.ManifestBefore.Exists)
+        {
+            if (string.IsNullOrWhiteSpace(journal.ManifestBackupPath) || !File.Exists(journal.ManifestBackupPath))
+            {
+                return "规则清单前镜像备份缺失，无法安全回滚。";
+            }
+
+            if (!CaptureFileState(journal.ManifestBackupPath).Matches(journal.ManifestBefore))
+            {
+                return "规则清单前镜像备份摘要校验失败，无法安全回滚。";
+            }
+        }
+
+        if (patchRel == FileMatchRelation.MatchesAfter && journal.PatchBefore.Exists)
+        {
+            if (string.IsNullOrWhiteSpace(journal.PatchBackupPath) || !File.Exists(journal.PatchBackupPath))
+            {
+                return "补丁 VPK 前镜像备份缺失，无法安全回滚。";
+            }
+
+            if (!CaptureFileState(journal.PatchBackupPath).Matches(journal.PatchBefore))
+            {
+                return "补丁 VPK 前镜像备份摘要校验失败，无法安全回滚。";
+            }
+        }
+
+        if (journal.ConfigChangePlanned && configRel == FileMatchRelation.MatchesAfter)
+        {
+            if (string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath) || !File.Exists(journal.ConfigChildJournalPath))
+            {
+                return "配置子操作日志缺失，无法安全回滚 addonlist.txt。";
+            }
+
+            var child = AddonListApplier.ReadJournal(journal.ConfigChildJournalPath);
+            if (child is null || string.IsNullOrWhiteSpace(child.TargetPath))
+            {
+                return "配置子操作日志损坏，无法安全回滚 addonlist.txt。";
+            }
+
+            if (!string.Equals(
+                    GameInstallation.NormalizeInstallRoot(child.TargetPath),
+                    GameInstallation.NormalizeInstallRoot(installation.AddonListPath),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return "配置子操作日志目标路径与当前安装不匹配。";
+            }
+
+            if (child.BeforeExists)
+            {
+                var snapshotDir = Path.Combine(_workDir, "snapshots");
+                if (string.IsNullOrWhiteSpace(child.SnapshotPath)
+                    || !AddonListApplier.IsPathWithinDirectory(child.SnapshotPath, snapshotDir)
+                    || !File.Exists(child.SnapshotPath))
+                {
+                    return "addonlist.txt 回滚快照缺失或路径越界，无法安全回滚。";
+                }
+
+                var snapSha = CaptureFileState(child.SnapshotPath).Sha256;
+                if (!string.Equals(snapSha, child.BeforeSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    return "addonlist.txt 回滚快照摘要校验失败，无法安全回滚。";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private bool HasConfinedLeftoverArtifacts(OverridePatchJournal journal, GameInstallation installation)
+    {
+        if (!string.IsNullOrWhiteSpace(journal.PatchStagedPath)
+            && AddonListApplier.IsPathWithinDirectory(journal.PatchStagedPath, installation.AddonsRoot)
+            && File.Exists(journal.PatchStagedPath))
+        {
+            return true;
+        }
+
+        var opArtifactsDir = Path.Combine(OverrideJournalDirectory, journal.OperationId);
+        if (Directory.Exists(opArtifactsDir))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(journal.PatchBackupPath) && File.Exists(journal.PatchBackupPath)) return true;
+        if (!string.IsNullOrWhiteSpace(journal.ManifestBackupPath) && File.Exists(journal.ManifestBackupPath)) return true;
+        if (!string.IsNullOrWhiteSpace(journal.ManifestStagedPath) && File.Exists(journal.ManifestStagedPath)) return true;
+
+        return false;
+    }
+
+    private bool CleanupOperationArtifacts(OverridePatchJournal journal, GameInstallation installation)
+    {
+        var cleaned = false;
+
+        if (!string.IsNullOrWhiteSpace(journal.PatchStagedPath)
+            && AddonListApplier.IsPathWithinDirectory(journal.PatchStagedPath, installation.AddonsRoot))
+        {
+            var stagedName = Path.GetFileName(journal.PatchStagedPath);
+            if (stagedName.StartsWith(StagedPatchPrefix, StringComparison.OrdinalIgnoreCase)
+                && stagedName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(journal.PatchStagedPath))
+            {
+                TryDeleteFile(journal.PatchStagedPath);
+                cleaned = true;
+            }
+        }
+
+        var opArtifactsDir = Path.Combine(OverrideJournalDirectory, journal.OperationId);
+        if (Directory.Exists(opArtifactsDir))
+        {
+            try
+            {
+                Directory.Delete(opArtifactsDir, recursive: true);
+                cleaned = true;
+            }
+            catch
+            {
+            }
+        }
+
+        return cleaned;
+    }
+
+    private static void RestoreFileFromBeforeBackup(string targetPath, FileStateDigest expectedBefore, string? backupPath)
+    {
+        if (!expectedBefore.Exists)
+        {
+            if (File.Exists(targetPath))
+            {
+                File.Delete(targetPath);
+            }
+
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(backupPath) || !File.Exists(backupPath))
+        {
+            throw new IOException($"缺少前镜像备份：{backupPath}");
+        }
+
+        var targetDir = Path.GetDirectoryName(Path.GetFullPath(targetPath));
+        if (!string.IsNullOrEmpty(targetDir))
+        {
+            Directory.CreateDirectory(targetDir);
+        }
+
+        var temp = targetPath + $".restore-{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(backupPath, temp, overwrite: false);
+            if (!CaptureFileState(temp).Matches(expectedBefore))
+            {
+                throw new IOException("临时恢复副本摘要校验失败。");
+            }
+
+            if (File.Exists(targetPath))
+            {
+                File.Replace(temp, targetPath, null, ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temp, targetPath);
+            }
+        }
+        finally
+        {
+            TryDeleteFile(temp);
+        }
+    }
+
+    internal static FileMatchRelation ClassifyFileRelation(
+        FileStateDigest actual,
+        FileStateDigest before,
+        FileStateDigest after)
+    {
+        var matchesBefore = actual.Matches(before);
+        var matchesAfter = actual.Matches(after);
+        if (matchesBefore && matchesAfter) return FileMatchRelation.MatchesBoth;
+        if (matchesAfter) return FileMatchRelation.MatchesAfter;
+        if (matchesBefore) return FileMatchRelation.MatchesBefore;
+        return FileMatchRelation.ExternalModified;
+    }
+
+    internal static bool IsAtAfter(FileMatchRelation relation) =>
+        relation is FileMatchRelation.MatchesAfter or FileMatchRelation.MatchesBoth;
+
+    internal static bool IsAtBefore(FileMatchRelation relation) =>
+        relation is FileMatchRelation.MatchesBefore or FileMatchRelation.MatchesBoth;
+
+    internal static FileStateDigest CaptureFileState(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return new FileStateDigest { Exists = false };
+        }
+
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var sha = Convert.ToHexString(SHA256.HashData(stream));
+        return new FileStateDigest
+        {
+            Exists = true,
+            Sha256 = sha,
+            Length = stream.Length,
+        };
+    }
+
+    private static void WriteOverrideJournalAtomic(string path, OverridePatchJournal journal)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var temp = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(journal, JsonOptions), new UTF8Encoding(false));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(temp);
+            throw;
+        }
+    }
+
+    private static List<OverrideRuleRecord> DeduplicateAndOrderRules(IEnumerable<OverrideRuleRecord> rules)
+    {
+        var deduped = new Dictionary<string, OverrideRuleRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in rules)
+        {
+            deduped[r.ConflictPath] = r;
+        }
+
+        return deduped.Values
+            .OrderBy(r => r.CreatedUtc)
+            .ThenBy(r => r.ConflictPath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static Dictionary<string, byte[]> ExtractMergedFiles(
+        IReadOnlyList<OverrideRuleRecord> finalRules,
+        string patchPath,
+        HashSet<string> fallbackFromExistingPatch)
+    {
+        var mergedFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in finalRules)
+        {
+            var usePatchFallback = fallbackFromExistingPatch.Contains(rule.ConflictPath)
+                                   || string.IsNullOrWhiteSpace(rule.WinnerVpkPath);
+            var source = usePatchFallback ? patchPath : rule.WinnerVpkPath!;
+            if (!File.Exists(source))
+            {
+                throw new IOException($"找不到规则所需的源 VPK：{source}");
+            }
+
+            if (ExtractEntries(source, rule.BundledFiles, mergedFiles) != rule.BundledFiles.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+            {
+                throw new IOException($"无法提取规则的全部文件：{rule.ConflictPath}");
+            }
+        }
+
+        return mergedFiles;
+    }
+
+    private static bool PatchContainsAllEntries(string vpkPath, IReadOnlyList<string> expectedPaths)
+    {
+        var needed = expectedPaths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(NormalizeEntryPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (needed.Count == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
+            if (pkg.Entries is null)
+            {
+                return false;
+            }
+
+            var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (_, entries) in pkg.Entries)
+            {
+                foreach (var entry in entries)
+                {
+                    var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                    if (needed.Contains(p))
+                    {
+                        present.Add(p);
+                    }
+                }
+            }
+
+            return present.Count == needed.Count;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private List<OverrideRuleRecord> ReadRulesForUpdate(string patchPath)
+    {
+        if (!File.Exists(patchPath)) return new();
+        if (!File.Exists(_manifestPath)) throw new IOException("已有同名补丁但缺少规则清单。");
+        return JsonSerializer.Deserialize<List<OverrideRuleRecord>>(File.ReadAllText(_manifestPath), JsonOptions)
+            ?? throw new InvalidDataException("无法读取已有补丁清单。");
+    }
+
+    public IReadOnlyList<OverrideRuleRecord> LoadRules()
+    {
+        if (!File.Exists(_manifestPath)) return Array.Empty<OverrideRuleRecord>();
+        try
+        {
+            using var stream = new FileStream(_manifestPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return JsonSerializer.Deserialize<List<OverrideRuleRecord>>(reader.ReadToEnd(), JsonOptions)
+                   ?? (IReadOnlyList<OverrideRuleRecord>)Array.Empty<OverrideRuleRecord>();
+        }
+        catch
+        {
+            return Array.Empty<OverrideRuleRecord>();
+        }
+    }
+
+    private void SaveRulesFromBytes(byte[] manifestBytes)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(_manifestPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var temp = _manifestPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(temp, manifestBytes);
+            File.Move(temp, _manifestPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(temp);
+            throw;
+        }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static string Short(string? sha) =>
+        string.IsNullOrEmpty(sha) ? "-" : sha.Length <= 12 ? sha : sha[..12];
+
+    private static List<string> ExtractNormalizedConflictPaths(OverridePreview preview)
+    {
+        if (preview.ConflictPaths is { Count: > 0 })
+        {
+            return preview.ConflictPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(NormalizeEntryPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        return SplitConflictPaths(preview.ConflictPath);
+    }
+
+    private static List<string> SplitConflictPaths(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        return raw.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(NormalizeEntryPath)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static string NormalizeEntryPath(string path) =>
+        path.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+
+    /// <summary>
+    /// 确定性依赖解析：
+    /// - 若是 .vmt：解析其中的 $basetexture/$bumpmap 等引用，把同包 .vtf 一并纳入；
+    /// - 若是 .vtf：若同路径存在同名 .vmt 也一并纳入；
+    /// - 若是模型：把同前缀的 .mdl/.vvd/.dx90.vtx/.dx80.vtx/.sw.vtx/.phy 整套纳入。
+    /// </summary>
+    internal static IReadOnlyList<string> ResolveDependencyPaths(
+        string vpkPath,
+        string normalizedTarget,
+        OverrideTier tier,
+        bool throwOnReadError = false)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalizedTarget };
+        if (!File.Exists(vpkPath))
+        {
+            if (throwOnReadError) throw new FileNotFoundException($"找不到源 VPK：{vpkPath}", vpkPath);
+            return result.ToList();
+        }
+
+        try
+        {
+            using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
+            var allEntries = new Dictionary<string, PackageEntry>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (_, entries) in pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录索引"))
+            {
+                foreach (var entry in entries)
+                {
+                    var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(p))
+                    {
+                        allEntries.TryAdd(p, entry);
+                    }
+                }
+            }
+
+            if (tier == OverrideTier.ModelCaution)
+            {
+                var stem = StripModelExtensions(normalizedTarget);
+                foreach (var path in allEntries.Keys)
+                {
+                    if (StripModelExtensions(path).Equals(stem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Add(path);
+                    }
+                }
+            }
+            else if (tier == OverrideTier.SafeCosmetic)
+            {
+                if (normalizedTarget.EndsWith(".vtf", StringComparison.Ordinal))
+                {
+                    var twinVmt = normalizedTarget[..^4] + ".vmt";
+                    if (allEntries.ContainsKey(twinVmt)) result.Add(twinVmt);
+                }
+
+                var vmts = result.Where(p => p.EndsWith(".vmt", StringComparison.Ordinal)).ToList();
+                foreach (var vmtPath in vmts)
+                {
+                    if (!allEntries.TryGetValue(vmtPath, out var entry)) continue;
+                    pkg.ReadEntry(entry, out var bytes, validateCrc: false);
+                    if (bytes is null || bytes.Length == 0) continue;
+
+                    var text = Encoding.UTF8.GetString(bytes);
+                    foreach (Match m in VmtTextureRefRegex.Matches(text))
+                    {
+                        var rel = m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (!rel.StartsWith("materials/", StringComparison.Ordinal))
+                        {
+                            rel = "materials/" + rel;
+                        }
+
+                        if (!rel.EndsWith(".vtf", StringComparison.Ordinal))
+                        {
+                            rel += ".vtf";
+                        }
+
+                        if (allEntries.ContainsKey(rel))
+                        {
+                            result.Add(rel);
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            if (throwOnReadError) throw;
+        }
+
+        return result.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string StripModelExtensions(string path)
+    {
+        foreach (var suffix in new[] { ".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".mdl", ".vvd", ".phy", ".ani" })
+        {
+            if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return path[..^suffix.Length];
+            }
+        }
+
+        return path;
+    }
+
+    private static int ExtractEntries(string vpkPath, IReadOnlyList<string> paths, Dictionary<string, byte[]> target)
+    {
+        var wanted = new HashSet<string>(paths.Select(p => p.Replace('\\', '/').TrimStart('/').ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
+        var count = 0;
+
+        using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
+        foreach (var (_, entries) in pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录索引"))
+        {
+            foreach (var entry in entries)
+            {
+                var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                if (!wanted.Contains(p)) continue;
+
+                pkg.ReadEntry(entry, out var data, validateCrc: false);
+                if (data is not null)
+                {
+                    target[p] = data;
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+}

@@ -1,0 +1,243 @@
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Infrastructure.Conflicts;
+
+namespace L4D2Mods.Desktop.ViewModels;
+
+public sealed class ConflictItemViewModel
+{
+    public ConflictItemViewModel(
+        ConflictGroupData groupData,
+        IReadOnlyDictionary<string, ModItemViewModel> modsByKey,
+        bool isIgnorePersisted = true)
+    {
+        ArgumentNullException.ThrowIfNull(groupData);
+        ArgumentNullException.ThrowIfNull(modsByKey);
+
+        EntryPaths = groupData.EntryPaths;
+        EntryPath = groupData.EntryPath;
+        TopLevel = groupData.TopLevel;
+        SameContent = groupData.SameContent;
+        IsBlockedLogic = groupData.IsBlockedLogic;
+        IsMetadata = groupData.Items.Count > 0 && groupData.Items[0].IsMetadata;
+        PlainSummary = !string.IsNullOrWhiteSpace(groupData.PlainSummary)
+            ? groupData.PlainSummary
+            : ModEffectAnalyzer.DescribeConflictPath(groupData.EntryPath);
+
+        IsOverridden = groupData.IsOverridden;
+        OverrideWinnerStableKey = groupData.OverrideWinnerStableKey;
+        OverrideWinnerDisplayName = groupData.OverrideWinnerDisplayName;
+        ConflictKey = groupData.ConflictKey;
+        LegacyConflictKey = groupData.LegacyConflictKey;
+        IsIgnored = groupData.IsIgnored;
+        IsIgnorePersisted = isIgnorePersisted;
+
+        var catLabel = CategoryLabel;
+        var totalCompeting = groupData.Providers.Count;
+
+        Providers = groupData.Providers
+            .Select(p =>
+            {
+                modsByKey.TryGetValue(p.StableKey, out var modVm);
+                var isWinner = IsOverridden
+                               && !string.IsNullOrEmpty(OverrideWinnerStableKey)
+                               && string.Equals(p.StableKey, OverrideWinnerStableKey, StringComparison.OrdinalIgnoreCase);
+                var isLoser = IsOverridden && !isWinner;
+                return new ConflictProviderViewModel
+                {
+                    StableKey = p.StableKey,
+                    DisplayName = modVm?.DisplayName ?? p.DisplayName,
+                    EffectSubtitle = modVm?.EffectSubtitle ?? "未能读取详细效果",
+                    PreviewPath = modVm?.PreviewPath,
+                    WorkshopId = modVm?.WorkshopId,
+                    ScopeText = modVm?.ScopeText ?? "-",
+                    ModTotalSizeText = modVm?.SizeText ?? "-",
+                    CrcHex = $"0x{p.Crc32:X8}",
+                    EntrySizeText = p.Length >= 1024 * 1024
+                        ? $"{p.Length / 1024.0 / 1024.0:F1} MB"
+                        : p.Length >= 1024 ? $"{p.Length / 1024.0:F1} KB" : $"{p.Length} B",
+                    IsCurrentlyEnabled = modVm?.DraftEnabled ?? true,
+                    IsOverrideWinner = isWinner,
+                    IsOverriddenByOther = isLoser,
+                    TotalCompetingCount = totalCompeting,
+                    ResourceCategoryLabel = catLabel,
+                };
+            }).ToList();
+    }
+
+    public ConflictItemViewModel(
+        IReadOnlyList<ResourceConflict> group,
+        IReadOnlyDictionary<string, ModItemViewModel> modsByKey,
+        IReadOnlyDictionary<string, OverrideRuleRecord>? activeOverridesByPath = null,
+        IReadOnlySet<string>? ignoredConflictKeys = null,
+        bool isIgnorePersisted = true)
+    {
+        var first = group[0];
+        EntryPaths = group
+            .Select(c => ConflictGrouping.NormalizeEntryPath(c.EntryPath))
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+        EntryPath = first.EntryPath;
+        TopLevel = first.TopLevel;
+        SameContent = group.All(c => c.SameContent);
+        IsBlockedLogic = group.Any(c => ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic);
+        IsMetadata = first.IsMetadata;
+        PlainSummary = ModEffectAnalyzer.DescribeConflictPath(first.EntryPath);
+
+        // 检查该组内所有冲突路径是否均已通过无损覆盖补丁强行兼容
+        if (activeOverridesByPath is { Count: > 0 } && EntryPaths.Count > 0)
+        {
+            var matchedRules = new List<OverrideRuleRecord>();
+            foreach (var p in EntryPaths)
+            {
+                var norm = ConflictGrouping.NormalizeEntryPath(p);
+                if (activeOverridesByPath.TryGetValue(norm, out var rule))
+                {
+                    matchedRules.Add(rule);
+                }
+            }
+
+            if (matchedRules.Count == EntryPaths.Count)
+            {
+                IsOverridden = true;
+                var distinctWinners = matchedRules
+                    .Select(r => r.WinnerStableKey)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (distinctWinners.Count == 1)
+                {
+                    OverrideWinnerStableKey = distinctWinners[0];
+                    OverrideWinnerDisplayName = modsByKey.TryGetValue(OverrideWinnerStableKey, out var winMod)
+                        ? winMod.DisplayName
+                        : matchedRules[0].WinnerDisplayName;
+                }
+                else
+                {
+                    OverrideWinnerDisplayName = "多项自定义补丁规则";
+                }
+            }
+        }
+
+        var sortedKeys = first.Providers
+            .Select(p => p.StableKey)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToList();
+        ConflictKey = ConflictGrouping.ComputeIgnoreKey(sortedKeys, TopLevel, EntryPaths);
+        LegacyConflictKey = ConflictGrouping.ComputeLegacyIgnoreKey(sortedKeys, EntryPaths);
+        IsIgnored = ConflictGrouping.IsGroupIgnored(sortedKeys, TopLevel, EntryPaths, ignoredConflictKeys);
+        IsIgnorePersisted = isIgnorePersisted;
+
+        var catLabel = CategoryLabel;
+        var totalCompeting = first.Providers.Count;
+
+        Providers = first.Providers
+            .Select(p =>
+            {
+                modsByKey.TryGetValue(p.StableKey, out var modVm);
+                var isWinner = IsOverridden
+                               && !string.IsNullOrEmpty(OverrideWinnerStableKey)
+                               && string.Equals(p.StableKey, OverrideWinnerStableKey, StringComparison.OrdinalIgnoreCase);
+                var isLoser = IsOverridden && !isWinner;
+                return new ConflictProviderViewModel
+                {
+                    StableKey = p.StableKey,
+                    DisplayName = modVm?.DisplayName ?? p.DisplayName,
+                    EffectSubtitle = modVm?.EffectSubtitle ?? "未能读取详细效果",
+                    PreviewPath = modVm?.PreviewPath,
+                    WorkshopId = modVm?.WorkshopId,
+                    ScopeText = modVm?.ScopeText ?? "-",
+                    ModTotalSizeText = modVm?.SizeText ?? "-",
+                    CrcHex = $"0x{p.Crc32:X8}",
+                    EntrySizeText = p.Length >= 1024 * 1024
+                        ? $"{p.Length / 1024.0 / 1024.0:F1} MB"
+                        : p.Length >= 1024 ? $"{p.Length / 1024.0:F1} KB" : $"{p.Length} B",
+                    IsCurrentlyEnabled = modVm?.DraftEnabled ?? true,
+                    IsOverrideWinner = isWinner,
+                    IsOverriddenByOther = isLoser,
+                    TotalCompetingCount = totalCompeting,
+                    ResourceCategoryLabel = catLabel,
+                };
+            }).ToList();
+    }
+
+    public string ConflictKey { get; }
+    public string LegacyConflictKey { get; }
+    public bool IsIgnored { get; }
+    public bool IsIgnorePersisted { get; }
+    public string IgnoreButtonText => IsIgnored ? "取消忽略" : "忽略此冲突";
+    public int CardColumnCount => Providers.Count >= 3 ? 3 : 2;
+
+    public IReadOnlyList<string> EntryPaths { get; }
+    public int FileCount => EntryPaths.Count;
+    public string EntryPath { get; }
+    public string EntryPathSummary => FileCount > 1 ? $"{EntryPath} 等 {FileCount} 个文件" : EntryPath;
+    public string AllPathsJoined => string.Join("，", EntryPaths.Select(System.IO.Path.GetFileName));
+    public string TopLevel { get; }
+    public bool SameContent { get; }
+    public bool IsBlockedLogic { get; }
+    public bool IsMetadata { get; }
+
+    /// <summary>是否已通过无损覆盖补丁强行兼容并正在生效。</summary>
+    public bool IsOverridden { get; }
+    public string? OverrideWinnerStableKey { get; }
+    public string? OverrideWinnerDisplayName { get; }
+
+    /// <summary>通常无害、可安全忽略的冲突（如 sound.cache 音频缓存、缩略图缓存、或同内容重叠）。</summary>
+    public bool IsBenign => !IsOverridden && (SameContent || EntryPaths.All(IsBenignPath));
+
+    /// <summary>排序优先级：0 = 待处理实质冲突，1 = 已补丁兼容，2 = 通常无害，3 = 用户已忽略。</summary>
+    public int SortBucket => IsIgnored ? 3 : (IsOverridden ? 1 : (IsBenign ? 2 : 0));
+
+    public string PlainSummary { get; }
+    public string DisplayHeadline => FileCount > 1 ? $"{PlainSummary}（共 {FileCount} 个文件）" : PlainSummary;
+    public IReadOnlyList<ConflictProviderViewModel> Providers { get; }
+
+    /// <summary>v3.0 冲突状态语义色调。</summary>
+    public Tone ConflictTone => IsIgnored
+        ? Tone.Neutral
+        : (IsOverridden ? Tone.Patched : (IsBenign ? Tone.Ok : (IsBlockedLogic ? Tone.Danger : Tone.Pending)));
+
+    /// <summary>v3.0 严重度语义色调。</summary>
+    public Tone SeverityTone => SameContent ? Tone.Neutral : Tone.Danger;
+
+    public string FocusGuidanceText => IsIgnored
+        ? (IsIgnorePersisted
+            ? "已手动忽略此冲突（已持久化保存，不再红标提醒）。如需重新处理，可点击右侧「取消忽略」或直接操作下方卡片。"
+            : "已手动忽略此冲突（草稿待保存或保存未成功，当前仅本次运行有效）。如需重新处理，可点击右侧「取消忽略」或直接操作下方卡片。")
+        : IsOverridden
+            ? $"已通过无损补丁兼容：当前「{CategoryLabel}」采用「{OverrideWinnerDisplayName}」的版本，其余 MOD 的其他内容不受影响。如需换边，点击另一列即可无损切换。"
+            : IsBenign
+                ? "通常无害（可安全忽略）：这是作者打包时附带的缓存/重复文件（如 sound.cache），一般不影响游玩，无需停用任何 MOD，直接忽略即可。"
+                : Providers.Count >= 3
+                    ? $"提示：共 {Providers.Count} 个 MOD 竞争同一组「{CategoryLabel}」。可在矩阵中逐类选择胜出项，或在列头停用不需要的 MOD。"
+                    : $"提示：以下 {Providers.Count} 个 MOD 修改了同一组「{CategoryLabel}」，只能生效其一。可在矩阵中选择胜出项，或在列头选择「只留这个」。";
+
+    public string ProviderSummary => IsIgnored
+        ? $"已忽略 · 共 {Providers.Count} 个 MOD（不计入冲突提醒）"
+        : IsOverridden
+            ? $"已补丁兼容 · 优先「{OverrideWinnerDisplayName}」（其余 MOD 保留）"
+            : IsBenign
+                ? $"通常无害 · {Providers.Count} 个 MOD 均含此缓存文件（可直接忽略）"
+                : FileCount > 1
+                    ? $"{Providers.Count} 个 MOD 竞争 {FileCount} 个同类文件（已自动合并）"
+                    : $"{Providers.Count} 个 MOD 竞争同一资源";
+
+    internal static bool IsBenignPath(string path) => ConflictGrouping.IsBenignPath(path);
+    public string SeverityLabel => SameContent ? "内容可能相同（可折叠）" : "内容不同 · 仅会生效其一";
+
+    public string CategoryLabel => TopLevel.ToLowerInvariant() switch
+    {
+        "materials" => "贴图 / 材质",
+        "models" => "3D 模型",
+        "sound" => "音效 / 语音",
+        "scripts" => "脚本 / 数值",
+        "maps" => "地图",
+        "missions" => "战役任务",
+        "particles" => "粒子特效",
+        "resource" => "界面 / HUD",
+        _ => TopLevel,
+    };
+}

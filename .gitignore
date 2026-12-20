@@ -1,0 +1,27 @@
+# 构建产物
+bin/
+obj/
+artifacts/
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+
+# 测试输出
+TestResults/
+*.trx
+
+# 本地运行数据（管理器自己的 catalog / 日志 / 快照）
+%LocalAppData%/
+catalog.db
+catalog.db-*
+
+# 真实 MOD 与个人数据绝不入库
+samples/real/
+docs/verification/
+*.mdmp
+
+# Valve 闭源运行时（开源仓库不随源码分发，本机构建发布包时可按需放置）
+src/L4D2Mods.Desktop/Native/win-x64/steam_api64.dll

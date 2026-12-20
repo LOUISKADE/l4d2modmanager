@@ -1,0 +1,17 @@
+# 统一换行，避免 Windows/Linux 差异造成的伪 diff
+* text=auto
+
+*.cs      text diff=csharp
+*.xaml    text
+*.csproj  text
+*.props   text
+*.json    text
+*.md      text
+*.sln     text eol=crlf
+
+# 二进制
+*.vpk     binary
+*.dll     binary
+*.exe     binary
+*.png     binary
+*.jpg     binary

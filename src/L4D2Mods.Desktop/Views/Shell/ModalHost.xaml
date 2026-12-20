@@ -1,0 +1,15 @@
+<UserControl x:Class="L4D2Mods.Desktop.Views.Shell.ModalHost"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:modals="clr-namespace:L4D2Mods.Desktop.Views.Modals"
+             xmlns:shell="clr-namespace:L4D2Mods.Desktop.Views.Shell">
+    <!-- 按 Z 轴顺序挂载全部模态遮罩（顶层优先：Confirm > CommandPalette > StartupRecovery > OverrideConfirm > ProfileEditor > CrashReport） -->
+    <Grid>
+        <modals:CrashReportDialog x:Name="CrashReportOverlay" />
+        <modals:ProfileEditorDialog x:Name="ProfileEditorOverlay" />
+        <modals:OverrideConfirmDialog x:Name="OverrideConfirmOverlay" />
+        <modals:StartupRecoveryDialog x:Name="StartupRecoveryOverlay" />
+        <shell:CommandPalette x:Name="CommandPaletteOverlay" />
+        <modals:ConfirmDialog x:Name="ConfirmOverlay" />
+    </Grid>
+</UserControl>

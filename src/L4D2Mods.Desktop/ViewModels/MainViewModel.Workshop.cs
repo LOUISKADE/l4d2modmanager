@@ -1,0 +1,619 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Desktop.Coordinators;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Packing;
+using L4D2Mods.Infrastructure.Prefetch;
+using L4D2Mods.Infrastructure.Steam;
+
+namespace L4D2Mods.Desktop.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    // ==================== PRE-SYNC QUEUE (D + P) ====================
+    public ObservableCollection<PendingSyncItemViewModel> PendingSyncItems { get; } = new();
+    [ObservableProperty] private bool _isPrefetching;
+    [ObservableProperty] private double _prefetchPercent;
+    [ObservableProperty] private string _prefetchProgressText = string.Empty;
+    [ObservableProperty] private string _pendingSyncBannerText = string.Empty;
+
+    public bool HasPendingSync => PendingSyncItems.Count > 0;
+    public bool IsNotPrefetching => !IsPrefetching;
+
+    partial void OnIsPrefetchingChanged(bool value) => OnPropertyChanged(nameof(IsNotPrefetching));
+
+    // ==================== WORKSHOP METADATA & UPDATE CHECK ====================
+    [RelayCommand]
+    private async Task SyncWorkshopMetadataAsync()
+    {
+        // 先重扫本地 addons / addons\workshop 目录，确保刚下载的新地图/新 VPK 立刻刷进列表
+        if (!IsBusy)
+        {
+            await LoadAndIndexAsync(_manualRootOverride);
+        }
+
+        var ids = _allMods
+            .Where(m => m.IsWorkshop && !string.IsNullOrWhiteSpace(m.WorkshopId))
+            .Select(m => m.WorkshopId!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (ids.Count == 0)
+        {
+            ShowToast("已刷新本地 MOD 列表（当前库里没有可查询的 Steam 工坊条目）。", "info");
+            return;
+        }
+
+        await SyncWorkshopMetadataInternalAsync(ids, silent: false, expectedInstallRoot: _installation?.InstallRoot);
+    }
+
+    private async Task SyncWorkshopMetadataInternalAsync(IReadOnlyList<string> ids, bool silent, string? expectedInstallRoot = null)
+    {
+        if (!silent)
+        {
+            StatusLine = $"正在向 Steam 工坊同步 {ids.Count} 项名称与更新状态…";
+        }
+
+        try
+        {
+            var sync = await _fetchWorkshopMetadata(ids, CancellationToken.None);
+
+            if (Volatile.Read(ref _shutdownExecuted) != 0)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedInstallRoot)
+                && (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, expectedInstallRoot)))
+            {
+                return;
+            }
+
+            var metadataUpdated = false;
+            foreach (var mod in _allMods)
+            {
+                if (!string.IsNullOrWhiteSpace(mod.WorkshopId) && sync.Items.TryGetValue(mod.WorkshopId, out var meta))
+                {
+                    mod.UpdateWorkshopMetadata(meta);
+                    metadataUpdated = true;
+                }
+            }
+
+            // 同步刷新冲突对比台里的真实名称（保持当前报告来源与补丁判定口径不变）
+            if (_previewCoordinator.ActiveReport is not null)
+            {
+                await RebuildConflictsFromActiveReportAsync();
+            }
+
+            UpdateStats();
+
+            // C3：工坊元数据异步返回后立即刷新列表筛选（确保 OnlyHasUpdate 与按新标题搜索立刻生效）
+            if (metadataUpdated)
+            {
+                _modSearchDebouncer.CancelPending();
+                ApplyFilter();
+                _profilePickerSearchDebouncer.CancelPending();
+                ApplyProfilePickerFilter();
+            }
+
+            if (sync.NetworkSucceeded)
+            {
+                ClearBackgroundStatus();
+            }
+            else
+            {
+                // v3.0 B4：后台同步失败不再静默吞掉，统一挂到状态胶囊
+                ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
+            }
+
+            if (!silent)
+            {
+                if (_installation is not null)
+                {
+                    await RefreshPendingSubscriptionsAsync(_installation);
+                }
+
+                if (sync.NetworkSucceeded)
+                {
+                    var msg = RemoteUpdateCount > 0
+                        ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称；检测到 {RemoteUpdateCount} 项工坊有新版，另有 {PendingSyncItems.Count} 项可预下载。"
+                        : PendingSyncItems.Count > 0
+                            ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称；发现 {PendingSyncItems.Count} 个游戏外新订阅待预下载。"
+                            : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称，全部订阅均已就绪。";
+                    ShowToast(msg, (RemoteUpdateCount > 0 || PendingSyncItems.Count > 0) ? "warning" : "success");
+                    StatusLine = msg;
+                }
+                else
+                {
+                    var warn = $"已刷新本地目录，但连接 Steam 工坊 API 失败（已保留本地离线效果标注）：{sync.Error}";
+                    ShowToast(warn, "warning");
+                    StatusLine = warn;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // v3.0 B4：后台异常显式进入状态胶囊与诊断日志，不静默吞掉
+            ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
+            DiagnosticLogs.Add($"[workshop-sync] 同步异常：{ex.GetType().Name}: {ex.Message}");
+            if (!silent)
+            {
+                var warn = $"连接 Steam 工坊 API 异常（已保留本地列表）：{ex.Message}";
+                ShowToast(warn, "warning");
+                StatusLine = warn;
+            }
+        }
+    }
+
+    /// <summary>
+    /// D 通道：读取 Steam\userdata\&lt;uid&gt;\ugc\550_subscriptions.vdf，
+    /// 找出「已订阅但 addons\workshop 里尚未下载」以及「远端有新版」的条目。
+    /// </summary>
+    private async Task RefreshPendingSubscriptionsAsync(GameInstallation? targetInstallation = null)
+    {
+        var installation = targetInstallation ?? _installation;
+        if (installation is null || _lastDetection is null || !_targetGuard.HasTrustedSnapshot) return;
+        var steamRoot = _lastDetection.SteamRoot;
+        var account = _lastDetection.Account;
+
+        var snapshot = await Task.Run(() =>
+            _subscriptionReader.Read(steamRoot, account));
+
+        if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+        {
+            return;
+        }
+
+        PendingSyncItems.Clear();
+        _targetGuard.ClearPendingSync();
+
+        if (!snapshot.Found)
+        {
+            OnPropertyChanged(nameof(HasPendingSync));
+            return;
+        }
+
+        var localByWid = _allMods
+            .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
+            .ToDictionary(m => m.WorkshopId!, StringComparer.Ordinal);
+
+        var missingIds = snapshot.Items
+            .Where(s => !s.DisabledLocally && !localByWid.ContainsKey(s.WorkshopId))
+            .Select(s => s.WorkshopId)
+            .ToList();
+
+        var outdatedIds = _allMods
+            .Where(m => m.IsWorkshop && m.HasRemoteUpdate && !string.IsNullOrWhiteSpace(m.WorkshopId))
+            .Select(m => m.WorkshopId!)
+            .ToList();
+
+        var candidateIds = missingIds.Concat(outdatedIds).Distinct(StringComparer.Ordinal).ToList();
+        if (candidateIds.Count == 0)
+        {
+            OnPropertyChanged(nameof(HasPendingSync));
+            return;
+        }
+
+        // 拉取这些待同步条目的官方元数据（含 file_url 与 file_size）
+        var sync = await _workshopClient.FetchAndCacheAsync(candidateIds);
+        if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+        {
+            return;
+        }
+
+        long totalBytes = 0;
+
+        foreach (var id in candidateIds)
+        {
+            sync.Items.TryGetValue(id, out var meta);
+            var isNew = missingIds.Contains(id);
+            var size = meta?.FileSize ?? 0;
+            totalBytes += size;
+
+            PendingSyncItems.Add(new PendingSyncItemViewModel
+            {
+                WorkshopId = id,
+                Title = meta?.Title ?? $"工坊 #{id}",
+                RegisterNewSubscription = isNew,
+                KindText = isNew ? "游戏外新订阅" : "工坊有新版",
+                SizeBytes = size,
+                Metadata = meta,
+                HasDirectUrl = !string.IsNullOrWhiteSpace(meta?.FileUrl),
+            });
+        }
+
+        _targetGuard.RecordPendingSync(installation);
+
+        var sizeText = totalBytes >= 1024L * 1024 * 1024
+            ? $"{totalBytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
+            : $"{totalBytes / 1024.0 / 1024.0:F1} MB";
+
+        PendingSyncBannerText = $"检测到 {PendingSyncItems.Count} 个游戏外订阅 / 待更新 MOD（共 {sizeText}）—— 可直接预下载到游戏目录，启动 L4D2 免等待！";
+        OnPropertyChanged(nameof(HasPendingSync));
+    }
+
+    [RelayCommand]
+    private async Task PrefetchAllPendingAsync()
+    {
+        if (PendingSyncItems.Count == 0 || IsPrefetching || IsBusy) return;
+
+        var guard = _targetGuard.ValidateGameMutation(
+            "预下载工坊 MOD",
+            scopedArtifactInstallRoot: _targetGuard.PendingSyncInstallRoot,
+            scopedArtifactLabel: "待预下载队列",
+            requireScopedArtifactPresent: true);
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许执行预下载。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+
+        // 与扫描/写配置/导入共用 BusyLease 互斥：下载期间禁止另一条路径改 addonlist。
+        var lease = BeginBusy("prefetch", "正在从 Steam 官方 CDN 预下载并校验 MOD…");
+        IsPrefetching = true;
+        PrefetchPercent = 0;
+        _prefetchCts = new CancellationTokenSource();
+        var ct = _prefetchCts.Token;
+
+        var items = PendingSyncItems.ToList();
+        var succeeded = 0;
+        var unverified = 0;
+        var failed = new List<string>();
+
+        try
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var item = items[i];
+
+                if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
+                {
+                    // 再尝试刷一次最新元数据拿直链
+                    var fresh = await _workshopClient.FetchAndCacheAsync(new[] { item.WorkshopId }, ct);
+                    fresh.Items.TryGetValue(item.WorkshopId, out var freshMeta);
+                    item.Metadata = freshMeta;
+                }
+
+                if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
+                {
+                    failed.Add($"{item.Title}（无官方 CDN 直链）");
+                    continue;
+                }
+
+                var index = i + 1;
+                var total = items.Count;
+                var progress = new Progress<PrefetchProgress>(p =>
+                {
+                    PrefetchPercent = p.Percent;
+                    var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
+                    var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
+                    var speed = p.BytesPerSecond / 1024.0 / 1024.0;
+                    PrefetchProgressText = $"[{index}/{total}] {p.Title} · {p.Stage} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
+                });
+
+                var res = await _prefetcher.DownloadAndInstallAsync(
+                    installation,
+                    item.Metadata,
+                    enableInAddonList: item.RegisterNewSubscription,
+                    requireGameStopped: true,
+                    progress: progress,
+                    cancellationToken: ct);
+
+                if (res.Success)
+                {
+                    succeeded++;
+                    if (res.VersionUnverified)
+                    {
+                        unverified++;
+                    }
+                }
+                else
+                {
+                    var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
+                        ? (est.InsufficientSpaceMessage ?? res.Error)
+                        : res.Error;
+                    failed.Add($"{item.Title}（{detail}）");
+                }
+            }
+
+            var feedback = SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(succeeded, unverified, failed);
+            ShowToast(feedback.Message, feedback.Severity);
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast("已取消预下载（未完成的临时文件已清理）。", "info");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"预下载异常：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            IsPrefetching = false;
+            EndBusy(ref lease);
+            PrefetchPercent = 0;
+            PrefetchProgressText = string.Empty;
+            _prefetchCts?.Dispose();
+            _prefetchCts = null;
+        }
+
+        if (succeeded > 0)
+        {
+            await LoadAndIndexAsync(installation.InstallRoot);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelPrefetch()
+    {
+        _prefetchCts?.Cancel();
+    }
+
+    [RelayCommand]
+    private async Task DownloadMissingFromLoadedPackAsync()
+    {
+        if (IsPrefetching) return;
+        if (IsBusy)
+        {
+            ShowToast("当前有扫描或写入操作正在进行，请稍候再下载缺失 MOD。", "warning");
+            return;
+        }
+
+        var guard = _targetGuard.ValidateGameMutation(
+            "下载联机包缺失工坊 MOD",
+            scopedArtifactInstallRoot: _targetGuard.LoadedPackInstallRoot,
+            scopedArtifactLabel: "已载入的联机包清单",
+            requireScopedArtifactPresent: true);
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许下载缺失 MOD。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+
+        var missingIds = ImportItems
+            .Where(i => i.Action == ImportAction.NeedDownload && i.CanOpenWorkshop && !string.IsNullOrWhiteSpace(i.WorkshopId))
+            .Select(i => i.WorkshopId!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (missingIds.Count == 0)
+        {
+            ShowToast("没有需要云端下载的工坊 MOD。", "info");
+            return;
+        }
+
+        if (SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            ShowToast("L4D2 正在运行，请先退出游戏后再一键下载缺失的工坊 MOD。", "warning");
+            return;
+        }
+
+        var lease = BeginBusy("prefetch-pack", "正在从 Steam 官方 CDN 下载缺失的工坊 MOD…");
+        IsPrefetching = true;
+        PrefetchPercent = 0;
+        PrefetchProgressText = $"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…";
+        _prefetchCts = new CancellationTokenSource();
+
+        try
+        {
+            var ct = _prefetchCts.Token;
+            var sync = await _workshopClient.FetchAndCacheAsync(missingIds, ct);
+            var manifestByWid = _loadedManifest?.Items
+                .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
+                .GroupBy(m => m.WorkshopId!, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
+                ?? new Dictionary<string, L4D2Mods.Core.Packing.ModPackItem>(StringComparer.Ordinal);
+
+            var ok = 0;
+            var configApplied = 0;
+            var unverified = 0;
+            var mismatched = 0;
+            var fail = 0;
+            var failedNames = new List<string>();
+
+            for (var i = 0; i < missingIds.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var id = missingIds[i];
+                if (!sync.Items.TryGetValue(id, out var meta) || string.IsNullOrWhiteSpace(meta.FileUrl))
+                {
+                    fail++;
+                    failedNames.Add(id);
+                    continue;
+                }
+
+                manifestByWid.TryGetValue(id, out var manifestItem);
+                var primaryMember = manifestItem?.Members.FirstOrDefault();
+                var desiredEnabled = manifestItem?.Enabled ?? true;
+                var expectedSha = primaryMember?.Sha256;
+                long? expectedBytes = primaryMember is { Bytes: > 0 } ? primaryMember.Bytes : null;
+
+                var idx = i + 1;
+                var total = missingIds.Count;
+                var progress = new Progress<PrefetchProgress>(p =>
+                {
+                    PrefetchPercent = p.Percent;
+                    var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
+                    var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
+                    var speed = p.BytesPerSecond / 1024.0 / 1024.0;
+                    PrefetchProgressText = $"[{idx}/{total}] {p.Title} · {p.Stage} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
+                });
+
+                var res = await _prefetcher.DownloadAndInstallAsync(
+                    installation,
+                    meta,
+                    enableInAddonList: desiredEnabled,
+                    requireGameStopped: true,
+                    progress: progress,
+                    cancellationToken: ct,
+                    desiredEnabledState: desiredEnabled,
+                    expectedSha256: expectedSha,
+                    expectedBytes: expectedBytes,
+                    overwriteExisting: false);
+
+                if (res.Success)
+                {
+                    ok++;
+                    if (res.ConfigApplied) configApplied++;
+                    if (res.VersionUnverified) unverified++;
+                }
+                else if (res.VersionMismatch)
+                {
+                    mismatched++;
+                    failedNames.Add($"{(string.IsNullOrWhiteSpace(meta.Title) ? id : meta.Title)}(版本差异未采用)");
+                }
+                else
+                {
+                    fail++;
+                    var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
+                        ? (est.InsufficientSpaceMessage ?? res.Error)
+                        : res.Error;
+                    failedNames.Add($"{(string.IsNullOrWhiteSpace(meta.Title) ? id : meta.Title)}({detail})");
+                }
+            }
+
+            PrefetchPercent = 100;
+            var packPrefetchFeedback = SharePackFeedbackCoordinator.BuildPackPrefetchFeedback(
+                ok,
+                configApplied,
+                unverified,
+                mismatched,
+                fail,
+                failedNames);
+            ShowToast(packPrefetchFeedback.Message, packPrefetchFeedback.Severity);
+
+            IsPrefetching = false;
+            EndBusy(ref lease);
+            var reloadPackPath = LoadedPackPath;
+            await LoadAndIndexAsync(installation.InstallRoot);
+            if (!string.IsNullOrWhiteSpace(reloadPackPath) && File.Exists(reloadPackPath))
+            {
+                await LoadPackForImportAsync(reloadPackPath);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast("已取消云端下载。", "info");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"云端下载失败：{ex.Message}", "error");
+        }
+        finally
+        {
+            IsPrefetching = false;
+            EndBusy(ref lease);
+            PrefetchProgressText = string.Empty;
+            _prefetchCts?.Dispose();
+            _prefetchCts = null;
+        }
+    }
+
+    [RelayCommand]
+    private async Task UnsubscribeWorkshopModAsync(ModItemViewModel? mod)
+    {
+        mod ??= SelectedMod;
+        if (mod is null || !mod.IsWorkshop || string.IsNullOrWhiteSpace(mod.WorkshopId) || IsBusy) return;
+
+        var guard = _targetGuard.ValidateGameMutation("云端退订并清理本地 MOD");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许退订清理。", "warning");
+            return;
+        }
+
+        if (!_allMods.Contains(mod))
+        {
+            ShowToast("该 MOD 不属于当前已加载的游戏目录快照，已阻止退订清理。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+
+        // G5：退订前检查覆盖补丁清单是否引用此 MOD 作为来源，并在确认框里显式预警
+        var dependentRuleCount = 0;
+        try
+        {
+            var rules = _overrideService.LoadRules();
+            dependentRuleCount = rules.Count(r =>
+                string.Equals(r.WinnerStableKey, mod.StableKey, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            // 清单不可读时不阻塞退订确认框
+        }
+
+        var detail =
+            "安全三阶段防回弹机制：\n" +
+            "1. 先通过 Steamworks 官方接口向云端退订，并等待服务器返回确认；\n" +
+            "2. 核对 Steam 本地订阅缓存（550_subscriptions.vdf）已同步移除该项，杜绝过早删文件导致 Steam 重新拉取；\n" +
+            "3. 前两步全部确认后，才停用 addonlist.txt 并删除本地 VPK（执行瞬间 Steam 好友状态可能闪现一下 L4D2）。";
+
+        if (dependentRuleCount > 0)
+        {
+            detail += $"\n\n覆盖补丁引用提示：当前有 {dependentRuleCount} 条冲突覆盖规则依赖此 MOD 作为来源；" +
+                      "退订删除本地 VPK 后，现有补丁副本仍会在下次重新生成前生效，建议随后在「冲突对比」中撤销相关规则。";
+        }
+
+        var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+        {
+            Title = "Steam 创意工坊云端退订确认",
+            Message = $"确定要从 Steam 创意工坊真正取消订阅并清理「{mod.DisplayName}」(#{mod.WorkshopId}) 吗？",
+            DetailText = detail,
+            PrimaryButtonText = "确认退订并清理",
+            CancelButtonText = "取消",
+            Tone = Tone.Danger,
+            IsDestructive = true,
+            DefaultFocus = ConfirmDefaultFocus.Cancel,
+        });
+        if (confirm != ConfirmResult.Primary) return;
+
+        var lease = BeginBusy("unsubscribe", $"正在三阶段确认退订「{mod.DisplayName}」(#{mod.WorkshopId})…");
+
+        try
+        {
+            var res = await _unsubscriber.UnsubscribeAndCleanAsync(
+                installation,
+                mod.WorkshopId,
+                _lastDetection?.SteamRoot,
+                _lastDetection?.Account,
+                requireGameStopped: true);
+
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Unsubscribe, $"云端退订并清理：{mod.DisplayName}", $"Workshop #{mod.WorkshopId}");
+                ShowToast($"【云端】{res.CloudStatus} ｜ 【配置】{res.AddonListStatus} ｜ 【本地】{res.LocalCleanupStatus}", "success");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            if (res.CloudConfirmed)
+            {
+                Activity.Record(ActivityKind.Unsubscribe, $"云端已退订（本地待复核）：{mod.DisplayName}", $"Workshop #{mod.WorkshopId}");
+                ShowToast($"【云端】{res.CloudStatus} ｜ 【配置】{res.AddonListStatus} ｜ 【本地】{res.LocalCleanupStatus}", "warning");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            ShowToast($"云端退订未完成（未修改本地文件）：{res.Error}", "error");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"云端退订异常（请重新扫描确认订阅与本地状态）：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+}

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>L4D2Mods.Infrastructure</RootNamespace>
+    <AssemblyName>L4D2Mods.Infrastructure</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\L4D2Mods.Core\L4D2Mods.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ValvePak" />
+    <PackageReference Include="ValveKeyValue" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Steamworks.NET" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="L4D2Mods.Tests" />
+    <InternalsVisibleTo Include="L4D2Mods.Probe" />
+  </ItemGroup>
+
+</Project>

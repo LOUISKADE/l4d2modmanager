@@ -1,0 +1,430 @@
+using System.Diagnostics;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Indexing;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Vpk;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Lobby;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
+
+namespace L4D2Mods.Infrastructure.Scanning;
+
+/// <summary>单轮模组库扫描请求参数（零 WPF 依赖）。</summary>
+public sealed record LibraryScanRequest
+{
+    public required GameInstallation Installation { get; init; }
+
+    /// <summary>索引数据库路径；为 null 时使用 <see cref="IndexStore.DefaultDatabasePath"/>。</summary>
+    public string? DatabasePath { get; init; }
+
+    /// <summary>可选工坊元数据缓存，用于在效果/联机/冲突报告中解析更友好的显示名称。</summary>
+    public IReadOnlyDictionary<string, WorkshopItemMetadata>? CachedWorkshopMetadata { get; init; }
+
+    /// <summary>可选自定义冲突分析器（用于桌面端注入可延迟替身覆盖 A2 竞态测试）；为 null 时复用单轮扫描会话。</summary>
+    public IConflictAnalyzer? ConflictAnalyzerOverride { get; init; }
+
+    /// <summary>可选底层 VPK 读取器工厂（供测试注入计数读取器验证单轮物理打开次数）；为 null 时使用 <see cref="ValvePakVpkReader"/>。</summary>
+    public Func<IVpkReader>? BaseVpkReaderFactory { get; init; }
+
+    /// <summary>增量索引是否执行目录摘要复核（默认 true，确保同大小同 mtime 换版绝不漏判）。</summary>
+    public bool VerifyDigests { get; init; } = true;
+
+    /// <summary>增量索引只读 VPK 解析并行度（默认保守保持 1，可按需配置）。</summary>
+    public int MaxDegreeOfParallelism { get; init; } = 1;
+
+    /// <summary>单轮作用域 VPK 目录缓存条目预算（默认 250,000，离开扫描作用域立即释放）。</summary>
+    public long MaxCachedEntriesBudget { get; init; } = CachingVpkReader.DefaultMaxCachedEntriesBudget;
+}
+
+/// <summary>单轮模组库扫描完整结果（纯数据契约，供桌面端薄委托与单元测试直接断言）。</summary>
+public sealed record LibraryScanOutcome
+{
+    public required GameInstallation Installation { get; init; }
+    public required AddonListDocument BaselineDocument { get; init; }
+    public required ModDiscoveryResult Discovery { get; init; }
+    public required IReadOnlyList<string> DiscoveryDiagnostics { get; init; }
+    public required string DatabasePath { get; init; }
+    public required bool IsIndexReadOnly { get; init; }
+    public string? WriteLockOwner { get; init; }
+
+    /// <summary>
+    /// 仅当索引可写完成，或只读模式下严格按 <see cref="IndexStore.TryFindInstallationId(GameInstallation?)"/>
+    /// 命中当前安装目录时为 true；绝不回退到数据库首条其他安装记录。
+    /// </summary>
+    public required bool HasTrustedSnapshot { get; init; }
+
+    public long? MatchedInstallationId { get; init; }
+    public required int KnownInstallationCount { get; init; }
+    public IncrementalScanResult? IndexResult { get; init; }
+    public required IReadOnlyList<CachedMod> Mods { get; init; }
+    public IReadOnlyDictionary<string, string> TitleByKey { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, ModEffectAnalysis> EffectsByKey { get; init; } = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
+    public LobbyClassificationReport? ScopeReport { get; init; }
+    public ConflictReport? ConflictReport { get; init; }
+    public IReadOnlyDictionary<string, List<string>> ConflictsByMod { get; init; } = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    public required VpkReaderMetrics VpkMetrics { get; init; }
+
+    public double DiscoverMs { get; init; }
+    public double IndexMs { get; init; }
+    public double EffectAnalysisMs { get; init; }
+    public double LobbyClassifyMs { get; init; }
+    public double ConflictAnalyzeMs { get; init; }
+    public int AnalyzedMods { get; init; }
+    public int SkippedMods { get; init; }
+    public int Parallelism { get; init; } = 1;
+
+    /// <summary>汇总阶段耗时与缓存指标，生成严格脱敏的 <see cref="ScanPerformanceTelemetry"/>。</summary>
+    public ScanPerformanceTelemetry BuildTelemetry(
+        double probeMs = 0,
+        double conflictGroupMs = 0,
+        double uiCommitMs = 0,
+        double totalMs = 0,
+        int conflictGroupCount = 0,
+        bool cancelled = false) => new()
+    {
+        ProbeMs = probeMs,
+        DiscoverMs = DiscoverMs,
+        IndexMs = IndexMs,
+        EffectAnalysisMs = EffectAnalysisMs,
+        LobbyClassifyMs = LobbyClassifyMs,
+        ConflictAnalyzeMs = ConflictAnalyzeMs,
+        ConflictGroupMs = conflictGroupMs,
+        UiCommitMs = uiCommitMs,
+        TotalMs = totalMs,
+        DiscoveryEnumerations = 1,
+        LocalSourceComplete = Discovery.LocalComplete,
+        WorkshopSourceComplete = Discovery.WorkshopComplete,
+        TotalMods = Mods.Count,
+        AnalyzedMods = AnalyzedMods,
+        SkippedMods = SkippedMods,
+        IndexReused = IndexResult?.Reused ?? 0,
+        IndexRebuilt = IndexResult?.Inspected ?? 0,
+        DigestVerified = IndexResult?.DigestVerified ?? 0,
+        DigestMismatched = IndexResult?.DigestMismatched ?? 0,
+        PhysicalVpkOpens = VpkMetrics.PhysicalOpens,
+        CacheReadHits = VpkMetrics.ReadHits,
+        CacheDetailHits = VpkMetrics.DetailHits,
+        CacheFailureShortCircuits = VpkMetrics.FailureShortCircuits,
+        CacheUnstableSkipped = VpkMetrics.UnstableReadsSkipped,
+        CacheEvictions = VpkMetrics.Evictions,
+        PeakCachedEntries = VpkMetrics.PeakCachedEntries,
+        ConflictGroupCount = conflictGroupCount,
+        Parallelism = Parallelism,
+        IsReadOnlyMode = IsIndexReadOnly,
+        Cancelled = cancelled,
+    };
+}
+
+/// <summary>纯 Infrastructure 模组库扫描协调器接口（Batch D2），供桌面端注入与端到端单测。</summary>
+public interface ILibraryScanCoordinator
+{
+    Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// 统一编排单轮扫描链路（DiscoverDetailed → AddonListReader → IndexStore → IncrementalIndexer →
+/// ModEffectAnalyzer → LobbyClassifier → ConflictAnalyzer → ScanPerformanceTelemetry）：
+/// - 共享单次目录枚举、单次配置读取与单轮作用域 <see cref="CachingVpkReader.CreateScanSession"/>；
+/// - 离开扫描作用域（完成/异常/取消）确定性释放 VPK 缓存内存；
+/// - 严格保留 A1 只读模式按当前安装根精确查找（绝不回退其他安装记录、零写入）。
+/// </summary>
+public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
+{
+    public async Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Installation);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var installation = request.Installation;
+        var effectiveParallelism = Math.Max(1, request.MaxDegreeOfParallelism);
+        var dbPathToUse = string.IsNullOrWhiteSpace(request.DatabasePath)
+            ? IndexStore.DefaultDatabasePath
+            : request.DatabasePath;
+
+        var baseReader = request.BaseVpkReaderFactory?.Invoke() ?? new ValvePakVpkReader();
+        using var scanSession = CachingVpkReader.CreateScanSession(baseReader, request.MaxCachedEntriesBudget);
+
+        // 1) 在后台线程池执行发现、索引、效果分析与联机分类
+        var preConflict = await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var scanner = new ModScanner(scanSession);
+            var discoveryDiagnostics = new List<string>();
+
+            var swDiscover = Stopwatch.StartNew();
+            var discovery = scanner.DiscoverDetailed(installation, discoveryDiagnostics);
+            var doc = new AddonListReader().Read(installation.AddonListPath);
+            swDiscover.Stop();
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var swIndex = Stopwatch.StartNew();
+            IncrementalScanResult? indexRes = null;
+            IReadOnlyList<CachedMod> queriedMods;
+            string resolvedDbPath;
+            string? writeLockOwner = null;
+            long? matchedInstallId;
+            bool trustedSnapshot;
+            bool indexReadOnly;
+            int installCount;
+
+            using (var store = new IndexStore(dbPathToUse))
+            {
+                store.Initialize();
+                var existingInstalls = store.ListInstallations().Count;
+
+                if (store.IsReadOnly)
+                {
+                    // A1：只读模式严格按当前安装根目录精确查找，绝不回退 existing[0].Id，且零写入
+                    matchedInstallId = store.TryFindInstallationId(installation);
+                    queriedMods = matchedInstallId.HasValue
+                        ? store.Query(matchedInstallId.Value)
+                        : Array.Empty<CachedMod>();
+                    resolvedDbPath = store.DatabasePath;
+                    writeLockOwner = store.WriteLockOwner;
+                    trustedSnapshot = matchedInstallId.HasValue;
+                    indexReadOnly = true;
+                    installCount = existingInstalls;
+                }
+                else
+                {
+                    var installId = store.EnsureInstallation(installation);
+                    var indexer = new IncrementalIndexer(store, scanner);
+                    indexRes = indexer.Index(
+                        installation,
+                        verifyDigests: request.VerifyDigests,
+                        cancellationToken: cancellationToken,
+                        preDiscovered: discovery,
+                        preReadAddonList: doc,
+                        maxDegreeOfParallelism: effectiveParallelism);
+                    queriedMods = store.Query(installId);
+                    resolvedDbPath = store.DatabasePath;
+                    matchedInstallId = installId;
+                    trustedSnapshot = true;
+                    indexReadOnly = false;
+                    installCount = store.ListInstallations().Count;
+                }
+            }
+
+            swIndex.Stop();
+
+            if (!trustedSnapshot)
+            {
+                return new PreConflictState
+                {
+                    Scanner = scanner,
+                    Baseline = doc,
+                    Discovery = discovery,
+                    DiscoveryDiagnostics = discoveryDiagnostics,
+                    DatabasePath = resolvedDbPath,
+                    IsIndexReadOnly = indexReadOnly,
+                    WriteLockOwner = writeLockOwner,
+                    HasTrustedSnapshot = false,
+                    MatchedInstallationId = matchedInstallId,
+                    KnownInstallationCount = installCount,
+                    IndexResult = indexRes,
+                    Mods = queriedMods,
+                    DiscoverMs = swDiscover.Elapsed.TotalMilliseconds,
+                    IndexMs = swIndex.Elapsed.TotalMilliseconds,
+                };
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var workshopMeta = request.CachedWorkshopMetadata;
+            var titleMap = queriedMods.ToDictionary(
+                m => m.StableKey,
+                m => (!string.IsNullOrWhiteSpace(m.WorkshopId)
+                      && workshopMeta is not null
+                      && workshopMeta.TryGetValue(m.WorkshopId, out var wm)
+                      && !string.IsNullOrWhiteSpace(wm.Title))
+                    ? wm.Title!
+                    : m.DisplayName,
+                StringComparer.Ordinal);
+
+            var swEffects = Stopwatch.StartNew();
+            var effects = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
+            var analyzedMods = 0;
+            var skippedMods = 0;
+            foreach (var mod in queriedMods)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (string.IsNullOrWhiteSpace(mod.PrimaryPath) || !File.Exists(mod.PrimaryPath) || mod.Problem is not null)
+                {
+                    skippedMods++;
+                    continue;
+                }
+
+                try
+                {
+                    var entries = scanSession.ListEntryDetails(mod.PrimaryPath, cancellationToken).Select(e => e.Path);
+                    effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entries);
+                    analyzedMods++;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // 单个坏包不影响整库扫描
+                    skippedMods++;
+                }
+            }
+
+            swEffects.Stop();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var swLobby = Stopwatch.StartNew();
+            var scopes = new LobbyClassifier(scanSession).Classify(
+                installation,
+                includeDisabled: true,
+                titleByKey: titleMap,
+                cancellationToken: cancellationToken,
+                preDiscovered: discovery,
+                preReadAddonList: doc);
+            swLobby.Stop();
+
+            return new PreConflictState
+            {
+                Scanner = scanner,
+                Baseline = doc,
+                Discovery = discovery,
+                DiscoveryDiagnostics = discoveryDiagnostics,
+                DatabasePath = resolvedDbPath,
+                IsIndexReadOnly = indexReadOnly,
+                WriteLockOwner = writeLockOwner,
+                HasTrustedSnapshot = true,
+                MatchedInstallationId = matchedInstallId,
+                KnownInstallationCount = installCount,
+                IndexResult = indexRes,
+                Mods = queriedMods,
+                TitleByKey = titleMap,
+                EffectsByKey = effects,
+                ScopeReport = scopes,
+                DiscoverMs = swDiscover.Elapsed.TotalMilliseconds,
+                IndexMs = swIndex.Elapsed.TotalMilliseconds,
+                EffectMs = swEffects.Elapsed.TotalMilliseconds,
+                LobbyMs = swLobby.Elapsed.TotalMilliseconds,
+                AnalyzedMods = analyzedMods,
+                SkippedMods = skippedMods,
+            };
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (!preConflict.HasTrustedSnapshot)
+        {
+            return new LibraryScanOutcome
+            {
+                Installation = installation,
+                BaselineDocument = preConflict.Baseline,
+                Discovery = preConflict.Discovery,
+                DiscoveryDiagnostics = preConflict.DiscoveryDiagnostics,
+                DatabasePath = preConflict.DatabasePath,
+                IsIndexReadOnly = preConflict.IsIndexReadOnly,
+                WriteLockOwner = preConflict.WriteLockOwner,
+                HasTrustedSnapshot = false,
+                MatchedInstallationId = preConflict.MatchedInstallationId,
+                KnownInstallationCount = preConflict.KnownInstallationCount,
+                IndexResult = preConflict.IndexResult,
+                Mods = preConflict.Mods,
+                VpkMetrics = scanSession.GetMetrics(),
+                DiscoverMs = preConflict.DiscoverMs,
+                IndexMs = preConflict.IndexMs,
+                Parallelism = effectiveParallelism,
+            };
+        }
+
+        // 2) 冲突分析（默认路径在后台线程共享 scanSession / discovery / doc；自定义分析器走异步契约）
+        cancellationToken.ThrowIfCancellationRequested();
+        var swConflict = Stopwatch.StartNew();
+        ConflictReport conflicts;
+        Dictionary<string, List<string>> pathsByMod;
+        if (request.ConflictAnalyzerOverride is not null)
+        {
+            conflicts = await request.ConflictAnalyzerOverride.AnalyzeAsync(
+                installation,
+                enabledOverrides: null,
+                titleByKey: preConflict.TitleByKey,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            pathsByMod = conflicts.BuildResourcePathsByMod();
+        }
+        else
+        {
+            (conflicts, pathsByMod) = await Task.Run(() =>
+            {
+                var rep = new ConflictAnalyzer(preConflict.Scanner, scanSession).Analyze(
+                    installation,
+                    enabledOverrides: null,
+                    titleByKey: preConflict.TitleByKey,
+                    cancellationToken: cancellationToken,
+                    preDiscovered: preConflict.Discovery,
+                    preReadAddonList: preConflict.Baseline);
+                return (rep, rep.BuildResourcePathsByMod());
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
+        swConflict.Stop();
+
+        return new LibraryScanOutcome
+        {
+            Installation = installation,
+            BaselineDocument = preConflict.Baseline,
+            Discovery = preConflict.Discovery,
+            DiscoveryDiagnostics = preConflict.DiscoveryDiagnostics,
+            DatabasePath = preConflict.DatabasePath,
+            IsIndexReadOnly = preConflict.IsIndexReadOnly,
+            WriteLockOwner = preConflict.WriteLockOwner,
+            HasTrustedSnapshot = true,
+            MatchedInstallationId = preConflict.MatchedInstallationId,
+            KnownInstallationCount = preConflict.KnownInstallationCount,
+            IndexResult = preConflict.IndexResult,
+            Mods = preConflict.Mods,
+            TitleByKey = preConflict.TitleByKey,
+            EffectsByKey = preConflict.EffectsByKey,
+            ScopeReport = preConflict.ScopeReport,
+            ConflictReport = conflicts,
+            ConflictsByMod = pathsByMod,
+            VpkMetrics = scanSession.GetMetrics(),
+            DiscoverMs = preConflict.DiscoverMs,
+            IndexMs = preConflict.IndexMs,
+            EffectAnalysisMs = preConflict.EffectMs,
+            LobbyClassifyMs = preConflict.LobbyMs,
+            ConflictAnalyzeMs = swConflict.Elapsed.TotalMilliseconds,
+            AnalyzedMods = preConflict.AnalyzedMods,
+            SkippedMods = preConflict.SkippedMods,
+            Parallelism = effectiveParallelism,
+        };
+    }
+
+    private sealed class PreConflictState
+    {
+        public required ModScanner Scanner { get; init; }
+        public required AddonListDocument Baseline { get; init; }
+        public required ModDiscoveryResult Discovery { get; init; }
+        public required IReadOnlyList<string> DiscoveryDiagnostics { get; init; }
+        public required string DatabasePath { get; init; }
+        public required bool IsIndexReadOnly { get; init; }
+        public string? WriteLockOwner { get; init; }
+        public required bool HasTrustedSnapshot { get; init; }
+        public long? MatchedInstallationId { get; init; }
+        public required int KnownInstallationCount { get; init; }
+        public IncrementalScanResult? IndexResult { get; init; }
+        public required IReadOnlyList<CachedMod> Mods { get; init; }
+        public IReadOnlyDictionary<string, string> TitleByKey { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+        public IReadOnlyDictionary<string, ModEffectAnalysis> EffectsByKey { get; init; } = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
+        public LobbyClassificationReport? ScopeReport { get; init; }
+        public double DiscoverMs { get; init; }
+        public double IndexMs { get; init; }
+        public double EffectMs { get; init; }
+        public double LobbyMs { get; init; }
+        public int AnalyzedMods { get; init; }
+        public int SkippedMods { get; init; }
+    }
+}

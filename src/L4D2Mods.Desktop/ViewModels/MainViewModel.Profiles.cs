@@ -1,0 +1,803 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Core.Collections;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Lobby;
+using L4D2Mods.Infrastructure.Profiles;
+
+namespace L4D2Mods.Desktop.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    // ==================== PROFILES & MOD PICKER (F07 + v3.0 DRAFT-FIRST SWITCH) ====================
+    public ObservableCollection<ModProfile> Profiles { get; } = new();
+    public ObservableCollection<ProfileCardViewModel> ProfileCards { get; } = new();
+    public BatchObservableCollection<ModItemViewModel> ProfilePickerMods { get; } = new();
+
+    [ObservableProperty] private bool _isProfileEditorOpen;
+    [ObservableProperty] private string _newProfileName = string.Empty;
+    [ObservableProperty] private string _newProfileDescription = string.Empty;
+    [ObservableProperty] private string _newProfileRole = "coop"; // coop | personal | host
+    [ObservableProperty] private string _profilePickerSearch = string.Empty;
+    [ObservableProperty] private string _profilePickerFilter = "All"; // All | Picked | Maps
+    [ObservableProperty] private int _pickedModCount;
+    [ObservableProperty] private string _pickedTotalSizeText = "0 MB";
+    [ObservableProperty] private string _profileEditorTitle = "新建配装方案";
+    [ObservableProperty] private string _exportPackName = "我的联机方案";
+    [ObservableProperty] private string _shareSubTab = "Export"; // Export | Import
+
+    // v3.0 方案切换走草稿状态（§6.10；B3）
+    [ObservableProperty] private ModProfile? _pendingProfile;
+    [ObservableProperty] private bool _pendingProfileDiverged;
+    [ObservableProperty] private string? _activeProfileId;
+
+    public bool HasPendingProfile => PendingProfile is not null;
+
+    public string PendingProfileBannerText => PendingProfile is null
+        ? string.Empty
+        : PendingProfileDiverged
+            ? $"切换方案「{PendingProfile.Name}」（含手动调整）"
+            : $"切换方案「{PendingProfile.Name}」";
+
+    public bool HasNoProfiles => ProfileCards.Count == 0;
+
+    // ==================== HOME HERO & RAIL COMPUTED METRICS (v3.0 §4.1) ====================
+    public string HeroProfileTitle
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ActiveProfileId))
+            {
+                var matched = Profiles.FirstOrDefault(p => string.Equals(p.Id, ActiveProfileId, StringComparison.Ordinal));
+                if (matched is not null)
+                {
+                    return matched.Name;
+                }
+            }
+
+            var diskActive = ProfileCards.FirstOrDefault(c => c.IsActiveOnDisk);
+            if (diskActive is not null)
+            {
+                return diskActive.Name;
+            }
+
+            return HasInstallation ? "当前自定义配置" : "等待定位游戏目录";
+        }
+    }
+
+    public string HeroStatusSubtitle
+    {
+        get
+        {
+            if (!HasInstallation)
+            {
+                return "请先在「插件与诊断」中选择 Left 4 Dead 2 游戏目录";
+            }
+
+            if (IsReadOnlyMode)
+            {
+                return $"只读扫描模式 · 共 {TotalModCount} 项 MOD";
+            }
+
+            if (LastAppliedUtc is { } applied)
+            {
+                return $"当前生效 · 上次应用 {applied.ToLocalTime():HH:mm}";
+            }
+
+            return $"当前生效 · 共 {TotalModCount} 项本地与工坊 MOD";
+        }
+    }
+
+    public int InstalledPluginCount => (IsVmtFixInstalled ? 1 : 0) + (IsCoopFastJoinInstalled ? 1 : 0);
+    public int LobbyAllModCount => _allMods.Count(m => m.DraftEnabled && m.ScopeCode == LobbyScope.All);
+    public bool HasOpenConflicts => ConflictPathCount > 0;
+
+    private void NotifyHomeHeroPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HeroProfileTitle));
+        OnPropertyChanged(nameof(HeroStatusSubtitle));
+        OnPropertyChanged(nameof(InstalledPluginCount));
+        OnPropertyChanged(nameof(IsCoopFastJoinPartial));
+        OnPropertyChanged(nameof(LobbyAllModCount));
+        OnPropertyChanged(nameof(HasOpenConflicts));
+    }
+
+    partial void OnIsProfileEditorOpenChanged(bool value) => OnPropertyChanged(nameof(IsAnyModalOpen));
+
+    partial void OnPendingProfileChanged(ModProfile? value)
+    {
+        OnPropertyChanged(nameof(HasPendingProfile));
+        OnPropertyChanged(nameof(PendingProfileBannerText));
+        OnPropertyChanged(nameof(PendingSummaryText));
+    }
+
+    partial void OnPendingProfileDivergedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PendingProfileBannerText));
+        OnPropertyChanged(nameof(PendingSummaryText));
+    }
+
+    partial void OnProfilePickerSearchChanged(string value)
+    {
+        if (_suppressFilterRefresh) return;
+        _profilePickerSearchDebouncer.Schedule();
+    }
+
+    partial void OnProfilePickerFilterChanged(string value)
+    {
+        if (_suppressFilterRefresh) return;
+        _profilePickerSearchDebouncer.CancelPending();
+        ApplyProfilePickerFilter();
+    }
+
+    [RelayCommand] private void SetNewProfileRole(string role) => NewProfileRole = role;
+    [RelayCommand] private void SetProfilePickerFilter(string filter) => ProfilePickerFilter = filter;
+    [RelayCommand] private void SetShareSubTab(string tab) => ShareSubTab = tab;
+
+    private void OnProfileDraftApplied()
+    {
+        NotifyDraftAppliedForShell();
+        if (PendingProfile is not null)
+        {
+            ActiveProfileId = PendingProfile.Id;
+            Activity.Record(ActivityKind.Profile, $"切换方案「{PendingProfile.Name}」");
+            PendingProfile = null;
+            PendingProfileDiverged = false;
+        }
+
+        RebuildProfileCards();
+    }
+
+    private void OnProfileDraftDiscarded()
+    {
+        PendingProfile = null;
+        PendingProfileDiverged = false;
+        RebuildProfileCards();
+    }
+
+    private void UpdatePendingProfileDivergence()
+    {
+        if (PendingProfile is null)
+        {
+            PendingProfileDiverged = false;
+            return;
+        }
+
+        var normalized = ProfileStateResolver.NormalizeStates(PendingProfile.States);
+        var diverged = false;
+        foreach (var m in _allMods)
+        {
+            if (string.IsNullOrWhiteSpace(m.AddonListKey))
+            {
+                continue;
+            }
+
+            var expected = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey);
+            if (m.DraftEnabled != expected)
+            {
+                diverged = true;
+                break;
+            }
+        }
+
+        PendingProfileDiverged = diverged;
+    }
+
+    private void LoadProfiles(bool surfaceWarningToast = false)
+    {
+        var loaded = _profilePersistence.LoadAll();
+        _lastProfileLoadOutcome = loaded;
+
+        Profiles.Clear();
+        foreach (var p in loaded.Profiles)
+        {
+            Profiles.Add(p);
+        }
+
+        RebuildProfileCards();
+
+        if (!string.IsNullOrWhiteSpace(loaded.DiagnosticLine)
+            && (DiagnosticLogs.Count == 0 || !string.Equals(DiagnosticLogs[^1], loaded.DiagnosticLine, StringComparison.Ordinal)))
+        {
+            DiagnosticLogs.Add(loaded.DiagnosticLine);
+        }
+
+        if (surfaceWarningToast && !string.IsNullOrWhiteSpace(loaded.WarningMessage))
+        {
+            ShowToast(loaded.WarningMessage, loaded.IsAllCorrupted ? "error" : "warning");
+        }
+    }
+
+    private void RebuildProfileCards()
+    {
+        ProfileCards.Clear();
+
+        foreach (var p in Profiles)
+        {
+            var diff = 0;
+            var enableDiff = 0;
+            var disableDiff = 0;
+            string? mapCover = null;
+            string? fallbackCover = null;
+            var highlights = new List<string>();
+            var normalized = ProfileStateResolver.NormalizeStates(p.States);
+
+            foreach (var m in _allMods)
+            {
+                if (string.IsNullOrWhiteSpace(m.AddonListKey))
+                {
+                    continue;
+                }
+
+                var want = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey);
+                if (m.DiskEnabled != want)
+                {
+                    diff++;
+                    if (want) enableDiff++;
+                    else disableDiff++;
+                }
+
+                if (want)
+                {
+                    if (fallbackCover is null && !string.IsNullOrWhiteSpace(m.PreviewPath))
+                    {
+                        fallbackCover = m.PreviewPath;
+                    }
+
+                    if (mapCover is null && m.Mod.HasMissions && !string.IsNullOrWhiteSpace(m.PreviewPath))
+                    {
+                        mapCover = m.PreviewPath;
+                    }
+
+                    if (m.Mod.HasMissions && highlights.Count < 2)
+                    {
+                        highlights.Add($"地图：{m.DisplayName}");
+                    }
+                }
+            }
+
+            ProfileCards.Add(new ProfileCardViewModel
+            {
+                Profile = p,
+                CoverPreviewPath = mapCover ?? fallbackCover,
+                DiffCountFromDisk = diff,
+                EnableDiffCount = enableDiff,
+                DisableDiffCount = disableDiff,
+                IsPendingTarget = PendingProfile is not null && string.Equals(PendingProfile.Id, p.Id, StringComparison.Ordinal),
+                TopHighlights = highlights.Count > 0 ? string.Join(" · ", highlights) : string.Empty,
+            });
+        }
+
+        OnPropertyChanged(nameof(HasNoProfiles));
+        NotifyHomeHeroPropertiesChanged();
+    }
+
+    private void ApplyProfilePickerFilter()
+    {
+        var q = ProfilePickerSearch.Trim();
+        var matches = new List<ModItemViewModel>();
+
+        foreach (var m in _allMods)
+        {
+            if (ProfilePickerFilter == "Picked" && !m.IsPickedForProfile) continue;
+            if (ProfilePickerFilter == "Maps" && !m.Mod.HasMissions) continue;
+
+            if (!string.IsNullOrEmpty(q))
+            {
+                var hit = m.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                          || m.EffectSubtitle.Contains(q, StringComparison.OrdinalIgnoreCase)
+                          || (m.WorkshopId?.Contains(q, StringComparison.OrdinalIgnoreCase) == true);
+                if (!hit) continue;
+            }
+
+            matches.Add(m);
+        }
+
+        ProfilePickerMods.SyncWith(matches);
+    }
+
+    private void RecalculatePickedCount()
+    {
+        var picked = _allMods.Where(m => m.IsPickedForProfile).ToList();
+        PickedModCount = picked.Count;
+        var bytes = picked.Sum(m => m.Mod.TotalBytes);
+        PickedTotalSizeText = bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
+            : $"{bytes / 1024.0 / 1024.0:F1} MB";
+    }
+
+    [RelayCommand]
+    private void PickCoopRequiredForProfile()
+    {
+        foreach (var m in _allMods)
+        {
+            var isCoopEssential = !m.IsSafehousePlugin && (
+                m.ScopeCode == LobbyScope.All
+                || m.ScopeCode == LobbyScope.Host
+                || m.EffectSubtitle.Contains("地图", StringComparison.Ordinal)
+                || m.EffectSubtitle.Contains("战役", StringComparison.Ordinal));
+            m.SetPickedSilent(isCoopEssential);
+        }
+
+        RecalculatePickedCount();
+        ShowToast($"已自动勾选 {PickedModCount} 个联机必需/地图 MOD（跳过个人外观，预计 {PickedTotalSizeText}）。", "info");
+    }
+
+    [RelayCommand]
+    private void PickFromSavedProfile(ModProfile? profile)
+    {
+        if (profile is null) return;
+        var normalized = profile.States.ToDictionary(
+            kv => AddonListDocument.Normalize(kv.Key),
+            kv => kv.Value,
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var m in _allMods)
+        {
+            var picked = !string.IsNullOrWhiteSpace(m.AddonListKey)
+                         && normalized.TryGetValue(AddonListDocument.Normalize(m.AddonListKey), out var want)
+                         && want;
+            m.SetPickedSilent(picked);
+        }
+
+        ExportPackName = profile.Name;
+        RecalculatePickedCount();
+        ShowToast($"已套用方案「{profile.Name}」的 {PickedModCount} 个 MOD（预计 {PickedTotalSizeText}）。", "info");
+    }
+
+    [RelayCommand]
+    private void OpenNewProfileEditor()
+    {
+        _editingProfileId = null;
+        NewProfileName = string.Empty;
+        NewProfileDescription = string.Empty;
+        NewProfileRole = "coop";
+        ProfileEditorTitle = "新建配装方案（自由挑选本机 MOD）";
+        _suppressFilterRefresh = true;
+        try
+        {
+            _profilePickerSearchDebouncer.CancelPending();
+            ProfilePickerSearch = string.Empty;
+            ProfilePickerFilter = "All";
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+
+        PickFromCurrentEnabled();
+        ApplyProfilePickerFilter();
+        IsProfileEditorOpen = true;
+    }
+
+    [RelayCommand]
+    private void QuickSnapshotCurrentProfile()
+    {
+        var guard = _targetGuard.ValidateReadOnlyView("保存当前配装方案");
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "warning");
+            return;
+        }
+
+        var states = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _allMods)
+        {
+            if (!string.IsNullOrWhiteSpace(m.AddonListKey))
+            {
+                states[m.AddonListKey] = m.DraftEnabled;
+            }
+        }
+
+        var name = Profiles.Count == 0 ? "日常默认配置" : $"当前快照 {DateTime.Now:MM-dd HH:mm}";
+        var profile = new ModProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = name,
+            Description = $"保存自当前启用的 {states.Values.Count(v => v)} 个 MOD",
+            Role = "personal",
+            States = states,
+        };
+
+        var saveOutcome = _profilePersistence.TryUpsert(profile);
+        if (!saveOutcome.Succeeded)
+        {
+            if (!string.IsNullOrWhiteSpace(saveOutcome.DiagnosticLine))
+            {
+                DiagnosticLogs.Add(saveOutcome.DiagnosticLine);
+            }
+
+            ShowToast(saveOutcome.ErrorMessage ?? "保存方案失败，已保留原文件未覆盖。", "error");
+            return;
+        }
+
+        LoadProfiles();
+        Activity.Record(ActivityKind.Profile, $"创建快照方案「{profile.Name}」");
+        ShowToast($"已一键保存当前配置为方案「{profile.Name}」，随时可一键切回！", "success");
+    }
+
+    [RelayCommand]
+    private void CloseProfileEditor()
+    {
+        IsProfileEditorOpen = false;
+        _editingProfileId = null;
+    }
+
+    [RelayCommand]
+    private void PickFromCurrentEnabled()
+    {
+        foreach (var m in _allMods) m.SetPickedSilent(m.DraftEnabled);
+        RecalculatePickedCount();
+    }
+
+    [RelayCommand]
+    private void PickAllVisibleForProfile()
+    {
+        // C3：全选可见前强制冲刷搜索防抖，确保以最新搜索条件匹配的列表为准
+        _profilePickerSearchDebouncer.FlushNow();
+        foreach (var m in ProfilePickerMods) m.SetPickedSilent(true);
+        RecalculatePickedCount();
+    }
+
+    [RelayCommand]
+    private void ClearAllPickedForProfile()
+    {
+        foreach (var m in _allMods) m.SetPickedSilent(false);
+        RecalculatePickedCount();
+    }
+
+    [RelayCommand]
+    private void EditProfileInPicker(ModProfile? profile)
+    {
+        if (profile is null) return;
+        _editingProfileId = profile.Id;
+        NewProfileName = profile.Name;
+        NewProfileDescription = profile.Description ?? string.Empty;
+        NewProfileRole = profile.Role;
+        ProfileEditorTitle = $"编辑方案「{profile.Name}」";
+        _suppressFilterRefresh = true;
+        try
+        {
+            _profilePickerSearchDebouncer.CancelPending();
+            ProfilePickerSearch = string.Empty;
+            ProfilePickerFilter = "All";
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+
+        var normalized = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in profile.States)
+        {
+            normalized[AddonListDocument.Normalize(k)] = v;
+        }
+
+        foreach (var m in _allMods)
+        {
+            var picked = !string.IsNullOrWhiteSpace(m.AddonListKey)
+                         && normalized.TryGetValue(AddonListDocument.Normalize(m.AddonListKey), out var want)
+                         && want;
+            m.SetPickedSilent(picked);
+        }
+
+        RecalculatePickedCount();
+        ApplyProfilePickerFilter();
+        IsProfileEditorOpen = true;
+    }
+
+    [RelayCommand]
+    private void DuplicateProfile(ModProfile? profile)
+    {
+        if (profile is null) return;
+        var copy = profile with
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = $"{profile.Name} (副本)",
+            CreatedUtc = DateTimeOffset.UtcNow,
+            UpdatedUtc = DateTimeOffset.UtcNow,
+        };
+        var saveOutcome = _profilePersistence.TryUpsert(copy);
+        if (!saveOutcome.Succeeded)
+        {
+            if (!string.IsNullOrWhiteSpace(saveOutcome.DiagnosticLine))
+            {
+                DiagnosticLogs.Add(saveOutcome.DiagnosticLine);
+            }
+
+            ShowToast(saveOutcome.ErrorMessage ?? "复制方案失败，已保留原文件未覆盖。", "error");
+            return;
+        }
+
+        LoadProfiles();
+        Activity.Record(ActivityKind.Profile, $"复制方案「{copy.Name}」");
+        ShowToast($"已复制方案为「{copy.Name}」，可点击「编辑」微调。", "success");
+    }
+
+    [RelayCommand]
+    private void SavePickedAsProfile()
+    {
+        var guard = _targetGuard.ValidateReadOnlyView("保存配装方案");
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "warning");
+            return;
+        }
+
+        var name = NewProfileName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            ShowToast("请先输入方案名称（例如「周五战役开黑」或「纯净高清外观」）。", "warning");
+            return;
+        }
+
+        var states = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _allMods)
+        {
+            if (!string.IsNullOrWhiteSpace(m.AddonListKey))
+            {
+                states[m.AddonListKey] = m.IsPickedForProfile;
+            }
+        }
+
+        var profile = new ModProfile
+        {
+            Id = _editingProfileId ?? Guid.NewGuid().ToString("N")[..12],
+            Name = name,
+            Description = string.IsNullOrWhiteSpace(NewProfileDescription) ? null : NewProfileDescription.Trim(),
+            Role = NewProfileRole,
+            States = states,
+        };
+
+        var saveOutcome = _profilePersistence.TryUpsert(profile);
+        if (!saveOutcome.Succeeded)
+        {
+            if (!string.IsNullOrWhiteSpace(saveOutcome.DiagnosticLine))
+            {
+                DiagnosticLogs.Add(saveOutcome.DiagnosticLine);
+            }
+
+            // 保留编辑弹窗与用户输入内容，绝不丢失未保存修改，也不覆盖已损坏原件
+            ShowToast(saveOutcome.ErrorMessage ?? "保存方案失败，已保留原文件未覆盖。", "error");
+            return;
+        }
+
+        LoadProfiles();
+        Activity.Record(ActivityKind.Profile, $"保存方案「{profile.Name}」", $"启用 {profile.EnabledCount} 项 MOD");
+        _editingProfileId = null;
+        NewProfileName = string.Empty;
+        NewProfileDescription = string.Empty;
+        IsProfileEditorOpen = false;
+        ShowToast($"方案「{profile.Name}」已保存（包含 {profile.EnabledCount} 项启用 MOD）。", "success");
+    }
+
+    /// <summary>
+    /// v3.0 首页主动作：切换到此方案（仅生成草稿并在悬浮 Dock 确认，不跳转页面、不立即写盘；§6.10 B3）。
+    /// </summary>
+    [RelayCommand]
+    private void SwitchProfileToDraft(ModProfile? profile)
+    {
+        if (profile is null) return;
+
+        var guard = _targetGuard.ValidateReadOnlyView("切换方案到草稿");
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法切换方案。", "warning");
+            return;
+        }
+
+        PendingProfile = profile;
+        PendingProfileDiverged = false;
+        ApplyProfileToDraftInternal(profile);
+        RebuildProfileCards();
+
+        if (!HasPendingChanges)
+        {
+            ActiveProfileId = profile.Id;
+            PendingProfile = null;
+            RebuildProfileCards();
+            ShowToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", "success");
+            return;
+        }
+
+        if (IsGameRunning)
+        {
+            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
+                $"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后在底部确认应用）",
+                "warning");
+            ShowToast(msg, sev);
+            return;
+        }
+
+        var (draftMsg, draftSev) = _workspaceAutoSave.FormatActionOutcome(
+            $"已将方案「{profile.Name}」载入草稿（启用 +{PendingEnableCount} / 停用 -{PendingDisableCount}）",
+            "info",
+            "在底部确认应用即可生效");
+        ShowToast(draftMsg, draftSev);
+    }
+
+    /// <summary>一键切换至此方案（保留既有 v2 契约命令，直接安全写入并保留快照）。</summary>
+    [RelayCommand]
+    private async Task ApplyProfileDirectlyAsync(ModProfile? profile)
+    {
+        if (profile is null) return;
+        if (IsBusy)
+        {
+            ShowToast("当前有扫描/写入操作正在进行，请稍候再切换方案。", "warning");
+            return;
+        }
+
+        var guard = _targetGuard.ValidateGameMutation("套用方案", requireBaselineMatch: true);
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许套用方案。", "warning");
+            return;
+        }
+
+        PendingProfile = profile;
+        ApplyProfileToDraftInternal(profile);
+
+        if (!HasPendingChanges)
+        {
+            ActiveProfileId = profile.Id;
+            PendingProfile = null;
+            ShowToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", "success");
+            return;
+        }
+
+        if (IsGameRunning)
+        {
+            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
+                $"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后点击底部「应用更改」生效）",
+                "warning");
+            ShowToast(msg, sev);
+            return;
+        }
+
+        await ApplyDraftAsync();
+    }
+
+    /// <summary>一键选用此方案并直接启动 Left 4 Dead 2（保留为方案卡次级快捷入口）。</summary>
+    [RelayCommand]
+    private async Task PlayWithProfileAsync(ModProfile? profile)
+    {
+        if (profile is null) return;
+        if (IsBusy)
+        {
+            ShowToast("当前有扫描/写入操作正在进行，请稍候再启动游戏。", "warning");
+            return;
+        }
+
+        var guard = _targetGuard.ValidateGameMutation("套用方案并启动游戏", requireBaselineMatch: true);
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许套用方案。", "warning");
+            return;
+        }
+
+        PendingProfile = profile;
+        ApplyProfileToDraftInternal(profile);
+
+        if (HasPendingChanges)
+        {
+            await ApplyDraftAsync();
+            if (HasPendingChanges) return; // 写入失败（如游戏已在跑）则不重复启动
+        }
+        else
+        {
+            ActiveProfileId = profile.Id;
+            PendingProfile = null;
+        }
+
+        try
+        {
+            var uri = LaunchInDebugMode
+                ? "steam://rungameid/550//-condebug -conclearlog +developer 1"
+                : "steam://rungameid/550";
+            _shellService.OpenUri(uri);
+            ShowToast($"已切换至方案「{profile.Name}」并正在启动 Left 4 Dead 2！", "success");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"无法启动 Steam：{ex.Message}", "error");
+        }
+    }
+
+    [RelayCommand]
+    private void LoadProfileToDraft(ModProfile? profile)
+    {
+        if (profile is null) return;
+        var guard = _targetGuard.ValidateReadOnlyView("载入方案到草稿");
+        if (!guard.Allowed)
+        {
+            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法载入方案。", "warning");
+            return;
+        }
+
+        PendingProfile = profile;
+        ApplyProfileToDraftInternal(profile);
+        ActiveSection = "Mods";
+        var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
+            $"已将方案「{profile.Name}」载入草稿（{PendingChangeCount} 项差异）",
+            "info",
+            "确认后点底部「应用更改」");
+        ShowToast(msg, sev);
+    }
+
+    private void ApplyProfileToDraftInternal(ModProfile profile)
+    {
+        var normalized = ProfileStateResolver.NormalizeStates(profile.States);
+
+        foreach (var m in _allMods)
+        {
+            if (string.IsNullOrWhiteSpace(m.AddonListKey))
+            {
+                continue;
+            }
+
+            // 方案是完整快照：不在方案里的新 MOD 默认关闭，避免「方案卡显示当前正在使用，实际多加载了别的 MOD」。
+            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey));
+        }
+
+        RecalculatePending();
+    }
+
+    [RelayCommand]
+    private async Task DeleteProfileAsync(ModProfile? profile)
+    {
+        if (profile is null) return;
+        var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+        {
+            Title = "删除方案确认",
+            Message = $"确定要删除本地方案「{profile.Name}」吗？（不会删除任何 MOD 文件）",
+            PrimaryButtonText = "删除方案",
+            CancelButtonText = "取消",
+            Tone = Tone.Danger,
+            IsDestructive = true,
+            DefaultFocus = ConfirmDefaultFocus.Cancel,
+        });
+        if (confirm != ConfirmResult.Primary) return;
+
+        var deleteOutcome = _profilePersistence.TryDelete(profile.Id);
+        if (!deleteOutcome.Succeeded)
+        {
+            if (!string.IsNullOrWhiteSpace(deleteOutcome.DiagnosticLine))
+            {
+                DiagnosticLogs.Add(deleteOutcome.DiagnosticLine);
+            }
+
+            ShowToast(deleteOutcome.ErrorMessage ?? "删除方案失败，已保留原文件未覆盖。", "error");
+            return;
+        }
+
+        if (PendingProfile is not null && string.Equals(PendingProfile.Id, profile.Id, StringComparison.Ordinal))
+        {
+            PendingProfile = null;
+            PendingProfileDiverged = false;
+        }
+
+        LoadProfiles();
+        Activity.Record(ActivityKind.Profile, $"删除方案「{profile.Name}」");
+        ShowToast($"已删除方案「{profile.Name}」。", "info");
+    }
+
+    [RelayCommand]
+    private async Task ExportSpecificProfileAsync(ModProfile? profile)
+    {
+        if (profile is null) return;
+        var normEnabled = profile.States
+            .Where(kv => kv.Value)
+            .Select(kv => AddonListDocument.Normalize(kv.Key))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var keys = _allMods
+            .Where(m => !string.IsNullOrWhiteSpace(m.AddonListKey)
+                        && normEnabled.Contains(AddonListDocument.Normalize(m.AddonListKey)))
+            .Select(m => m.StableKey)
+            .ToHashSet(StringComparer.Ordinal);
+
+        await ExportInternalAsync(keys, profile.Name);
+    }
+}

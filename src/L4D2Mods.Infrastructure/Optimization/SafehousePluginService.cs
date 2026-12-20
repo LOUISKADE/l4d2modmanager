@@ -1,0 +1,588 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
+using ValvePak;
+
+namespace L4D2Mods.Infrastructure.Optimization;
+
+public enum CoopFastJoinState
+{
+    NotInstalled = 0,
+    PartiallyInstalled = 1,
+    Installed = 2,
+}
+
+public sealed record BrokenVmtEntry
+{
+    public required string SourceVpkPath { get; init; }
+    public required string SourceVpkName { get; init; }
+    public required string EntryPath { get; init; }
+    public required string Reason { get; init; }
+    public required byte[] FixedBytes { get; init; }
+}
+
+public sealed record PluginOperationResult
+{
+    public required bool Success { get; init; }
+    public string? Message { get; init; }
+    public string? Error { get; init; }
+    public int AffectedCount { get; init; }
+    public IReadOnlyList<string> Details { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// 安全屋「一键插拔」内置插件服务（零 AI、零 VAC 风险、绝不修改原工坊 VPK）：
+/// 1. VMT 材质着色器无损修复 MOD（_01_l4d2mods_vmt_fix.vpk）：扫描并修正模型材质错写为 LightmappedGeneric 的坏 .vmt；
+/// 2. 联机秒进防卡顿配置插件：以带标记块方式向 autoexec.cfg / listenserver.cfg 安全插拔 cl_downloadfilter none + sv_consistency 0。
+/// </summary>
+public sealed class SafehousePluginService
+{
+    public const string VmtFixPatchFileName = "_01_l4d2mods_vmt_fix.vpk";
+
+    private const string CoopMarkerStart = "// >>> L4D2ModManager:CoopFastJoin START <<<";
+    private const string CoopMarkerEnd = "// >>> L4D2ModManager:CoopFastJoin END <<<";
+
+    private static readonly Regex LightmappedShaderRegex = new(
+        @"^(\s*""?)LightmappedGeneric(""?\b)",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+
+    private static readonly Regex ModelShaderParamRegex = new(
+        @"\$(?:phong|halflambert|lightwarptexture|rimlight|model)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private readonly string _workRoot;
+
+    public SafehousePluginService(string? workRoot = null)
+    {
+        _workRoot = workRoot ?? L4D2Mods.Infrastructure.Persistence.AppDataPaths.RootDirectory;
+    }
+
+    public static bool IsManagedPluginFileName(string? addonListKey) =>
+        string.Equals(addonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(addonListKey, VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsVmtFixInstalled(GameInstallation installation)
+    {
+        var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
+        if (!File.Exists(patchPath)) return false;
+        var doc = new AddonListReader().Read(installation.AddonListPath);
+        return doc.Exists && doc.Find(VmtFixPatchFileName)?.Enabled == true;
+    }
+
+    public IReadOnlyList<BrokenVmtEntry> ScanBrokenModelVmts(IReadOnlyList<string> vpkPaths)
+    {
+        var found = new Dictionary<string, BrokenVmtEntry>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var vpkPath in vpkPaths)
+        {
+            if (string.IsNullOrWhiteSpace(vpkPath) || !File.Exists(vpkPath)) continue;
+            var fileName = Path.GetFileName(vpkPath);
+            if (IsManagedPluginFileName(fileName)) continue;
+
+            try
+            {
+                using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
+                if (pkg.Entries is null) continue;
+
+                foreach (var (_, entries) in pkg.Entries)
+                {
+                    foreach (var entry in entries)
+                    {
+                        var path = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (!path.EndsWith(".vmt", StringComparison.Ordinal)) continue;
+                        if (entry.TotalLength is 0 or > 65536) continue;
+
+                        pkg.ReadEntry(entry, out var bytes, validateCrc: false);
+                        if (bytes is null || bytes.Length == 0) continue;
+
+                        var text = Encoding.UTF8.GetString(bytes);
+                        if (!LightmappedShaderRegex.IsMatch(text)) continue;
+
+                        var isModelPath = path.StartsWith("materials/models/", StringComparison.Ordinal);
+                        var hasModelParams = ModelShaderParamRegex.IsMatch(text);
+                        if (!isModelPath && !hasModelParams) continue;
+
+                        var fixedText = LightmappedShaderRegex.Replace(text, "${1}VertexLitGeneric${2}", 1);
+                        found[path] = new BrokenVmtEntry
+                        {
+                            SourceVpkPath = vpkPath,
+                            SourceVpkName = fileName,
+                            EntryPath = path,
+                            Reason = isModelPath ? "模型目录错用墙壁着色器" : "含模型光照参数但错用墙壁着色器",
+                            FixedBytes = new UTF8Encoding(false).GetBytes(fixedText),
+                        };
+                    }
+                }
+            }
+            catch
+            {
+                // 单个损坏 VPK 不阻断其余扫描
+            }
+        }
+
+        return found.Values
+            .OrderBy(x => x.SourceVpkName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.EntryPath, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public PluginOperationResult InstallVmtFixMod(
+        GameInstallation installation,
+        IReadOnlyList<string> enabledVpkPaths,
+        bool requireGameStopped = true)
+    {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再插上修复 MOD。" };
+        }
+
+        var broken = ScanBrokenModelVmts(enabledVpkPaths);
+        if (broken.Count == 0)
+        {
+            return new PluginOperationResult
+            {
+                Success = false,
+                Error = "当前启用的 MOD 未扫描到错写 LightmappedGeneric 的模型材质，无需生成修复补丁。",
+            };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
+        var staged = patchPath + $".{Guid.NewGuid():N}.tmp";
+        var backup = staged + ".bak";
+        var applier = new AddonListApplier(_workRoot);
+        string? journal = null;
+        bool replaced = false;
+
+        try
+        {
+            var reader = new AddonListReader();
+            var config = reader.Read(installation.AddonListPath);
+            if (!config.Exists || config.Problem is not null)
+            {
+                throw new IOException(config.Problem ?? "缺少 addonlist.txt，无法登记修复 MOD。");
+            }
+
+            var vpkEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["addoninfo.txt"] = new UTF8Encoding(false).GetBytes(
+                    "\"AddonInfo\"\r\n" +
+                    "{\r\n" +
+                    "\taddonSteamAppID\t\t550\r\n" +
+                    "\taddontitle\t\t\"[安全屋插件] 3D模型材质着色器无损修复补丁\"\r\n" +
+                    "\taddonversion\t\t\"1.0\"\r\n" +
+                    "\taddonauthor\t\t\"L4D2ModManager\"\r\n" +
+                    $"\taddondescription\t\"自动无损修正 {broken.Count} 个错写为 LightmappedGeneric 的模型材质，消除刷屏报错与不渲染问题，可随时一键拔除。\"\r\n" +
+                    "}\r\n"),
+            };
+
+            foreach (var item in broken)
+            {
+                vpkEntries[item.EntryPath] = item.FixedBytes;
+            }
+
+            VpkPatchWriter.WriteVpk1(staged, vpkEntries);
+            var verify = new ValvePakVpkReader().Read(staged);
+            if (!verify.Succeeded || verify.EntryCount != vpkEntries.Count)
+            {
+                throw new IOException($"修复 MOD 校验失败：{verify.Error}");
+            }
+
+            var edit = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = true });
+            if (edit.Changed)
+            {
+                var applyRes = applier.Apply(installation, edit, requireGameStopped);
+                if (!applyRes.Success) throw new IOException(applyRes.Error);
+                journal = applyRes.JournalPath;
+            }
+
+            if (File.Exists(patchPath))
+            {
+                File.Replace(staged, patchPath, backup);
+            }
+            else
+            {
+                File.Move(staged, patchPath);
+            }
+            replaced = true;
+
+            return new PluginOperationResult
+            {
+                Success = true,
+                AffectedCount = broken.Count,
+                Message = $"已插上安全屋着色器修复 MOD（修复 {broken.Count} 个坏材质），原 MOD 未改动。",
+                Details = broken.Select(b => $"{b.SourceVpkName} → {b.EntryPath}").ToList(),
+            };
+        }
+        catch (Exception ex)
+        {
+            if (replaced)
+            {
+                try
+                {
+                    if (File.Exists(backup)) File.Move(backup, patchPath, overwrite: true);
+                    else File.Delete(patchPath);
+                }
+                catch { }
+            }
+
+            if (journal is not null)
+            {
+                try { applier.Revert(journal); } catch { }
+            }
+
+            return new PluginOperationResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+        finally
+        {
+            try { File.Delete(staged); } catch { }
+            try { File.Delete(backup); } catch { }
+        }
+    }
+
+    public PluginOperationResult RemoveVmtFixMod(GameInstallation installation, bool requireGameStopped = true)
+    {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除修复 MOD。" };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
+        var applier = new AddonListApplier(_workRoot);
+        try
+        {
+            var reader = new AddonListReader();
+            var config = reader.Read(installation.AddonListPath);
+            if (config.Exists && config.Problem is null && config.Find(VmtFixPatchFileName)?.Enabled == true)
+            {
+                var edit = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = false });
+                if (edit.Changed)
+                {
+                    var res = applier.Apply(installation, edit, requireGameStopped);
+                    if (!res.Success) throw new IOException(res.Error);
+                }
+            }
+
+            if (File.Exists(patchPath))
+            {
+                File.Delete(patchPath);
+            }
+
+            return new PluginOperationResult
+            {
+                Success = true,
+                Message = "已一键拔除安全屋着色器修复 MOD，原游戏与原 MOD 均保持完好。",
+            };
+        }
+        catch (Exception ex)
+        {
+            return new PluginOperationResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+    }
+
+    public CoopFastJoinState GetCoopFastJoinState(GameInstallation installation)
+    {
+        var autoexec = Path.Combine(installation.GameDataRoot, "cfg", "autoexec.cfg");
+        var listen = Path.Combine(installation.GameDataRoot, "cfg", "listenserver.cfg");
+        var hasAuto = HasMarkerBlock(autoexec);
+        var hasListen = HasMarkerBlock(listen);
+        if (hasAuto && hasListen) return CoopFastJoinState.Installed;
+        if (hasAuto || hasListen) return CoopFastJoinState.PartiallyInstalled;
+        return CoopFastJoinState.NotInstalled;
+    }
+
+    public bool IsCoopFastJoinInstalled(GameInstallation installation) =>
+        GetCoopFastJoinState(installation) == CoopFastJoinState.Installed;
+
+    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation)
+    {
+        var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
+        var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
+        var listen = Path.Combine(cfgDir, "listenserver.cfg");
+
+        return ApplyTwoCfgFilesAtomically(
+            cfgDir,
+            (autoexec, raw => ComputeUpsertedCfgBytes(raw, new[] { "cl_downloadfilter none", "sv_consistency 0" })),
+            (listen, raw => ComputeUpsertedCfgBytes(raw, new[] { "sv_consistency 0" })),
+            "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0；游戏内提速效果未实测）。");
+    }
+
+    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation)
+    {
+        var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
+        var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
+        var listen = Path.Combine(cfgDir, "listenserver.cfg");
+
+        return ApplyTwoCfgFilesAtomically(
+            cfgDir,
+            (autoexec, ComputeRemovedCfgBytes),
+            (listen, ComputeRemovedCfgBytes),
+            "已一键拔除联机秒进防卡顿配置块，你的原有 cfg 编码、换行与内容完整保留。");
+    }
+
+    private sealed record CfgFileSnapshot(string Path, bool Existed, byte[]? OriginalBytes, string? OriginalSha256);
+
+    private static PluginOperationResult ApplyTwoCfgFilesAtomically(
+        string cfgDir,
+        (string Path, Func<byte[]?, byte[]?> Transform) file1,
+        (string Path, Func<byte[]?, byte[]?> Transform) file2,
+        string successMessage)
+    {
+        Directory.CreateDirectory(cfgDir);
+
+        CfgFileSnapshot snap1, snap2;
+        byte[]? target1, target2;
+        try
+        {
+            snap1 = CaptureCfgSnapshot(file1.Path);
+            snap2 = CaptureCfgSnapshot(file2.Path);
+            target1 = file1.Transform(snap1.OriginalBytes);
+            target2 = file2.Transform(snap2.OriginalBytes);
+        }
+        catch (Exception ex)
+        {
+            return new PluginOperationResult
+            {
+                Success = false,
+                Error = $"读取原有配置失败（未改动任何文件）：{ex.GetType().Name}: {ex.Message}",
+            };
+        }
+
+        string? staged1 = null;
+        string? staged2 = null;
+        bool committed1 = false;
+        string? written1Sha = null;
+
+        try
+        {
+            // 先把两份目标内容暂存并校验，确保磁盘可写且字节完整
+            if (target1 is not null)
+            {
+                staged1 = StageAndVerify(file1.Path, target1);
+            }
+            if (target2 is not null)
+            {
+                staged2 = StageAndVerify(file2.Path, target2);
+            }
+
+            // 提交文件 1
+            if (staged1 is not null)
+            {
+                CommitStagedFile(staged1, file1.Path);
+                staged1 = null;
+                committed1 = true;
+                written1Sha = Sha256Hex(target1!);
+            }
+
+            // 提交文件 2
+            if (staged2 is not null)
+            {
+                CommitStagedFile(staged2, file2.Path);
+                staged2 = null;
+            }
+
+            return new PluginOperationResult
+            {
+                Success = true,
+                AffectedCount = 2,
+                Message = successMessage,
+            };
+        }
+        catch (Exception ex)
+        {
+            var rollbackNote = string.Empty;
+            if (committed1)
+            {
+                rollbackNote = RollbackCfgFile(snap1, written1Sha);
+            }
+
+            var err = string.IsNullOrEmpty(rollbackNote)
+                ? $"两文件原子写入失败（已回滚全部变更）：{ex.GetType().Name}: {ex.Message}"
+                : $"写入失败（{ex.GetType().Name}: {ex.Message}）；{rollbackNote}";
+
+            return new PluginOperationResult { Success = false, Error = err };
+        }
+        finally
+        {
+            if (staged1 is not null) { try { File.Delete(staged1); } catch { } }
+            if (staged2 is not null) { try { File.Delete(staged2); } catch { } }
+        }
+    }
+
+    private static CfgFileSnapshot CaptureCfgSnapshot(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return new CfgFileSnapshot(path, false, null, null);
+        }
+
+        var bytes = File.ReadAllBytes(path);
+        return new CfgFileSnapshot(path, true, bytes, Sha256Hex(bytes));
+    }
+
+    private static string StageAndVerify(string targetPath, byte[] bytes)
+    {
+        var staged = targetPath + $".l4d2mods-{Guid.NewGuid():N}.tmp";
+        File.WriteAllBytes(staged, bytes);
+        var actual = File.ReadAllBytes(staged);
+        if (!actual.AsSpan().SequenceEqual(bytes))
+        {
+            throw new IOException($"暂存文件校验不一致：{Path.GetFileName(targetPath)}");
+        }
+        return staged;
+    }
+
+    private static void CommitStagedFile(string stagedPath, string targetPath)
+    {
+        // 若目标已被外部进程独占锁住，先以写入探测或直接 Replace/Move，会立刻抛 IOException 触发回滚
+        if (File.Exists(targetPath))
+        {
+            using (var probe = new FileStream(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                // 确认无独占锁
+            }
+        }
+        File.Move(stagedPath, targetPath, overwrite: true);
+    }
+
+    private static string RollbackCfgFile(CfgFileSnapshot snap, string? writtenSha)
+    {
+        var name = Path.GetFileName(snap.Path);
+        try
+        {
+            if (File.Exists(snap.Path) && writtenSha is not null)
+            {
+                var currentSha = Sha256Hex(File.ReadAllBytes(snap.Path));
+                if (!string.Equals(currentSha, writtenSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    var backupPath = WriteRecoveryBackup(snap);
+                    return $"检测到 {name} 在写入后被外部并发修改，未覆盖该文件；原始恢复副本已保存至 {backupPath}。";
+                }
+            }
+
+            if (!snap.Existed)
+            {
+                if (File.Exists(snap.Path)) File.Delete(snap.Path);
+                return string.Empty;
+            }
+
+            var tmp = snap.Path + $".rollback-{Guid.NewGuid():N}.tmp";
+            File.WriteAllBytes(tmp, snap.OriginalBytes!);
+            File.Move(tmp, snap.Path, overwrite: true);
+            return string.Empty;
+        }
+        catch (Exception rbEx)
+        {
+            var backupPath = WriteRecoveryBackup(snap);
+            return $"回滚 {name} 失败（{rbEx.Message}），{name} 仍有变更；原始恢复副本已保存至 {backupPath}。";
+        }
+    }
+
+    private static string WriteRecoveryBackup(CfgFileSnapshot snap)
+    {
+        var backupPath = snap.Path + $".l4d2mods-recovery-{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
+        try
+        {
+            if (snap.Existed && snap.OriginalBytes is not null)
+            {
+                File.WriteAllBytes(backupPath, snap.OriginalBytes);
+            }
+            else
+            {
+                File.WriteAllText(backupPath, "// Original file did not exist before L4D2ModManager operation.\r\n", new UTF8Encoding(false));
+            }
+        }
+        catch { }
+        return backupPath;
+    }
+
+    private static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    private static bool HasMarkerBlock(string path)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            var raw = File.ReadAllBytes(path);
+            var (text, _) = DecodePreservingBom(raw);
+            return text.Contains(CoopMarkerStart, StringComparison.Ordinal)
+                   && text.Contains(CoopMarkerEnd, StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static byte[] ComputeUpsertedCfgBytes(byte[]? raw, IReadOnlyList<string> lines)
+    {
+        var (existing, encoding) = DecodePreservingBom(raw);
+        var nl = existing.Contains("\r\n", StringComparison.Ordinal) || string.IsNullOrEmpty(existing) ? "\r\n" : "\n";
+        var cleaned = StripMarkerBlock(existing).TrimEnd('\r', '\n');
+
+        var block = string.Join(nl, new[] { CoopMarkerStart }.Concat(lines).Concat(new[] { CoopMarkerEnd }));
+        var finalContent = string.IsNullOrEmpty(cleaned)
+            ? block + nl
+            : cleaned + nl + nl + block + nl;
+
+        return EncodePreservingBom(finalContent, encoding);
+    }
+
+    private static byte[]? ComputeRemovedCfgBytes(byte[]? raw)
+    {
+        if (raw is null) return null; // 原先不存在，无需操作
+        var (existing, encoding) = DecodePreservingBom(raw);
+        if (!existing.Contains(CoopMarkerStart, StringComparison.Ordinal)) return null;
+
+        var nl = existing.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var cleaned = StripMarkerBlock(existing).TrimEnd('\r', '\n');
+        var finalContent = string.IsNullOrEmpty(cleaned) ? string.Empty : cleaned + nl;
+        return EncodePreservingBom(finalContent, encoding);
+    }
+
+    private static (string Text, Encoding Encoding) DecodePreservingBom(byte[]? raw)
+    {
+        if (raw is null || raw.Length == 0) return (string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
+            return (Encoding.UTF8.GetString(raw, 3, raw.Length - 3), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+            return (Encoding.Unicode.GetString(raw, 2, raw.Length - 2), new UnicodeEncoding(bigEndian: false, byteOrderMark: true));
+        if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
+            return (Encoding.BigEndianUnicode.GetString(raw, 2, raw.Length - 2), new UnicodeEncoding(bigEndian: true, byteOrderMark: true));
+        return (Encoding.UTF8.GetString(raw), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static byte[] EncodePreservingBom(string text, Encoding encoding)
+    {
+        var preamble = encoding.GetPreamble();
+        var body = encoding.GetBytes(text);
+        if (preamble.Length == 0) return body;
+        var combined = new byte[preamble.Length + body.Length];
+        Buffer.BlockCopy(preamble, 0, combined, 0, preamble.Length);
+        Buffer.BlockCopy(body, 0, combined, preamble.Length, body.Length);
+        return combined;
+    }
+
+    private static string StripMarkerBlock(string text)
+    {
+        var startIdx = text.IndexOf(CoopMarkerStart, StringComparison.Ordinal);
+        if (startIdx < 0) return text;
+        var endIdx = text.IndexOf(CoopMarkerEnd, startIdx, StringComparison.Ordinal);
+        if (endIdx < 0) return text;
+        endIdx += CoopMarkerEnd.Length;
+        while (endIdx < text.Length && (text[endIdx] == '\r' || text[endIdx] == '\n')) endIdx++;
+
+        var before = text[..startIdx].TrimEnd('\r', '\n');
+        var after = text[endIdx..].TrimStart('\r', '\n');
+        if (string.IsNullOrEmpty(before)) return after;
+        if (string.IsNullOrEmpty(after)) return before;
+        var nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        return before + nl + after;
+    }
+}

@@ -1,0 +1,146 @@
+<UserControl x:Class="L4D2Mods.Desktop.Views.Modals.ConfirmDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:L4D2Mods.Desktop.Controls"
+             xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
+             KeyboardNavigation.TabNavigation="Cycle"
+             FocusManager.IsFocusScope="True"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True"
+             Visibility="{Binding IsConfirmOpen, Converter={StaticResource BoolToVis}}">
+    <Grid Background="{DynamicResource Brush.Surface.Scrim}">
+        <Grid Width="476"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              Margin="24"
+              DataContext="{Binding Confirm}">
+            <Grid.RenderTransform>
+                <TranslateTransform Y="0" />
+            </Grid.RenderTransform>
+            <Grid.Style>
+                <Style TargetType="{x:Type Grid}">
+                    <Style.Triggers>
+                        <Trigger Property="IsVisible" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                         From="0"
+                                                         To="1"
+                                                         Duration="{StaticResource Motion.Base}"
+                                                         EasingFunction="{StaticResource Ease.Out}" />
+                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)"
+                                                         From="8"
+                                                         To="0"
+                                                         Duration="{StaticResource Motion.Slow}"
+                                                         EasingFunction="{StaticResource Ease.Out}" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+
+            <ContentControl Style="{StaticResource Style.Elevation3}">
+                <StackPanel Margin="20,18,20,18">
+                    <!-- Header -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <controls:Icon Size="17" Margin="0,0,9,0">
+                            <controls:Icon.Style>
+                                <Style TargetType="{x:Type controls:Icon}">
+                                    <Setter Property="Data" Value="{StaticResource Icon.Info}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:Tone.Pending}">
+                                            <Setter Property="Data" Value="{StaticResource Icon.Warning}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:Tone.Danger}">
+                                            <Setter Property="Data" Value="{StaticResource Icon.Warning}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Danger.Fg}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:Tone.Patched}">
+                                            <Setter Property="Data" Value="{StaticResource Icon.Info}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Patched.Fg}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:Tone.Ok}">
+                                            <Setter Property="Data" Value="{StaticResource Icon.Check}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Ok.Fg}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </controls:Icon.Style>
+                        </controls:Icon>
+                        <TextBlock Text="{Binding Title}"
+                                   Style="{StaticResource Style.Text.TitleS}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- Body Message -->
+                    <TextBlock Text="{Binding Message}"
+                               Style="{StaticResource Style.Text.Body}"
+                               Foreground="{DynamicResource Brush.Text.Secondary}"
+                               LineHeight="20"
+                               TextWrapping="Wrap"
+                               Margin="0,12,0,0" />
+
+                    <!-- Optional Monospace Detail Box -->
+                    <Border Margin="0,12,0,0"
+                            Padding="10,8"
+                            Background="{DynamicResource Brush.Surface.Sunken}"
+                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                            CornerRadius="{StaticResource Radius.S}"
+                            Visibility="{Binding HasDetailText, Converter={StaticResource BoolToVis}}">
+                        <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                            <TextBlock Text="{Binding DetailText}"
+                                       Style="{StaticResource Style.Text.Mono}"
+                                       TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Action Footer (DefaultFocus explicitly assigned via code-behind per §6.6) -->
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,18,0,0">
+                        <Button x:Name="CancelButton"
+                                Style="{StaticResource Style.Button}"
+                                Height="30"
+                                Padding="14,0"
+                                Margin="0,0,8,0"
+                                Content="{Binding CancelButtonText}"
+                                Command="{Binding CancelCommand}" />
+
+                        <Button x:Name="SecondaryButton"
+                                Style="{StaticResource Style.Button}"
+                                Height="30"
+                                Padding="14,0"
+                                Margin="0,0,8,0"
+                                Content="{Binding SecondaryButtonText}"
+                                Visibility="{Binding HasSecondaryButton, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding ConfirmSecondaryCommand}" />
+
+                        <!-- Non-destructive: bone-white Primary; Destructive: canonical Style.Button.Danger -->
+                        <Button x:Name="PrimaryButton"
+                                Style="{StaticResource Style.Button.Primary}"
+                                Height="30"
+                                Padding="16,0"
+                                Content="{Binding PrimaryButtonText}"
+                                Visibility="{Binding IsDestructive, Converter={StaticResource InvBoolToVis}}"
+                                Command="{Binding ConfirmPrimaryCommand}" />
+
+                        <Button x:Name="DestructivePrimaryButton"
+                                Style="{StaticResource Style.Button.Danger}"
+                                Height="30"
+                                Padding="16,0"
+                                Content="{Binding PrimaryButtonText}"
+                                Visibility="{Binding IsDestructive, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding ConfirmPrimaryCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </ContentControl>
+        </Grid>
+    </Grid>
+</UserControl>

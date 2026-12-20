@@ -1,0 +1,579 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Vpk;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Vpk;
+
+namespace L4D2Mods.Infrastructure.Diagnostics;
+
+public sealed record CrashSuspectMod
+{
+    public required string StableKey { get; init; }
+    public required string DisplayName { get; init; }
+    public required IReadOnlyList<string> MatchedPaths { get; init; }
+    public required string Reason { get; init; }
+}
+
+public sealed record CrashDiagnosisReport
+{
+    public required string ReportId { get; init; }
+    public required DateTimeOffset CapturedUtc { get; init; }
+    public required bool IsAbnormalExit { get; init; }
+    public int? ExitCode { get; init; }
+    public double PeakWorkingSetMb { get; init; }
+    public double PeakVirtualMemoryMb { get; init; }
+    public double RunDurationSeconds { get; init; }
+    public string? FaultingModule { get; init; }
+    public string? FaultingExceptionCode { get; init; }
+    public string? LatestMdmpPath { get; init; }
+    public required string PrimaryCauseTitle { get; init; }
+    public required string PrimaryCauseExplanation { get; init; }
+    public required string SuggestedAction { get; init; }
+    public required IReadOnlyList<CrashSuspectMod> SuspectMods { get; init; }
+    public required IReadOnlyList<string> KeyErrorLines { get; init; }
+    public required IReadOnlyList<string> ConsoleLogTail { get; init; }
+    public required IReadOnlyList<string> EnabledModNames { get; init; }
+    public string? ConsoleLogPath { get; init; }
+}
+
+/// <summary>
+/// 零 VAC 风险的 L4D2 崩溃与运行诊断分析器（PCL2 风格）：
+/// 1) 结合 console.log（官方 -condebug 参数生成）、Windows 事件日志故障 DLL、最新 .mdmp 与 32 位内存峰值；
+/// 2) 把报错日志中的资源路径反查本机已启用 VPK，精准定位嫌疑肇事 MOD；
+/// 3) 一键导出完整报错诊断包（.zip）与可直接发给朋友/AI 的脱敏摘要。
+/// </summary>
+public sealed class CrashAnalyzer
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private static readonly Regex ResourcePathRegex = new(
+        @"\b((?:models|materials|sound|scripts|maps|missions|particles|resource)[\\/][a-zA-Z0-9_\-/\.\\]+\.[a-zA-Z0-9]{2,5})\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly string[] ErrorKeywords =
+    {
+        "error", "failed", "missing", "overflow", "ed_alloc", "out of memory",
+        "bad inline", "corrupt", "consistency", "an error has occured", "script",
+        "cannot load", "couldn't load", "host_error", "engine error", "fatal",
+        "exception", "crash", "invalid", "mismatch",
+    };
+
+    private readonly string _reportsDir;
+
+    public CrashAnalyzer(string? reportsDirectory = null)
+    {
+        _reportsDir = reportsDirectory ?? DefaultReportsDirectory;
+    }
+
+    public static string DefaultReportsDirectory =>
+        L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("crash-reports");
+
+    public string LatestReportPath => Path.Combine(_reportsDir, "latest-report.json");
+
+    public sealed record ConsoleCheckpoint(string Path, long Length, byte[] LastBytes);
+
+    public static ConsoleCheckpoint? CaptureConsole(string gameDataRoot)
+    {
+        var path = Path.Combine(gameDataRoot, "console.log");
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var length = file.Length;
+            var sample = new byte[(int)Math.Min(128, length)];
+            file.Position = length - sample.Length;
+            file.ReadExactly(sample);
+            return new(path, length, sample);
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    public CrashDiagnosisReport Analyze(
+        GameInstallation installation,
+        int? exitCode,
+        double peakWorkingSetMb,
+        double peakVirtualMb,
+        DateTimeOffset sessionStartUtc,
+        TimeSpan runDuration,
+        IReadOnlyDictionary<string, string>? titleByKey = null,
+        ConsoleCheckpoint? consoleCheckpoint = null)
+    {
+        var consoleLogPath = Path.Combine(installation.GameDataRoot, "console.log");
+        var tail = File.GetLastWriteTimeUtc(consoleLogPath) >= sessionStartUtc.UtcDateTime
+            ? ReadTailLines(consoleLogPath, 200, consoleCheckpoint)
+            : Array.Empty<string>();
+        var keyErrors = ExtractKeyErrorLines(tail);
+
+        var (faultModule, faultException) = TryQueryWindowsCrashEvent(sessionStartUtc);
+        var latestMdmp = FindRecentMdmp(installation.InstallRoot, sessionStartUtc);
+
+        var abnormal = (exitCode.HasValue && exitCode.Value != 0)
+                       || latestMdmp is not null
+                       || faultModule is not null
+                       || keyErrors.Any(l => l.Contains("engine error", StringComparison.OrdinalIgnoreCase)
+                                             || l.Contains("host_error", StringComparison.OrdinalIgnoreCase)
+                                             || l.Contains("ed_alloc", StringComparison.OrdinalIgnoreCase));
+
+        // 反查肇事 MOD（把报错行里出现的资源路径反查本机已启用的 VPK）
+        var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors.Count > 0 ? keyErrors : tail.TakeLast(60).ToList(), titleByKey);
+
+        var (causeTitle, causeExplain, advice) = DiagnoseRootCause(
+            exitCode, peakWorkingSetMb, peakVirtualMb, faultModule, faultException, keyErrors, suspects, latestMdmp);
+
+        var report = new CrashDiagnosisReport
+        {
+            ReportId = $"crash-{DateTime.Now:yyyyMMdd-HHmmss}",
+            CapturedUtc = DateTimeOffset.UtcNow,
+            IsAbnormalExit = abnormal,
+            ExitCode = exitCode,
+            PeakWorkingSetMb = Math.Round(peakWorkingSetMb, 1),
+            PeakVirtualMemoryMb = Math.Round(peakVirtualMb, 1),
+            RunDurationSeconds = Math.Round(runDuration.TotalSeconds, 1),
+            FaultingModule = faultModule,
+            FaultingExceptionCode = faultException,
+            LatestMdmpPath = latestMdmp,
+            PrimaryCauseTitle = causeTitle,
+            PrimaryCauseExplanation = causeExplain,
+            SuggestedAction = advice,
+            SuspectMods = suspects,
+            KeyErrorLines = keyErrors,
+            ConsoleLogTail = tail,
+            EnabledModNames = enabledNames,
+            ConsoleLogPath = File.Exists(consoleLogPath) ? consoleLogPath : null,
+        };
+
+        SaveLatest(report);
+        return report;
+    }
+
+    public CrashDiagnosisReport? LoadLatest()
+    {
+        if (!File.Exists(LatestReportPath)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<CrashDiagnosisReport>(File.ReadAllText(LatestReportPath, Encoding.UTF8), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public string FormatPlainTextSummary(CrashDiagnosisReport r)
+    {
+        var sb = new StringBuilder(2048);
+        sb.AppendLine("================ L4D2 崩溃与运行诊断报告 ================");
+        sb.AppendLine($"报告编号   : {r.ReportId}");
+        sb.AppendLine($"捕获时间   : {r.CapturedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"退出状态   : {(r.IsAbnormalExit ? "异常退出 / 崩溃" : "正常退出 / 手动体检")}" +
+                      (r.ExitCode.HasValue ? $" (ExitCode=0x{r.ExitCode.Value:X8} / {r.ExitCode.Value})" : string.Empty));
+        sb.AppendLine($"运行时长   : {r.RunDurationSeconds:F0} 秒");
+        sb.AppendLine($"内存峰值   : 物理 {r.PeakWorkingSetMb:F0} MB / 虚拟 {r.PeakVirtualMemoryMb:F0} MB（32位进程上限约 3200 MB）");
+        if (!string.IsNullOrWhiteSpace(r.FaultingModule))
+        {
+            sb.AppendLine($"故障模块   : {r.FaultingModule} ({r.FaultingExceptionCode ?? "-"})");
+        }
+        if (!string.IsNullOrWhiteSpace(r.LatestMdmpPath))
+        {
+            sb.AppendLine($"崩溃转储   : {Path.GetFileName(r.LatestMdmpPath)}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"【初步结论】 {r.PrimaryCauseTitle}");
+        sb.AppendLine($"【原因分析】 {r.PrimaryCauseExplanation}");
+        sb.AppendLine($"【建议操作】 {r.SuggestedAction}");
+
+        if (r.SuspectMods.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"【反查到的嫌疑 MOD ({r.SuspectMods.Count} 个)】");
+            foreach (var s in r.SuspectMods)
+            {
+                sb.AppendLine($"  - {s.DisplayName} [{s.StableKey}]");
+                sb.AppendLine($"    证据：{s.Reason}（涉及：{string.Join(", ", s.MatchedPaths.Take(3))}）");
+            }
+        }
+
+        if (r.KeyErrorLines.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"【console.log 关键报错行 (最近 {Math.Min(25, r.KeyErrorLines.Count)} 条)】");
+            foreach (var line in r.KeyErrorLines.TakeLast(25))
+            {
+                sb.AppendLine("  " + line);
+            }
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"【本次启用的 MOD 共 {r.EnabledModNames.Count} 项】");
+        foreach (var name in r.EnabledModNames.Take(40))
+        {
+            sb.AppendLine("  • " + name);
+        }
+        if (r.EnabledModNames.Count > 40)
+        {
+            sb.AppendLine($"  … 其余 {r.EnabledModNames.Count - 40} 项见压缩包内 03-enabled-mods.txt");
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>像 PCL2 一样一键导出完整报错诊断压缩包（.zip）。</summary>
+    public void ExportReportZip(CrashDiagnosisReport report, string outputZipPath)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(outputZipPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        var temp = outputZipPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+            {
+                WriteZipText(zip, "00-崩溃诊断摘要.txt", FormatPlainTextSummary(report));
+                WriteZipText(zip, "01-report.json", JsonSerializer.Serialize(report, JsonOptions));
+                WriteZipText(zip, "02-console-tail.log",
+                    report.ConsoleLogTail.Count > 0
+                        ? string.Join(System.Environment.NewLine, report.ConsoleLogTail)
+                        : "未检测到 console.log（建议在管理器中勾选「诊断模式启动」以自动捕获完整引擎日志）。");
+                WriteZipText(zip, "03-enabled-mods.txt", string.Join(System.Environment.NewLine, report.EnabledModNames));
+            }
+
+            File.Move(temp, outputZipPath, overwrite: true);
+        }
+        catch
+        {
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); } catch { }
+            }
+
+            throw;
+        }
+    }
+
+    internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
+        int? exitCode,
+        double peakWorkingSetMb,
+        double peakVirtualMb,
+        string? faultModule,
+        string? faultException,
+        IReadOnlyList<string> keyErrors,
+        IReadOnlyList<CrashSuspectMod> suspects,
+        string? latestMdmp)
+    {
+        var joined = string.Join("\n", keyErrors);
+
+        if (joined.Contains("ED_Alloc: no free edicts", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "地图实体数超出引擎上限 (ED_Alloc)",
+                "Source 引擎单局最多支持 2048 个动态实体。当前地图或刷怪/特效/武器脚本生成的实体过多导致直接崩溃。",
+                "停用额外刷怪/多特感/大量特效脚本 MOD，或换一张实体开销更低的地图。"
+            );
+        }
+
+        if (peakVirtualMb >= 2850 || peakWorkingSetMb >= 2500
+            || joined.Contains("out of memory", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("failed to lock vertex buffer", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(faultModule, "tier0.dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "32 位进程内存耗尽闪退 (OOM)",
+                $"L4D2 是 32 位游戏，可用虚拟内存上限约 3.2 GB（本次峰值：物理 {peakWorkingSetMb:F0} MB / 虚拟 {peakVirtualMb:F0} MB）。同时启用过多高精度 3D 模型或 4K 贴图极易触发闪退。",
+                "1) 在游戏视频设置中将「页池内存可用性」调为「低」；2) 停用部分大体积角色/枪械高模 MOD 或建一个轻量开黑方案。"
+            );
+        }
+
+        if (string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("bad inline", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("vertex", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "3D 模型渲染异常 (studiorender.dll)",
+                "游戏在渲染某个 3D 模型（骨骼、顶点或材质绑定异常）时发生崩溃。",
+                suspects.Count > 0
+                    ? $"优先停用下方反查到的嫌疑 MOD（{suspects[0].DisplayName}），再启动测试。"
+                    : "排查最近新启用的人物/特感/武器 3D 模型替换 MOD。"
+            );
+        }
+
+        if (string.Equals(faultModule, "materialsystem.dll", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(faultModule, "shaderapidx9.dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "贴图材质 / DX9 渲染崩溃",
+                $"故障发生在渲染模块 {faultModule}，常见于损坏的 .vtf 贴图、过大的贴图分辨率或显存不足。",
+                suspects.Count > 0
+                    ? $"优先停用嫌疑 MOD「{suspects[0].DisplayName}」，并降低游戏内纹理/着色器细节。"
+                    : "检查最近启用的高清贴图包或地图材质 MOD，并在游戏设置中将页池内存设为「低」。"
+            );
+        }
+
+        if (string.Equals(faultModule, "vscript.dll", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(faultModule, "server.dll", StringComparison.OrdinalIgnoreCase)
+            || joined.Contains("AN ERROR HAS OCCURED", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "玩法脚本 / 服务端逻辑报错",
+                "检测到 VScript 脚本或服务端逻辑（server.dll）异常，通常由不兼容的脚本 MOD 或战役自定义脚本冲突引起。",
+                suspects.Count > 0
+                    ? $"优先停用嫌疑脚本 MOD「{suspects[0].DisplayName}」。"
+                    : "停用最近启用的玩法脚本/刷怪/AI 修改类 MOD 后重试。"
+            );
+        }
+
+        if (joined.Contains("consistency", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "联机一致性校验未通过 (sv_consistency)",
+                "目标服务器开启了严格模型/文件一致性检查，本地某个替换模型/脚本 MOD 被服务器拒绝。",
+                suspects.Count > 0
+                    ? $"停用被服务器拒绝的 MOD「{suspects[0].DisplayName}」，或切换至纯净联机方案。"
+                    : "在「方案选择」中切换为不含特感/武器模型改动的联机方案，或让房主关闭 sv_consistency。"
+            );
+        }
+
+        if ((exitCode.HasValue && exitCode.Value != 0) || latestMdmp is not null || faultModule is not null)
+        {
+            return (
+                $"游戏异常退出（{(faultModule ?? $"代码 0x{exitCode ?? 0:X8}")}）",
+                $"检测到游戏非正常退出（退出码 {exitCode?.ToString() ?? "未知"}，故障模块 {faultModule ?? "未记录"}，异常 {faultException ?? "-"}）。",
+                suspects.Count > 0
+                    ? $"日志尾部指向嫌疑 MOD「{suspects[0].DisplayName}」，建议先停用它并导出一份报错压缩包留档。"
+                    : "建议导出报错压缩包，并在下次启动时保持「诊断模式启动」勾选，以便捕获更详细的 console.log。"
+            );
+        }
+
+        return (
+            "未检测到致命崩溃特征",
+            "本次运行未捕获到明显的异常退出码或崩溃转储文件（或游戏为正常退出）。",
+            "如果游戏刚才确实闪退了，请确保勾选「诊断模式启动」后复现一次，并导出诊断报告。"
+        );
+    }
+
+    private static (IReadOnlyList<CrashSuspectMod> Suspects, IReadOnlyList<string> EnabledNames) MatchSuspectMods(
+        GameInstallation installation,
+        IReadOnlyList<string> errorLines,
+        IReadOnlyDictionary<string, string>? titleByKey)
+    {
+        var mentionedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in errorLines)
+        {
+            foreach (Match m in ResourcePathRegex.Matches(line))
+            {
+                mentionedPaths.Add(m.Groups[1].Value.Replace('\\', '/').TrimStart('/').ToLowerInvariant());
+            }
+        }
+
+        var scanner = new ModScanner();
+        var vpkReader = new ValvePakVpkReader();
+        var addonList = new AddonListReader().Read(installation.AddonListPath);
+        var groups = scanner.Discover(installation);
+
+        var enabledNames = new List<string>();
+        var suspects = new List<CrashSuspectMod>();
+
+        foreach (var group in groups)
+        {
+            if (addonList.Find(group.RelativeKey)?.Enabled != true) continue;
+
+            var name = titleByKey is not null && titleByKey.TryGetValue(group.Key, out var t) && !string.IsNullOrWhiteSpace(t)
+                ? t
+                : Path.GetFileNameWithoutExtension(group.Primary.Name);
+            enabledNames.Add(name);
+
+            if (mentionedPaths.Count == 0 || !group.HasIndex) continue;
+
+            try
+            {
+                var entries = vpkReader.ListEntries(group.Primary.FullName);
+                var hits = entries
+                    .Select(e => e.Replace('\\', '/').TrimStart('/').ToLowerInvariant())
+                    .Where(e => mentionedPaths.Contains(e))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(5)
+                    .ToList();
+
+                if (hits.Count > 0)
+                {
+                    suspects.Add(new CrashSuspectMod
+                    {
+                        StableKey = group.Key,
+                        DisplayName = name,
+                        MatchedPaths = hits,
+                        Reason = $"崩溃前引擎报错提到的 {hits.Count} 个资源文件由此 MOD 提供",
+                    });
+                }
+            }
+            catch
+            {
+                // 单包损坏跳过
+            }
+        }
+
+        return (suspects.OrderByDescending(s => s.MatchedPaths.Count).ToList(), enabledNames);
+    }
+
+    private static IReadOnlyList<string> ReadTailLines(string path, int maxLines, ConsoleCheckpoint? checkpoint)
+    {
+        if (!File.Exists(path)) return Array.Empty<string>();
+        try
+        {
+            var queue = new Queue<string>(maxLines + 1);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (checkpoint is not null && string.Equals(checkpoint.Path, path, StringComparison.OrdinalIgnoreCase)
+                && checkpoint.Length <= fs.Length && checkpoint.LastBytes.Length <= checkpoint.Length)
+            {
+                fs.Position = checkpoint.Length - checkpoint.LastBytes.Length;
+                var sample = new byte[checkpoint.LastBytes.Length];
+                fs.ReadExactly(sample);
+                if (!sample.AsSpan().SequenceEqual(checkpoint.LastBytes)) fs.Position = 0;
+            }
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            while (sr.ReadLine() is string line)
+            {
+                if (queue.Count >= maxLines) queue.Dequeue();
+                queue.Enqueue(line);
+            }
+
+            return queue.ToList();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private static IReadOnlyList<string> ExtractKeyErrorLines(IReadOnlyList<string> tail)
+    {
+        var list = new List<string>();
+        foreach (var line in tail)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            if (ErrorKeywords.Any(k => line.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(line.Trim());
+            }
+        }
+
+        return list;
+    }
+
+    private static string? FindRecentMdmp(string installRoot, DateTimeOffset sinceUtc)
+    {
+        if (!Directory.Exists(installRoot)) return null;
+        try
+        {
+            return Directory.EnumerateFiles(installRoot, "*.mdmp", SearchOption.TopDirectoryOnly)
+                .Select(p => new FileInfo(p))
+                .Where(f => f.LastWriteTimeUtc >= sinceUtc.UtcDateTime)
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault()?.FullName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>通过 Windows 内置 wevtutil 查询最近一次 left4dead2.exe 崩溃事件（Event ID 1000）的故障模块与异常码（零额外依赖、普通用户可读）。</summary>
+    private static (string? Module, string? ExceptionCode) TryQueryWindowsCrashEvent(DateTimeOffset sinceUtc)
+    {
+        try
+        {
+            var sinceIso = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z");
+            var psi = new ProcessStartInfo("wevtutil.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+            psi.ArgumentList.Add("qe");
+            psi.ArgumentList.Add("Application");
+            psi.ArgumentList.Add($"/q:*[System[(EventID=1000) and TimeCreated[@SystemTime>='{sinceIso}']]]");
+            psi.ArgumentList.Add("/c:10");
+            psi.ArgumentList.Add("/rd:true");
+            psi.ArgumentList.Add("/f:text");
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return (null, null);
+
+            var output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(3000);
+
+            if (string.IsNullOrWhiteSpace(output)) return (null, null);
+
+            foreach (var block in output.Split("Event[", StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!block.Contains("left4dead2.exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+                var parsed = ParseFaultingEventBlock(block);
+                return (parsed.Module ?? "left4dead2.exe", parsed.ExceptionCode);
+            }
+        }
+        catch
+        {
+            // 非 Windows 或事件服务不可用时优雅降级
+        }
+
+        return (null, null);
+    }
+
+    /// <summary>
+    /// 从 Windows Application Error 事件文本提取故障模块与异常码。
+    /// 事件块前面还有进程 time stamp（也是 0xXXXXXXXX），因此异常码必须认准 Exception code 字段。
+    /// </summary>
+    internal static (string? Module, string? ExceptionCode) ParseFaultingEventBlock(string block)
+    {
+        string? module = null;
+        foreach (Match m in Regex.Matches(block, @"\b([a-zA-Z0-9_\-]+\.dll)\b", RegexOptions.IgnoreCase))
+        {
+            module = m.Groups[1].Value;
+            break;
+        }
+
+        var exMatch = Regex.Match(block, @"Exception code:\s*(0x[0-9a-fA-F]{8})", RegexOptions.IgnoreCase);
+        if (!exMatch.Success)
+        {
+            exMatch = Regex.Match(block, @"0x[0-9a-fA-F]{8}");
+        }
+
+        return (module, exMatch.Success ? exMatch.Groups[1].Success ? exMatch.Groups[1].Value : exMatch.Value : null);
+    }
+
+    private void SaveLatest(CrashDiagnosisReport report)
+    {
+        try
+        {
+            Directory.CreateDirectory(_reportsDir);
+            var temp = LatestReportPath + $".{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(report, JsonOptions), new UTF8Encoding(false));
+            File.Move(temp, LatestReportPath, overwrite: true);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void WriteZipText(ZipArchive zip, string entryName, string content)
+    {
+        var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+        using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        sw.Write(content);
+    }
+}

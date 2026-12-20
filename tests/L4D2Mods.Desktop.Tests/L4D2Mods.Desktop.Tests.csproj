@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>L4D2Mods.Desktop.Tests</RootNamespace>
+    <AssemblyName>L4D2Mods.Desktop.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- .NET 10 SDK：dotnet test 走 Microsoft.Testing.Platform，不再支持 VSTest 兼容层 -->
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\src\L4D2Mods.Desktop\Assets\app.ico" Link="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\L4D2Mods.Desktop\L4D2Mods.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\L4D2Mods.Core\L4D2Mods.Core.csproj" />
+    <ProjectReference Include="..\..\src\L4D2Mods.Infrastructure\L4D2Mods.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+</Project>

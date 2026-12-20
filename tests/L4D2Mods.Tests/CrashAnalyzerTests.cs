@@ -1,0 +1,136 @@
+using System.IO.Compression;
+using System.Text;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Vpk;
+using Xunit;
+
+namespace L4D2Mods.Tests;
+
+public sealed class CrashAnalyzerTests : IDisposable
+{
+    private readonly string _root;
+    private readonly GameInstallation _installation;
+
+    public CrashAnalyzerTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), $"l4d2mods-crash-{Guid.NewGuid():N}");
+        var gameData = Path.Combine(_root, "left4dead2");
+        Directory.CreateDirectory(Path.Combine(gameData, "addons", "workshop"));
+
+        _installation = new GameInstallation
+        {
+            SteamLibraryRoot = _root,
+            InstallRoot = _root,
+            GameDataRoot = gameData,
+            InstallDirectoryName = "Left 4 Dead 2",
+            ManifestValid = true,
+            IsUsable = true,
+        };
+
+        File.WriteAllText(_installation.AddonListPath, "\"AddonList\"\n{\n\t\"workshop\\999999.vpk\"\t\t\"1\"\n}\n", new UTF8Encoding(false));
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            try { Directory.Delete(_root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Identifies_suspect_mod_from_console_log_and_exports_zip_report()
+    {
+        // 创建一个包含出错模型路径的启用 VPK
+        var vpkPath = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpkPath, new Dictionary<string, byte[]>
+        {
+            ["models/survivors/survivor_gambler.mdl"] = Encoding.UTF8.GetBytes("FAKE-MDL"),
+        });
+
+        // 模拟 console.log 里的报错记录
+        var consoleLog = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(consoleLog,
+            "Loading map c1m1_hotel\n" +
+            "Error: Vertex File for 'models/survivors/survivor_gambler.mdl' checksum bad inline!\n",
+            new UTF8Encoding(false));
+
+        var analyzer = new CrashAnalyzer(Path.Combine(_root, "reports"));
+        var report = analyzer.Analyze(
+            _installation,
+            exitCode: unchecked((int)0xC0000005),
+            peakWorkingSetMb: 1850,
+            peakVirtualMb: 2100,
+            DateTimeOffset.UtcNow.AddMinutes(-5),
+            TimeSpan.FromMinutes(5),
+            new Dictionary<string, string> { ["workshop:999999"] = "测试尼克模型包" });
+
+        Assert.True(report.IsAbnormalExit);
+        Assert.Single(report.SuspectMods);
+        Assert.Equal("测试尼克模型包", report.SuspectMods[0].DisplayName);
+
+        // 持久化与重新读取
+        var loaded = analyzer.LoadLatest();
+        Assert.NotNull(loaded);
+        Assert.Equal(report.ReportId, loaded!.ReportId);
+
+        // 导出 PCL2 风格诊断 ZIP 包
+        var zipPath = Path.Combine(_root, "diag.zip");
+        analyzer.ExportReportZip(report, zipPath);
+        Assert.True(File.Exists(zipPath));
+
+        using var zip = ZipFile.OpenRead(zipPath);
+        Assert.NotNull(zip.GetEntry("00-崩溃诊断摘要.txt"));
+        Assert.NotNull(zip.GetEntry("01-report.json"));
+        Assert.NotNull(zip.GetEntry("02-console-tail.log"));
+        Assert.NotNull(zip.GetEntry("03-enabled-mods.txt"));
+    }
+
+    [Fact]
+    public void Diagnoses_32bit_oom_when_virtual_memory_peaks_high()
+    {
+        var (title, _, _) = CrashAnalyzer.DiagnoseRootCause(
+            exitCode: -1,
+            peakWorkingSetMb: 2650,
+            peakVirtualMb: 3100,
+            faultModule: "tier0.dll",
+            faultException: "0xC0000005",
+            Array.Empty<string>(),
+            Array.Empty<CrashSuspectMod>(),
+            null);
+
+        Assert.Contains("内存耗尽", title);
+    }
+
+    [Fact]
+    public void Backslash_console_log_paths_still_find_the_suspect_mod()
+    {
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk"), new Dictionary<string, byte[]>
+        {
+            ["models/survivors/survivor_gambler.mdl"] = Encoding.UTF8.GetBytes("FAKE-MDL"),
+        });
+        File.WriteAllText(
+            Path.Combine(_installation.GameDataRoot, "console.log"),
+            "Error: Vertex File for 'models\\survivors\\survivor_gambler.mdl' checksum bad inline!\n",
+            new UTF8Encoding(false));
+
+        var report = new CrashAnalyzer(Path.Combine(_root, "reports"))
+            .Analyze(_installation, -1, 100, 200, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromMinutes(1));
+
+        Assert.Contains(report.SuspectMods, s => s.StableKey == "workshop:999999");
+    }
+
+    [Fact]
+    public void Event_block_timestamp_is_not_used_as_exception_code()
+    {
+        const string block = "Faulting application name: left4dead2.exe, version: 1.0.0.0, time stamp: 0x5f2a1b3c\n" +
+                             "Exception code: 0xc0000005\n" +
+                             "Faulting module name: engine.dll, version: 1.0.0.0, time stamp: 0x12345678\n";
+
+        var parsed = CrashAnalyzer.ParseFaultingEventBlock(block);
+
+        Assert.Equal("engine.dll", parsed.Module);
+        Assert.Equal("0xc0000005", parsed.ExceptionCode);
+    }
+}

@@ -1,0 +1,13 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- Default 96 DPI (scale = 1.0) hairline tokens; updated dynamically by DpiService on Window.Loaded and DpiChanged. -->
+    <sys:Double x:Key="Dpi.HairlineValue">1</sys:Double>
+    <Thickness x:Key="Dpi.Hairline">1</Thickness>
+    <Thickness x:Key="Dpi.Hairline.Top">0,1,0,0</Thickness>
+    <Thickness x:Key="Dpi.Hairline.Bottom">0,0,0,1</Thickness>
+    <Thickness x:Key="Dpi.Hairline.Left">1,0,0,0</Thickness>
+    <Thickness x:Key="Dpi.Hairline.Right">0,0,1,0</Thickness>
+
+</ResourceDictionary>

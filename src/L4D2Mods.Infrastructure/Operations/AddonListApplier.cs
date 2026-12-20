@@ -1,0 +1,886 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Steam;
+
+namespace L4D2Mods.Infrastructure.Operations;
+
+/// <summary>写入阶段。与规格第 6 节的名字对齐，便于核对 journal。</summary>
+public static class ApplyStage
+{
+    public const string Prepared = "prepared";
+    public const string SnapshotTaken = "snapshot-taken";
+    public const string Staged = "staged";
+    public const string StagedVerified = "staged-verified";
+    public const string FilesPlaced = "files-placed";
+    public const string ConfigWritten = "config-written";
+    public const string Verified = "verified";
+    public const string RolledBack = "rolled-back";
+    public const string Failed = "failed";
+}
+
+/// <summary>
+/// 一次写入操作的持久化记录。放在 journal 目录里，进程崩溃后据此判断实际状态。
+/// </summary>
+public sealed record ApplyJournal
+{
+    public required string OperationId { get; init; }
+    public required DateTimeOffset StartedUtc { get; init; }
+    public DateTimeOffset? FinishedUtc { get; init; }
+    public string? NormalizedInstallRoot { get; init; }
+    public required string TargetPath { get; init; }
+    public required string Stage { get; init; }
+    public bool BeforeExists { get; init; }
+    public string? BeforeSha256 { get; init; }
+    public string? AfterSha256 { get; init; }
+    public string? SnapshotPath { get; init; }
+    public string? StagedPath { get; init; }
+    public string? Error { get; init; }
+    public IReadOnlyList<string> Log { get; init; } = Array.Empty<string>();
+}
+
+public sealed record ApplyResult
+{
+    public required bool Success { get; init; }
+    public required string Stage { get; init; }
+    public string? Error { get; init; }
+    public string? OperationId { get; init; }
+    public string? JournalPath { get; init; }
+    public string? SnapshotPath { get; init; }
+    public string? BeforeSha256 { get; init; }
+    public string? AfterSha256 { get; init; }
+    public bool RolledBack { get; init; }
+    public required IReadOnlyList<string> Log { get; init; }
+}
+
+/// <summary>
+/// addonlist.txt 的**真写**路径：快照 → 暂存 → 校验暂存 → 原子替换 → 读回校验。
+///
+/// 每一阶段都写 journal，任何一步失败都按快照回滚。
+/// **前置条件由调用方保证**：已取得写锁、游戏未运行、编辑结果已算好。
+///
+/// 之所以每一步都要读回比对：文件和 SQLite 无法跨系统一次提交，
+/// 只能靠「写前快照 + 写后读回 + 幂等恢复」来弥合（规格第 6 节）。
+/// </summary>
+public sealed class AddonListApplier
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly string _workDir;
+
+    public AddonListApplier(string workDirectory)
+    {
+        _workDir = workDirectory;
+    }
+
+    public string WorkDirectory => _workDir;
+
+    public static string DefaultWorkDirectory =>
+        L4D2Mods.Infrastructure.Persistence.AppDataPaths.RootDirectory;
+
+    /// <summary>所有 addonlist.txt 写入者共用的跨进程写锁目标路径。</summary>
+    internal static string ConfigLockTargetPath(string workDirectory) =>
+        Path.Combine(workDirectory, "addonlist");
+
+    internal static bool IsPathWithinDirectory(string candidatePath, string allowedDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(allowedDirectory))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullCandidate = Path.GetFullPath(candidatePath);
+            var fullAllowed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(allowedDirectory))
+                              + Path.DirectorySeparatorChar;
+            return fullCandidate.StartsWith(fullAllowed, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <param name="requireGameStopped">
+    /// true 时若检测到游戏进程仍在跑就直接拒绝（规格：基础版在退出后或下次启动前应用）。
+    /// </param>
+    public ApplyResult Apply(
+        GameInstallation installation,
+        AddonEditResult edit,
+        bool requireGameStopped = true,
+        CancellationToken cancellationToken = default)
+    {
+        var log = new List<string>();
+        var operationId = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..22];
+        var journalDir = Path.Combine(_workDir, "journal");
+        var journalPath = Path.Combine(journalDir, $"{operationId}.json");
+
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
+        }
+
+        if (edit.Warnings.Count > 0)
+        {
+            return Fail(ApplyStage.Prepared,
+                "配置无法安全编辑，本次未写入：" + string.Join("；", edit.Warnings),
+                log, operationId, journalPath);
+        }
+
+        if (!edit.Changed)
+        {
+            log.Add("编辑结果没有变化，不写盘。");
+            return new ApplyResult
+            {
+                Success = true,
+                Stage = ApplyStage.Verified,
+                OperationId = operationId,
+                JournalPath = journalPath,
+                BeforeSha256 = edit.NewSha256,
+                AfterSha256 = edit.NewSha256,
+                Log = log,
+            };
+        }
+
+        // 所有 addonlist.txt 写入者（主窗口、联机包安装、插件、工坊预下载、退订）共用这一把进程间锁。
+        // 锁必须在读取 before 快照之前拿到，否则两个进程可以同时通过基线复核。
+        using var writeLock = WriteLock.TryAcquire(ConfigLockTargetPath(_workDir), "addonlist");
+        if (!writeLock.IsHeld)
+        {
+            return Fail(ApplyStage.Prepared,
+                $"另一个进程正在写入 addonlist.txt（{writeLock.OwnerInfo}），本次未改动配置。",
+                log, operationId, journalPath);
+        }
+
+        return ApplyWithLockHeld(installation, edit, requireGameStopped: false, cancellationToken, operationId);
+    }
+
+    /// <summary>
+    /// 供已持有 <see cref="ConfigLockTargetPath"/> 的父事务（如 <c>ConflictOverrideService</c>）调用，
+    /// 避免在同线程重入不可重入的操作系统独占锁。
+    /// </summary>
+    internal ApplyResult ApplyWithLockHeld(
+        GameInstallation installation,
+        AddonEditResult edit,
+        bool requireGameStopped = false,
+        CancellationToken cancellationToken = default,
+        string? preAllocatedOperationId = null)
+    {
+        var log = new List<string>();
+        var operationId = preAllocatedOperationId ?? $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..22];
+        var target = installation.AddonListPath;
+
+        var snapshotDir = Path.Combine(_workDir, "snapshots");
+        var journalDir = Path.Combine(_workDir, "journal");
+        Directory.CreateDirectory(snapshotDir);
+        Directory.CreateDirectory(journalDir);
+
+        var journalPath = Path.Combine(journalDir, $"{operationId}.json");
+
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
+        }
+
+        if (edit.Warnings.Count > 0)
+        {
+            return Fail(ApplyStage.Prepared,
+                "配置无法安全编辑，本次未写入：" + string.Join("；", edit.Warnings),
+                log, operationId, journalPath);
+        }
+
+        if (!edit.Changed)
+        {
+            log.Add("编辑结果没有变化，不写盘。");
+            return new ApplyResult
+            {
+                Success = true,
+                Stage = ApplyStage.Verified,
+                OperationId = operationId,
+                JournalPath = journalPath,
+                BeforeSha256 = edit.NewSha256,
+                AfterSha256 = edit.NewSha256,
+                Log = log,
+            };
+        }
+
+        bool beforeExists = File.Exists(target);
+        byte[]? beforeBytes = null;
+        string? beforeSha = null;
+
+        try
+        {
+            if (beforeExists)
+            {
+                beforeBytes = File.ReadAllBytes(target);
+                beforeSha = Convert.ToHexString(SHA256.HashData(beforeBytes));
+                log.Add($"原文件 {beforeBytes.Length} 字节，sha256={Short(beforeSha)}");
+            }
+            else
+            {
+                log.Add("原文件不存在；本次写入会新建。");
+            }
+        }
+        catch (Exception ex)
+        {
+            return Fail(ApplyStage.Prepared, $"读取原文件失败：{ex.GetType().Name}: {ex.Message}", log, operationId, journalPath);
+        }
+
+        if (edit.BaselineSha256 is not null && edit.BaselineSha256 != beforeSha)
+            return Fail(ApplyStage.Prepared, "配置在编辑后已改变，请刷新后重试。", log, operationId, journalPath);
+
+        var journal = new ApplyJournal
+        {
+            OperationId = operationId,
+            StartedUtc = DateTimeOffset.Now,
+            NormalizedInstallRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot),
+            TargetPath = target,
+            Stage = ApplyStage.Prepared,
+            BeforeExists = beforeExists,
+            BeforeSha256 = beforeSha,
+            AfterSha256 = edit.NewSha256,
+            Log = log.ToArray(),
+        };
+        WriteJournal(journalPath, journal);
+
+        // 1) 快照
+        string? snapshotPath = null;
+        if (beforeExists && beforeBytes is not null)
+        {
+            snapshotPath = Path.Combine(snapshotDir, $"{operationId}.addonlist.txt");
+            try
+            {
+                File.WriteAllBytes(snapshotPath, beforeBytes);
+                var verify = File.ReadAllBytes(snapshotPath);
+                if (Convert.ToHexString(SHA256.HashData(verify)) != beforeSha)
+                {
+                    return Fail(ApplyStage.Prepared, "快照写后校验不一致。", log, operationId, journalPath);
+                }
+
+                log.Add($"快照已保存：{snapshotPath}");
+            }
+            catch (Exception ex)
+            {
+                return Fail(ApplyStage.Prepared, $"写快照失败：{ex.GetType().Name}: {ex.Message}", log, operationId, journalPath);
+            }
+        }
+
+        journal = journal with
+        {
+            Stage = ApplyStage.SnapshotTaken,
+            SnapshotPath = snapshotPath,
+            Log = log.ToArray(),
+        };
+        WriteJournal(journalPath, journal);
+
+        // 2) 暂存（同目录，保证同卷）
+        var targetDir = Path.GetDirectoryName(target);
+        if (string.IsNullOrEmpty(targetDir))
+        {
+            return Fail(ApplyStage.SnapshotTaken, "目标目录无法解析。", log, operationId, journalPath);
+        }
+
+        var stagedPath = Path.Combine(targetDir, $".l4d2mods-{operationId}.tmp");
+
+        try
+        {
+            File.WriteAllBytes(stagedPath, edit.Bytes);
+            log.Add($"已暂存 {edit.Bytes.Length} 字节 → {Path.GetFileName(stagedPath)}");
+        }
+        catch (Exception ex)
+        {
+            return FailWithRollback(ApplyStage.Staged, $"暂存失败：{ex.GetType().Name}: {ex.Message}",
+                log, operationId, journalPath, target, snapshotPath, beforeExists);
+        }
+
+        journal = journal with { Stage = ApplyStage.Staged, StagedPath = stagedPath, Log = log.ToArray() };
+        WriteJournal(journalPath, journal);
+
+        // 3) 校验暂存内容
+        try
+        {
+            var stagedBytes = File.ReadAllBytes(stagedPath);
+            var stagedSha = Convert.ToHexString(SHA256.HashData(stagedBytes));
+            if (stagedSha != edit.NewSha256)
+            {
+                File.Delete(stagedPath);
+                return FailWithRollback(ApplyStage.Staged, "暂存内容校验不一致，已删除暂存文件。",
+                    log, operationId, journalPath, target, snapshotPath, beforeExists);
+            }
+
+            log.Add($"暂存校验通过 sha256={Short(stagedSha)}");
+        }
+        catch (Exception ex)
+        {
+            return FailWithRollback(ApplyStage.Staged, $"读回暂存文件失败：{ex.GetType().Name}: {ex.Message}",
+                log, operationId, journalPath, target, snapshotPath, beforeExists);
+        }
+
+        journal = journal with { Stage = ApplyStage.StagedVerified, Log = log.ToArray() };
+        WriteJournal(journalPath, journal);
+
+        // 4) 写前基线复核 + 原子替换
+        try
+        {
+            if (beforeExists)
+            {
+                var currentBeforeReplace = File.ReadAllBytes(target);
+                var currentSha = Convert.ToHexString(SHA256.HashData(currentBeforeReplace));
+                if (!string.Equals(currentSha, beforeSha, StringComparison.Ordinal))
+                {
+                    TryDelete(stagedPath);
+                    return FailWithRollback(ApplyStage.StagedVerified,
+                        $"写前复核发现外部改动：基线 {Short(beforeSha)}，当前 {Short(currentSha)}。已中止写入，请重新合并。",
+                        log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath, edit.NewSha256);
+                }
+
+                // File.Replace 在同卷上是原子的，且会保留一份备份
+                var backup = Path.Combine(targetDir, $".l4d2mods-{operationId}.bak");
+                File.Replace(stagedPath, target, backup, ignoreMetadataErrors: true);
+                TryDelete(backup);
+            }
+            else
+            {
+                if (File.Exists(target))
+                {
+                    TryDelete(stagedPath);
+                    return FailWithRollback(ApplyStage.StagedVerified,
+                        "写前复核发现目标文件已由外部创建，已中止写入，请重新合并。",
+                        log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath, edit.NewSha256);
+                }
+
+                File.Move(stagedPath, target);
+            }
+
+            log.Add("已替换目标文件。");
+        }
+        catch (Exception ex)
+        {
+            return FailWithRollback(ApplyStage.StagedVerified, $"替换失败：{ex.GetType().Name}: {ex.Message}",
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath, edit.NewSha256);
+        }
+
+        journal = journal with { Stage = ApplyStage.ConfigWritten, Log = log.ToArray() };
+        WriteJournal(journalPath, journal);
+
+        // 5) 读回校验
+        try
+        {
+            var afterBytes = File.ReadAllBytes(target);
+            var afterSha = Convert.ToHexString(SHA256.HashData(afterBytes));
+
+            if (afterSha != edit.NewSha256)
+            {
+                return FailWithRollback(ApplyStage.ConfigWritten,
+                    $"读回不一致：期望 {Short(edit.NewSha256)} 实际 {Short(afterSha)}",
+                    log, operationId, journalPath, target, snapshotPath, beforeExists, afterSha: edit.NewSha256);
+            }
+
+            // 再解析一遍，确认写出来的还是合法 KV
+            var reparsed = new AddonListReader().Read(target);
+            if (reparsed.Problem is not null)
+            {
+                log.Add($"警告：写后重新解析有提示（{reparsed.Problem}），但字节校验通过。");
+            }
+
+            log.Add($"读回校验通过 sha256={Short(afterSha)}，条目 {reparsed.Entries.Count}");
+        }
+        catch (Exception ex)
+        {
+            return FailWithRollback(ApplyStage.ConfigWritten, $"读回校验异常：{ex.GetType().Name}: {ex.Message}",
+                log, operationId, journalPath, target, snapshotPath, beforeExists, afterSha: edit.NewSha256);
+        }
+
+        journal = journal with
+        {
+            Stage = ApplyStage.Verified,
+            FinishedUtc = DateTimeOffset.Now,
+            Log = log.ToArray(),
+        };
+        WriteJournal(journalPath, journal);
+
+        return new ApplyResult
+        {
+            Success = true,
+            Stage = ApplyStage.Verified,
+            OperationId = operationId,
+            JournalPath = journalPath,
+            SnapshotPath = snapshotPath,
+            BeforeSha256 = beforeSha,
+            AfterSha256 = edit.NewSha256,
+            Log = log,
+        };
+    }
+
+    /// <summary>按 journal 回滚到快照状态。</summary>
+    public ApplyResult Revert(string journalPath, CancellationToken cancellationToken = default)
+    {
+        var log = new List<string>();
+
+        if (!File.Exists(journalPath))
+        {
+            return Fail(ApplyStage.Failed, $"journal 不存在：{journalPath}", log, "-", journalPath);
+        }
+
+        using var writeLock = WriteLock.TryAcquire(ConfigLockTargetPath(_workDir), "addonlist-revert");
+        if (!writeLock.IsHeld)
+        {
+            return Fail(ApplyStage.Failed,
+                $"另一个进程正在写入 addonlist.txt（{writeLock.OwnerInfo}），本次未执行撤销。",
+                log, "-", journalPath);
+        }
+
+        return RevertWithLockHeld(journalPath, expectedTargetPath: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// 供已持有 <see cref="ConfigLockTargetPath"/> 的父事务或恢复器调用。
+    /// 若传入 <paramref name="expectedTargetPath"/>，强制核验 journal 指向同一目标文件，防止路径越界。
+    /// </summary>
+    internal ApplyResult RevertWithLockHeld(
+        string journalPath,
+        string? expectedTargetPath = null,
+        CancellationToken cancellationToken = default)
+    {
+        var log = new List<string>();
+
+        if (!File.Exists(journalPath))
+        {
+            return Fail(ApplyStage.Failed, $"journal 不存在：{journalPath}", log, "-", journalPath);
+        }
+
+        ApplyJournal? journal;
+        try
+        {
+            journal = JsonSerializer.Deserialize<ApplyJournal>(File.ReadAllText(journalPath), JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            return Fail(ApplyStage.Failed, $"journal 无法解析：{ex.Message}", log, "-", journalPath);
+        }
+
+        if (journal is null || string.IsNullOrWhiteSpace(journal.TargetPath))
+        {
+            return Fail(ApplyStage.Failed, "journal 为空或缺少目标路径。", log, "-", journalPath);
+        }
+
+        if (expectedTargetPath is not null
+            && !string.Equals(
+                GameInstallation.NormalizeInstallRoot(journal.TargetPath),
+                GameInstallation.NormalizeInstallRoot(expectedTargetPath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return Fail(ApplyStage.Failed, "journal 目标路径与当前安装不匹配，已拒绝越界回滚。", log, journal.OperationId, journalPath);
+        }
+
+        log.Add($"回滚操作 {journal.OperationId}（当前阶段 {journal.Stage}）");
+
+        var target = journal.TargetPath;
+        var targetDir = Path.GetDirectoryName(target);
+        var snapshotDir = Path.Combine(_workDir, "snapshots");
+
+        try
+        {
+            // 崩溃可能停在任意阶段：不仅 verified，config-written（已替换但未写回阶段）
+            // 甚至 prepared/snapshot-taken/staged/staged-verified（替换成功但 journal 没来得及推进，或仅残留暂存）也要能恢复。
+            var revertableStage = journal.Stage is ApplyStage.Prepared
+                or ApplyStage.SnapshotTaken
+                or ApplyStage.Staged
+                or ApplyStage.StagedVerified
+                or ApplyStage.ConfigWritten
+                or ApplyStage.Verified
+                or ApplyStage.Failed;
+            if (!revertableStage)
+            {
+                return Fail(ApplyStage.Failed, "当前配置与写入记录不匹配，已保留磁盘状态。", log, journal.OperationId, journalPath);
+            }
+
+            var targetExists = File.Exists(target);
+            if (!targetExists)
+            {
+                var neverCreated = !journal.BeforeExists
+                    && (journal.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed);
+                if (!neverCreated)
+                {
+                    return Fail(ApplyStage.Failed, "目标文件不存在（可能被外部删除），已保留现场。", log, journal.OperationId, journalPath);
+                }
+
+                log.Add("目标文件从未创建，无需恢复。");
+            }
+
+            var needsRestore = false;
+            if (targetExists)
+            {
+                using var currentFile = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var currentSha = Convert.ToHexString(SHA256.HashData(currentFile));
+                if (string.Equals(currentSha, journal.AfterSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    needsRestore = true;
+                }
+                else if (string.Equals(currentSha, journal.BeforeSha256, StringComparison.OrdinalIgnoreCase)
+                         && (journal.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed))
+                {
+                    // 替换尚未发生（或 journal 落后于已回滚的文件状态），只需清理暂存。
+                    log.Add("目标仍为写入前内容，无需恢复，只清理残留。");
+                }
+                else
+                {
+                    return Fail(ApplyStage.Failed, "配置在写入后已被修改，已取消撤销并保留外部更改。", log, journal.OperationId, journalPath);
+                }
+            }
+
+            if (needsRestore && journal.BeforeExists)
+            {
+                if (journal.SnapshotPath is null
+                    || !IsPathWithinDirectory(journal.SnapshotPath, snapshotDir)
+                    || !File.Exists(journal.SnapshotPath))
+                {
+                    return Fail(ApplyStage.Failed, "快照缺失或路径越界，无法回滚。", log, journal.OperationId, journalPath);
+                }
+
+                if (string.IsNullOrEmpty(targetDir))
+                {
+                    return Fail(ApplyStage.Failed, "目标目录无法解析，无法回滚。", log, journal.OperationId, journalPath);
+                }
+
+                var temp = Path.Combine(targetDir!, $".l4d2mods-revert-{Guid.NewGuid():N}.tmp");
+                File.Copy(journal.SnapshotPath, temp, overwrite: false);
+                if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp))) != journal.BeforeSha256)
+                {
+                    File.Delete(temp);
+                    return Fail(ApplyStage.Failed, "快照摘要不符，已取消撤销。", log, journal.OperationId, journalPath);
+                }
+
+                if (File.Exists(target))
+                {
+                    File.Replace(temp, target, null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(temp, target);
+                }
+
+                var restored = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)));
+                if (restored != journal.BeforeSha256)
+                {
+                    return Fail(ApplyStage.Failed, $"回滚后校验不一致：{Short(restored)} != {Short(journal.BeforeSha256)}",
+                        log, journal.OperationId, journalPath);
+                }
+
+                log.Add($"已恢复为 {Short(restored)}");
+            }
+            else if (needsRestore)
+            {
+                // 原来不存在 → 删掉我们创建的文件
+                if (File.Exists(target))
+                {
+                    File.Delete(target);
+                    log.Add("原文件不存在，已删除本次创建的文件。");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return Fail(ApplyStage.Failed, $"回滚失败：{ex.GetType().Name}: {ex.Message}", log, journal.OperationId, journalPath);
+        }
+
+        // 清理受控目录内的暂存残留（仅删本软件前缀的 .tmp 文件）
+        TryDeleteConfinedStaged(journal.StagedPath, targetDir);
+
+        WriteJournal(journalPath, journal with
+        {
+            Stage = ApplyStage.RolledBack,
+            FinishedUtc = DateTimeOffset.Now,
+            Log = journal.Log.Concat(log).ToArray(),
+        });
+
+        return new ApplyResult
+        {
+            Success = true,
+            Stage = ApplyStage.RolledBack,
+            OperationId = journal.OperationId,
+            JournalPath = journalPath,
+            SnapshotPath = journal.SnapshotPath,
+            BeforeSha256 = journal.BeforeSha256,
+            AfterSha256 = journal.BeforeSha256,
+            RolledBack = true,
+            Log = log,
+        };
+    }
+
+    /// <summary>
+    /// 供已持有锁的恢复流程调用：当目标文件已确认匹配 AfterSha256 且仅剩未收口日志/暂存时，收口为 Verified 并清理受控暂存。
+    /// </summary>
+    internal bool FinalizeVerifiedWithLockHeld(string journalPath, string? expectedTargetPath = null)
+    {
+        var journal = ReadJournal(journalPath);
+        if (journal is null || string.IsNullOrWhiteSpace(journal.TargetPath))
+        {
+            return false;
+        }
+
+        if (expectedTargetPath is not null
+            && !string.Equals(
+                GameInstallation.NormalizeInstallRoot(journal.TargetPath),
+                GameInstallation.NormalizeInstallRoot(expectedTargetPath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var targetDir = Path.GetDirectoryName(journal.TargetPath);
+        TryDeleteConfinedStaged(journal.StagedPath, targetDir);
+
+        if (journal.Stage != ApplyStage.Verified)
+        {
+            WriteJournal(journalPath, journal with
+            {
+                Stage = ApplyStage.Verified,
+                FinishedUtc = journal.FinishedUtc ?? DateTimeOffset.Now,
+                Log = journal.Log.Append("恢复校验确认目标配置已为目标摘要，已补齐收口。").ToArray(),
+            });
+        }
+
+        return true;
+    }
+
+    internal static void TryDeleteConfinedStaged(string? stagedPath, string? targetDir)
+    {
+        if (string.IsNullOrWhiteSpace(stagedPath) || string.IsNullOrWhiteSpace(targetDir))
+        {
+            return;
+        }
+
+        if (!IsPathWithinDirectory(stagedPath, targetDir))
+        {
+            return;
+        }
+
+        var fileName = Path.GetFileName(stagedPath);
+        if (!fileName.StartsWith(".l4d2mods-", StringComparison.OrdinalIgnoreCase)
+            || !fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        TryDelete(stagedPath);
+    }
+
+    private ApplyResult FailWithRollback(
+        string stage,
+        string error,
+        List<string> log,
+        string operationId,
+        string journalPath,
+        string target,
+        string? snapshotPath,
+        bool beforeExists,
+        string? beforeSha = null,
+        string? stagedPath = null,
+        string? afterSha = null)
+    {
+        log.Add($"失败：{error}");
+        TryDelete(stagedPath);
+
+        var rollbackSucceeded = false;
+        // Before replacement there is nothing to restore; the current file may belong to an external writer.
+        if (stage is ApplyStage.Staged or ApplyStage.StagedVerified)
+        {
+            try
+            {
+                rollbackSucceeded = beforeExists
+                    ? beforeSha is not null && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))) == beforeSha
+                    : !File.Exists(target);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            log.Add("未替换目标配置，保留磁盘内容。");
+        }
+        else
+        {
+            try
+            {
+                if (File.Exists(target) && afterSha is not null)
+                {
+                    var currentSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)));
+                    if (!string.Equals(currentSha, afterSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        log.Add("检测到目标文件已被外部并发修改，放弃用旧快照回滚以保留现场。");
+                        goto Journal;
+                    }
+                }
+
+                if (beforeExists)
+                {
+                    if (snapshotPath is not null && File.Exists(snapshotPath) && beforeSha is not null
+                        && File.Exists(target))
+                    {
+                        var temp = Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-rb-{Guid.NewGuid():N}.tmp");
+                        File.Copy(snapshotPath, temp, overwrite: true);
+                        File.Replace(temp, target, null, ignoreMetadataErrors: true);
+                        var restored = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)));
+                        if (!string.Equals(restored, beforeSha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new IOException($"回滚后摘要不一致：{Short(restored)} != {Short(beforeSha)}");
+                        }
+
+                        rollbackSucceeded = true;
+                        log.Add("已按快照回滚，并校验哈希。");
+                    }
+                    else
+                    {
+                        log.Add("目标文件不存在或快照缺失，无法回滚；原始现场未被覆盖。");
+                    }
+                }
+                else if (!beforeExists && File.Exists(target))
+                {
+                    if (afterSha is not null)
+                    {
+                        File.Delete(target);
+                        rollbackSucceeded = true;
+                        log.Add("原本不存在，已删除中途产生的文件。");
+                    }
+                    else
+                    {
+                        log.Add("无法确认目标文件是否由本操作创建，未删除。");
+                    }
+                }
+                else
+                {
+                    rollbackSucceeded = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Add($"回滚也失败了：{ex.GetType().Name}: {ex.Message}（快照仍在 {snapshotPath}）");
+            }
+        }
+
+    Journal:
+        if (File.Exists(journalPath))
+        {
+            try
+            {
+                var existing = JsonSerializer.Deserialize<ApplyJournal>(File.ReadAllText(journalPath), JsonOptions);
+                if (existing is not null)
+                {
+                    WriteJournal(journalPath, existing with
+                    {
+                        Stage = rollbackSucceeded ? ApplyStage.RolledBack : ApplyStage.Failed,
+                        FinishedUtc = DateTimeOffset.Now,
+                        Error = error,
+                        Log = log.ToArray(),
+                    });
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        return new ApplyResult
+        {
+            Success = false,
+            Stage = stage,
+            Error = error,
+            OperationId = operationId,
+            JournalPath = journalPath,
+            SnapshotPath = snapshotPath,
+            RolledBack = rollbackSucceeded,
+            Log = log,
+        };
+    }
+
+    private static void TryDelete(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static ApplyResult Fail(
+        string stage,
+        string error,
+        List<string> log,
+        string operationId,
+        string journalPath)
+    {
+        log.Add($"失败：{error}");
+        return new ApplyResult
+        {
+            Success = false,
+            Stage = stage,
+            Error = error,
+            OperationId = operationId,
+            JournalPath = journalPath,
+            Log = log,
+        };
+    }
+
+    private static void WriteJournal(string path, ApplyJournal journal)
+    {
+        string? temp = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            temp = path + $".{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(journal, JsonOptions), new UTF8Encoding(false));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temp);
+            // journal 写不进去不影响主流程，但会丢失恢复线索
+        }
+    }
+
+    private static string Short(string? sha) =>
+        string.IsNullOrEmpty(sha) ? "-" : sha.Length <= 12 ? sha : sha[..12];
+
+    public static ApplyJournal? ReadJournal(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return JsonSerializer.Deserialize<ApplyJournal>(reader.ReadToEnd(), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

@@ -1,0 +1,523 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Desktop.ViewModels;
+using WpfDragDropEffects = System.Windows.DragDropEffects;
+using WpfDragEventArgs = System.Windows.DragEventArgs;
+using WpfKeyEventArgs = System.Windows.Input.KeyEventArgs;
+using WpfTextBoxBase = System.Windows.Controls.Primitives.TextBoxBase;
+
+namespace L4D2Mods.Desktop;
+
+public partial class MainWindow : Window
+{
+    private readonly MainViewModel _vm;
+    private readonly DpiService _dpiService = new();
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private bool _closeRequested;
+    private IInputElement? _focusBeforeModal;
+
+    public MainWindow()
+        : this(new MainViewModel(), enableAutoLoad: true, enableTrayIcon: true)
+    {
+    }
+
+    internal MainWindow(MainViewModel viewModel, bool enableAutoLoad = true, bool enableTrayIcon = true)
+    {
+        _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        InitializeComponent();
+        DataContext = _vm;
+
+        _dpiService.Attach(this);
+        _vm.PreviewModeService.AttachWindow(this);
+
+        FitToWorkArea();
+        if (enableTrayIcon)
+        {
+            SetupTrayIcon();
+        }
+
+        StateChanged += OnWindowStateChanged;
+        DpiChanged += (_, _) => UpdateMaximizeStateVisual();
+        _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.CrashPopupRequested += () => Dispatcher.Invoke(RestoreWindow);
+        Loaded += async (_, _) =>
+        {
+            UpdateMaximizeStateVisual();
+            if (enableAutoLoad)
+            {
+                _vm.StartGameMonitor();
+                await _vm.LoadAndIndexAsync(null);
+            }
+        };
+        Closed += (_, _) =>
+        {
+            (_vm.Activity as ActivityLogService)?.FlushNow();
+            _vm.ShutdownOnExit();
+            DisposeTrayIcon();
+        };
+    }
+
+    private void FitToWorkArea()
+    {
+        try
+        {
+            var area = SystemParameters.WorkArea;
+            var availableWidth = Math.Max(800, area.Width - 24);
+            var availableHeight = Math.Max(520, area.Height - 24);
+            MinWidth = Math.Min(MinWidth, availableWidth);
+            MinHeight = Math.Min(MinHeight, availableHeight);
+            Width = Math.Min(Width, availableWidth);
+            Height = Math.Min(Height, availableHeight);
+        }
+        catch
+        {
+            // 无法读取工作区时沿用 XAML 尺寸。
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsPrefetching))
+        {
+            if (_closeRequested && !_vm.IsPrefetching)
+            {
+                _closeRequested = false;
+                Dispatcher.BeginInvoke(new Action(Close));
+            }
+
+            return;
+        }
+
+        if (e.PropertyName is not (nameof(MainViewModel.IsProfileEditorOpen)
+            or nameof(MainViewModel.IsOverrideConfirmOpen)
+            or nameof(MainViewModel.IsCrashDialogOpen)
+            or nameof(MainViewModel.IsStartupRecoveryDialogOpen)
+            or nameof(MainViewModel.IsConfirmOpen)
+            or nameof(MainViewModel.IsCommandPaletteOpen)))
+        {
+            return;
+        }
+
+        if (_vm.IsAnyModalOpen)
+        {
+            DropOverlayView?.Hide();
+            _focusBeforeModal ??= Keyboard.FocusedElement;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(FocusTopMostModal));
+        }
+        else if (_focusBeforeModal is not null)
+        {
+            var previous = _focusBeforeModal;
+            _focusBeforeModal = null;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (previous is UIElement { IsEnabled: true, IsVisible: true })
+                {
+                    Keyboard.Focus(previous);
+                }
+            }));
+        }
+    }
+
+    private void FocusTopMostModal()
+    {
+        ModalHostView?.FocusTopMost(_vm);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        // 预下载会先改 addonlist 再落 VPK；直接关进程可能留下临时文件和悬空配置。
+        // 先取消并等待下载流程完成 finally 清理，再真正关闭窗口。
+        if (_vm.IsPrefetching)
+        {
+            e.Cancel = true;
+            if (!_closeRequested)
+            {
+                _closeRequested = true;
+                _vm.CancelPrefetchCommand.Execute(null);
+                _vm.ShowToast("正在安全取消下载并清理临时文件，完成后自动关闭…", "info");
+            }
+
+            return;
+        }
+
+        // 真正退出前取消在途草稿预检，并对尚未落盘的工作区与活动日志做最后一次刷盘（最小化到托盘不走本路径）。
+        if (_vm.IsDraftPreviewRunning)
+        {
+            _vm.CancelDraftConflictPreviewCommand.Execute(null);
+        }
+
+        (_vm.Activity as ActivityLogService)?.FlushNow();
+        _vm.FlushWorkspaceBeforeExit();
+        base.OnClosing(e);
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        UpdateMaximizeStateVisual();
+    }
+
+    /// <summary>
+    /// 基于系统缩放边框厚度推导最大化视觉补偿外边距（§6.5，异常或零值时回退 8 DIP），
+    /// 避免 100/125/150% 及混合 DPI 下标题栏与底部区域被屏幕边缘或任务栏裁切。
+    /// </summary>
+    internal static Thickness ComputeMaximizeCompensationMargin()
+    {
+        try
+        {
+            var resize = SystemParameters.WindowResizeBorderThickness;
+            var fixedH = SystemParameters.FixedFrameHorizontalBorderHeight;
+            var fixedV = SystemParameters.FixedFrameVerticalBorderWidth;
+
+            var left = ClampCompensation(resize.Left + fixedV);
+            var top = ClampCompensation(resize.Top + fixedH);
+            var right = ClampCompensation(resize.Right + fixedV);
+            var bottom = ClampCompensation(resize.Bottom + fixedH);
+            return new Thickness(left, top, right, bottom);
+        }
+        catch
+        {
+            return new Thickness(8);
+        }
+    }
+
+    private static double ClampCompensation(double rawDip)
+    {
+        if (double.IsNaN(rawDip) || double.IsInfinity(rawDip) || rawDip <= 0)
+        {
+            return 8.0;
+        }
+
+        return Math.Clamp(rawDip, 6.0, 12.0);
+    }
+
+    private void UpdateMaximizeStateVisual()
+    {
+        if (RootFrameBorder is null)
+        {
+            return;
+        }
+
+        var isMaximized = WindowState == WindowState.Maximized;
+        if (isMaximized)
+        {
+            RootFrameBorder.Margin = ComputeMaximizeCompensationMargin();
+            RootFrameBorder.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            RootFrameBorder.Margin = new Thickness(0);
+            RootFrameBorder.SetResourceReference(System.Windows.Controls.Border.BorderThicknessProperty, "Dpi.Hairline");
+        }
+
+        TitleBarHost?.UpdateMaximizedState(isMaximized);
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        // 最小化到任务栏/托盘并非退出，不取消工作状态也不触发退出清理。
+        WindowState = WindowState.Minimized;
+    }
+
+    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    private static Icon LoadCustomAppIcon()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+            {
+                var extracted = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+                if (extracted is not null) return extracted;
+            }
+        }
+        catch
+        {
+            // fallback below
+        }
+
+        try
+        {
+            var uri = new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute);
+            var streamInfo = System.Windows.Application.GetResourceStream(uri);
+            if (streamInfo?.Stream is not null)
+            {
+                using var s = streamInfo.Stream;
+                return new Icon(s);
+            }
+        }
+        catch
+        {
+            // fallback below
+        }
+
+        return SystemIcons.Shield;
+    }
+
+    private void SetupTrayIcon()
+    {
+        try
+        {
+            var menu = new System.Windows.Forms.ContextMenuStrip();
+            menu.Items.Add("显示主窗口", null, (_, _) => Dispatcher.Invoke(RestoreWindow));
+            menu.Items.Add("启动 Left 4 Dead 2", null, (_, _) => Dispatcher.Invoke(() => _vm.LaunchGameCommand.Execute(null)));
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add("退出", null, (_, _) => Dispatcher.Invoke(Close));
+
+            _trayIcon = new System.Windows.Forms.NotifyIcon
+            {
+                Text = "L4D2 安全屋 MOD 管理器",
+                Icon = LoadCustomAppIcon(),
+                ContextMenuStrip = menu,
+                Visible = true,
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreWindow);
+        }
+        catch
+        {
+            // 托盘初始化失败不影响主窗口使用
+        }
+    }
+
+    private void RestoreWindow()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Show();
+        Activate();
+    }
+
+    private void DisposeTrayIcon()
+    {
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+    }
+
+    private static bool TryExtractSupportedPackFile(WpfDragEventArgs e, out string? filePath)
+    {
+        filePath = null;
+        if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+        {
+            return false;
+        }
+
+        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files || files.Length == 0)
+        {
+            return false;
+        }
+
+        var first = files[0];
+        if (Path.GetExtension(first).ToLowerInvariant() is ".l4d2pack" or ".json")
+        {
+            filePath = first;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? TryFormatFileSize(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            return info.Length >= 1024L * 1024 * 1024
+                ? $"{info.Length / 1024.0 / 1024.0 / 1024.0:F2} GB"
+                : info.Length >= 1024L * 1024
+                    ? $"{info.Length / 1024.0 / 1024.0:F1} MB"
+                    : $"{Math.Max(1, info.Length / 1024.0):F0} KB";
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void OnWindowDragEnter(object sender, WpfDragEventArgs e)
+    {
+        HandleWindowDrag(e);
+    }
+
+    private void OnWindowDragOver(object sender, WpfDragEventArgs e)
+    {
+        HandleWindowDrag(e);
+    }
+
+    private void HandleWindowDrag(WpfDragEventArgs e)
+    {
+        if (_vm.IsAnyModalOpen)
+        {
+            DropOverlayView?.Hide();
+            e.Effects = WpfDragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        if (TryExtractSupportedPackFile(e, out var filePath) && filePath is not null)
+        {
+            e.Effects = WpfDragDropEffects.Copy;
+            DropOverlayView?.Show(Path.GetFileName(filePath), TryFormatFileSize(filePath));
+        }
+        else
+        {
+            DropOverlayView?.Hide();
+            e.Effects = WpfDragDropEffects.None;
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnWindowDragLeave(object sender, WpfDragEventArgs e)
+    {
+        var pos = e.GetPosition(this);
+        if (pos.X <= 0 || pos.Y <= 0 || pos.X >= ActualWidth || pos.Y >= ActualHeight)
+        {
+            DropOverlayView?.Hide();
+        }
+    }
+
+    private async void OnWindowDrop(object sender, WpfDragEventArgs e)
+    {
+        DropOverlayView?.Hide();
+        if (_vm.IsAnyModalOpen) return;
+        if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
+        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
+
+        var first = files[0];
+        var ext = Path.GetExtension(first).ToLowerInvariant();
+        if (ext is ".l4d2pack" or ".json")
+        {
+            await _vm.LoadPackForImportAsync(first);
+        }
+        else
+        {
+            _vm.ShowToast($"暂不支持直接拖入 {ext} 文件；请拖入 .l4d2pack 或 .l4d2mods.json 联机包。", "warning");
+        }
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, WpfKeyEventArgs e)
+    {
+        if (_vm.IsAnyModalOpen)
+        {
+            // 遮罩期间仅放行 Esc 逐层关模态（及命令面板开启时再次 Ctrl+K 收起），阻断其余全局快捷键
+            if (e.Key == Key.Escape)
+            {
+                _vm.CloseTopModal();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control && _vm.IsCommandPaletteOpen && !_vm.IsConfirmOpen)
+            {
+                _vm.Palette.Close();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            if (_vm.IsBackgroundStatusPopoverOpen)
+            {
+                _vm.CloseBackgroundStatusPopoverCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (_vm.PendingChanges.IsExpanded)
+            {
+                _vm.PendingChanges.CollapseCommand.Execute(null);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            _vm.ToggleCommandPaletteCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (_vm.CanApplyDraftNow && _vm.ApplyDraftCommand.CanExecute(null))
+            {
+                _vm.ApplyDraftCommand.Execute(null);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            _vm.ActiveSection = "Mods";
+            LibraryViewHost?.FocusSearch();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (_vm.RefreshAllCommand.CanExecute(null))
+            {
+                _vm.RefreshAllCommand.Execute(null);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not WpfTextBoxBase)
+        {
+            if (_vm.HasInstallation && _vm.LaunchGameCommand.CanExecute(null))
+            {
+                _vm.LaunchGameCommand.Execute(null);
+            }
+
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowKeyDown(object sender, WpfKeyEventArgs e)
+    {
+        if (_vm.IsAnyModalOpen)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Space
+            && _vm.ActiveSection == "Mods"
+            && Keyboard.FocusedElement is not WpfTextBoxBase
+            && !(LibraryViewHost?.IsSearchBoxFocused ?? false)
+            && _vm.SelectedMod is not null)
+        {
+            _vm.SelectedMod.DraftEnabled = !_vm.SelectedMod.DraftEnabled;
+            e.Handled = true;
+        }
+    }
+}

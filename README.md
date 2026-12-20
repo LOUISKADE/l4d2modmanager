@@ -1,0 +1,148 @@
+<p align="center">
+  <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
+</p>
+
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.0「Safehouse Ops」</h1>
+
+<p align="center">
+  面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的高密度、零 VAC 风险、纯本地桌面 MOD 管理器。<br />
+  集配装方案管理、对象中心 3 方冲突混搭、无损覆盖补丁、联机离线分享包、隐私模糊预览与崩溃诊断于一体。
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-v3.0.0-C8372D?style=flat-square" alt="v3.0.0" />
+  <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
+  <img src="https://img.shields.io/badge/Tests-417%20Passed-4FA36B?style=flat-square" alt="417 Tests Passed" />
+  <img src="https://img.shields.io/badge/VAC%20Safety-Zero%20Injection-5E9ED6?style=flat-square" alt="Zero VAC Risk" />
+  <img src="https://img.shields.io/badge/License-MIT-ECE9E3?style=flat-square" alt="MIT License" />
+</p>
+
+---
+
+## 界面实机预览
+
+> 以下均为 v3.0.0 真实 WPF 离屏渲染画面（1360×820），涵盖 Safehouse（暖炭）与 CEDA（冷石板）双同构主题、隐私模糊模式、3 方冲突混搭矩阵与全局命令面板。
+
+| 首页 · 排版式 Hero 与配装方案 | 附加内容库 · 48px 紧凑行与悬浮 Pending Dock |
+| :---: | :---: |
+| ![首页方案](docs/screenshots/01-safehouse-home.png) | ![附加内容库](docs/screenshots/02-safehouse-library.png) |
+
+| 冲突混搭工作台 · 3 方矩阵与无损补丁回执 | 隐私模式（CEDA 主题 · 8px 糊化 + Alt 揭示） |
+| :---: | :---: |
+| ![冲突混搭矩阵](docs/screenshots/03-safehouse-conflicts.png) | ![CEDA 隐私模式](docs/screenshots/07-ceda-library-privacy.png) |
+
+| 联机分享 · 离线包打包与拖放收包向导 | 全局命令面板（`Ctrl+K`） |
+| :---: | :---: |
+| ![联机分享](docs/screenshots/04-safehouse-share.png) | ![命令面板](docs/screenshots/08-safehouse-command-palette.png) |
+
+---
+
+## 核心特性
+
+### 1. 「Safehouse Ops」双同构主题与高 DPI 工艺
+- **双主题运行时热切换**：内置 **Safehouse（暖炭暗色）** 与 **CEDA（冷石板高密度排查向）** 两套 100% 同构 Token 主题，秒切零闪烁、50 轮往返测试零字典泄漏。
+- **全项目 0 `Effect` 与 DPI 发丝线补偿**：摒弃模糊阴影与背景纹理，采用多层零模糊 Elevation 描边与 `1.0 / dpiScale` 动态物理 1px 发丝线（100% / 125% / 150% / 200% DPI 粗细一致），并自动响应 Windows「关闭动画」辅助设置。
+
+### 2. 隐私降噪与 48 MB 异步缩略图管线
+- **三种预览模式**：`彩色` / `柔和（默认，45% 压暗、悬停淡出）` / `隐私（8px 线性原生糊化，按住 Alt 临时看清）`，直播、录屏或公共场合浏览大型二次元/自定义 MOD 库不翻车。
+- **后台异步 LRU 缓存**：48 MB 字节预算 LRU + DPI 自动分档（`128 / 256 / 512 px`）+ 滚动期 LIFO 优先解码，流畅承载数百至上千项 VPK。
+
+### 3. 对象中心「3 方冲突混搭矩阵」与无损覆盖补丁
+- **按游戏对象聚合并拆分资源类别**：例如多个 AK-47 / MAC-10 模组冲突时，自动拆分 **模型 / 贴图 / 音效 / 脚本** 矩阵行，清晰查看「最终效果」配方条，支持混搭「A 的模型 + B 的音效 + C 的贴图」。
+- **无损独立补丁 + 单条撤销**：提取所选胜出文件生成独立高优先级补丁 `_00_l4d2mods_override.vpk`（绝不修改原版 VPK），并在回执中支持**单条规则即时撤销**与全部清除。
+- **三级风险分档与运行锁定**：`SafeCosmetic` 免弹窗秒生效、`ModelCaution` 精简确认、`BlockedLogic`（如 VScript 玩法脚本）禁止强行混盖并说明原因；游戏运行中自动锁定写入。
+
+### 4. 草稿优先、操作快照与崩溃诊断
+- **悬浮 Pending Dock（`Ctrl+S`）**：方案切换与 MOD 启停先进入草稿，展开清单逐项审阅，确认后原子写入 `addonlist.txt` 并保留操作日志与快照，支持**一键撤销上次写入**与启动异常恢复体检。
+- **全局命令面板（`Ctrl+K`）与快捷键**：支持 `Ctrl+K` 瞬搜页面/动作/MOD、`Ctrl+F` 搜索库、`F5` 刷新、`F9` 启动游戏、`Space` 切启停、`Esc` 逐层关模态。
+- **联机分享包（`.l4d2pack` / `.l4d2mods.json`）**：窗口任意位置拖入即预检（复用 / 复制 / 下载 / 版本差异拦截 + 多卷磁盘空间预估），导出时推荐「仅影响全员的 MOD」减少冗余体积。
+- **便携模式与安全卸载**：在主程序同级新建 `portable_data` 文件夹即可全量切换便携存储（配置、索引、偏好与活动记录全落于此）；附带白名单独立卸载器 `Uninstall.exe`，绝不误删同目录无关文件，默认保留用户方案与备份。
+- **安全屋插件舱与崩溃诊断**：支持 VMT 模型材质 `LightmappedGeneric` 自动修复与联机配置开关；后台监控游戏内存与异常退出，生成可读崩溃结论并支持一键导出诊断报告。
+
+---
+
+## 下载、安装与首次运行（SmartScreen 指引）
+
+前往 GitHub Releases 页面下载对应版本（推荐 `v3.0.0` 四件套之一）：
+
+| 文件 | 适用场景 |
+| --- | --- |
+| `L4D2ModManager-Setup-v3.0.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.0.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10`，无需额外安装运行时） |
+| `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
+
+### Windows SmartScreen 首次运行说明
+本项目为个人开源免费工具，暂未购买商业代码签名证书。Windows Defender SmartScreen 首次运行时可能会弹出「Windows 已保护你的电脑」蓝色提示：
+
+1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
+   ```powershell
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.0.0-win-x64.exe
+   ```
+2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
+
+---
+
+## 安全边界与非官方声明
+
+- **零 VAC 风险承诺**：本程序不注入 `left4dead2.exe` 进程、不读取/修改游戏内存、不篡改游戏本体文件与 Steam 原始工坊 VPK；仅读写合法的 `addonlist.txt`、自定义覆盖补丁 VPK 与用户自选导入文件，且在检测到游戏运行时自动拒绝写入操作。
+- **只读扫描保护**：目录发现、增量索引与冲突分析路径对游戏目录严格零写入。
+- **非官方声明**：本项目为独立社区开源工具，与 Valve Corporation 无任何官方隶属、背书或合作关系；*Left 4 Dead 2* 与 *Steam* 商标归 Valve Corporation 所有。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 从源码构建与测试
+
+### 环境要求
+- Windows 10 / 11 (x64)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（`global.json` 锁定 `10.0.404` 及以上同主版特性带）
+- 可选：[Inno Setup 6](https://jrsoftware.org/isinfo.php)（仅用于打包 `Setup.exe` 安装程序）
+
+### 开箱编译与全量测试（无需 `steam_api64.dll`）
+
+```powershell
+# 1. 锁定依赖还原
+dotnet restore L4D2Mods.sln --locked-mode
+
+# 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
+pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
+
+# 3. Release 构建与全部 417 项隔离自动化测试（不触碰真实游戏库与用户数据）
+dotnet build L4D2Mods.sln -c Release --no-restore
+dotnet test L4D2Mods.sln -c Release --no-build
+```
+
+### 可选：为发布版启用 `steam_api64.dll`
+出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 417 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
+
+1. 从官方 [Steamworks SDK](https://partner.steamgames.com/)（或本机合法 Steam 客户端目录）获取 64 位 `steam_api64.dll`；
+2. 放置于 `src\L4D2Mods.Desktop\Native\win-x64\steam_api64.dll`（已被 `.gitignore` 忽略，不会被误提交）；
+3. 执行单文件发布（勿额外传 `-r win-x64`，项目文件已内置 `RuntimeIdentifier=win-x64`）：
+   ```powershell
+   dotnet publish src\L4D2Mods.Desktop\L4D2Mods.Desktop.csproj -c Release --no-restore -p:DebugType=none -p:DebugSymbols=false -o artifacts\publish-clean
+   ```
+
+---
+
+## 仓库结构
+
+```text
+src/
+  L4D2Mods.Core            纯领域模型、效果/对象识别与边界接口（net10.0）
+  L4D2Mods.Infrastructure  Steam 定位、VPK/KV 读取、SQLite 索引、冲突分析、覆盖补丁、联机包与事务恢复
+  L4D2Mods.Desktop         WPF v3.0「Safehouse Ops」桌面端（双主题、异步缩略图、混搭矩阵、命令面板）
+  L4D2Mods.Uninstaller     独立白名单安全卸载器（Uninstall.exe）
+tools/
+  L4D2Mods.Probe           命令行只读诊断与运维探针
+  verify-ui.ps1            v3.0 UI 静态门禁检查脚本（Draft / Strict）
+installer/                 Inno Setup 6 安装包脚本
+tests/
+  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（360 项）
+  L4D2Mods.Desktop.Tests   WPF STA、主题零泄漏、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（57 项）
+```
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源；第三方组件归属与非官方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

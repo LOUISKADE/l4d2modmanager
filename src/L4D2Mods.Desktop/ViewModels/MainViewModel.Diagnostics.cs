@@ -1,0 +1,536 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Desktop.Behaviors;
+using L4D2Mods.Desktop.Coordinators;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Environment;
+using L4D2Mods.Infrastructure.Persistence;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Verification;
+
+namespace L4D2Mods.Desktop.ViewModels;
+
+public sealed partial class MainViewModel
+{
+    private bool _appearanceEventsSubscribed;
+
+    // ==================== APPEARANCE & PRIVACY SETTINGS (v3.0) ====================
+    public string CurrentTheme
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return ThemeService.CurrentTheme;
+        }
+    }
+
+    public string CurrentPreviewMode
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return PreviewModeService.CurrentMode.ToString();
+        }
+    }
+
+    public string ReducedMotionStatusText => System.Windows.SystemParameters.ClientAreaAnimation
+        ? "跟随系统（已开启动效）"
+        : "跟随系统（已减弱动效）";
+
+    [RelayCommand]
+    private void SelectTheme(string? themeName)
+    {
+        if (string.IsNullOrWhiteSpace(themeName))
+        {
+            return;
+        }
+
+        EnsureAppearanceSubscriptions();
+        ThemeService.Apply(themeName);
+        OnPropertyChanged(nameof(CurrentTheme));
+    }
+
+    [RelayCommand]
+    private void SelectPreviewMode(string? modeName)
+    {
+        if (string.IsNullOrWhiteSpace(modeName))
+        {
+            return;
+        }
+
+        EnsureAppearanceSubscriptions();
+        var mode = PreviewModeService.ParseMode(modeName);
+        PreviewModeService.Apply(mode);
+        OnPropertyChanged(nameof(CurrentPreviewMode));
+    }
+
+    private void EnsureAppearanceSubscriptions()
+    {
+        if (_appearanceEventsSubscribed)
+        {
+            return;
+        }
+
+        if (ThemeService is null || PreviewModeService is null)
+        {
+            return;
+        }
+
+        _appearanceEventsSubscribed = true;
+        ThemeService.ThemeChanged += _ => OnPropertyChanged(nameof(CurrentTheme));
+        PreviewModeService.ModeChanged += _ => OnPropertyChanged(nameof(CurrentPreviewMode));
+    }
+
+    // ==================== DATA DIRECTORY & ENVIRONMENT HEALTH ====================
+    public string DataRootPathText => AppDataPaths.ResolveRoot().RootDirectory;
+
+    public string DataRootModeText => AppDataPaths.ResolveRoot().Mode switch
+    {
+        "portable" => "便携模式 (portable_data)",
+        "env-override" => "环境变量覆盖目录",
+        _ => "标准用户目录 (%LOCALAPPDATA%)",
+    };
+
+    public string? DataRootWarningText => AppDataPaths.ResolveRoot().Warning;
+    public bool HasDataRootWarning => !string.IsNullOrWhiteSpace(DataRootWarningText);
+    public Tone DataRootHealthTone => HasDataRootWarning ? Tone.Pending : Tone.Ok;
+    public string DataRootHealthBadgeText => HasDataRootWarning ? "目录受限" : "可写正常";
+
+    public Tone WriteCapabilityTone => !HasInstallation
+        ? Tone.Neutral
+        : (IsGameDirectoryReadOnly ? Tone.Pending : Tone.Ok);
+
+    public string WriteCapabilityBadgeText => !HasInstallation
+        ? "未定位"
+        : (IsGameDirectoryReadOnly ? "只读受限" : "可写正常");
+
+    partial void OnHasInstallationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(WriteCapabilityTone));
+        OnPropertyChanged(nameof(WriteCapabilityBadgeText));
+    }
+
+    partial void OnIsGameDirectoryReadOnlyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(WriteCapabilityTone));
+        OnPropertyChanged(nameof(WriteCapabilityBadgeText));
+    }
+
+    [RelayCommand]
+    private void OpenDataDirectory()
+    {
+        var path = DataRootPathText;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(path);
+            _shellService.RevealInExplorer(path);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"无法打开数据目录：{ex.Message}", "error");
+        }
+    }
+
+    // ==================== DIAGNOSTICS, CAPABILITIES & CRASH MONITOR (PCL2-STYLE) ====================
+    public ObservableCollection<CapabilityRowViewModel> Capabilities { get; } = new();
+    public ObservableCollection<string> DiagnosticLogs { get; } = new();
+
+    [ObservableProperty] private ScanPerformanceTelemetry? _latestScanTelemetry;
+    [ObservableProperty] private bool _launchInDebugMode = true;
+    [ObservableProperty] private bool _isCrashDialogOpen;
+    [ObservableProperty] private CrashDiagnosisReport? _latestCrashReport;
+    [ObservableProperty] private bool _isCrashRawLogExpanded;
+
+    public string LatestScanPerformanceSummary => LatestScanTelemetry?.FormatSanitizedSummary() ?? "尚未执行扫描";
+    public bool HasLatestCrashReport => LatestCrashReport is not null;
+    public bool HasCrashSuspects => LatestCrashReport is not null && LatestCrashReport.SuspectMods.Count > 0;
+    public Tone LatestCrashTone => LatestCrashReport is null
+        ? Tone.Neutral
+        : (LatestCrashReport.IsAbnormalExit ? Tone.Danger : Tone.Ok);
+
+    public string LatestCrashBadgeText => LatestCrashReport is null
+        ? "无记录"
+        : (LatestCrashReport.IsAbnormalExit ? "异常退出" : "体检正常");
+
+    public string LatestCrashCapturedTimeText => LatestCrashReport is null
+        ? "尚未捕获"
+        : LatestCrashReport.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+
+    public string LatestCrashRawLogText
+    {
+        get
+        {
+            if (LatestCrashReport is null)
+            {
+                return string.Empty;
+            }
+
+            if (LatestCrashReport.KeyErrorLines.Count > 0)
+            {
+                return string.Join(Environment.NewLine, LatestCrashReport.KeyErrorLines);
+            }
+
+            if (LatestCrashReport.ConsoleLogTail.Count > 0)
+            {
+                return string.Join(Environment.NewLine, LatestCrashReport.ConsoleLogTail.TakeLast(40));
+            }
+
+            return "未捕获到 console.log 报错行（建议保持「诊断模式启动」勾选以记录完整日志）。";
+        }
+    }
+
+    public string CrashRawLogToggleText => IsCrashRawLogExpanded ? "收起原始日志" : "展开原始日志";
+
+    public string LatestCrashHeadline => LatestCrashReport is null
+        ? "暂无崩溃或诊断记录（游戏异常退出时会自动弹窗，也可随时点击下方手动扫描）"
+        : $"[{LatestCrashReport.CapturedUtc.ToLocalTime():MM-dd HH:mm}] {LatestCrashReport.PrimaryCauseTitle}" +
+          (LatestCrashReport.FaultingModule is not null ? $" · 故障模块 {LatestCrashReport.FaultingModule}" : string.Empty);
+
+    partial void OnLatestScanTelemetryChanged(ScanPerformanceTelemetry? value) =>
+        OnPropertyChanged(nameof(LatestScanPerformanceSummary));
+
+    partial void OnIsCrashDialogOpenChanged(bool value) =>
+        OnPropertyChanged(nameof(IsAnyModalOpen));
+
+    partial void OnIsCrashRawLogExpandedChanged(bool value) =>
+        OnPropertyChanged(nameof(CrashRawLogToggleText));
+
+    partial void OnLatestCrashReportChanged(CrashDiagnosisReport? value)
+    {
+        OnPropertyChanged(nameof(HasLatestCrashReport));
+        OnPropertyChanged(nameof(HasCrashSuspects));
+        OnPropertyChanged(nameof(LatestCrashHeadline));
+        OnPropertyChanged(nameof(LatestCrashTone));
+        OnPropertyChanged(nameof(LatestCrashBadgeText));
+        OnPropertyChanged(nameof(LatestCrashCapturedTimeText));
+        OnPropertyChanged(nameof(LatestCrashRawLogText));
+    }
+
+    [RelayCommand]
+    private void ToggleCrashRawLog() => IsCrashRawLogExpanded = !IsCrashRawLogExpanded;
+
+    // ==================== STARTUP RECOVERY (B2 READ-ONLY CHECK & CONFIRMED RECOVERY) ====================
+    public ObservableCollection<RecoveryCandidateViewModel> StartupRecoveryItems { get; } = new();
+    [ObservableProperty] private bool _isStartupRecoveryDialogOpen;
+    [ObservableProperty] private string _startupRecoverySummaryText = string.Empty;
+
+    public bool HasPendingStartupRecovery => StartupRecoveryItems.Count > 0;
+    public bool HasAutoRecoverableStartupItems => _recoveryCoordinator.AutoRecoverableCount > 0;
+    public string StartupRecoveryBadgeText => $"未完成操作 ({StartupRecoveryItems.Count})";
+
+    partial void OnIsStartupRecoveryDialogOpenChanged(bool value) =>
+        OnPropertyChanged(nameof(IsAnyModalOpen));
+
+    // ==================== DIAGNOSTICS & EXTERNAL SHELL COMMANDS ====================
+    [RelayCommand]
+    private async Task ChooseGameFolderAsync()
+    {
+        var folder = _fileDialogService.PickFolder("选择 Left 4 Dead 2 安装目录（或 left4dead2 子目录）");
+        if (!string.IsNullOrWhiteSpace(folder))
+        {
+            await LoadAndIndexAsync(folder);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RunWriteCheckAsync()
+    {
+        if (_installation is null) return;
+        var installation = _installation;
+        var (cap, problem) = await Task.Run(() => GameProbe.ProbeWriteCapability(installation.AddonsRoot));
+        _targetGuard.UpdateGameDirectoryWriteCapability(installation, cap, problem);
+        SyncWriteCapabilityDisplay();
+        OnPropertyChanged(nameof(WriteCapabilityTone));
+        OnPropertyChanged(nameof(WriteCapabilityBadgeText));
+        ShowToast(cap == WriteCapability.Writable ? "addons 目录读写权限正常。" : $"游戏目录写权限受限：{problem}（只读查看仍可正常使用）",
+            cap == WriteCapability.Writable ? "success" : "warning");
+    }
+
+    [RelayCommand]
+    private void OpenWorkshopPage(string? workshopId)
+    {
+        if (string.IsNullOrWhiteSpace(workshopId)) return;
+        try
+        {
+            _shellService.OpenUri($"https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"无法打开浏览器：{ex.Message}", "error");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenInExplorer(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            _shellService.RevealInExplorer(path);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"无法打开资源管理器：{ex.Message}", "error");
+        }
+    }
+
+    // ==================== CRASH DIAGNOSIS COMMANDS ====================
+    [RelayCommand]
+    private async Task RunManualCrashDiagnosisAsync()
+    {
+        if (_installation is null || IsBusy) return;
+        var lease = BeginBusy("crash-diagnosis", "正在分析 console.log、Windows 崩溃事件与本机 VPK 索引…");
+
+        try
+        {
+            var inst = _installation;
+            var titles = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
+            var report = await Task.Run(() =>
+                _crashAnalyzer.Analyze(inst, exitCode: null, peakWorkingSetMb: 0, peakVirtualMb: 0,
+                    DateTimeOffset.UtcNow.AddHours(-2), TimeSpan.Zero, titles));
+
+            LatestCrashReport = report;
+            IsCrashDialogOpen = true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"崩溃诊断异常：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenCrashDialog()
+    {
+        if (LatestCrashReport is not null)
+        {
+            IsCrashDialogOpen = true;
+        }
+        else
+        {
+            ShowToast("目前还没有已保存的诊断报告，请先点击「扫描当前日志」。", "info");
+        }
+    }
+
+    [RelayCommand]
+    private void CloseCrashDialog() => IsCrashDialogOpen = false;
+
+    [RelayCommand]
+    private async Task ExportLatestCrashReportAsync()
+    {
+        if (LatestCrashReport is null)
+        {
+            if (_installation is not null)
+            {
+                await RunManualCrashDiagnosisAsync();
+            }
+
+            if (LatestCrashReport is null) return;
+        }
+
+        var report = LatestCrashReport;
+        var targetPath = _fileDialogService.PickSaveFile(
+            title: "导出 L4D2 崩溃诊断报告包 (.zip)",
+            defaultFileName: $"{report.ReportId}.zip",
+            filter: "诊断报告压缩包 (*.zip)|*.zip");
+
+        if (string.IsNullOrWhiteSpace(targetPath)) return;
+
+        try
+        {
+            await Task.Run(() => _crashAnalyzer.ExportReportZip(report, targetPath));
+            ShowToast($"报错诊断包已导出：{Path.GetFileName(targetPath)}（内含诊断摘要、console.log 与启用 MOD 清单）", "success");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"导出报告失败：{ex.Message}", "error");
+        }
+    }
+
+    [RelayCommand]
+    private void CopyCrashSummary()
+    {
+        if (LatestCrashReport is null) return;
+        try
+        {
+            var text = _crashAnalyzer.FormatPlainTextSummary(LatestCrashReport);
+            _shellService.SetClipboardText(text);
+            ShowToast("已复制完整诊断摘要到剪贴板，可直接粘贴发给朋友或 AI 排查。", "success");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"复制失败：{ex.Message}", "error");
+        }
+    }
+
+    // ==================== STARTUP RECOVERY COMMANDS (B2) ====================
+    private async Task RunStartupRecoveryInspectionAsync(GameInstallation installation, bool forceOpenIfActionable)
+    {
+        try
+        {
+            var outcome = await Task.Run(() =>
+                _recoveryCoordinator.InspectForInstallation(installation, forceOpenIfActionable));
+
+            if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+            {
+                return;
+            }
+
+            SyncStartupRecoveryProperties();
+            if (outcome.HasActionableItems)
+            {
+                DiagnosticLogs.Add($"[recovery] {outcome.SummaryHeadline}");
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogs.Add($"[recovery] 启动只读体检异常：{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void SyncStartupRecoveryProperties()
+    {
+        StartupRecoveryItems.Clear();
+        foreach (var item in _recoveryCoordinator.ActionableItems)
+        {
+            StartupRecoveryItems.Add(new RecoveryCandidateViewModel(item));
+        }
+
+        StartupRecoverySummaryText = _recoveryCoordinator.SummaryHeadline;
+        IsStartupRecoveryDialogOpen = _recoveryCoordinator.IsDialogOpen;
+        OnPropertyChanged(nameof(HasPendingStartupRecovery));
+        OnPropertyChanged(nameof(HasAutoRecoverableStartupItems));
+        OnPropertyChanged(nameof(StartupRecoveryBadgeText));
+    }
+
+    [RelayCommand]
+    private void OpenStartupRecoveryDialog()
+    {
+        if (_recoveryCoordinator.OpenDialogIfActionable())
+        {
+            IsStartupRecoveryDialogOpen = true;
+        }
+    }
+
+    [RelayCommand]
+    private void DismissStartupRecoveryDialog()
+    {
+        _recoveryCoordinator.DismissDialog();
+        IsStartupRecoveryDialogOpen = false;
+    }
+
+    [RelayCommand]
+    private async Task InspectStartupRecoveryNowAsync()
+    {
+        if (_installation is null || IsBusy) return;
+        await RunStartupRecoveryInspectionAsync(_installation, forceOpenIfActionable: true);
+        if (!HasPendingStartupRecovery)
+        {
+            ShowToast("只读体检完成：当前游戏目录没有未完成的操作记录。", "success");
+        }
+    }
+
+    [RelayCommand]
+    private async Task RecoverStartupCandidateAsync(RecoveryCandidateViewModel? item)
+    {
+        if (item is null || _installation is null || IsBusy) return;
+
+        var installation = _installation;
+        var lease = BeginBusy("startup-recovery", $"正在锁内复核摘要并恢复操作 {item.OperationId}…");
+        try
+        {
+            var outcome = await Task.Run(() =>
+                _recoveryCoordinator.RecoverCandidate(installation, item.Candidate, requireGameStopped: true));
+
+            SyncStartupRecoveryProperties();
+            EndBusy(ref lease);
+
+            if (outcome.ShouldRefreshLibraryAndBaseline)
+            {
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+            }
+
+            ShowToast(outcome.ToastMessage, outcome.ToastSeverity);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"恢复操作异常：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RecoverAllSafeStartupItemsAsync()
+    {
+        if (_installation is null || IsBusy || !HasAutoRecoverableStartupItems) return;
+
+        var installation = _installation;
+        var lease = BeginBusy("startup-recovery", "正在锁内复核摘要并执行全部可安全恢复项…");
+        try
+        {
+            var outcome = await Task.Run(() =>
+                _recoveryCoordinator.RecoverAllSafe(installation, requireGameStopped: true));
+
+            SyncStartupRecoveryProperties();
+            EndBusy(ref lease);
+
+            if (outcome.ShouldRefreshLibraryAndBaseline)
+            {
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+            }
+
+            ShowToast(outcome.ToastMessage, outcome.ToastSeverity);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"批量恢复异常：{ex.GetType().Name}: {ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    // ==================== CAPABILITIES & HELPERS ====================
+    private void LoadCapabilities()
+    {
+        EnsureAppearanceSubscriptions();
+        Capabilities.Clear();
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var candidateDir = Path.Combine(baseDir, "docs", "verification");
+            var report = new StatusReporter().Build(candidateDir);
+            foreach (var c in report.Capabilities)
+            {
+                Capabilities.Add(CapabilityRowViewModel.From(c));
+            }
+        }
+        catch
+        {
+            // 降级兜底
+        }
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrEmpty(cleaned) ? "l4d2-pack" : cleaned;
+    }
+}

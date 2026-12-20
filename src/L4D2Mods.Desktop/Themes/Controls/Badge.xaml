@@ -1,0 +1,121 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ctrl="clr-namespace:L4D2Mods.Desktop.Controls"
+                    xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels">
+
+    <Style TargetType="{x:Type ctrl:Badge}">
+        <Setter Property="Background" Value="{DynamicResource Brush.Signal.Neutral.Soft}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Neutral.Line}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Neutral.Fg}" />
+        <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Neutral}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="CornerRadius" Value="{StaticResource Radius.S}" />
+        <Setter Property="Padding" Value="7,2" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="IconSize" Value="12" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ctrl:Badge}">
+                    <Border x:Name="PART_Root"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
+                        <StackPanel Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <Ellipse x:Name="PART_Dot"
+                                     Width="6"
+                                     Height="6"
+                                     Margin="0,0,5,0"
+                                     VerticalAlignment="Center"
+                                     Fill="{TemplateBinding DotBrush}"
+                                     Visibility="Collapsed" />
+                            <ctrl:Icon x:Name="PART_Icon"
+                                       Margin="0,0,4,0"
+                                       VerticalAlignment="Center"
+                                       Data="{TemplateBinding IconData}"
+                                       Size="{TemplateBinding IconSize}"
+                                       StrokeThickness="1.5"
+                                       Foreground="{TemplateBinding Foreground}"
+                                       Visibility="Visible" />
+                            <TextBlock x:Name="PART_Text"
+                                       VerticalAlignment="Center"
+                                       Text="{TemplateBinding Text}"
+                                       Foreground="{TemplateBinding Foreground}"
+                                       FontSize="{TemplateBinding FontSize}"
+                                       FontWeight="{TemplateBinding FontWeight}"
+                                       FontFamily="{TemplateBinding FontFamily}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="ShowDot" Value="True">
+                            <Setter TargetName="PART_Dot" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IconData" Value="{x:Null}">
+                            <Setter TargetName="PART_Icon" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                        <Trigger Property="Text" Value="{x:Null}">
+                            <Setter TargetName="PART_Text" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="PART_Icon" Property="Margin" Value="0" />
+                        </Trigger>
+                        <Trigger Property="Text" Value="">
+                            <Setter TargetName="PART_Text" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="PART_Icon" Property="Margin" Value="0" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="Text" Value="{x:Null}" />
+                                <Condition Property="IconData" Value="{x:Null}" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="PART_Dot" Property="Margin" Value="0" />
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="Text" Value="" />
+                                <Condition Property="IconData" Value="{x:Null}" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="PART_Dot" Property="Margin" Value="0" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="Tone" Value="{x:Static vm:Tone.Pending}">
+                <Setter Property="Background" Value="{DynamicResource Brush.Signal.Pending.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Pending.Line}" />
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Pending}" />
+            </Trigger>
+            <Trigger Property="Tone" Value="{x:Static vm:Tone.Patched}">
+                <Setter Property="Background" Value="{DynamicResource Brush.Signal.Patched.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Patched.Line}" />
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Patched.Fg}" />
+                <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Patched}" />
+            </Trigger>
+            <Trigger Property="Tone" Value="{x:Static vm:Tone.Ok}">
+                <Setter Property="Background" Value="{DynamicResource Brush.Signal.Ok.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Ok.Line}" />
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Ok.Fg}" />
+                <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Ok}" />
+            </Trigger>
+            <Trigger Property="Tone" Value="{x:Static vm:Tone.Danger}">
+                <Setter Property="Background" Value="{DynamicResource Brush.Signal.Danger.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Danger.Line}" />
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Danger.Fg}" />
+                <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Danger}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+</ResourceDictionary>
