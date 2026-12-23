@@ -173,6 +173,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             bool trustedSnapshot;
             bool indexReadOnly;
             int installCount;
+            Dictionary<string, CachedVpkEntryData> persistedEntryCache = new(StringComparer.Ordinal);
 
             using (var store = new IndexStore(dbPathToUse))
             {
@@ -186,6 +187,11 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                     queriedMods = matchedInstallId.HasValue
                         ? store.Query(matchedInstallId.Value)
                         : Array.Empty<CachedMod>();
+                    if (matchedInstallId.HasValue)
+                    {
+                        persistedEntryCache = store.LoadVpkEntryCache(matchedInstallId.Value);
+                    }
+
                     resolvedDbPath = store.DatabasePath;
                     writeLockOwner = store.WriteLockOwner;
                     trustedSnapshot = matchedInstallId.HasValue;
@@ -204,11 +210,27 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                         preReadAddonList: doc,
                         maxDegreeOfParallelism: effectiveParallelism);
                     queriedMods = store.Query(installId);
+                    persistedEntryCache = store.LoadVpkEntryCache(installId);
                     resolvedDbPath = store.DatabasePath;
                     matchedInstallId = installId;
                     trustedSnapshot = true;
                     indexReadOnly = false;
                     installCount = store.ListInstallations().Count;
+                }
+            }
+
+            // 将 SQLite 中与当前 stat_fingerprint 完全一致的 VPK 目录条目预灌进 scanSession，
+            // 使后续效果标注、联机分类与冲突分析在热扫描时实现 0 次物理 VPK 打开。
+            if (persistedEntryCache.Count > 0)
+            {
+                foreach (var mod in queriedMods)
+                {
+                    if (string.IsNullOrWhiteSpace(mod.PrimaryPath) || mod.Problem is not null) continue;
+                    if (persistedEntryCache.TryGetValue(mod.StableKey, out var cached)
+                        && string.Equals(cached.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal))
+                    {
+                        scanSession.SeedCachedDetails(mod.PrimaryPath, cached.Entries, cached.AddonInfoRaw);
+                    }
                 }
             }
 
@@ -252,6 +274,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             var effects = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
             var analyzedMods = 0;
             var skippedMods = 0;
+            var cacheUpdates = new List<CachedVpkEntryData>();
             foreach (var mod in queriedMods)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -264,9 +287,24 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
                 try
                 {
-                    var entries = scanSession.ListEntryDetails(mod.PrimaryPath, cancellationToken).Select(e => e.Path);
-                    effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entries);
+                    var entryDetails = scanSession.ListEntryDetails(mod.PrimaryPath, cancellationToken);
+                    var addonInfoRaw = scanSession.TryGetCachedAddonInfo(mod.PrimaryPath);
+                    effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entryDetails.Select(e => e.Path), addonInfoRaw);
                     analyzedMods++;
+
+                    if (!indexReadOnly
+                        && (!persistedEntryCache.TryGetValue(mod.StableKey, out var existingCache)
+                            || !string.Equals(existingCache.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal))
+                        && scanSession.TryGetNewlyCapturedDetails(mod.PrimaryPath, out var capturedEntries, out var capturedInfo))
+                    {
+                        cacheUpdates.Add(new CachedVpkEntryData
+                        {
+                            StableKey = mod.StableKey,
+                            StatFingerprint = mod.StatFingerprint,
+                            AddonInfoRaw = capturedInfo,
+                            Entries = capturedEntries,
+                        });
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -276,6 +314,23 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 {
                     // 单个坏包不影响整库扫描
                     skippedMods++;
+                }
+            }
+
+            if (!indexReadOnly && matchedInstallId.HasValue && cacheUpdates.Count > 0)
+            {
+                try
+                {
+                    using var writeStore = new IndexStore(dbPathToUse);
+                    if (!writeStore.IsReadOnly)
+                    {
+                        writeStore.Initialize();
+                        writeStore.SaveVpkEntryCache(matchedInstallId.Value, cacheUpdates);
+                    }
+                }
+                catch
+                {
+                    // 持久化条目缓存失败不影响主扫描链路
                 }
             }
 

@@ -35,7 +35,31 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void NavigateToConflictsForSelectedMod()
     {
+        var mod = SelectedMod;
         ActiveSection = "Conflicts";
+        if (mod is null) return;
+
+        // 自动定位到该 MOD 相关的冲突对象与筛选结果，避免用户跳转后在长列表中手动查找
+        ConflictSearchText = mod.DisplayName;
+        _conflictSearchDebouncer.FlushNow();
+
+        var matchingSubject = FilteredConflictSubjects.FirstOrDefault(s =>
+            s.Columns.Any(c => string.Equals(c.StableKey, mod.StableKey, StringComparison.OrdinalIgnoreCase)))
+            ?? ConflictSubjects.FirstOrDefault(s =>
+                s.Columns.Any(c => string.Equals(c.StableKey, mod.StableKey, StringComparison.OrdinalIgnoreCase)));
+
+        if (matchingSubject is not null)
+        {
+            if (!FilteredConflictSubjects.Contains(matchingSubject))
+            {
+                ConflictSubjectFilter = matchingSubject.Rows.All(r => r.IsIgnored)
+                    ? "Ignored"
+                    : (matchingSubject.IsAllResolved ? "Resolved" : "Open");
+                _conflictSearchDebouncer.FlushNow();
+            }
+
+            SelectedConflictSubject = matchingSubject;
+        }
     }
 
     partial void OnSearchTextChanged(string value)

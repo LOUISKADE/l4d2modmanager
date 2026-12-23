@@ -546,20 +546,21 @@
                     </Grid>
                 </Border>
 
-                <!-- Row 2: Final Effect Recipe Strip (UniformGrid Rows=1) -->
+                <!-- Row 2: Final Effect Recipe Strip (WrapPanel prevents crushing on 5+ categories) -->
                 <ItemsControl Grid.Row="2"
                               ItemsSource="{Binding SelectedConflictSubject.Rows}"
                               Margin="0,0,0,10">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <UniformGrid Rows="1" />
+                            <WrapPanel Orientation="Horizontal" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:ConflictCategoryRowViewModel}">
                             <Border Style="{StaticResource Style.Border.Card}"
+                                    MinWidth="176"
                                     Padding="12,9"
-                                    Margin="0,0,8,0">
+                                    Margin="0,0,8,8">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,5">
                                         <Button DockPanel.Dock="Right"

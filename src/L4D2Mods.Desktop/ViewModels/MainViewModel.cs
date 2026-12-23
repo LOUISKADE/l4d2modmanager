@@ -52,7 +52,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<WorkshopSyncResult>> _fetchWorkshopMetadata;
     private readonly SteamSubscriptionReader _subscriptionReader = new();
     private readonly WorkshopPrefetcher _prefetcher;
-    private readonly ConflictOverrideService _overrideService;
+    private readonly bool _hasInjectedOverrideService;
+    private ConflictOverrideService _overrideService;
     private readonly SafehousePluginService _pluginService = new();
     private readonly SteamWorkshopUnsubscriber _unsubscriber = new();
     private readonly CrashAnalyzer _crashAnalyzer = new();
@@ -139,6 +140,7 @@ public sealed partial class MainViewModel : ObservableObject
         _shellService = shellService ?? new ShellService();
         _fileDialogService = fileDialogService ?? new FileDialogService();
         Activity = activityLog ?? new ActivityLogService(dispatchToUi: DispatchToUi);
+        _hasInjectedOverrideService = overrideService is not null;
         _overrideService = overrideService ?? new ConflictOverrideService();
         _profilePersistence = new ProfilePersistenceCoordinator(profileStore);
         _workspaceStateStore = workspaceStateStore ?? new WorkspaceStateStore();
@@ -168,6 +170,7 @@ public sealed partial class MainViewModel : ObservableObject
         PropertyChanged += OnShellAndHomeDependencyChanged;
         ((System.Collections.Specialized.INotifyCollectionChanged)Activity.Items).CollectionChanged += OnActivityItemsChanged;
 
+        LoadLaunchPreferences();
         LoadProfiles();
         LoadCapabilities();
         LatestCrashReport = _crashAnalyzer.LoadLatest();
@@ -345,6 +348,11 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             _installation = installation;
+            if (!_hasInjectedOverrideService)
+            {
+                _overrideService = new ConflictOverrideService(
+                    ConflictOverrideService.ResolveManifestPathForInstallation(installation));
+            }
             HasInstallation = true;
             _manualRootOverride = installation.InstallRoot;
             InstallRootText = installation.InstallRoot;
@@ -355,16 +363,15 @@ public sealed partial class MainViewModel : ObservableObject
 
             var cachedWorkshopMeta = _workshopClient.LoadCache();
 
-            // D2 薄委托：将单轮目录发现、SQLite 增量索引（含 A1 只读精确查找）、效果标注、联机分类、
-            // 冲突分析与作用域 CachingVpkReader 缓存释放统一委托给纯 Infrastructure 协调器。
+            // D2 薄委托：热刷新走 SQLite VPK 条目缓存 + 多核并行，大幅缩短 100+ MOD 库刷新延迟。
             var scanOutcome = await _scanCoordinator.ScanAsync(new LibraryScanRequest
             {
                 Installation = installation,
                 DatabasePath = IndexStore.DefaultDatabasePath,
                 CachedWorkshopMetadata = cachedWorkshopMeta,
                 ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
-                VerifyDigests = true,
-                MaxDegreeOfParallelism = 1,
+                VerifyDigests = false,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4),
             });
 
             var indexResult = scanOutcome.IndexResult;

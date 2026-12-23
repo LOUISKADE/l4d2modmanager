@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 
@@ -139,8 +140,23 @@ public static class AppDataPaths
         };
     }
 
+    private static readonly ConcurrentDictionary<string, (DateTimeOffset CheckedUtc, string? Error)> WriteProbeCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan WriteProbeCacheTtl = TimeSpan.FromSeconds(10);
+
+    /// <summary>清空便携目录可写探针缓存（供单元测试或权限修复后立即复检）。</summary>
+    public static void ResetWriteProbeCache() => WriteProbeCache.Clear();
+
     private static string? ProbeDirectoryWritable(string dir)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (WriteProbeCache.TryGetValue(dir, out var cached)
+            && (now - cached.CheckedUtc) < WriteProbeCacheTtl)
+        {
+            return cached.Error;
+        }
+
         var probe = Path.Combine(dir, $".l4d2mods-write-probe-{Guid.NewGuid():N}.tmp");
         try
         {
@@ -150,11 +166,13 @@ public static class AppDataPaths
             }
 
             File.Delete(probe);
+            WriteProbeCache[dir] = (now, null);
             return null;
         }
         catch (Exception ex)
         {
             try { if (File.Exists(probe)) File.Delete(probe); } catch { }
+            WriteProbeCache[dir] = (now, ex.Message);
             return ex.Message;
         }
     }

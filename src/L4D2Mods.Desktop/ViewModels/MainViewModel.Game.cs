@@ -201,41 +201,69 @@ public sealed partial class MainViewModel
             {
                 if (trackedProc is null)
                 {
-                    var procs = Process.GetProcessesByName("left4dead2");
-                    if (procs.Length > 0)
+                    var gameDataRoot = _installation?.GameDataRoot;
+                    var (foundProc, procStartUtc, capturedCheckpoint) = await Task.Run(() =>
                     {
-                        trackedProc = procs[0];
-                        for (var i = 1; i < procs.Length; i++) procs[i].Dispose();
-                        sessionStart = trackedProc.StartTime.ToUniversalTime();
+                        var procs = Process.GetProcessesByName("left4dead2");
+                        if (procs.Length > 0)
+                        {
+                            var first = procs[0];
+                            for (var i = 1; i < procs.Length; i++) procs[i].Dispose();
+                            DateTimeOffset startUtc;
+                            try { startUtc = first.StartTime.ToUniversalTime(); }
+                            catch { startUtc = DateTimeOffset.UtcNow; }
+                            return (first, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null);
+                        }
+
+                        var cp = !string.IsNullOrWhiteSpace(gameDataRoot)
+                            ? CrashAnalyzer.CaptureConsole(gameDataRoot)
+                            : null;
+                        return ((Process?)null, DateTimeOffset.UtcNow, cp);
+                    }, ct);
+
+                    if (foundProc is not null)
+                    {
+                        trackedProc = foundProc;
+                        sessionStart = procStartUtc;
                         peakWsMb = 0;
                         peakVirtMb = 0;
                         IsGameRunning = true;
                         GameRunStatusText = "L4D2 运行中 · 监控中";
                     }
-                    else if (_installation is not null)
+                    else if (capturedCheckpoint is not null)
                     {
-                        consoleCheckpoint = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
+                        consoleCheckpoint = capturedCheckpoint;
                     }
                 }
                 else
                 {
-                    trackedProc.Refresh();
-                    if (!trackedProc.HasExited)
+                    var procRef = trackedProc;
+                    var sample = await Task.Run(() =>
                     {
-                        var wsMb = trackedProc.WorkingSet64 / 1024.0 / 1024.0;
-                        var virtMb = trackedProc.VirtualMemorySize64 / 1024.0 / 1024.0;
-                        if (wsMb > peakWsMb) peakWsMb = wsMb;
-                        if (virtMb > peakVirtMb) peakVirtMb = virtMb;
+                        procRef.Refresh();
+                        if (!procRef.HasExited)
+                        {
+                            return (Exited: false, ExitCode: (int?)null, WsMb: procRef.WorkingSet64 / 1024.0 / 1024.0, VirtMb: procRef.VirtualMemorySize64 / 1024.0 / 1024.0);
+                        }
+
+                        int? code = null;
+                        try { code = procRef.ExitCode; } catch { }
+                        return (Exited: true, ExitCode: code, WsMb: 0.0, VirtMb: 0.0);
+                    }, ct);
+
+                    if (!sample.Exited)
+                    {
+                        if (sample.WsMb > peakWsMb) peakWsMb = sample.WsMb;
+                        if (sample.VirtMb > peakVirtMb) peakVirtMb = sample.VirtMb;
 
                         IsGameRunning = true;
-                        GameRunStatusText = virtMb >= 2600
-                            ? $"L4D2 运行中 · 内存偏高 {wsMb / 1024.0:F2} GB（接近 32 位上限）"
-                            : $"L4D2 运行中 · 内存 {wsMb / 1024.0:F2} GB";
+                        GameRunStatusText = sample.VirtMb >= 2600
+                            ? $"L4D2 运行中 · 内存偏高 {sample.WsMb / 1024.0:F2} GB（接近 32 位上限）"
+                            : $"L4D2 运行中 · 内存 {sample.WsMb / 1024.0:F2} GB";
                     }
                     else
                     {
-                        int? exitCode = null;
-                        try { exitCode = trackedProc.ExitCode; } catch { }
+                        var exitCode = sample.ExitCode;
                         var duration = DateTimeOffset.UtcNow - sessionStart;
                         trackedProc.Dispose();
                         trackedProc = null;

@@ -1,9 +1,21 @@
+using System.IO.Compression;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Indexing;
 using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Vpk;
 
 namespace L4D2Mods.Infrastructure.Indexing;
+
+/// <summary>SQLite 持久化的单包 VPK 目录条目与 addoninfo.txt 缓存（绑定 stat_fingerprint）。</summary>
+public sealed record CachedVpkEntryData
+{
+    public required string StableKey { get; init; }
+    public required string StatFingerprint { get; init; }
+    public string? AddonInfoRaw { get; init; }
+    public required IReadOnlyList<VpkEntryRef> Entries { get; init; }
+}
 
 /// <summary>
 /// F05 的持久层：SQLite + WAL + 外键。索引是派生数据，
@@ -14,7 +26,7 @@ namespace L4D2Mods.Infrastructure.Indexing;
 public sealed class IndexStore : IDisposable
 {
     /// <summary>当前 schema 版本，写入 <c>PRAGMA user_version</c>。</summary>
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     private readonly SqliteConnection? _connection;
     private readonly WriteLock _writeLock;
@@ -201,11 +213,20 @@ public sealed class IndexStore : IDisposable
                     deleted_utc     TEXT NOT NULL,
                     PRIMARY KEY (installation_id, stable_key)
                 );
+
+                CREATE TABLE IF NOT EXISTS mod_vpk_cache (
+                    installation_id  INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                    stable_key       TEXT NOT NULL,
+                    stat_fingerprint TEXT NOT NULL,
+                    addon_info_raw   TEXT,
+                    entries_blob     BLOB NOT NULL,
+                    PRIMARY KEY (installation_id, stable_key)
+                );
                 """, tx);
         }
         else if (current == 1)
         {
-            // v1 → v2：目录摘要与写入代数。旧行 epoch=0，下一次索引会被正常提升。
+            // v1 → v4：目录摘要、写入代数、删除墓碑与 VPK 条目缓存。
             Execute("ALTER TABLE mods ADD COLUMN directory_digest TEXT;", tx);
             Execute("ALTER TABLE mods ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0;", tx);
             Execute("""
@@ -216,17 +237,49 @@ public sealed class IndexStore : IDisposable
                     deleted_utc     TEXT NOT NULL,
                     PRIMARY KEY (installation_id, stable_key)
                 );
+
+                CREATE TABLE IF NOT EXISTS mod_vpk_cache (
+                    installation_id  INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                    stable_key       TEXT NOT NULL,
+                    stat_fingerprint TEXT NOT NULL,
+                    addon_info_raw   TEXT,
+                    entries_blob     BLOB NOT NULL,
+                    PRIMARY KEY (installation_id, stable_key)
+                );
                 """, tx);
         }
         else if (current == 2)
         {
-            // v2 → v3：删除墓碑。防止「删除之后迟到的旧任务把条目重新插回来」。
+            // v2 → v4：删除墓碑与 VPK 条目缓存。
             Execute("""
                 CREATE TABLE IF NOT EXISTS mod_deletions (
                     installation_id INTEGER NOT NULL,
                     stable_key      TEXT NOT NULL,
                     epoch           INTEGER NOT NULL,
                     deleted_utc     TEXT NOT NULL,
+                    PRIMARY KEY (installation_id, stable_key)
+                );
+
+                CREATE TABLE IF NOT EXISTS mod_vpk_cache (
+                    installation_id  INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                    stable_key       TEXT NOT NULL,
+                    stat_fingerprint TEXT NOT NULL,
+                    addon_info_raw   TEXT,
+                    entries_blob     BLOB NOT NULL,
+                    PRIMARY KEY (installation_id, stable_key)
+                );
+                """, tx);
+        }
+        else if (current == 3)
+        {
+            // v3 → v4：持久化 VPK 内部路径与 addoninfo 缓存，消除热扫描全量重开 VPK。
+            Execute("""
+                CREATE TABLE IF NOT EXISTS mod_vpk_cache (
+                    installation_id  INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                    stable_key       TEXT NOT NULL,
+                    stat_fingerprint TEXT NOT NULL,
+                    addon_info_raw   TEXT,
+                    entries_blob     BLOB NOT NULL,
                     PRIMARY KEY (installation_id, stable_key)
                 );
                 """, tx);
@@ -523,6 +576,13 @@ public sealed class IndexStore : IDisposable
             del.Parameters.AddWithValue("$key", key);
             removed += del.ExecuteNonQuery();
 
+            using var delCache = conn.CreateCommand();
+            delCache.Transaction = tx;
+            delCache.CommandText = "DELETE FROM mod_vpk_cache WHERE installation_id = $inst AND stable_key = $key;";
+            delCache.Parameters.AddWithValue("$inst", installationId);
+            delCache.Parameters.AddWithValue("$key", key);
+            delCache.ExecuteNonQuery();
+
             using var tomb = conn.CreateCommand();
             tomb.Transaction = tx;
             tomb.CommandText = """
@@ -601,6 +661,132 @@ public sealed class IndexStore : IDisposable
         }
 
         return mods;
+    }
+
+    /// <summary>从 SQLite 读取指定安装目录已缓存的 VPK 条目清单与 addoninfo（只读安全，不触发写入）。</summary>
+    public Dictionary<string, CachedVpkEntryData> LoadVpkEntryCache(long installationId)
+    {
+        var result = new Dictionary<string, CachedVpkEntryData>(StringComparer.Ordinal);
+        if (_connection is null || !_hasSchema)
+        {
+            return result;
+        }
+
+        try
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT stable_key, stat_fingerprint, addon_info_raw, entries_blob
+                FROM mod_vpk_cache
+                WHERE installation_id = $inst;
+                """;
+            cmd.Parameters.AddWithValue("$inst", installationId);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var key = reader.GetString(0);
+                var fp = reader.GetString(1);
+                var addonInfo = reader.IsDBNull(2) ? null : reader.GetString(2);
+                var blob = (byte[])reader.GetValue(3);
+                var entries = DecompressEntriesBlob(blob);
+                result[key] = new CachedVpkEntryData
+                {
+                    StableKey = key,
+                    StatFingerprint = fp,
+                    AddonInfoRaw = addonInfo,
+                    Entries = entries,
+                };
+            }
+        }
+        catch
+        {
+            // 缓存表受损或旧只读库不含该表时优雅退回物理读取
+        }
+
+        return result;
+    }
+
+    /// <summary>批量写入新解析的 VPK 条目清单与 addoninfo 缓存。</summary>
+    public void SaveVpkEntryCache(long installationId, IReadOnlyList<CachedVpkEntryData> items)
+    {
+        if (items.Count == 0 || IsReadOnly || _connection is null || !_hasSchema)
+        {
+            return;
+        }
+
+        var conn = RequireWritableConnection();
+        using var tx = conn.BeginTransaction();
+        foreach (var item in items)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO mod_vpk_cache (installation_id, stable_key, stat_fingerprint, addon_info_raw, entries_blob)
+                VALUES ($inst, $key, $fp, $info, $blob)
+                ON CONFLICT(installation_id, stable_key) DO UPDATE SET
+                    stat_fingerprint = excluded.stat_fingerprint,
+                    addon_info_raw   = excluded.addon_info_raw,
+                    entries_blob     = excluded.entries_blob;
+                """;
+            cmd.Parameters.AddWithValue("$inst", installationId);
+            cmd.Parameters.AddWithValue("$key", item.StableKey);
+            cmd.Parameters.AddWithValue("$fp", item.StatFingerprint);
+            cmd.Parameters.AddWithValue("$info", (object?)item.AddonInfoRaw ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$blob", CompressEntriesBlob(item.Entries));
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+    }
+
+    private static byte[] CompressEntriesBlob(IReadOnlyList<VpkEntryRef> entries)
+    {
+        using var ms = new MemoryStream();
+        using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+        using (var sw = new StreamWriter(gz, new UTF8Encoding(false), 16384, leaveOpen: true))
+        {
+            foreach (var e in entries)
+            {
+                sw.Write(e.Path);
+                sw.Write('\t');
+                sw.Write(e.Crc32);
+                sw.Write('\t');
+                sw.Write(e.Length);
+                sw.Write('\t');
+                sw.WriteLine(e.PreloadHash ?? string.Empty);
+            }
+        }
+
+        return ms.ToArray();
+    }
+
+    private static IReadOnlyList<VpkEntryRef> DecompressEntriesBlob(byte[] blob)
+    {
+        var list = new List<VpkEntryRef>();
+        if (blob is null || blob.Length == 0) return list;
+
+        using var ms = new MemoryStream(blob);
+        using var gz = new GZipStream(ms, CompressionMode.Decompress);
+        using var sr = new StreamReader(gz, Encoding.UTF8);
+        while (sr.ReadLine() is string line)
+        {
+            if (string.IsNullOrEmpty(line)) continue;
+            var parts = line.Split('\t');
+            if (parts.Length < 3) continue;
+            if (!uint.TryParse(parts[1], out var crc)) continue;
+            if (!uint.TryParse(parts[2], out var len)) continue;
+            var preload = parts.Length >= 4 && !string.IsNullOrEmpty(parts[3]) ? parts[3] : null;
+            list.Add(new VpkEntryRef
+            {
+                Path = parts[0],
+                Crc32 = crc,
+                Length = len,
+                PreloadHash = preload,
+            });
+        }
+
+        return list;
     }
 
     public IndexSummary Summarize(long installationId)

@@ -36,6 +36,8 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
 
     private readonly Dictionary<string, CachedSummaryEntry> _summaries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CachedDetailsEntry> _details = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string?> _addonInfos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _physicallyLoadedKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CachedFailureEntry> _sessionFailures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _detailFifo = new();
 
@@ -140,9 +142,11 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             {
                 _sessionFailures.Remove(key);
                 _summaries[key] = new CachedSummaryEntry(afterStat, snapshot.Summary);
+                _addonInfos[key] = snapshot.Summary.AddonInfoRaw;
                 if (_inner is IVpkSnapshotReader)
                 {
                     StoreDetailsLocked(key, afterStat, snapshot.Entries);
+                    _physicallyLoadedKeys.Add(key);
                 }
             }
             else if (_cacheFailuresInSession && !string.IsNullOrWhiteSpace(snapshot.Summary.Error))
@@ -226,7 +230,70 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             }
 
             StoreDetailsLocked(key, afterStat, loaded);
+            _physicallyLoadedKeys.Add(key);
             return loaded;
+        }
+    }
+
+    /// <summary>从 SQLite 持久化缓存预灌条目列表与 addoninfo.txt，不计入物理 VPK 打开次数。</summary>
+    public void SeedCachedDetails(string vpkPath, IReadOnlyList<VpkEntryRef> entries, string? addonInfoRaw = null)
+    {
+        if (string.IsNullOrWhiteSpace(vpkPath) || entries is null) return;
+        var key = NormalizeKey(vpkPath);
+        var currentStat = ValvePakVpkReader.TryCaptureFileStat(vpkPath);
+        if (!currentStat.HasValue) return;
+
+        lock (_gate)
+        {
+            if (!_details.ContainsKey(key))
+            {
+                StoreDetailsLocked(key, currentStat, entries);
+            }
+
+            if (addonInfoRaw is not null && !_addonInfos.ContainsKey(key))
+            {
+                _addonInfos[key] = addonInfoRaw;
+            }
+        }
+    }
+
+    /// <summary>读取当前会话中已缓存（物理读或 SQLite 预灌）的 addoninfo.txt 原文。</summary>
+    public string? TryGetCachedAddonInfo(string vpkPath)
+    {
+        if (string.IsNullOrWhiteSpace(vpkPath)) return null;
+        var key = NormalizeKey(vpkPath);
+        lock (_gate)
+        {
+            return _addonInfos.TryGetValue(key, out var info) ? info : null;
+        }
+    }
+
+    /// <summary>尝试提取本轮扫描中新物理读取的 VPK 条目与 addoninfo（用于回写 SQLite 持久化缓存）。</summary>
+    public bool TryGetNewlyCapturedDetails(
+        string vpkPath,
+        out IReadOnlyList<VpkEntryRef> entries,
+        out string? addonInfoRaw)
+    {
+        entries = Array.Empty<VpkEntryRef>();
+        addonInfoRaw = null;
+        if (string.IsNullOrWhiteSpace(vpkPath)) return false;
+
+        var key = NormalizeKey(vpkPath);
+        lock (_gate)
+        {
+            if (!_physicallyLoadedKeys.Contains(key))
+            {
+                return false;
+            }
+
+            if (!_details.TryGetValue(key, out var cached))
+            {
+                return false;
+            }
+
+            entries = cached.Entries;
+            _addonInfos.TryGetValue(key, out addonInfoRaw);
+            return true;
         }
     }
 
@@ -241,6 +308,8 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         lock (_gate)
         {
             _summaries.Remove(key);
+            _addonInfos.Remove(key);
+            _physicallyLoadedKeys.Remove(key);
             _sessionFailures.Remove(key);
             if (_details.Remove(key, out var removed))
             {
@@ -255,6 +324,8 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         {
             _summaries.Clear();
             _details.Clear();
+            _addonInfos.Clear();
+            _physicallyLoadedKeys.Clear();
             _sessionFailures.Clear();
             _detailFifo.Clear();
             _cachedEntryCount = 0;

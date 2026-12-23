@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -41,10 +42,16 @@ public static class ThumbnailLoader
         RequestState State,
         long Version,
         string SourcePath,
-        string CacheKey,
+        PreviewDisplayMode EffectiveMode,
+        string? CacheKey,
         int DecodeWidth,
         ThumbnailCache Cache,
         Dispatcher Dispatcher);
+
+    private readonly record struct CachedFileStat(long TickMs, bool Exists, long Length, long LastWriteTicks);
+    private static readonly ConcurrentDictionary<string, CachedFileStat> StatCache = new(StringComparer.OrdinalIgnoreCase);
+    private const long StatCacheTtlMs = 5000;
+    private const int MaxStatCacheEntries = 4096;
 
     private static readonly object QueueGate = new();
     private static readonly LinkedList<DecodeRequest> LifoQueue = new();
@@ -185,21 +192,9 @@ public static class ThumbnailLoader
         }
 
         string canonicalPath;
-        long fileLength;
-        long lastWriteTicks;
         try
         {
             canonicalPath = ThumbnailCache.CanonicalizePath(sourcePath);
-            var info = new FileInfo(canonicalPath);
-            if (!info.Exists)
-            {
-                image.Source = null;
-                LoadApplied?.Invoke(image, sourcePath, null);
-                return;
-            }
-
-            fileLength = info.Length;
-            lastWriteTicks = info.LastWriteTimeUtc.Ticks;
         }
         catch
         {
@@ -215,14 +210,28 @@ public static class ThumbnailLoader
             : (mode == PreviewDisplayMode.Privacy ? PreviewDisplayMode.Color : mode);
 
         var cache = ActiveCache;
-        var cacheKey = ThumbnailCache.BuildKey(effectiveMode, decodeWidth, canonicalPath, fileLength, lastWriteTicks);
+        string? cacheKey = null;
 
-        // 命中缓存（含负缓存）立即同步赋值，避免虚拟化回滚时占位闪烁。
-        if (cache.TryGet(cacheKey, out var cachedBitmap))
+        // 仅在内存 StatCache 命中时于 UI 线程同步查像素缓存（零 UI 线程磁盘 FileInfo 阻塞），
+        // 首次遇到路径时下沉到后台解码队列执行 FileInfo + 解码。
+        if (TryGetFreshStat(canonicalPath, out var stat))
         {
-            image.Source = cachedBitmap;
-            LoadApplied?.Invoke(image, sourcePath, cachedBitmap);
-            return;
+            if (!stat.Exists)
+            {
+                image.Source = null;
+                LoadApplied?.Invoke(image, sourcePath, null);
+                return;
+            }
+
+            cacheKey = ThumbnailCache.BuildKey(effectiveMode, decodeWidth, canonicalPath, stat.Length, stat.LastWriteTicks);
+
+            // 命中缓存（含负缓存）立即同步赋值，避免虚拟化回滚或 Alt 揭示时占位闪烁。
+            if (cache.TryGet(cacheKey, out var cachedBitmap))
+            {
+                image.Source = cachedBitmap;
+                LoadApplied?.Invoke(image, sourcePath, cachedBitmap);
+                return;
+            }
         }
 
         // 未命中时先清空旧图，防止 Recycling 容器短暂残留上一项缩略图。
@@ -233,12 +242,51 @@ public static class ThumbnailLoader
             state,
             version,
             canonicalPath,
+            effectiveMode,
             cacheKey,
             decodeWidth,
             cache,
             image.Dispatcher);
 
         EnqueueLifo(request);
+    }
+
+    private static bool TryGetFreshStat(string canonicalPath, out CachedFileStat stat)
+    {
+        if (StatCache.TryGetValue(canonicalPath, out stat))
+        {
+            if (Environment.TickCount64 - stat.TickMs <= StatCacheTtlMs)
+            {
+                return true;
+            }
+        }
+
+        stat = default;
+        return false;
+    }
+
+    private static CachedFileStat CaptureAndCacheStat(string canonicalPath)
+    {
+        CachedFileStat stat;
+        try
+        {
+            var info = new FileInfo(canonicalPath);
+            stat = info.Exists
+                ? new CachedFileStat(Environment.TickCount64, true, info.Length, info.LastWriteTimeUtc.Ticks)
+                : new CachedFileStat(Environment.TickCount64, false, 0, 0);
+        }
+        catch
+        {
+            stat = new CachedFileStat(Environment.TickCount64, false, 0, 0);
+        }
+
+        if (StatCache.Count >= MaxStatCacheEntries)
+        {
+            StatCache.Clear();
+        }
+
+        StatCache[canonicalPath] = stat;
+        return stat;
     }
 
     private static void EnqueueLifo(DecodeRequest request)
@@ -288,11 +336,35 @@ public static class ThumbnailLoader
             return;
         }
 
-        if (!request.Cache.TryGet(request.CacheKey, out var bitmap))
+        var cacheKey = request.CacheKey;
+        if (cacheKey is null)
+        {
+            var stat = CaptureAndCacheStat(request.SourcePath);
+            if (!stat.Exists)
+            {
+                DispatchResult(request, null);
+                return;
+            }
+
+            cacheKey = ThumbnailCache.BuildKey(
+                request.EffectiveMode,
+                request.DecodeWidth,
+                request.SourcePath,
+                stat.Length,
+                stat.LastWriteTicks);
+        }
+
+        if (!request.Cache.TryGet(cacheKey, out var bitmap))
         {
             bitmap = DecodeBitmapFrozen(request.SourcePath, request.DecodeWidth);
-            request.Cache.Set(request.CacheKey, bitmap);
+            request.Cache.Set(cacheKey, bitmap);
         }
+
+        DispatchResult(request, bitmap);
+    }
+
+    private static void DispatchResult(DecodeRequest request, BitmapSource? bitmap)
+    {
 
         if (request.Version != request.State.CurrentVersion || !request.ImageRef.TryGetTarget(out _))
         {
