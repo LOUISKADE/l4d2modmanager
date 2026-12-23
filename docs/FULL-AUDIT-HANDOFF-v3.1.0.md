@@ -12,8 +12,8 @@
 | --- | --- |
 | 仓库路径 | `<REPO_ROOT>`（`L4D2ModManager`） |
 | 改造前基线 | `v3.0.0`（Commit `d1ed4c7`，备份分支 `backup/pre-audit-20261223`，标签 `checkpoint-pre-audit-20261223`） |
-| 当前交付基线 | `master`（Phase 1–3 基线 `6bbe3a2` + 文档 `4bb5742` + **Round 2 外部审查缺陷闭环提交**） |
-| 包版本号（`Directory.Build.props`） | 仍保持 `3.0.0`（待真机 L4D2 闭环验证后再升版并重新打发布安装包与便携包） |
+| 当前交付基线 | `master` @ **`v3.1.0`**（Phase 1–3 基线 `6bbe3a2` → Round 2 审查闭环 `19db2c9` → 实机验证与正式发版 `8d93716`） |
+| 包版本号（`Directory.Build.props`） | **`3.1.0`**（已完成单文件 EXE、卸载器、便携 ZIP 与 Inno Setup 6 安装包四件套构建与校验） |
 | 工具链与运行环境 | `.NET SDK 10.0.405` / `net10.0` & `net10.0-windows` (WPF + WinForms 托盘) / `win-x64` |
 | 自动化测试基线 | **437 通过 / 0 失败 / 0 跳过**（`L4D2Mods.Tests` 376 + `L4D2Mods.Desktop.Tests` 61；Round 2 新增 12 项故障注入与 STA 回归测试） |
 | 静态 UI 门禁 | `tools/verify-ui.ps1 -Stage Strict` → **PASS（0 违规）**（37 XAML、224 资源键、114 `MainViewModel` 命令） |
@@ -211,7 +211,36 @@ Start-Process 'src\L4D2Mods.Desktop\bin\Release\net10.0-windows\win-x64\L4D2Mods
 | **§4 #5** | 事务验证 | 补充 4 成员 `.l4d2pack` 在第 4 项载荷篡改 SHA-256 与超出 `maxBytes` 上限两条故障注入回归，字节级验证前 3 项完全回滚与 `addonlist.txt` 不变 | `AuditFixesAndPhase3FeatureTests.Section4_5_ModPackInstaller_4item_fault_injection_rolls_back_all_files_on_item4_tampered_sha_or_maxBytes` | 已闭环 |
 | **§4 #6** | 测试覆盖 | 新增 `tests/L4D2Mods.Desktop.Tests/Phase3ExternalReviewRegressionTests.cs`，通过真实 WPF STA 线程 + `DispatcherFrame` 覆盖 R-06、`AutoResolveSafeConflictsCommand`、`MoveSelectedModToTopCommand`、`CopyShareCodeCommand` 与 `BuildGameLaunchUri` | `Phase3ExternalReviewRegressionTests`（4/4 STA 通过） | 已闭环 |
 
-### 仍保留的发布前实机前置条件（未完成前不升版发布）
+### 8. 真实 L4D2 实机闭环实测与 v3.1.0 正式发布成品
 
-1. **真实 Steam / L4D2 闭环实机验证（原 §5 #1）**：尚未在真实游戏实例中写入开启 `_lm_` 硬链接代理与 `_02_` 合包并启动游戏实测主菜单加载耗时及 Steam 后台更新行为；在此之前，任何对外发布文案均不得将「免热加载」「提速幅度」表述为已实机证实的指标。
-2. **正式发版打包**：待真机闭环验证通过后，再将 `Directory.Build.props` 升至 `3.1.0` 并重新生成 `Uninstall.exe`、单文件桌面端、便携包与 Inno Setup 安装包。
+在完整自动校验备份（`addonlist.txt`、`listenserver.cfg`、原 `console.log`、`_00_l4d2mods_override.vpk` 及 95 个工坊 VPK 大小与时间戳清单）与隔离工作目录下，对本机真实 **Left 4 Dead 2（Build `26770911`、96 MOD / 5.05 GB）** 执行了三轮同参数（`-steam -novid -windowed -w 1280 -h 720 -condebug -conclearlog`，每轮观测 32 秒）实机启动闭环测试，测试结束后由脚本自动执行一键还原与字节级校验：
+
+#### 8.1 三轮实机对照数据
+
+| 轮次 | 启动前启用结构 | 启动后 `t=3s..32s` `addonlist.txt` 状态 | 主菜单 32s 内 MOD 挂载实测 | 窗口就绪 / 峰值 WS / 峰值 Virt | 异常与还原验证 |
+| --- | --- | --- | --- | --- | --- |
+| **Run A（基线：标准工坊模式）** | 94 个 `workshop\*.vpk` + 1 个 `_00_` 补丁 | `t=3s` 起 L4D2 将 **94 个工坊条目全部清空**（`Total=96→2, WsOn=94→0`），退出后仍为 `WsOn=0` | `console.log` 仅 46 行，32 秒内 **0 个工坊 MOD 生效**（全部卡在主菜单异步 UGC 热加载） | `1.08s` / `260.4 MB` / `1141.2 MB` | 无崩溃 |
+| **Run B（目标 1：`LocalStagingService` NTFS 硬链接）** | `EnableAndSync` 耗时 `289.9 ms` 建立 **94 个 NTFS 硬链接**（0 复制、磁盘净增量仅 `0.21 MB`） | `t=1s..32s` 及退出后 **94 个 `_lm_*.vpk` 全部稳态保留**（`LmOn=94`，零掉表） | `console.log` 210 行，**`t=3–5s` 引擎启动瞬间同步挂载全部本地代理 MOD**（自定义战役任务、HUD 与粒子均已即时加载，彻底消除主菜单热加载转圈） | `1.04s` / `264.5 MB` / `1141.8 MB` | 退出后 `InspectStatus` 报 `Staged=94, OutOfSync=0`（无 Steam 锁冲突）；`DisableAndRestore` 还原 **94/94**；实机顺带捕获 33B 损坏占位包 `2751142098.vpk` 触发 `Can't load malformed vpk`，已在 `8d93716` 为 `LocalStagingService` 补齐 4 字节 VPK 魔数校验跳过坏包 |
+| **Run C（目标 2：`VpkBundleService` + VMT 修复）** | 先插 `_01_l4d2mods_vmt_fix.vpk`（修 6 个坏模型 VMT），再经 R-03 过滤安全合包 **75 个小包 → 2 个大包（2,302.0 MB，1,764 条目，耗时 `3.92s`）**，自动保留 2 个与未合包 MOD 共享路径的小包护航优先级 | `t=3s..32s` 及退出后 **2 个合包 + 1 个 VMT 修复包稳态保留**（`BundleOn=2, VmtOn=1`）；仅剩未合包的 19 个工坊条目走原 Steam UGC | `console.log` 183 行，**75 个合包 MOD 资源与 VMT 修复补丁在 `t=3–5s` 同步直载**，**0 VPK 读错、0 着色器报错** | `1.03s` / `258.4 MB` / `1141.0 MB` | `RemoveVmtFixMod` + `RemoveBundles` 完整还原 **75/75** |
+
+#### 8.2 实机测后字节级还原核验
+
+- `left4dead2\addonlist.txt` SHA-256 = `F46E230304F631F18D8E0C84683BC98A51051F994FAB3B2B94017CB68358EDC9`（与测前备份 **True / 100% 字节一致**）
+- `left4dead2\cfg\listenserver.cfg` SHA-256 = `255C16905FDEF6E789E532EA14826E0F8203A721335D17981D6AA3D2068AB6C3`（**True**）
+- `left4dead2\addons\_00_l4d2mods_override.vpk` SHA-256 = `84F2C97F6584E47DC0B4B568D50EA1016D71E4BE86AF2CEC9D733C42F94F0C2A`（**True**）
+- `left4dead2\addons\` 根目录文件：`[_00_l4d2mods_override.vpk, readme.txt]`（0 残留文件）
+- `left4dead2\addons\workshop\*.vpk` 全部 **95 个文件**大小与修改时间差异数：**0**；原 115 MB `console.log` 完整恢复。
+
+#### 8.3 `v3.1.0` 正式发布成品清单（`artifacts\release\v3.1.0\`）
+
+基于提交 `8d937162e783c8e4086f961867f5c810d50a0bac` 构建（内含 `steam_api64.dll`，全部 3 个 EXE 均验证 `FileVersion = 3.1.0.0`、`ProductVersion = 3.1.0+8d937162e783c8e4086f961867f5c810d50a0bac`；成品单文件桌面端在隔离目录启动冒烟 **PASS：`WindowReady=2.92s, WS=253.9 MB, ExitCode=0`**）：
+
+| 文件名 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `L4D2ModManager-Setup-v3.1.0-win-x64.exe` | 67,465,522 | `26c4bdf2510bf20cfed51f48a987042d876d9ea0264c7c4a86d293e7041b626a` |
+| `L4D2ModManager-Portable-v3.1.0-win-x64.zip` | 66,956,381 | `d6a0ab8cdd2ffdc29cf2ff9779453e3cebd47a5c86c22bbfdd54d66b2e67e6a7` |
+| `L4D2Mods.Desktop.exe` | 72,424,995 | `61f716d939d65bf3230ec3e69897d64d058045c7e8936aa4776130b1fb96dfbb` |
+| `Uninstall.exe` | 129,024 | `447d66d53acf2535fdc420fd6b357059933227de0846ce928e39e897e2a87497` |
+| `SHA256SUMS.txt` | 386 | — |
+
+> 说明：本次实机闭环已证实目标 1（硬链接免热加载与防掉表）和目标 2（75→2 优先级守恒合包同步挂载）；若需长期压测「开启硬链接后 Steam 后台推送某工坊 MOD 热更新」的并发行为，管理器已内置 Win32 FileIndex 变更检测与一键同步，建议发布后结合真实工坊更新持续观察。
