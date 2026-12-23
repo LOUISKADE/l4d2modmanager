@@ -301,9 +301,9 @@ public sealed class LocalStagingService
                 }
 
                 var srcInfo = new FileInfo(sourceVpk);
-                if (srcInfo.Length < 12)
+                if (srcInfo.Length < 12 || !HasVpkMagicHeader(sourceVpk))
                 {
-                    warnings.Add($"跳过异常过小的工坊文件 {wid}.vpk（{srcInfo.Length} 字节）。");
+                    warnings.Add($"跳过无效或占位工坊文件 {wid}.vpk（{srcInfo.Length} 字节，缺少合法 VPK 文件头）。");
                     continue;
                 }
 
@@ -609,6 +609,24 @@ public sealed class LocalStagingService
         var path = ResolveManifestPath(installation);
         var json = JsonSerializer.Serialize(records, JsonOptions);
         Persistence.AppDataPaths.AtomicWriteWithBackup(path, json, maxRollingBackups: 3);
+    }
+
+    private static bool HasVpkMagicHeader(string path)
+    {
+        try
+        {
+            Span<byte> header = stackalloc byte[4];
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return fs.Read(header) == 4
+                   && header[0] == 0x34
+                   && header[1] == 0x12
+                   && header[2] == 0xAA
+                   && header[3] == 0x55;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string CreateOrRefreshLink(string sourcePath, string targetPath, out bool createdFresh)

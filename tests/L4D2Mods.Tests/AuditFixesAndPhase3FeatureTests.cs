@@ -355,6 +355,19 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         Assert.False(File.Exists(stagedVpk));
         var docAfterRestore = new AddonListReader().Read(_install.AddonListPath);
         Assert.True(docAfterRestore.Find(@"workshop\888001.vpk")?.Enabled == true);
+
+        // 坏占位非 VPK 文件（如 33 字节文本文件）应自动跳过并给出警告，避免游戏启动报 Can't load malformed vpk
+        var badPlaceholder = Path.Combine(_install.WorkshopAddonsRoot, "888002.vpk");
+        File.WriteAllText(badPlaceholder, "NOT-A-VALID-VPK-PLACEHOLDER-33B!!", new UTF8Encoding(false));
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"workshop\\888001.vpk\"\t\t\"1\"\r\n\t\"workshop\\888002.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+        var enableWithBad = staging.EnableAndSync(_install, requireGameStopped: false);
+        Assert.True(enableWithBad.Success, enableWithBad.Error);
+        Assert.Equal(1, enableWithBad.StagedCount);
+        Assert.False(File.Exists(Path.Combine(_install.AddonsRoot, "_lm_888002.vpk")));
+        Assert.Contains(enableWithBad.Warnings, w => w.Contains("888002.vpk"));
     }
 
     [Fact]
