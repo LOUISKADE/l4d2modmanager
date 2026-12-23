@@ -25,6 +25,17 @@ public static class ShareCodeCodec
     public const string Prefix = "L4D2M1:";
     public const int MaxEncodedLength = 128 * 1024;
     public const int MaxDecodedBytes = 1024 * 1024;
+    public const int MaxNameLength = 120;
+    public const int MaxWorkshopIdCount = 500;
+    public const int MaxLoadOrderCount = 500;
+    public const int MaxOverrideRuleCount = 200;
+    public const int MaxPathsPerOverrideRule = 64;
+    public const int MaxTotalOverridePaths = 2048;
+    public const int MaxPathLength = 260;
+    public const int MaxKeyLength = 128;
+    public const int MaxWinnerTitleLength = 120;
+
+    private static readonly char[] ForbiddenVpkPathChars = { '<', '>', '"', '|', '?', '*', ':' };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -35,22 +46,214 @@ public static class ShareCodeCodec
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    public static bool IsValidWorkshopId(string? id) =>
+        !string.IsNullOrWhiteSpace(id)
+        && id.Length <= 20
+        && id.All(char.IsDigit)
+        && ulong.TryParse(id, out var parsed)
+        && parsed > 0;
+
+    public static bool IsSafeRelativeVpkEntryPath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath) || rawPath.Length > MaxPathLength)
+        {
+            return false;
+        }
+
+        if (rawPath.Any(c => c < 0x20 || ForbiddenVpkPathChars.Contains(c)))
+        {
+            return false;
+        }
+
+        var normalized = rawPath.Replace('\\', '/');
+        if (normalized.StartsWith('/') || normalized.EndsWith('/'))
+        {
+            return false;
+        }
+
+        var segments = normalized.Split('/');
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var seg in segments)
+        {
+            if (string.IsNullOrWhiteSpace(seg) || seg == "." || seg == "..")
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static bool ValidatePayload(ShareCodePayload payload, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        error = null;
+
+        if (payload.V != 1)
+        {
+            error = $"不支持的分享码协议版本：{payload.V}。";
+            return false;
+        }
+
+        if (payload.Name is not null && payload.Name.Trim().Length > MaxNameLength)
+        {
+            error = $"方案名称长度超出安全上限（最大 {MaxNameLength} 字符）。";
+            return false;
+        }
+
+        if (payload.WorkshopIds is null)
+        {
+            error = "分享码缺少工坊 ID 列表。";
+            return false;
+        }
+
+        if (payload.WorkshopIds.Count > MaxWorkshopIdCount)
+        {
+            error = $"工坊 MOD 数量（{payload.WorkshopIds.Count}）超出短分享码安全上限（{MaxWorkshopIdCount}）。";
+            return false;
+        }
+
+        var validWorkshopKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in payload.WorkshopIds)
+        {
+            if (!IsValidWorkshopId(id))
+            {
+                error = $"分享码包含非法工坊 ID：{id}";
+                return false;
+            }
+
+            validWorkshopKeys.Add($"workshop:{id}");
+        }
+
+        if (payload.LoadOrder is not null)
+        {
+            if (payload.LoadOrder.Count > MaxLoadOrderCount)
+            {
+                error = $"加载顺序条目数（{payload.LoadOrder.Count}）超出安全上限（{MaxLoadOrderCount}）。";
+                return false;
+            }
+
+            foreach (var key in payload.LoadOrder)
+            {
+                if (string.IsNullOrWhiteSpace(key) || key.Length > MaxKeyLength || key.Any(c => c < 0x20))
+                {
+                    error = $"加载顺序包含非法或超长条目键：{key}";
+                    return false;
+                }
+
+                if (!validWorkshopKeys.Contains(key))
+                {
+                    error = $"加载顺序引用了不在工坊列表中的条目键：{key}";
+                    return false;
+                }
+            }
+        }
+
+        if (payload.Overrides is not null)
+        {
+            if (payload.Overrides.Count > MaxOverrideRuleCount)
+            {
+                error = $"混搭覆盖规则数（{payload.Overrides.Count}）超出安全上限（{MaxOverrideRuleCount}）。";
+                return false;
+            }
+
+            var totalPaths = 0;
+            foreach (var rule in payload.Overrides)
+            {
+                if (rule is null)
+                {
+                    error = "混搭覆盖规则列表中不能包含空项。";
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(rule.WinnerKey) || rule.WinnerKey.Length > MaxKeyLength || rule.WinnerKey.Any(c => c < 0x20))
+                {
+                    error = $"混搭覆盖规则包含非法或超长的胜出方键：{rule.WinnerKey}";
+                    return false;
+                }
+
+                if (!validWorkshopKeys.Contains(rule.WinnerKey))
+                {
+                    error = $"混搭覆盖规则的胜出方键不在工坊列表中：{rule.WinnerKey}";
+                    return false;
+                }
+
+                if (rule.WinnerTitle is not null && rule.WinnerTitle.Length > MaxWinnerTitleLength)
+                {
+                    error = $"混搭覆盖规则的胜出方标题超过安全上限（最大 {MaxWinnerTitleLength} 字符）。";
+                    return false;
+                }
+
+                if (rule.ConflictPaths is null || rule.ConflictPaths.Count == 0)
+                {
+                    error = $"混搭覆盖规则（{rule.WinnerKey}）缺少有效的冲突路径。";
+                    return false;
+                }
+
+                if (rule.ConflictPaths.Count > MaxPathsPerOverrideRule)
+                {
+                    error = $"单条混搭覆盖规则路径数（{rule.ConflictPaths.Count}）超出安全上限（{MaxPathsPerOverrideRule}）。";
+                    return false;
+                }
+
+                totalPaths += rule.ConflictPaths.Count;
+                if (totalPaths > MaxTotalOverridePaths)
+                {
+                    error = $"混搭覆盖规则总路径数超出安全上限（{MaxTotalOverridePaths}）。";
+                    return false;
+                }
+
+                foreach (var path in rule.ConflictPaths)
+                {
+                    if (!IsSafeRelativeVpkEntryPath(path))
+                    {
+                        error = $"混搭覆盖规则包含不安全或超长的资源路径：{path}";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
     public static string Encode(ShareCodePayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        var cleanIds = payload.WorkshopIds
-            .Where(id => !string.IsNullOrWhiteSpace(id) && id.All(char.IsDigit))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
 
+        var trimmedName = string.IsNullOrWhiteSpace(payload.Name) ? "好友分享方案" : payload.Name.Trim();
+        var rawIds = payload.WorkshopIds ?? Array.Empty<string>();
+        foreach (var id in rawIds)
+        {
+            if (!IsValidWorkshopId(id))
+            {
+                throw new InvalidOperationException($"无法编码包含非法工坊 ID 的分享码：{id}");
+            }
+        }
+
+        var cleanIds = rawIds.Distinct(StringComparer.Ordinal).ToList();
         var normalized = payload with
         {
             V = 1,
-            Name = string.IsNullOrWhiteSpace(payload.Name) ? "好友分享方案" : payload.Name.Trim(),
+            Name = trimmedName,
             WorkshopIds = cleanIds,
         };
 
+        if (!ValidatePayload(normalized, out var validationError))
+        {
+            throw new InvalidOperationException(validationError ?? "分享码载荷不符合安全规范。");
+        }
+
         var jsonBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(normalized, JsonOptions));
+        if (jsonBytes.Length > MaxDecodedBytes)
+        {
+            throw new InvalidOperationException($"分享码 JSON 体积（{jsonBytes.Length} 字节）超出安全上限（{MaxDecodedBytes} 字节），请改用离线包或清单文件分享。");
+        }
+
         using var ms = new MemoryStream();
         using (var gz = new GZipStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
         {
@@ -61,6 +264,11 @@ public static class ShareCodeCodec
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
+
+        if (b64.Length > MaxEncodedLength)
+        {
+            throw new InvalidOperationException($"生成的短分享码长度（{b64.Length}）超出安全上限（{MaxEncodedLength}），请改用离线包或清单文件分享。");
+        }
 
         return Prefix + b64;
     }
@@ -129,12 +337,18 @@ public static class ShareCodeCodec
                 return false;
             }
 
-            var validIds = parsed.WorkshopIds
-                .Where(id => !string.IsNullOrWhiteSpace(id) && id.All(char.IsDigit))
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+            if (!ValidatePayload(parsed, out var validationError))
+            {
+                error = validationError;
+                return false;
+            }
 
-            payload = parsed with { WorkshopIds = validIds };
+            var validIds = parsed.WorkshopIds.Distinct(StringComparer.Ordinal).ToList();
+            payload = parsed with
+            {
+                Name = string.IsNullOrWhiteSpace(parsed.Name) ? "好友分享方案" : parsed.Name.Trim(),
+                WorkshopIds = validIds,
+            };
             return true;
         }
         catch (Exception ex)

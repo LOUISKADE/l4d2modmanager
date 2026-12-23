@@ -161,6 +161,20 @@ public sealed partial class MainViewModel
         RebuildProfileCards();
     }
 
+    private HashSet<string> CollectActiveStagedWorkshopIds()
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var m in _allMods)
+        {
+            if (L4D2Mods.Infrastructure.Optimization.LocalStagingService.TryExtractWorkshopId(m.AddonListKey) is { } wid)
+            {
+                ids.Add(wid);
+            }
+        }
+
+        return ids;
+    }
+
     private void UpdatePendingProfileDivergence()
     {
         if (PendingProfile is null)
@@ -170,6 +184,7 @@ public sealed partial class MainViewModel
         }
 
         var normalized = ProfileStateResolver.NormalizeStates(PendingProfile.States);
+        var activeStaged = CollectActiveStagedWorkshopIds();
         var diverged = false;
         foreach (var m in _allMods)
         {
@@ -178,7 +193,7 @@ public sealed partial class MainViewModel
                 continue;
             }
 
-            var expected = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey);
+            var expected = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
             if (m.DraftEnabled != expected)
             {
                 diverged = true;
@@ -227,6 +242,7 @@ public sealed partial class MainViewModel
             string? fallbackCover = null;
             var highlights = new List<string>();
             var normalized = ProfileStateResolver.NormalizeStates(p.States);
+            var activeStaged = CollectActiveStagedWorkshopIds();
 
             foreach (var m in _allMods)
             {
@@ -235,7 +251,7 @@ public sealed partial class MainViewModel
                     continue;
                 }
 
-                var want = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey);
+                var want = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
                 if (m.DiskEnabled != want)
                 {
                     diff++;
@@ -334,16 +350,14 @@ public sealed partial class MainViewModel
     private void PickFromSavedProfile(ModProfile? profile)
     {
         if (profile is null) return;
-        var normalized = profile.States.ToDictionary(
-            kv => AddonListDocument.Normalize(kv.Key),
-            kv => kv.Value,
-            StringComparer.OrdinalIgnoreCase);
+        var normalized = ProfileStateResolver.NormalizeStates(profile.States);
+        var activeStaged = CollectActiveStagedWorkshopIds();
 
         foreach (var m in _allMods)
         {
             var picked = !string.IsNullOrWhiteSpace(m.AddonListKey)
-                         && normalized.TryGetValue(AddonListDocument.Normalize(m.AddonListKey), out var want)
-                         && want;
+                         && !m.IsSafehousePlugin
+                         && ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
             m.SetPickedSilent(picked);
         }
 
@@ -392,7 +406,15 @@ public sealed partial class MainViewModel
         {
             if (!string.IsNullOrWhiteSpace(m.AddonListKey) && !m.IsSafehousePlugin)
             {
-                states[m.AddonListKey] = m.DraftEnabled;
+                var storageKey = ProfileStateResolver.CanonicalizeStorageKey(m.AddonListKey);
+                if (states.TryGetValue(storageKey, out var existing))
+                {
+                    states[storageKey] = existing || m.DraftEnabled;
+                }
+                else
+                {
+                    states[storageKey] = m.DraftEnabled;
+                }
             }
         }
 
@@ -474,17 +496,14 @@ public sealed partial class MainViewModel
             _suppressFilterRefresh = false;
         }
 
-        var normalized = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (k, v) in profile.States)
-        {
-            normalized[AddonListDocument.Normalize(k)] = v;
-        }
+        var normalized = ProfileStateResolver.NormalizeStates(profile.States);
+        var activeStaged = CollectActiveStagedWorkshopIds();
 
         foreach (var m in _allMods)
         {
             var picked = !string.IsNullOrWhiteSpace(m.AddonListKey)
-                         && normalized.TryGetValue(AddonListDocument.Normalize(m.AddonListKey), out var want)
-                         && want;
+                         && !m.IsSafehousePlugin
+                         && ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
             m.SetPickedSilent(picked);
         }
 
@@ -543,7 +562,15 @@ public sealed partial class MainViewModel
         {
             if (!string.IsNullOrWhiteSpace(m.AddonListKey) && !m.IsSafehousePlugin)
             {
-                states[m.AddonListKey] = m.IsPickedForProfile;
+                var storageKey = ProfileStateResolver.CanonicalizeStorageKey(m.AddonListKey);
+                if (states.TryGetValue(storageKey, out var existing))
+                {
+                    states[storageKey] = existing || m.IsPickedForProfile;
+                }
+                else
+                {
+                    states[storageKey] = m.IsPickedForProfile;
+                }
             }
         }
 
@@ -732,6 +759,7 @@ public sealed partial class MainViewModel
     private void ApplyProfileToDraftInternal(ModProfile profile)
     {
         var normalized = ProfileStateResolver.NormalizeStates(profile.States);
+        var activeStaged = CollectActiveStagedWorkshopIds();
 
         foreach (var m in _allMods)
         {
@@ -742,7 +770,7 @@ public sealed partial class MainViewModel
 
             // 方案是完整快照：不在方案里的新 MOD 默认关闭，避免「方案卡显示当前正在使用，实际多加载了别的 MOD」。
             // 托管安全屋插件/覆盖补丁保留当前启停状态，不会被切方案静默停用。
-            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey));
+            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged));
         }
 
         RecalculatePending();
@@ -791,15 +819,13 @@ public sealed partial class MainViewModel
     private async Task ExportSpecificProfileAsync(ModProfile? profile)
     {
         if (profile is null) return;
-        var normEnabled = profile.States
-            .Where(kv => kv.Value)
-            .Select(kv => AddonListDocument.Normalize(kv.Key))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var normalized = ProfileStateResolver.NormalizeStates(profile.States);
+        var activeStaged = CollectActiveStagedWorkshopIds();
 
         var keys = _allMods
             .Where(m => !m.IsSafehousePlugin
                         && !string.IsNullOrWhiteSpace(m.AddonListKey)
-                        && normEnabled.Contains(AddonListDocument.Normalize(m.AddonListKey)))
+                        && ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged))
             .Select(m => m.StableKey)
             .ToHashSet(StringComparer.Ordinal);
 

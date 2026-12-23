@@ -490,18 +490,55 @@ namespace L4D2Mods.Uninstaller
             return 0;
         }
 
+        /// <summary>
+        /// 零 cmd.exe / 零命令行路径拼接的自删调度：
+        /// 1. 严格校验待删副本必须直接位于 %TEMP% 且文件名符合 l4d2mods-selfclean-*.exe；
+        /// 2. 仅通过环境变量（L4D2MODS_CLEANUP_EXE / L4D2MODS_CLEANUP_PID）把字面路径传给静态常量脚本，
+        ///    彻底杜绝 %VAR%、&amp;、|、^、空格、CJK 等字符注入风险。
+        /// </summary>
+        private const string StaticSelfDeletePsScript =
+            "$p = $env:L4D2MODS_CLEANUP_EXE; " +
+            "$id = 0; " +
+            "if ([int]::TryParse($env:L4D2MODS_CLEANUP_PID, [ref]$id) -and $id -gt 0) { " +
+            "  try { $pr = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($pr) { $pr.WaitForExit(10000) | Out-Null } } catch {} " +
+            "}; " +
+            "if ($p -and (Test-Path -LiteralPath $p)) { " +
+            "  for ($i = 0; $i -lt 25; $i++) { " +
+            "    try { Remove-Item -LiteralPath $p -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 150 } " +
+            "  } " +
+            "}";
+
         private static void TryScheduleSelfDelete(string helperPath)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(helperPath)) return;
-                string safePath = helperPath.Replace("\"", string.Empty);
-                var psi = new ProcessStartInfo("cmd.exe", "/C ping 127.0.0.1 -n 3 > nul & del /f /q \"" + safePath + "\"")
+                string fullHelper = Path.GetFullPath(helperPath);
+                string tempDir = NormalizeDir(Path.GetTempPath());
+                string helperDir = NormalizeDir(Path.GetDirectoryName(fullHelper) ?? string.Empty);
+                string helperName = Path.GetFileName(fullHelper);
+
+                if (!string.Equals(helperDir, tempDir, StringComparison.OrdinalIgnoreCase)) return;
+                if (!helperName.StartsWith("l4d2mods-selfclean-", StringComparison.OrdinalIgnoreCase)) return;
+                if (!helperName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+
+                string encodedScript = Convert.ToBase64String(Encoding.Unicode.GetBytes(StaticSelfDeletePsScript));
+                string psExe = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    @"WindowsPowerShell\v1.0\powershell.exe");
+                if (!File.Exists(psExe)) psExe = "powershell.exe";
+
+                var psi = new ProcessStartInfo(
+                    psExe,
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encodedScript)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = tempDir
                 };
+                psi.EnvironmentVariables["L4D2MODS_CLEANUP_EXE"] = fullHelper;
+                psi.EnvironmentVariables["L4D2MODS_CLEANUP_PID"] = Process.GetCurrentProcess().Id.ToString();
                 Process.Start(psi);
             }
             catch

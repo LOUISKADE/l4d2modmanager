@@ -12,12 +12,12 @@
 | --- | --- |
 | 仓库路径 | `<REPO_ROOT>`（`L4D2ModManager`） |
 | 改造前基线 | `v3.0.0`（Commit `d1ed4c7`，备份分支 `backup/pre-audit-20261223`，标签 `checkpoint-pre-audit-20261223`） |
-| 当前交付基线 | `master` @ `6bbe3a2b1de847edd415bdfa46974c2e692f497d`（标签 `v3.1.0-audit-upgraded`） |
-| 包版本号（`Directory.Build.props`） | 仍保持 `3.0.0`（尚未重新打发布安装包与便携包） |
+| 当前交付基线 | `master`（Phase 1–3 基线 `6bbe3a2` + 文档 `4bb5742` + **Round 2 外部审查缺陷闭环提交**） |
+| 包版本号（`Directory.Build.props`） | 仍保持 `3.0.0`（待真机 L4D2 闭环验证后再升版并重新打发布安装包与便携包） |
 | 工具链与运行环境 | `.NET SDK 10.0.405` / `net10.0` & `net10.0-windows` (WPF + WinForms 托盘) / `win-x64` |
-| 自动化测试基线 | **425 通过 / 0 失败 / 0 跳过**（`L4D2Mods.Tests` 368 + `L4D2Mods.Desktop.Tests` 57） |
+| 自动化测试基线 | **437 通过 / 0 失败 / 0 跳过**（`L4D2Mods.Tests` 376 + `L4D2Mods.Desktop.Tests` 61；Round 2 新增 12 项故障注入与 STA 回归测试） |
 | 静态 UI 门禁 | `tools/verify-ui.ps1 -Stage Strict` → **PASS（0 违规）**（37 XAML、224 资源键、114 `MainViewModel` 命令） |
-| 总体 Diff 规模 | `checkpoint-pre-audit-20261223..6bbe3a2`：**47 文件变更，+5,846 行 / -298 行** |
+| 总体 Diff 规模 | Phase 1–3（`checkpoint..6bbe3a2`）47 文件 +5,846 / -298；Round 2 闭环见下方第 7 节 |
 | 隔离与本机安全状态 | 审查与测试全程隔离；本机 `left4dead2\addonlist.txt` SHA-256 保持 `F46E230304F631F18D8E0C84683BC98A51051F994FAB3B2B94017CB68358EDC9` 100% 位级一致 |
 
 ### 1.2 分阶段原子提交脉络
@@ -181,7 +181,7 @@ git diff checkpoint-pre-audit-20261223..HEAD -- src/ tools/
 # 2. 严格 UI 静态门禁（必须 0 违规）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全量 425 项自动化测试
+# 3. Release 构建与全量 437 项自动化测试
 dotnet build L4D2Mods.sln -c Release --verbosity minimal
 dotnet test L4D2Mods.sln -c Release --no-build
 
@@ -191,3 +191,27 @@ New-Item -ItemType Directory -Path $iso -Force | Out-Null
 $env:L4D2MODS_DATA_DIR = $iso
 Start-Process 'src\L4D2Mods.Desktop\bin\Release\net10.0-windows\win-x64\L4D2Mods.Desktop.exe'
 ```
+
+---
+
+## 7. Round 2 外部独立审查闭环记录（回应 `INDEPENDENT-REVIEW-v3.1.0-external.md`）
+
+针对外部独立审查报告指出的 **7 项缺陷（R-01 ~ R-07）** 与 **第 4 节残余核验项（#3 / #5 / #6）**，已全部完成代码修复与自动化回归验证，核销对照如下：
+
+| 审查编号 | 严重度 | 修复摘要与关键源码位置 | 对应回归测试 | 状态 |
+| --- | :---: | --- | --- | :---: |
+| **R-01** | 高 | `VpkBundleService.BuildBundlesInternal` 与 `LocalStagingService.EnableAndSyncInternal` 在提交 `addonlist.txt` 前预检清单路径非目录并预写暂存文件；提交后保存 `appliedJournalPath`，`SaveManifest` 抛错时先通过 `AddonListApplier.Revert` 字节级回滚 `addonlist.txt`，再删除本轮新建产物并还原被覆盖旧代理 | `AuditFixesAndPhase3FeatureTests.R01_VpkBundle_and_LocalStaging_rollback_addonlist_and_files_when_manifest_write_fails`（涵盖目录占位 + 首次与更新阶段 `Apply` 后故障注入） | 已闭环 |
+| **R-02** | 高 | `VpkBundleService.AnalyzeEligibleCandidates` 明确跳过 `_lm_<id>.vpk` 并将其资源路径计入未合包占用图；`RemoveBundlesCore` 补齐旧版清单 `_lm_` 回退恢复 `workshop\<id>.vpk`；`ModScanner.Inspect` 为 `_lm_<id>.vpk` 挂载 `WorkshopId`（保持独立 `StableKey` 防碰撞）；`MainViewModel.Workshop.cs` 改 `HashSet` 防重复键异常；`ProfileStateResolver` 与 `MainViewModel.Profiles.cs` 统一 `_lm_` 与 `workshop\` 身份映射（避免双开与关代理后静默停用） | `AuditFixesAndPhase3FeatureTests.R02_LocalStaging_and_VpkBundle_all_ordering_combinations_and_profile_identity_preserve_all_mods`（覆盖 5 种开关顺序、旧清单兜底与方案身份解析） | 已闭环 |
+| **R-03** | 高 | `VpkBundleService.AnalyzeEligibleCandidates` 先收集所有未合包启用 VPK（脚本/地图/大包/分卷/`_lm_` 代理）的非元数据路径占用图，再通过不动点闭包排除所有与未合包集合直接或传递共享路径的候选包，保证合包集合与未合包集合路径严格不相交、相对优先级 100% 守恒 | `AuditFixesAndPhase3FeatureTests.R03_VpkBundle_preserves_priority_by_excluding_candidates_overlapping_unbundled_mods`（验证 A/B/C 传递碰撞排除与原始顺序不变） | 已闭环 |
+| **R-04** | 高 | `ConflictOverrideService.ExtractMergedFiles` 与 `ApplyOverridesBatch` 改为逐规则提取字节并在合并前按规范化路径做字节级比对：相同字节安全去重，不同字节共享依赖直接跳过冲突组并显式返回错误/警告（单条与批量均绝不返回 `Success=True, Warnings=0` 的混合补丁）；`MainViewModel.Conflicts.cs` 在重扫后显式弹出告警 Toast 并记入 `DiagnosticLogs` | `AuditFixesAndPhase3FeatureTests.R04_ConflictOverride_rejects_differing_shared_dependency_and_deduplicates_identical_bytes`（覆盖纯冲突拒绝、混合批次部分跳过+告警、逐条拦截、同字节去重） | 已闭环 |
+| **R-05** | 中 | `SafehousePluginService.ScanBrokenModelVmts` 引入 `hasModelContext`（存在 `.mdl` 或 `materials/models/`），无模型上下文的非地图独立世界材质重贴图包不再因 `$phong` 被误判为坏模型材质 | `AuditFixesAndPhase3FeatureTests.R05_VmtFix_skips_standalone_non_map_world_retexture_pack_with_phong` | 已闭环 |
+| **R-06** | 中 | `MainViewModel.Share.cs`：① `ApplyImportedV2OrderAndOverrides` 改为返回结构化 `ShareV2ApplyOutcome`，绝不吞异常/失败，在重扫后把错误/告警显式呈现到 Toast 与 `DiagnosticLogs`；② `CanCommitImport` 与按钮文案纳入纯 v2 顺序/混搭规则更新；③ 本地代理导入模式下 `ResolveOverrideWinnerVpk` 优先选用 `_share_` 代理并校验 SHA-256；④ 构造器支持注入 `workDirectory` 实现测试全隔离 | `Phase3ExternalReviewRegressionTests`（3 项 R-06 STA 回归：`R06_v2_only_order_and_override_update...`、`R06_v2_override_failure_is_not_swallowed...`、`R06_local_proxy_mode_prefers_share_proxy_vpk...`） | 已闭环 |
+| **R-07** | 低–中 | `ShareCodeCodec` 抽出 `ValidatePayload` 与 `IsSafeRelativeVpkEntryPath`，编码端与解码端共享完全对称的保守上限（名称 ≤120、ID ≤500、顺序 ≤500、规则 ≤200、单规则路径 ≤64、总路径 ≤2048、路径 ≤260、编码 ≤128 KB、解压 ≤1 MB）并违规整包拒绝；`ModPackInspector.ValidateV2Extensions` 对 v2 `loadOrder` 与 `overrideRules` 实施同等结构、引用与路径安全校验 | `AuditFixesAndPhase3FeatureTests.R07_ShareCodeCodec_and_ModPackInspector_enforce_symmetric_limits_and_v2_validation` | 已闭环 |
+| **§4 #3** | 安全基线 | `src/L4D2Mods.Uninstaller/Program.cs` 移除 `cmd.exe`，改由 `%TEMP%\l4d2mods-selfclean-*.exe` 强位置校验 + 静态常量 PowerShell `-EncodedCommand`（路径与 PID 仅经 `L4D2MODS_CLEANUP_EXE` / `L4D2MODS_CLEANUP_PID` 环境变量传递，零命令行字符串拼接），保留 `MoveFileEx` 兜底 | `UninstallerSafetyTests`（4/4 通过，含特殊字符路径自删与源码零 `cmd.exe` 断言） | 已闭环 |
+| **§4 #5** | 事务验证 | 补充 4 成员 `.l4d2pack` 在第 4 项载荷篡改 SHA-256 与超出 `maxBytes` 上限两条故障注入回归，字节级验证前 3 项完全回滚与 `addonlist.txt` 不变 | `AuditFixesAndPhase3FeatureTests.Section4_5_ModPackInstaller_4item_fault_injection_rolls_back_all_files_on_item4_tampered_sha_or_maxBytes` | 已闭环 |
+| **§4 #6** | 测试覆盖 | 新增 `tests/L4D2Mods.Desktop.Tests/Phase3ExternalReviewRegressionTests.cs`，通过真实 WPF STA 线程 + `DispatcherFrame` 覆盖 R-06、`AutoResolveSafeConflictsCommand`、`MoveSelectedModToTopCommand`、`CopyShareCodeCommand` 与 `BuildGameLaunchUri` | `Phase3ExternalReviewRegressionTests`（4/4 STA 通过） | 已闭环 |
+
+### 仍保留的发布前实机前置条件（未完成前不升版发布）
+
+1. **真实 Steam / L4D2 闭环实机验证（原 §5 #1）**：尚未在真实游戏实例中写入开启 `_lm_` 硬链接代理与 `_02_` 合包并启动游戏实测主菜单加载耗时及 Steam 后台更新行为；在此之前，任何对外发布文案均不得将「免热加载」「提速幅度」表述为已实机证实的指标。
+2. **正式发版打包**：待真机闭环验证通过后，再将 `Directory.Build.props` 升至 `3.1.0` 并重新生成 `Uninstall.exe`、单文件桌面端、便携包与 Inno Setup 安装包。

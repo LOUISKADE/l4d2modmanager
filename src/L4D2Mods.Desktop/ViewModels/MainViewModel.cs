@@ -53,10 +53,11 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SteamSubscriptionReader _subscriptionReader = new();
     private readonly WorkshopPrefetcher _prefetcher;
     private readonly bool _hasInjectedOverrideService;
+    private readonly string _workDirectory;
     private ConflictOverrideService _overrideService;
-    private readonly SafehousePluginService _pluginService = new();
-    private readonly LocalStagingService _localStagingService = new();
-    private readonly VpkBundleService _vpkBundleService = new();
+    private readonly SafehousePluginService _pluginService;
+    private readonly LocalStagingService _localStagingService;
+    private readonly VpkBundleService _vpkBundleService;
     private readonly SteamWorkshopUnsubscriber _unsubscriber = new();
     private readonly CrashAnalyzer _crashAnalyzer = new();
     private readonly List<ModItemViewModel> _allMods = new();
@@ -109,7 +110,8 @@ public sealed partial class MainViewModel : ObservableObject
         activityLog: null,
         overrideService: null,
         themeService: null,
-        previewModeService: null)
+        previewModeService: null,
+        workDirectory: null)
     {
     }
 
@@ -130,8 +132,15 @@ public sealed partial class MainViewModel : ObservableObject
         IActivityLog? activityLog = null,
         ConflictOverrideService? overrideService = null,
         ThemeService? themeService = null,
-        PreviewModeService? previewModeService = null)
+        PreviewModeService? previewModeService = null,
+        string? workDirectory = null)
     {
+        _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
+            ? AddonListApplier.DefaultWorkDirectory
+            : Path.GetFullPath(workDirectory);
+        _pluginService = new SafehousePluginService(_workDirectory);
+        _localStagingService = new LocalStagingService(_workDirectory);
+        _vpkBundleService = new VpkBundleService(_workDirectory);
         _usesDefaultConflictAnalyzer = conflictAnalyzer is null;
         _conflictAnalyzer = conflictAnalyzer ?? new ConflictAnalyzer();
         _scanCoordinator = scanCoordinator ?? new LibraryScanCoordinator();
@@ -600,7 +609,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             // 2) 若还有未拉取过工坊名称的条目，自动在后台静默补全一次（不阻塞首屏，离线自动跳过）
             var missingMetaIds = _allMods
-                .Where(m => m.IsWorkshop && !string.IsNullOrWhiteSpace(m.WorkshopId) && !m.HasWorkshopTitle)
+                .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(m.WorkshopId) && !m.HasWorkshopTitle)
                 .Select(m => m.WorkshopId!)
                 .Distinct(StringComparer.Ordinal)
                 .ToList();

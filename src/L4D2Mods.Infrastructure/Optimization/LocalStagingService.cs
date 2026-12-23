@@ -189,7 +189,13 @@ public sealed class LocalStagingService
     /// </summary>
     public LocalStagingOperationResult EnableAndSync(
         GameInstallation installation,
-        bool requireGameStopped = true)
+        bool requireGameStopped = true) =>
+        EnableAndSyncInternal(installation, requireGameStopped, beforeSaveManifest: null);
+
+    internal LocalStagingOperationResult EnableAndSyncInternal(
+        GameInstallation installation,
+        bool requireGameStopped,
+        Action? beforeSaveManifest)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -210,6 +216,17 @@ public sealed class LocalStagingService
             };
         }
 
+        // R-01 预检：先确认清单路径未被目录占用，避免中途失败污染代理或配置
+        var manifestPath = ResolveManifestPath(installation);
+        if (Directory.Exists(manifestPath))
+        {
+            return new LocalStagingOperationResult
+            {
+                Success = false,
+                Error = $"无法写入本地代理清单：目标路径被目录占用（{manifestPath}），本次未改动配置或 MOD 文件。",
+            };
+        }
+
         var reader = new AddonListReader();
         var config = reader.Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
@@ -227,7 +244,10 @@ public sealed class LocalStagingService
         var warnings = new List<string>();
         var desiredChanges = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var createdFiles = new List<string>();
+        var overwrittenBackups = new List<(string OriginalPath, string BackupPath)>();
         var nextRecords = new Dictionary<string, StagedWorkshopRecord>(existingManifest, StringComparer.Ordinal);
+        string? appliedJournalPath = null;
+        string? stagedManifestPath = null;
 
         var newlyStaged = 0;
         var updated = 0;
@@ -295,8 +315,15 @@ public sealed class LocalStagingService
                 string linkKind;
                 if (needsRefresh)
                 {
+                    if (alreadyExists)
+                    {
+                        var backupPath = stagedVpk + $".{Guid.NewGuid():N}.oldbak";
+                        File.Move(stagedVpk, backupPath);
+                        overwrittenBackups.Add((stagedVpk, backupPath));
+                    }
+
                     linkKind = CreateOrRefreshLink(sourceVpk, stagedVpk, out var createdFresh);
-                    if (createdFresh) createdFiles.Add(stagedVpk);
+                    if (createdFresh && !alreadyExists) createdFiles.Add(stagedVpk);
                     if (alreadyExists) updated++;
                     else newlyStaged++;
                 }
@@ -336,6 +363,28 @@ public sealed class LocalStagingService
                 };
             }
 
+            var finalRecords = nextRecords.Values
+                .Where(r => File.Exists(Path.Combine(installation.AddonsRoot, r.StagedFileName)))
+                .OrderBy(r => r.WorkshopId, StringComparer.Ordinal)
+                .ToList();
+
+            // R-01：先预写暂存清单验证目标目录可写，再提交 addonlist.txt；
+            // 若提交后 SaveManifest 失败，catch 会自动回滚 addonlist.txt 并恢复/清理本轮代理文件。
+            if (Directory.Exists(manifestPath))
+            {
+                throw new IOException($"无法写入本地代理清单：目标路径被目录占用（{manifestPath}）。");
+            }
+
+            var manifestDir = Path.GetDirectoryName(Path.GetFullPath(manifestPath));
+            if (!string.IsNullOrEmpty(manifestDir))
+            {
+                Directory.CreateDirectory(manifestDir);
+            }
+
+            var manifestJson = JsonSerializer.Serialize(finalRecords, JsonOptions);
+            stagedManifestPath = manifestPath + $".{Guid.NewGuid():N}.stage";
+            File.WriteAllText(stagedManifestPath, manifestJson, new UTF8Encoding(false));
+
             if (desiredChanges.Count > 0)
             {
                 var edit = new AddonListEditor().Compute(config, desiredChanges);
@@ -351,13 +400,12 @@ public sealed class LocalStagingService
                     {
                         throw new IOException(applyRes.Error ?? "写入 addonlist.txt 失败。");
                     }
+
+                    appliedJournalPath = applyRes.JournalPath;
                 }
             }
 
-            var finalRecords = nextRecords.Values
-                .Where(r => File.Exists(Path.Combine(installation.AddonsRoot, r.StagedFileName)))
-                .OrderBy(r => r.WorkshopId, StringComparer.Ordinal)
-                .ToList();
+            beforeSaveManifest?.Invoke();
             SaveManifest(installation, finalRecords);
 
             var hlCount = finalRecords.Count(r => string.Equals(r.LinkKind, "HardLink", StringComparison.OrdinalIgnoreCase));
@@ -378,9 +426,27 @@ public sealed class LocalStagingService
         }
         catch (Exception ex)
         {
+            if (appliedJournalPath is not null)
+            {
+                try { new AddonListApplier(_workRoot).Revert(appliedJournalPath); } catch { }
+            }
+
             foreach (var f in createdFiles)
             {
                 try { if (File.Exists(f)) File.Delete(f); } catch { }
+            }
+
+            for (var i = overwrittenBackups.Count - 1; i >= 0; i--)
+            {
+                var (orig, bak) = overwrittenBackups[i];
+                try
+                {
+                    if (File.Exists(bak))
+                    {
+                        File.Move(bak, orig, overwrite: true);
+                    }
+                }
+                catch { }
             }
 
             return new LocalStagingOperationResult
@@ -389,6 +455,18 @@ public sealed class LocalStagingService
                 Error = $"{ex.GetType().Name}: {ex.Message}",
                 Warnings = warnings,
             };
+        }
+        finally
+        {
+            foreach (var (_, bak) in overwrittenBackups)
+            {
+                try { if (File.Exists(bak)) File.Delete(bak); } catch { }
+            }
+
+            if (stagedManifestPath is not null)
+            {
+                try { if (File.Exists(stagedManifestPath)) File.Delete(stagedManifestPath); } catch { }
+            }
         }
     }
 

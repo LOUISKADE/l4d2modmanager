@@ -549,65 +549,14 @@ public sealed class ConflictOverrideService
                 return new OverrideApplyResult { Success = false, Error = "覆盖规则路径为空或胜出方 VPK 不存在。" };
             }
 
-            var nextRules = new List<OverrideRuleRecord>();
-            var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var oldRule in existingRules)
-            {
-                var oldPaths = SplitConflictPaths(oldRule.ConflictPath);
-                if (oldPaths.Count == 0) continue;
-                var remaining = oldPaths.Where(p => !allIncomingPaths.Contains(p)).ToList();
-                if (remaining.Count == 0) continue;
-
-                if (remaining.Count == oldPaths.Count && oldPaths.Count == 1)
-                {
-                    var singlePath = remaining[0];
-                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
-                    {
-                        fallbackFromExistingPatch.Add(singlePath);
-                        warnings.Add($"历史规则（{oldRule.WinnerDisplayName}）源 VPK 已不存在，已沿用现有补丁副本。");
-                        nextRules.Add(oldRule with { ConflictPath = singlePath });
-                    }
-                    else
-                    {
-                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, singlePath, ClassifyTier(singlePath), throwOnReadError: true);
-                        nextRules.Add(oldRule with { ConflictPath = singlePath, BundledFiles = deps });
-                    }
-                }
-                else
-                {
-                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
-                    {
-                        var remKey = string.Join("|", remaining);
-                        fallbackFromExistingPatch.Add(remKey);
-                        nextRules.Add(oldRule with { ConflictPath = remKey });
-                        continue;
-                    }
-
-                    foreach (var remPath in remaining)
-                    {
-                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
-                        nextRules.Add(new OverrideRuleRecord
-                        {
-                            ConflictPath = remPath,
-                            WinnerStableKey = oldRule.WinnerStableKey,
-                            WinnerVpkPath = oldRule.WinnerVpkPath,
-                            WinnerDisplayName = oldRule.WinnerDisplayName,
-                            LoserDisplayNames = oldRule.LoserDisplayNames,
-                            BundledFiles = deps,
-                            CreatedUtc = oldRule.CreatedUtc,
-                        });
-                    }
-                }
-            }
-
             var now = DateTimeOffset.UtcNow;
+            var rawIncomingRules = new List<OverrideRuleRecord>();
             foreach (var (preview, paths) in previewItems)
             {
                 foreach (var targetPath in paths)
                 {
                     var deps = ResolveDependencyPaths(preview.WinnerVpkPath, targetPath, ClassifyTier(targetPath), throwOnReadError: true);
-                    nextRules.Add(new OverrideRuleRecord
+                    rawIncomingRules.Add(new OverrideRuleRecord
                     {
                         ConflictPath = targetPath,
                         WinnerStableKey = preview.WinnerStableKey,
@@ -619,6 +568,121 @@ public sealed class ConflictOverrideService
                     });
                 }
             }
+
+            // 同路径多条预览以最后一条为准，再做共享依赖字节级冲突检测（R-04）
+            var incomingRules = DeduplicateAndOrderRules(rawIncomingRules);
+            var incomingBytesByRule = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in incomingRules)
+            {
+                incomingBytesByRule[rule.ConflictPath] = ExtractRuleBytes(rule, patchPath, fallbackFromExistingPatch: null);
+            }
+
+            // 预提取所有未被覆盖的既有历史规则，检测新规则是否与历史规则产生共享依赖冲突
+            var candidateOldRules = ExpandPreservedOldRules(existingRules, allIncomingPaths, patchPath, out var candidateFallback, warnings);
+            var oldBytesByPath = new Dictionary<string, (OverrideRuleRecord Owner, byte[] Bytes)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var oldRule in candidateOldRules)
+            {
+                var extractedOld = ExtractRuleBytes(oldRule, patchPath, candidateFallback);
+                foreach (var (p, data) in extractedOld)
+                {
+                    oldBytesByPath.TryAdd(p, (oldRule, data));
+                }
+            }
+
+            var depConflictWarnings = new List<string>();
+            var rejectedIncomingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var incomingOwnersByBundledPath = new Dictionary<string, List<(OverrideRuleRecord Rule, byte[] Bytes)>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var rule in incomingRules)
+            {
+                foreach (var (p, data) in incomingBytesByRule[rule.ConflictPath])
+                {
+                    if (!incomingOwnersByBundledPath.TryGetValue(p, out var list))
+                    {
+                        list = new List<(OverrideRuleRecord, byte[])>();
+                        incomingOwnersByBundledPath[p] = list;
+                    }
+
+                    list.Add((rule, data));
+                }
+            }
+
+            foreach (var (bundledPath, claimants) in incomingOwnersByBundledPath.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                // 1) 检查新批次内部：同一依赖路径是否被多条规则提取出不同字节内容
+                var baseline = claimants[0].Bytes;
+                var hasInternalDiff = false;
+                for (var i = 1; i < claimants.Count; i++)
+                {
+                    if (!baseline.AsSpan().SequenceEqual(claimants[i].Bytes))
+                    {
+                        hasInternalDiff = true;
+                        break;
+                    }
+                }
+
+                if (hasInternalDiff)
+                {
+                    var labels = claimants
+                        .Select(c => $"{c.Rule.ConflictPath}({c.Rule.WinnerDisplayName})")
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (var (r, _) in claimants)
+                    {
+                        rejectedIncomingPaths.Add(r.ConflictPath);
+                    }
+
+                    depConflictWarnings.Add(
+                        $"共享依赖冲突：依赖文件「{bundledPath}」在多条规则（{string.Join(" / ", labels)}）中内容不一致，已跳过该冲突组；请统一胜出方或手动处理。");
+                    continue;
+                }
+
+                // 2) 检查新规则是否与既有未覆盖规则在共享依赖上内容不一致
+                if (oldBytesByPath.TryGetValue(bundledPath, out var existingEntry)
+                    && !existingEntry.Bytes.AsSpan().SequenceEqual(baseline))
+                {
+                    var labels = claimants
+                        .Select(c => $"{c.Rule.ConflictPath}({c.Rule.WinnerDisplayName})")
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    foreach (var (r, _) in claimants)
+                    {
+                        rejectedIncomingPaths.Add(r.ConflictPath);
+                    }
+
+                    depConflictWarnings.Add(
+                        $"共享依赖冲突：依赖文件「{bundledPath}」在既有规则「{existingEntry.Owner.ConflictPath}」({existingEntry.Owner.WinnerDisplayName}) 与新规则（{string.Join(" / ", labels)}）中内容不一致，已跳过冲突项；请统一胜出方或手动处理。");
+                }
+            }
+
+            warnings.AddRange(depConflictWarnings);
+
+            var survivingIncoming = incomingRules
+                .Where(r => !rejectedIncomingPaths.Contains(r.ConflictPath))
+                .ToList();
+
+            if (survivingIncoming.Count == 0)
+            {
+                return new OverrideApplyResult
+                {
+                    Success = false,
+                    Error = depConflictWarnings.Count > 0
+                        ? string.Join("；", depConflictWarnings)
+                        : "无可安全应用的覆盖规则。",
+                    Warnings = warnings,
+                };
+            }
+
+            // 仅让最终存活的新规则取代对应历史规则（被跳过的冲突规则不误删既有规则）
+            var acceptedIncomingSet = survivingIncoming
+                .Select(r => r.ConflictPath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var preservedOldWarnings = new List<string>();
+            var keptOldRules = ExpandPreservedOldRules(existingRules, acceptedIncomingSet, patchPath, out var fallbackFromExistingPatch, preservedOldWarnings);
+            var nextRules = new List<OverrideRuleRecord>(keptOldRules.Count + survivingIncoming.Count);
+            nextRules.AddRange(keptOldRules);
+            nextRules.AddRange(survivingIncoming);
 
             var finalRules = DeduplicateAndOrderRules(nextRules);
             var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
@@ -2000,25 +2064,122 @@ public sealed class ConflictOverrideService
             .ToList();
     }
 
+    private static List<OverrideRuleRecord> ExpandPreservedOldRules(
+        IReadOnlyList<OverrideRuleRecord> existingRules,
+        HashSet<string> supersededPaths,
+        string patchPath,
+        out HashSet<string> fallbackFromExistingPatch,
+        List<string> warnings)
+    {
+        var preserved = new List<OverrideRuleRecord>();
+        fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var oldRule in existingRules)
+        {
+            var oldPaths = SplitConflictPaths(oldRule.ConflictPath);
+            if (oldPaths.Count == 0) continue;
+            var remaining = oldPaths.Where(p => !supersededPaths.Contains(p)).ToList();
+            if (remaining.Count == 0) continue;
+
+            if (remaining.Count == oldPaths.Count && oldPaths.Count == 1)
+            {
+                var singlePath = remaining[0];
+                if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                {
+                    fallbackFromExistingPatch.Add(singlePath);
+                    warnings.Add($"历史规则（{oldRule.WinnerDisplayName}）源 VPK 已不存在，已沿用现有补丁副本。");
+                    preserved.Add(oldRule with { ConflictPath = singlePath });
+                }
+                else
+                {
+                    var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, singlePath, ClassifyTier(singlePath), throwOnReadError: true);
+                    preserved.Add(oldRule with { ConflictPath = singlePath, BundledFiles = deps });
+                }
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                {
+                    var remKey = string.Join("|", remaining);
+                    fallbackFromExistingPatch.Add(remKey);
+                    preserved.Add(oldRule with { ConflictPath = remKey });
+                    continue;
+                }
+
+                foreach (var remPath in remaining)
+                {
+                    var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
+                    preserved.Add(new OverrideRuleRecord
+                    {
+                        ConflictPath = remPath,
+                        WinnerStableKey = oldRule.WinnerStableKey,
+                        WinnerVpkPath = oldRule.WinnerVpkPath,
+                        WinnerDisplayName = oldRule.WinnerDisplayName,
+                        LoserDisplayNames = oldRule.LoserDisplayNames,
+                        BundledFiles = deps,
+                        CreatedUtc = oldRule.CreatedUtc,
+                    });
+                }
+            }
+        }
+
+        return preserved;
+    }
+
+    private static Dictionary<string, byte[]> ExtractRuleBytes(
+        OverrideRuleRecord rule,
+        string patchPath,
+        HashSet<string>? fallbackFromExistingPatch)
+    {
+        var usePatchFallback = (fallbackFromExistingPatch is not null && fallbackFromExistingPatch.Contains(rule.ConflictPath))
+                               || string.IsNullOrWhiteSpace(rule.WinnerVpkPath);
+        var source = usePatchFallback ? patchPath : rule.WinnerVpkPath!;
+        if (!File.Exists(source))
+        {
+            throw new IOException($"找不到规则所需的源 VPK：{source}");
+        }
+
+        var ruleFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var expectedDistinctCount = rule.BundledFiles
+            .Select(NormalizeEntryPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+
+        if (ExtractEntries(source, rule.BundledFiles, ruleFiles) != expectedDistinctCount)
+        {
+            throw new IOException($"无法提取规则的全部文件：{rule.ConflictPath}");
+        }
+
+        return ruleFiles;
+    }
+
     private static Dictionary<string, byte[]> ExtractMergedFiles(
         IReadOnlyList<OverrideRuleRecord> finalRules,
         string patchPath,
         HashSet<string> fallbackFromExistingPatch)
     {
         var mergedFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var ownerByPath = new Dictionary<string, OverrideRuleRecord>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var rule in finalRules)
         {
-            var usePatchFallback = fallbackFromExistingPatch.Contains(rule.ConflictPath)
-                                   || string.IsNullOrWhiteSpace(rule.WinnerVpkPath);
-            var source = usePatchFallback ? patchPath : rule.WinnerVpkPath!;
-            if (!File.Exists(source))
+            var ruleFiles = ExtractRuleBytes(rule, patchPath, fallbackFromExistingPatch);
+            foreach (var (entryPath, data) in ruleFiles)
             {
-                throw new IOException($"找不到规则所需的源 VPK：{source}");
-            }
+                if (mergedFiles.TryGetValue(entryPath, out var existing))
+                {
+                    if (!existing.AsSpan().SequenceEqual(data))
+                    {
+                        var prevOwner = ownerByPath[entryPath];
+                        throw new InvalidOperationException(
+                            $"共享依赖冲突：依赖文件「{entryPath}」在规则「{prevOwner.ConflictPath}」({prevOwner.WinnerDisplayName}) 与「{rule.ConflictPath}」({rule.WinnerDisplayName}) 中内容不一致，无法同时混盖；请统一胜出方或手动处理。");
+                    }
 
-            if (ExtractEntries(source, rule.BundledFiles, mergedFiles) != rule.BundledFiles.Distinct(StringComparer.OrdinalIgnoreCase).Count())
-            {
-                throw new IOException($"无法提取规则的全部文件：{rule.ConflictPath}");
+                    continue;
+                }
+
+                mergedFiles[entryPath] = data;
+                ownerByPath[entryPath] = rule;
             }
         }
 

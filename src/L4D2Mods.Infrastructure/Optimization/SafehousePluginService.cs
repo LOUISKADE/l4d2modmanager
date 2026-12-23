@@ -110,9 +110,14 @@ public sealed class SafehousePluginService
                 using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
                 if (pkg.Entries is null) continue;
 
-                // 判定该 VPK 是否包含地图 .bsp：L4D2 的 LightmappedGeneric 原生支持 $phong，
-                // 地图包在 materials/models/ 之外使用 LightmappedGeneric + $phong 通常是合法的世界笔刷墙面/地面！
+                // R-05：L4D2 的 LightmappedGeneric 原生支持 $phong。
+                // 无论是含 .bsp 的地图包，还是不含 .bsp 的独立世界材质重贴图包，在没有模型上下文（.mdl 或 materials/models/）时，
+                // 仅凭 $phong 绝不应改写为 VertexLitGeneric！
                 var hasBspMaps = pkg.Entries.ContainsKey("bsp");
+                var hasModelContext = pkg.Entries.ContainsKey("mdl")
+                    || pkg.Entries.Values.Any(list => list.Any(e =>
+                        (e.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/')
+                            .StartsWith("materials/models/", StringComparison.OrdinalIgnoreCase)));
 
                 foreach (var (_, entries) in pkg.Entries)
                 {
@@ -136,9 +141,10 @@ public sealed class SafehousePluginService
                         var hasStrictModelParams = StrictModelOnlyParamRegex.IsMatch(text);
                         var hasAnyModelParams = hasStrictModelParams || ModelShaderParamRegex.IsMatch(text);
 
-                        // 地图包在 materials/models/ 之外，仅当命中强模型专属参数才视为坏模型材质，放过合法的 $phong 墙地贴图
+                        // 仅当位于 materials/models/，或命中强模型专属参数，或在明确含模型上下文且无 .bsp 的包中命中 $phong 才视为坏模型材质
                         var isBroken = isModelPath
-                            || (hasBspMaps ? hasStrictModelParams : hasAnyModelParams);
+                            || hasStrictModelParams
+                            || (!hasBspMaps && hasModelContext && hasAnyModelParams);
                         if (!isBroken) continue;
 
                         var fixedText = LightmappedShaderRegex.Replace(text, "${1}VertexLitGeneric${2}", 1).TrimStart('\uFEFF');

@@ -307,7 +307,10 @@ public sealed class ModScanner
             }
         }
 
-        var workshopId = ResolveWorkshopId(group.Source, group.BaseName, primary);
+        // R-02：本地化免热加载硬链接代理 _lm_<id>.vpk 仍保留独立 StableKey（防与 workshop:<id> 键冲突），
+        // 但显式挂载其原工坊 WorkshopId，以便显示真实工坊标题/封面并与方案、分享保持身份一致。
+        var workshopId = ResolveWorkshopId(group.Source, group.BaseName, primary)
+            ?? Optimization.LocalStagingService.TryExtractWorkshopId(primary.Name);
 
         var displayName = vpkSummary?.AddonTitle ?? Path.GetFileNameWithoutExtension(primary.Name);
 

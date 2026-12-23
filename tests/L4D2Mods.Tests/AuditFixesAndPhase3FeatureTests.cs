@@ -9,6 +9,7 @@ using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Diagnostics;
 using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Packing;
 using L4D2Mods.Infrastructure.Prefetch;
@@ -564,5 +565,543 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         Assert.True(installRes.Success, installRes.Error);
         Assert.True(File.Exists(Path.Combine(friendInstall.AddonsRoot, "_share_555555.vpk")));
         Assert.True(new AddonListReader().Read(friendInstall.AddonListPath).Find("_share_555555.vpk")?.Enabled == true);
+    }
+
+    // ==================== ROUND 2 EXTERNAL REVIEW REGRESSION TESTS (R-01..R-07 + #5) ====================
+
+    [Fact]
+    public void R01_VpkBundle_and_LocalStaging_rollback_addonlist_and_files_when_manifest_write_fails()
+    {
+        var m1 = Path.Combine(_install.WorkshopAddonsRoot, "1001.vpk");
+        var m2 = Path.Combine(_install.WorkshopAddonsRoot, "1002.vpk");
+        VpkPatchWriter.WriteVpk1(m1, new Dictionary<string, byte[]> { ["materials/r01/a.vtf"] = Encoding.UTF8.GetBytes("A") });
+        VpkPatchWriter.WriteVpk1(m2, new Dictionary<string, byte[]> { ["materials/r01/b.vtf"] = Encoding.UTF8.GetBytes("B") });
+
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"workshop\\1001.vpk\"\t\t\"1\"\r\n\t\"workshop\\1002.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+        var origAddonListBytes = File.ReadAllBytes(_install.AddonListPath);
+
+        // 1a) VpkBundleService：清单路径被目录占用
+        var bundleWork1 = Path.Combine(_root, "r01-b1");
+        var bundler1 = new VpkBundleService(bundleWork1);
+        Directory.CreateDirectory(bundler1.ResolveManifestPath(_install));
+        var bDirFail = bundler1.BuildBundles(_install, requireGameStopped: false);
+        Assert.False(bDirFail.Success);
+        Assert.Equal(origAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_install.AddonsRoot, "_02_l4d2mods_bundle_*.vpk"));
+
+        // 1b) VpkBundleService：提交 addonlist.txt 之后注入清单写入异常，必须通过 journal 字节级回滚
+        var bundleWork2 = Path.Combine(_root, "r01-b2");
+        var bundler2 = new VpkBundleService(bundleWork2);
+        var bInjectFail = bundler2.BuildBundlesInternal(
+            _install,
+            requireGameStopped: false,
+            VpkBundleService.DefaultMaxSingleSourceBytes,
+            VpkBundleService.DefaultMaxChunkBytes,
+            beforeSaveManifest: () => throw new IOException("simulated manifest save crash"),
+            cancellationToken: CancellationToken.None);
+        Assert.False(bInjectFail.Success);
+        Assert.Equal(origAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_install.AddonsRoot, "_02_l4d2mods_bundle_*.vpk"));
+
+        // 2a) LocalStagingService：首次开启且清单路径被目录占用
+        var stageWork1 = Path.Combine(_root, "r01-s1");
+        var staging1 = new LocalStagingService(stageWork1);
+        Directory.CreateDirectory(staging1.ResolveManifestPath(_install));
+        var sDirFail = staging1.EnableAndSync(_install, requireGameStopped: false);
+        Assert.False(sDirFail.Success);
+        Assert.Equal(origAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_install.AddonsRoot, "_lm_*.vpk"));
+
+        // 2b) LocalStagingService：首次开启提交 addonlist.txt 后注入清单写入异常
+        var stageWork2 = Path.Combine(_root, "r01-s2");
+        var staging2 = new LocalStagingService(stageWork2);
+        var sInjectFail = staging2.EnableAndSyncInternal(
+            _install,
+            requireGameStopped: false,
+            beforeSaveManifest: () => throw new IOException("simulated staging manifest crash"));
+        Assert.False(sInjectFail.Success);
+        Assert.Equal(origAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_install.AddonsRoot, "_lm_*.vpk"));
+
+        // 2c) LocalStagingService：已有清单更新同步阶段注入清单写入异常 -> 回滚 addonlist、删新增代理、还原被覆盖旧代理
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"workshop\\1001.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+        Assert.True(staging2.EnableAndSync(_install, requireGameStopped: false).Success);
+        var staged1001 = Path.Combine(_install.AddonsRoot, "_lm_1001.vpk");
+        var oldStagedBytes = File.ReadAllBytes(staged1001);
+
+        // 模拟工坊更新 1001.vpk 且新启用 1002.vpk
+        VpkPatchWriter.WriteVpk1(m1, new Dictionary<string, byte[]> { ["materials/r01/a.vtf"] = Encoding.UTF8.GetBytes("A-UPDATED-V2") });
+        var docPreUpdate = new AddonListReader().Read(_install.AddonListPath);
+        var add1002 = new AddonListEditor().Compute(docPreUpdate, new Dictionary<string, bool> { [@"workshop\1002.vpk"] = true });
+        Assert.True(new AddonListApplier(stageWork2).Apply(_install, add1002, requireGameStopped: false).Success);
+        var preUpdateAddonListBytes = File.ReadAllBytes(_install.AddonListPath);
+
+        var sUpdateFail = staging2.EnableAndSyncInternal(
+            _install,
+            requireGameStopped: false,
+            beforeSaveManifest: () => throw new IOException("simulated update manifest crash"));
+        Assert.False(sUpdateFail.Success);
+        Assert.Equal(preUpdateAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
+        Assert.False(File.Exists(Path.Combine(_install.AddonsRoot, "_lm_1002.vpk")));
+        Assert.Equal(oldStagedBytes, File.ReadAllBytes(staged1001));
+    }
+
+    [Fact]
+    public void R02_LocalStaging_and_VpkBundle_all_ordering_combinations_and_profile_identity_preserve_all_mods()
+    {
+        var ws1 = Path.Combine(_install.WorkshopAddonsRoot, "3001.vpk");
+        var ws2 = Path.Combine(_install.WorkshopAddonsRoot, "3002.vpk");
+        var wsScript = Path.Combine(_install.WorkshopAddonsRoot, "3003.vpk");
+        var loc1 = Path.Combine(_install.AddonsRoot, "local_cos1.vpk");
+        var loc2 = Path.Combine(_install.AddonsRoot, "local_cos2.vpk");
+
+        VpkPatchWriter.WriteVpk1(ws1, new Dictionary<string, byte[]> { ["materials/r02/w1.vtf"] = Encoding.UTF8.GetBytes("W1") });
+        VpkPatchWriter.WriteVpk1(ws2, new Dictionary<string, byte[]> { ["materials/r02/w2.vtf"] = Encoding.UTF8.GetBytes("W2") });
+        VpkPatchWriter.WriteVpk1(wsScript, new Dictionary<string, byte[]> { ["scripts/vscripts/r02.nut"] = Encoding.UTF8.GetBytes("print(1)") });
+        VpkPatchWriter.WriteVpk1(loc1, new Dictionary<string, byte[]> { ["materials/r02/l1.vtf"] = Encoding.UTF8.GetBytes("L1") });
+        VpkPatchWriter.WriteVpk1(loc2, new Dictionary<string, byte[]> { ["materials/r02/l2.vtf"] = Encoding.UTF8.GetBytes("L2") });
+
+        void ResetAddonList() => File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n" +
+            "\t\"workshop\\3001.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\3002.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\3003.vpk\"\t\t\"1\"\r\n" +
+            "\t\"local_cos1.vpk\"\t\t\"1\"\r\n" +
+            "\t\"local_cos2.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+
+        void AssertAllFiveRestored()
+        {
+            var doc = new AddonListReader().Read(_install.AddonListPath);
+            Assert.True(doc.Find(@"workshop\3001.vpk")?.Enabled == true);
+            Assert.True(doc.Find(@"workshop\3002.vpk")?.Enabled == true);
+            Assert.True(doc.Find(@"workshop\3003.vpk")?.Enabled == true);
+            Assert.True(doc.Find("local_cos1.vpk")?.Enabled == true);
+            Assert.True(doc.Find("local_cos2.vpk")?.Enabled == true);
+        }
+
+        var staging = new LocalStagingService(_root);
+        var bundler = new VpkBundleService(_root);
+
+        // 顺序 1：开代理 -> 合包（跳过 _lm_，仅合 local_cos1+local_cos2）-> 关代理 -> 拆包
+        ResetAddonList();
+        Assert.True(staging.EnableAndSync(_install, false).Success);
+        var b1 = bundler.BuildBundles(_install, false);
+        Assert.True(b1.Success, b1.Error);
+        Assert.Equal(2, b1.ConsolidatedModCount);
+        Assert.True(staging.DisableAndRestore(_install, false).Success);
+        Assert.True(bundler.RemoveBundles(_install, false).Success);
+        AssertAllFiveRestored();
+
+        // 顺序 2：开代理 -> 合包 -> 拆包 -> 关代理
+        ResetAddonList();
+        Assert.True(staging.EnableAndSync(_install, false).Success);
+        Assert.True(bundler.BuildBundles(_install, false).Success);
+        Assert.True(bundler.RemoveBundles(_install, false).Success);
+        Assert.True(staging.DisableAndRestore(_install, false).Success);
+        AssertAllFiveRestored();
+
+        // 顺序 3：合包（合 3001+3002+loc1+loc2，跳过 3003 脚本）-> 开代理（仅代理 3003）-> 关代理 -> 拆包
+        ResetAddonList();
+        Assert.True(bundler.BuildBundles(_install, false).Success);
+        var s3 = staging.EnableAndSync(_install, false);
+        Assert.True(s3.Success, s3.Error);
+        Assert.Equal(1, s3.StagedCount);
+        Assert.True(staging.DisableAndRestore(_install, false).Success);
+        Assert.True(bundler.RemoveBundles(_install, false).Success);
+        AssertAllFiveRestored();
+
+        // 顺序 4：合包 -> 开代理 -> 拆包 -> 关代理
+        ResetAddonList();
+        Assert.True(bundler.BuildBundles(_install, false).Success);
+        Assert.True(staging.EnableAndSync(_install, false).Success);
+        Assert.True(bundler.RemoveBundles(_install, false).Success);
+        Assert.True(staging.DisableAndRestore(_install, false).Success);
+        AssertAllFiveRestored();
+
+        // 顺序 5（扫描与方案身份一致性）：代理开启期间扫描 _lm_3001 挂载 WorkshopId="3001"，且方案解算不双开、关代理后不静默停用
+        ResetAddonList();
+        Assert.True(staging.EnableAndSync(_install, false).Success);
+        var scan = new ModScanner().Scan(_install);
+        var stagedMod = Assert.Single(scan.Mods, m => string.Equals(m.AddonListKey, "_lm_3001.vpk", StringComparison.OrdinalIgnoreCase));
+        var rawWsMod = Assert.Single(scan.Mods, m => string.Equals(m.AddonListKey, @"workshop\3001.vpk", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("3001", stagedMod.WorkshopId);
+        Assert.NotEqual(stagedMod.StableKey, rawWsMod.StableKey);
+
+        var profileSavedBeforeStaging = new Dictionary<string, bool> { [@"workshop\3001.vpk"] = true };
+        var normBefore = L4D2Mods.Infrastructure.Profiles.ProfileStateResolver.NormalizeStates(profileSavedBeforeStaging);
+        var activeStaged = new HashSet<string>(StringComparer.Ordinal) { "3001" };
+        Assert.True(L4D2Mods.Infrastructure.Profiles.ProfileStateResolver.ResolveDesired(normBefore, "_lm_3001.vpk", activeStaged));
+        Assert.False(L4D2Mods.Infrastructure.Profiles.ProfileStateResolver.ResolveDesired(normBefore, @"workshop\3001.vpk", activeStaged));
+
+        var legacyProfileSavedDuringStaging = new Dictionary<string, bool>
+        {
+            ["_lm_3001.vpk"] = true,
+            [@"workshop\3001.vpk"] = false,
+        };
+        var normLegacy = L4D2Mods.Infrastructure.Profiles.ProfileStateResolver.NormalizeStates(legacyProfileSavedDuringStaging);
+        Assert.True(L4D2Mods.Infrastructure.Profiles.ProfileStateResolver.ResolveDesired(normLegacy, @"workshop\3001.vpk"));
+
+        Assert.True(staging.DisableAndRestore(_install, false).Success);
+
+        // 历史损坏清单兜底：若旧版合包清单记录了已删除的 _lm_3001.vpk，RemoveBundles 自动恢复 workshop\3001.vpk
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"workshop\\3001.vpk\"\t\t\"0\"\r\n\t\"_02_l4d2mods_bundle_01.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+        File.WriteAllText(
+            bundler.ResolveManifestPath(_install),
+            """{"schemaVersion":1,"bundleFileNames":["_02_l4d2mods_bundle_01.vpk"],"bundledSourceAddonKeys":["_lm_3001.vpk"]}""",
+            new UTF8Encoding(false));
+        var legacyRestore = bundler.RemoveBundles(_install, false);
+        Assert.True(legacyRestore.Success, legacyRestore.Error);
+        Assert.Equal(1, legacyRestore.ConsolidatedModCount);
+        Assert.True(new AddonListReader().Read(_install.AddonListPath).Find(@"workshop\3001.vpk")?.Enabled == true);
+    }
+
+    [Fact]
+    public void R03_VpkBundle_preserves_priority_by_excluding_candidates_overlapping_unbundled_mods()
+    {
+        // A（高优先级纯外观，与未合包脚本包 B 共享 shared.vtf，且与 C 共享 chain.vtf）
+        // B（含 scripts 的未合包 MOD，共享 shared.vtf）
+        // C（与 A 共享 chain.vtf —— 传递碰撞也必须被排除！）
+        // D、E（与 A/B/C 完全路径不相交的纯外观包 —— 可安全合包）
+        var modA = Path.Combine(_install.WorkshopAddonsRoot, "5001.vpk");
+        var modB = Path.Combine(_install.WorkshopAddonsRoot, "5002.vpk");
+        var modC = Path.Combine(_install.WorkshopAddonsRoot, "5003.vpk");
+        var modD = Path.Combine(_install.WorkshopAddonsRoot, "5004.vpk");
+        var modE = Path.Combine(_install.WorkshopAddonsRoot, "5005.vpk");
+
+        VpkPatchWriter.WriteVpk1(modA, new Dictionary<string, byte[]>
+        {
+            ["materials/shared.vtf"] = Encoding.UTF8.GetBytes("SHARED-FROM-A"),
+            ["materials/chain.vtf"] = Encoding.UTF8.GetBytes("CHAIN-FROM-A"),
+        });
+        VpkPatchWriter.WriteVpk1(modB, new Dictionary<string, byte[]>
+        {
+            ["scripts/vscripts/b_logic.nut"] = Encoding.UTF8.GetBytes("print(\"B\")"),
+            ["materials/shared.vtf"] = Encoding.UTF8.GetBytes("SHARED-FROM-B"),
+        });
+        VpkPatchWriter.WriteVpk1(modC, new Dictionary<string, byte[]>
+        {
+            ["materials/chain.vtf"] = Encoding.UTF8.GetBytes("CHAIN-FROM-C"),
+        });
+        VpkPatchWriter.WriteVpk1(modD, new Dictionary<string, byte[]> { ["materials/disjoint_d.vtf"] = Encoding.UTF8.GetBytes("D") });
+        VpkPatchWriter.WriteVpk1(modE, new Dictionary<string, byte[]> { ["materials/disjoint_e.vtf"] = Encoding.UTF8.GetBytes("E") });
+
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n" +
+            "\t\"workshop\\5001.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\5002.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\5003.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\5004.vpk\"\t\t\"1\"\r\n" +
+            "\t\"workshop\\5005.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+
+        var bundler = new VpkBundleService(_root);
+        var built = bundler.BuildBundles(_install, requireGameStopped: false);
+        Assert.True(built.Success, built.Error);
+        Assert.Equal(2, built.ConsolidatedModCount); // 仅合并 D 与 E
+
+        var doc = new AddonListReader().Read(_install.AddonListPath);
+        Assert.True(doc.Find(@"workshop\5001.vpk")?.Enabled == true);
+        Assert.True(doc.Find(@"workshop\5002.vpk")?.Enabled == true);
+        Assert.True(doc.Find(@"workshop\5003.vpk")?.Enabled == true);
+        Assert.True(doc.Find(@"workshop\5004.vpk")?.Enabled == false);
+        Assert.True(doc.Find(@"workshop\5005.vpk")?.Enabled == false);
+        Assert.True(doc.Find("_02_l4d2mods_bundle_01.vpk")?.Enabled == true);
+
+        // 验证 A 仍严格排在 B 之前，C 仍严格排在 A 之后
+        var idxA = doc.Entries.ToList().FindIndex(e => e.NormalizedKey == "workshop/5001.vpk");
+        var idxB = doc.Entries.ToList().FindIndex(e => e.NormalizedKey == "workshop/5002.vpk");
+        var idxC = doc.Entries.ToList().FindIndex(e => e.NormalizedKey == "workshop/5003.vpk");
+        Assert.True(idxA >= 0 && idxA < idxB && idxB < idxC);
+
+        // 验证合包里不含 shared.vtf 与 chain.vtf，只含 disjoint_d / disjoint_e
+        var bundlePath = Path.Combine(_install.AddonsRoot, "_02_l4d2mods_bundle_01.vpk");
+        using (var pkg = Package.Open(bundlePath, StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.Null(pkg.FindEntry("materials/shared.vtf"));
+            Assert.Null(pkg.FindEntry("materials/chain.vtf"));
+            Assert.NotNull(pkg.FindEntry("materials/disjoint_d.vtf"));
+            Assert.NotNull(pkg.FindEntry("materials/disjoint_e.vtf"));
+        }
+    }
+
+    [Fact]
+    public void R04_ConflictOverride_rejects_differing_shared_dependency_and_deduplicates_identical_bytes()
+    {
+        var modA = Path.Combine(_install.WorkshopAddonsRoot, "6101.vpk");
+        var modB = Path.Combine(_install.WorkshopAddonsRoot, "6102.vpk");
+
+        VpkPatchWriter.WriteVpk1(modA, new Dictionary<string, byte[]>
+        {
+            ["materials/group_a.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared\"\n}\n"),
+            ["materials/group_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared\"\n}\n"),
+            ["materials/shared.vtf"] = Encoding.UTF8.GetBytes("SHARED-FROM-A"),
+            ["sound/clean.wav"] = Encoding.UTF8.GetBytes("CLEAN-WAV-A"),
+        });
+        VpkPatchWriter.WriteVpk1(modB, new Dictionary<string, byte[]>
+        {
+            ["materials/group_a.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared\"\n}\n"),
+            ["materials/group_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared\"\n}\n"),
+            ["materials/shared.vtf"] = Encoding.UTF8.GetBytes("SHARED-FROM-B-DIFFERENT"),
+            ["sound/clean.wav"] = Encoding.UTF8.GetBytes("CLEAN-WAV-B"),
+        });
+        File.WriteAllText(
+            _install.AddonListPath,
+            "\"AddonList\"\r\n{\r\n\t\"workshop\\6101.vpk\"\t\t\"1\"\r\n\t\"workshop\\6102.vpk\"\t\t\"1\"\r\n}\r\n",
+            new UTF8Encoding(false));
+
+        var svc = new ConflictOverrideService(Path.Combine(_root, "r04-ovr.json"), _root);
+        var pA = svc.BuildPreview("materials/group_a.vmt", "workshop:6101", modA, "ModA", new[] { "ModB" });
+        var pB = svc.BuildPreview("materials/group_b.vmt", "workshop:6102", modB, "ModB", new[] { "ModA" });
+        var pClean = svc.BuildPreview("sound/clean.wav", "workshop:6101", modA, "ModA", new[] { "ModB" });
+
+        // 1) 纯共享依赖冲突批次 -> 必须失败且绝不落盘混合补丁
+        var pureConflict = svc.ApplyOverridesBatch(_install, new[] { pA, pB }, requireGameStopped: false);
+        Assert.False(pureConflict.Success);
+        Assert.Contains("共享依赖冲突", pureConflict.Error);
+        Assert.Contains("materials/shared.vtf", pureConflict.Error);
+        Assert.False(File.Exists(Path.Combine(_install.AddonsRoot, ConflictOverrideService.PatchFileName)));
+
+        // 2) 含干净项 + 冲突项的混合批次 -> 跳过冲突组并显式告警，仅应用干净项
+        var mixedBatch = svc.ApplyOverridesBatch(_install, new[] { pA, pB, pClean }, requireGameStopped: false);
+        Assert.True(mixedBatch.Success, mixedBatch.Error);
+        Assert.Equal(1, mixedBatch.ActiveRuleCount);
+        Assert.Single(mixedBatch.Warnings);
+        Assert.Contains("materials/shared.vtf", mixedBatch.Warnings[0]);
+        using (var pkg = Package.Open(Path.Combine(_install.AddonsRoot, ConflictOverrideService.PatchFileName), StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.NotNull(pkg.FindEntry("sound/clean.wav"));
+            Assert.Null(pkg.FindEntry("materials/shared.vtf"));
+        }
+
+        // 3) 逐条应用也拦截共享依赖字节冲突
+        Assert.True(svc.ApplyOverride(_install, pA, requireGameStopped: false).Success);
+        var secondConflict = svc.ApplyOverride(_install, pB, requireGameStopped: false);
+        Assert.False(secondConflict.Success);
+        Assert.Contains("共享依赖冲突", secondConflict.Error);
+
+        // 4) 字节完全相同的共享依赖 -> 允许安全去重，零告警
+        Assert.True(svc.ClearAllOverrides(_install, requireGameStopped: false).Success);
+        var modBSame = Path.Combine(_install.WorkshopAddonsRoot, "6103.vpk");
+        VpkPatchWriter.WriteVpk1(modBSame, new Dictionary<string, byte[]>
+        {
+            ["materials/group_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared\"\n}\n"),
+            ["materials/shared.vtf"] = Encoding.UTF8.GetBytes("SHARED-FROM-A"),
+        });
+        var pBSame = svc.BuildPreview("materials/group_b.vmt", "workshop:6103", modBSame, "ModBSame", new[] { "ModA" });
+        var sameRes = svc.ApplyOverridesBatch(_install, new[] { pA, pBSame }, requireGameStopped: false);
+        Assert.True(sameRes.Success, sameRes.Error);
+        Assert.Equal(2, sameRes.ActiveRuleCount);
+        Assert.Equal(3, sameRes.TotalBundledFiles);
+        Assert.Empty(sameRes.Warnings);
+    }
+
+    [Fact]
+    public void R05_VmtFix_skips_standalone_non_map_world_retexture_pack_with_phong()
+    {
+        // 不含 .bsp、不含 .mdl、不在 materials/models/ 的独立世界墙面重贴图包（合法 LightmappedGeneric + $phong）
+        var worldRetexVpk = Path.Combine(_install.WorkshopAddonsRoot, "7101.vpk");
+        VpkPatchWriter.WriteVpk1(worldRetexVpk, new Dictionary<string, byte[]>
+        {
+            ["materials/retexture/brick_wall.vmt"] = Encoding.UTF8.GetBytes("\"LightmappedGeneric\"\n{\n\t\"$basetexture\" \"retexture/brick_wall\"\n\t\"$phong\" \"1\"\n}\n"),
+            ["materials/retexture/brick_wall.vtf"] = Encoding.UTF8.GetBytes("VTF-WALL"),
+        });
+
+        // 含 .mdl 的真实模型包（非 materials/models/ 目录错用 LightmappedGeneric + $phong）仍应被检出
+        var mdlPackVpk = Path.Combine(_install.WorkshopAddonsRoot, "7102.vpk");
+        VpkPatchWriter.WriteVpk1(mdlPackVpk, new Dictionary<string, byte[]>
+        {
+            ["models/custom/hero.mdl"] = Encoding.UTF8.GetBytes("IDST"),
+            ["materials/custom/hero_coat.vmt"] = Encoding.UTF8.GetBytes("\"LightmappedGeneric\"\n{\n\t\"$basetexture\" \"custom/hero_coat\"\n\t\"$phong\" \"1\"\n}\n"),
+        });
+
+        var svc = new SafehousePluginService(_root);
+        Assert.Empty(svc.ScanBrokenModelVmts(new[] { worldRetexVpk }));
+        var mdlBroken = svc.ScanBrokenModelVmts(new[] { mdlPackVpk });
+        Assert.Single(mdlBroken);
+        Assert.Equal("materials/custom/hero_coat.vmt", mdlBroken[0].EntryPath);
+    }
+
+    [Fact]
+    public void R07_ShareCodeCodec_and_ModPackInspector_enforce_symmetric_limits_and_v2_validation()
+    {
+        // 1) 超长名称（220,000 字符）编码端直接拒绝，不再生成无法自解的短码
+        Assert.Throws<InvalidOperationException>(() => ShareCodeCodec.Encode(new ShareCodePayload
+        {
+            Name = new string('A', 220_000),
+            WorkshopIds = new[] { "10001" },
+        }));
+
+        // 2) 超出 ID 数量上限（> 500）
+        Assert.Throws<InvalidOperationException>(() => ShareCodeCodec.Encode(new ShareCodePayload
+        {
+            Name = "TooManyIds",
+            WorkshopIds = Enumerable.Range(1, ShareCodeCodec.MaxWorkshopIdCount + 1).Select(i => i.ToString()).ToList(),
+        }));
+
+        // 3) 覆盖规则包含路径穿越 / 非法胜出方键
+        Assert.Throws<InvalidOperationException>(() => ShareCodeCodec.Encode(new ShareCodePayload
+        {
+            Name = "BadPath",
+            WorkshopIds = new[] { "10001" },
+            Overrides = new[]
+            {
+                new ModPackOverrideRule { ConflictPaths = new[] { "../escape.vtf" }, WinnerKey = "workshop:10001" },
+            },
+        }));
+        Assert.Throws<InvalidOperationException>(() => ShareCodeCodec.Encode(new ShareCodePayload
+        {
+            Name = "UnknownWinner",
+            WorkshopIds = new[] { "10001" },
+            Overrides = new[]
+            {
+                new ModPackOverrideRule { ConflictPaths = new[] { "materials/ok.vtf" }, WinnerKey = "workshop:99999" },
+            },
+        }));
+
+        // 4) 手工构造绕过 Encode 的畸形分享码 -> TryDecode 整包拒绝
+        string CraftRawCode(string json)
+        {
+            var bytes = Encoding.UTF8.GetBytes(json);
+            using var ms = new MemoryStream();
+            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+            {
+                gz.Write(bytes, 0, bytes.Length);
+            }
+
+            return ShareCodeCodec.Prefix + Convert.ToBase64String(ms.ToArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        var badPathCode = CraftRawCode("""{"v":1,"name":"x","workshopIds":["10001"],"overrides":[{"conflictPaths":["../../evil.vtf"],"winnerKey":"workshop:10001"}]}""");
+        Assert.False(ShareCodeCodec.TryDecode(badPathCode, out _, out var pathErr));
+        Assert.NotNull(pathErr);
+
+        var badIdCode = CraftRawCode("""{"v":1,"name":"x","workshopIds":["not_a_number"]}""");
+        Assert.False(ShareCodeCodec.TryDecode(badIdCode, out _, out _));
+
+        // 5) ModPackInspector 拦截超限/非法/悬空 v2 loadOrder 与 overrideRules
+        var badManifestPath = Path.Combine(_root, "bad-v2.l4d2mods.json");
+        var badManifestJson = """
+            {
+              "schemaVersion": 2,
+              "packId": "test-bad-v2",
+              "name": "Bad V2",
+              "items": [
+                {
+                  "key": "workshop:10001",
+                  "workshopId": "10001",
+                  "source": "workshop",
+                  "title": "A",
+                  "enabled": true,
+                  "scope": "review",
+                  "evidence": "unknown",
+                  "versionState": "unknown",
+                  "members": [{ "name": "10001.vpk", "role": "vpk", "sha256": "", "bytes": 10 }]
+                }
+              ],
+              "loadOrder": ["workshop:10001", "workshop:missing"],
+              "overrideRules": [
+                { "conflictPaths": ["../evil.vtf"], "winnerKey": "workshop:10001" },
+                { "conflictPaths": ["materials/a.vtf"], "winnerKey": "workshop:missing" }
+              ]
+            }
+            """;
+        File.WriteAllText(badManifestPath, badManifestJson, new UTF8Encoding(false));
+        var inspection = new ModPackInspector().Inspect(badManifestPath);
+        Assert.False(inspection.Ok);
+        Assert.Contains(inspection.Issues, i => i.Code == "load-order-unknown-key" && i.Severity == "error");
+        Assert.Contains(inspection.Issues, i => i.Code == "override-path-invalid" && i.Severity == "error");
+        Assert.Contains(inspection.Issues, i => i.Code == "override-winner-missing" && i.Severity == "error");
+    }
+
+    [Fact]
+    public void Section4_5_ModPackInstaller_4item_fault_injection_rolls_back_all_files_on_item4_tampered_sha_or_maxBytes()
+    {
+        // 在源安装目录创建 4 个独立本地 VPK 并导出为 .l4d2pack
+        var keys = new List<string>();
+        var listLines = new StringBuilder("\"AddonList\"\r\n{\r\n");
+        for (var i = 1; i <= 4; i++)
+        {
+            var name = $"pack_item_{i}.vpk";
+            var path = Path.Combine(_install.AddonsRoot, name);
+            VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]>
+            {
+                [$"materials/p4/item_{i}.vtf"] = Encoding.UTF8.GetBytes(new string((char)('A' + i), 4096)),
+            });
+            listLines.Append($"\t\"{name}\"\t\t\"1\"\r\n");
+            keys.Add(name);
+        }
+        listLines.Append("}\r\n");
+        File.WriteAllText(_install.AddonListPath, listLines.ToString(), new UTF8Encoding(false));
+
+        var goodPack = Path.Combine(_root, "four-items.l4d2pack");
+        var exp = new ModPackExporter().Export(_install, goodPack, "FourItems", withFiles: true);
+        Assert.True(exp.Success, exp.Error);
+        Assert.Equal(4, exp.ItemCount);
+
+        // 创建干净接收端安装目录
+        var recvRoot = Path.Combine(_root, "RecvMachine");
+        var recvGame = Path.Combine(recvRoot, "left4dead2");
+        Directory.CreateDirectory(Path.Combine(recvGame, "addons", "workshop"));
+        var recvInstall = new GameInstallation
+        {
+            SteamLibraryRoot = recvRoot,
+            InstallRoot = recvRoot,
+            GameDataRoot = recvGame,
+            InstallDirectoryName = "Left 4 Dead 2",
+            ManifestValid = true,
+            IsUsable = true,
+        };
+        File.WriteAllText(recvInstall.AddonListPath, "\"AddonList\"\r\n{\r\n}\r\n", new UTF8Encoding(false));
+        var recvOrigAddonList = File.ReadAllBytes(recvInstall.AddonListPath);
+
+        // 故障注入 1：篡改 ZIP 中第 4 项载荷字节，使前 3 项校验通过、第 4 项 SHA-256 失败
+        var tamperedPack = Path.Combine(_root, "four-items-tampered.l4d2pack");
+        File.Copy(goodPack, tamperedPack);
+        var inspectedGood = new ModPackInspector().Inspect(goodPack);
+        var item4Payload = inspectedGood.Manifest!.Items.Single(x => x.Members[0].Name == "pack_item_4.vpk").Members[0].Payload!;
+        using (var zip = System.IO.Compression.ZipFile.Open(tamperedPack, System.IO.Compression.ZipArchiveMode.Update))
+        {
+            var entry = zip.GetEntry(item4Payload)!;
+            byte[] orig;
+            using (var s = entry.Open())
+            {
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                orig = ms.ToArray();
+            }
+
+            orig[^1] ^= 0xFF;
+            entry.Delete();
+            var replacement = zip.CreateEntry(item4Payload);
+            using var ws = replacement.Open();
+            ws.Write(orig, 0, orig.Length);
+        }
+
+        var installer = new ModPackInstaller(Path.Combine(_root, "recv-work"));
+        var resTampered = installer.Install(tamperedPack, recvInstall, commit: true, requireGameStopped: false);
+        Assert.False(resTampered.Success);
+        Assert.Empty(Directory.EnumerateFiles(recvInstall.AddonsRoot, "*.vpk"));
+        Assert.Equal(recvOrigAddonList, File.ReadAllBytes(recvInstall.AddonListPath));
+
+        // 故障注入 2：前 3 项放得下、第 4 项超过全局 maxBytes 上限 -> 全部清理，配置不变
+        var threeItemsBytes = inspectedGood.Manifest!.Items
+            .Where(x => x.Members[0].Name != "pack_item_4.vpk")
+            .Sum(x => x.Members[0].Bytes);
+        var resCap = installer.Install(goodPack, recvInstall, commit: true, maxBytes: threeItemsBytes + 16, requireGameStopped: false);
+        Assert.False(resCap.Success);
+        Assert.Empty(Directory.EnumerateFiles(recvInstall.AddonsRoot, "*.vpk"));
+        Assert.Equal(recvOrigAddonList, File.ReadAllBytes(recvInstall.AddonListPath));
     }
 }

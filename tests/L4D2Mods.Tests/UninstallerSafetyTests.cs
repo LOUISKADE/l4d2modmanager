@@ -204,4 +204,17 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.True(File.Exists(desktopExe));
         Assert.True(File.Exists(fakeInnoExe));
     }
+
+    [Fact]
+    public void Uninstaller_source_never_invokes_cmd_exe()
+    {
+        var programCs = Path.Combine(FindRepoRoot(), "src", "L4D2Mods.Uninstaller", "Program.cs");
+        var codeLines = File.ReadAllLines(programCs, Encoding.UTF8)
+            .Select(l => l.Trim())
+            .Where(l => !l.StartsWith("//", StringComparison.Ordinal) && !l.StartsWith("/*", StringComparison.Ordinal) && !l.StartsWith("*", StringComparison.Ordinal));
+        var codeOnly = string.Join("\n", codeLines);
+        Assert.DoesNotContain("cmd.exe", codeOnly, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("L4D2MODS_CLEANUP_EXE", codeOnly, StringComparison.Ordinal);
+        Assert.Contains("-EncodedCommand", codeOnly, StringComparison.Ordinal);
+    }
 }

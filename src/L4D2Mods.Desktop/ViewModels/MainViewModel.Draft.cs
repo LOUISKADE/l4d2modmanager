@@ -428,7 +428,7 @@ public sealed partial class MainViewModel
                 var current = new AddonListReader().Read(installation.AddonListPath);
                 var mergePlan = new AddonListMerger().Compute(baseline, current, desired);
                 var edit = new AddonListEditor().Compute(current, mergePlan.Effective);
-                var applier = new AddonListApplier(AddonListApplier.DefaultWorkDirectory);
+                var applier = new AddonListApplier(_workDirectory);
                 var applyRes = applier.Apply(installation, edit, requireGameStopped: true);
                 return (mergePlan, applyRes);
             });
@@ -485,7 +485,7 @@ public sealed partial class MainViewModel
 
         try
         {
-            var result = await Task.Run(() => new AddonListApplier(AddonListApplier.DefaultWorkDirectory).Revert(journal));
+            var result = await Task.Run(() => new AddonListApplier(_workDirectory).Revert(journal));
 
             if (result.Success)
             {

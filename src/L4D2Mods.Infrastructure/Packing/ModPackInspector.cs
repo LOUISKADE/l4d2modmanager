@@ -536,6 +536,116 @@ public sealed class ModPackInspector
         {
             issues.Add(Error("require-cycle", $"依赖成环：{string.Join(" → ", cycle)}"));
         }
+
+        // R-07：Schema v2 扩展字段（loadOrder / overrideRules）语义与安全上限校验，违规整包拒绝
+        ValidateV2Extensions(manifest, keys, issues);
+    }
+
+    private static void ValidateV2Extensions(
+        ModPackManifest manifest,
+        HashSet<string> validItemKeys,
+        List<ManifestIssue> issues)
+    {
+        if (manifest.LoadOrder is not null)
+        {
+            if (manifest.LoadOrder.Count > ShareCodeCodec.MaxLoadOrderCount)
+            {
+                issues.Add(Error(
+                    "load-order-limit",
+                    $"loadOrder 条目数（{manifest.LoadOrder.Count}）超出安全上限（{ShareCodeCodec.MaxLoadOrderCount}）。"));
+            }
+            else
+            {
+                foreach (var entryKey in manifest.LoadOrder)
+                {
+                    if (string.IsNullOrWhiteSpace(entryKey)
+                        || entryKey.Length > ShareCodeCodec.MaxKeyLength
+                        || entryKey.Any(c => c < 0x20))
+                    {
+                        issues.Add(Error("load-order-entry", $"loadOrder 包含非法或超长条目键：{entryKey}"));
+                        continue;
+                    }
+
+                    if (!validItemKeys.Contains(entryKey))
+                    {
+                        issues.Add(Error("load-order-unknown-key", $"loadOrder 引用了清单 items 中不存在的条目键：{entryKey}"));
+                    }
+                }
+            }
+        }
+
+        if (manifest.OverrideRules is not null)
+        {
+            if (manifest.OverrideRules.Count > ShareCodeCodec.MaxOverrideRuleCount)
+            {
+                issues.Add(Error(
+                    "override-rule-limit",
+                    $"overrideRules 条数（{manifest.OverrideRules.Count}）超出安全上限（{ShareCodeCodec.MaxOverrideRuleCount}）。"));
+                return;
+            }
+
+            var totalPaths = 0;
+            foreach (var rule in manifest.OverrideRules)
+            {
+                if (rule is null)
+                {
+                    issues.Add(Error("override-rule-null", "overrideRules 中不能包含 null 规则。"));
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(rule.WinnerKey)
+                    || rule.WinnerKey.Length > ShareCodeCodec.MaxKeyLength
+                    || rule.WinnerKey.Any(c => c < 0x20))
+                {
+                    issues.Add(Error("override-winner-key", $"overrideRules 包含非法或超长的 winnerKey：{rule.WinnerKey}"));
+                }
+                else if (!validItemKeys.Contains(rule.WinnerKey))
+                {
+                    issues.Add(Error("override-winner-missing", $"overrideRules 的胜出方键不在清单 items 中：{rule.WinnerKey}", rule.WinnerKey));
+                }
+
+                if (rule.WinnerTitle is not null && rule.WinnerTitle.Length > ShareCodeCodec.MaxWinnerTitleLength)
+                {
+                    issues.Add(Error("override-winner-title", $"overrideRules 的 winnerTitle 超出安全上限（{ShareCodeCodec.MaxWinnerTitleLength} 字符）。", rule.WinnerKey));
+                }
+
+                if (rule.ConflictPaths is null || rule.ConflictPaths.Count == 0)
+                {
+                    issues.Add(Error("override-paths-empty", "overrideRules 规则必须包含至少 1 条冲突路径。", rule.WinnerKey));
+                    continue;
+                }
+
+                if (rule.ConflictPaths.Count > ShareCodeCodec.MaxPathsPerOverrideRule)
+                {
+                    issues.Add(Error(
+                        "override-paths-limit",
+                        $"单条 overrideRules 路径数（{rule.ConflictPaths.Count}）超出安全上限（{ShareCodeCodec.MaxPathsPerOverrideRule}）。",
+                        rule.WinnerKey));
+                    continue;
+                }
+
+                totalPaths += rule.ConflictPaths.Count;
+                if (totalPaths > ShareCodeCodec.MaxTotalOverridePaths)
+                {
+                    issues.Add(Error(
+                        "override-total-paths-limit",
+                        $"overrideRules 总路径数超出安全上限（{ShareCodeCodec.MaxTotalOverridePaths}）。",
+                        rule.WinnerKey));
+                    break;
+                }
+
+                foreach (var conflictPath in rule.ConflictPaths)
+                {
+                    if (!ShareCodeCodec.IsSafeRelativeVpkEntryPath(conflictPath))
+                    {
+                        issues.Add(Error(
+                            "override-path-invalid",
+                            $"overrideRules 包含不安全或超长的资源路径：{conflictPath}",
+                            rule.WinnerKey));
+                    }
+                }
+            }
+        }
     }
 
     private static List<string>? FindCycle(ModPackManifest manifest)

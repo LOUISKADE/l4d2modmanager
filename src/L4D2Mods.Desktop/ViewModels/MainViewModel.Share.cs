@@ -417,7 +417,7 @@ public sealed partial class MainViewModel
                 var estimate = SharePackFeedbackCoordinator.EstimateImportPlanSpace(
                     builtPlan,
                     installation,
-                    AddonListApplier.DefaultWorkDirectory,
+                    _workDirectory,
                     _diskSpaceProbe);
                 return (builtPlan, estimate);
             });
@@ -450,20 +450,48 @@ public sealed partial class MainViewModel
                 MissingWorkshopCountInLoadedPack = ImportItems.Count(i =>
                     i.Action == ImportAction.NeedDownload && i.CanOpenWorkshop);
 
-                CanCommitImport = plan.HasEffectiveChanges;
+                // R-06：纯 v2 顺序/混搭规则更新（文件与启停状态都已一致，但清单含 LoadOrder 或 OverrideRules）也必须露出提交按钮！
+                var v2OverrideCount = plan.Manifest.OverrideRules?.Count ?? 0;
+                var hasV2Order = plan.Manifest.LoadOrder is { Count: > 1 };
+                var hasPendingV2Extras = v2OverrideCount > 0 || hasV2Order;
+
+                CanCommitImport = plan.HasEffectiveChanges || hasPendingV2Extras;
                 CommitImportButtonLabel = plan.ImportCount > 0
                     ? $"安装并应用（复制 {plan.ImportCount} / 改配置 {plan.PlannedConfigChanges}）"
-                    : $"应用方案启停配置（复制 0 / 改配置 {plan.PlannedConfigChanges}）";
+                    : plan.PlannedConfigChanges > 0
+                        ? $"应用方案启停配置（复制 0 / 改配置 {plan.PlannedConfigChanges}）"
+                        : hasPendingV2Extras
+                            ? (v2OverrideCount > 0 && hasV2Order
+                                ? $"同步 v2 加载顺序与 {v2OverrideCount} 条混搭规则"
+                                : v2OverrideCount > 0
+                                    ? $"应用 {v2OverrideCount} 条 v2 混搭冲突规则"
+                                    : "同步 v2 加载顺序")
+                            : $"应用方案启停配置（复制 0 / 改配置 {plan.PlannedConfigChanges}）";
 
                 DiagnosticLogs.Add($"[import-preview] {spaceEstimate.Summary}");
                 var previewFeedback = SharePackFeedbackCoordinator.BuildImportPreviewFeedback(
                     plan,
                     MissingWorkshopCountInLoadedPack,
                     spaceEstimate);
-                LoadedPackSummary = previewFeedback.SummaryText;
-                LoadedPackSpaceSummary = previewFeedback.SpaceSummaryText;
-                HasLoadedPackSpaceWarning = previewFeedback.HasInsufficientSpace;
-                ShowToast(previewFeedback.ToastMessage, previewFeedback.ToastSeverity);
+                if (!plan.HasEffectiveChanges && hasPendingV2Extras && !previewFeedback.HasInsufficientSpace)
+                {
+                    var v2Label = v2OverrideCount > 0 && hasV2Order
+                        ? $"包含加载顺序与 {v2OverrideCount} 条 v2 混搭冲突规则"
+                        : v2OverrideCount > 0
+                            ? $"包含 {v2OverrideCount} 条 v2 混搭冲突规则"
+                            : "包含 v2 加载顺序";
+                    LoadedPackSummary = previewFeedback.SummaryText + $" · {v2Label}待应用";
+                    LoadedPackSpaceSummary = previewFeedback.SpaceSummaryText;
+                    HasLoadedPackSpaceWarning = false;
+                    ShowToast($"本机文件与启停已一致，但清单{v2Label}；点击右侧按钮即可应用。", "info");
+                }
+                else
+                {
+                    LoadedPackSummary = previewFeedback.SummaryText;
+                    LoadedPackSpaceSummary = previewFeedback.SpaceSummaryText;
+                    HasLoadedPackSpaceWarning = previewFeedback.HasInsufficientSpace;
+                    ShowToast(previewFeedback.ToastMessage, previewFeedback.ToastSeverity);
+                }
             }
         }
         catch (Exception ex)
@@ -538,23 +566,24 @@ public sealed partial class MainViewModel
             : ((IReadOnlyList<ModPackOverrideRule>?)null, (IReadOnlyList<string>?)null);
 
         var pickedSet = pickedWorkshopIds.Select(id => $"workshop:{id}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var code = ShareCodeCodec.Encode(new ShareCodePayload
-        {
-            Name = string.IsNullOrWhiteSpace(ExportPackName) ? "我的联机方案" : ExportPackName.Trim(),
-            WorkshopIds = pickedWorkshopIds,
-            LoadOrder = loadOrder?.Where(pickedSet.Contains).ToList(),
-            Overrides = overrides?.Where(o => pickedSet.Contains(o.WinnerKey)).ToList(),
-        });
 
         try
         {
+            var code = ShareCodeCodec.Encode(new ShareCodePayload
+            {
+                Name = string.IsNullOrWhiteSpace(ExportPackName) ? "我的联机方案" : ExportPackName.Trim(),
+                WorkshopIds = pickedWorkshopIds,
+                LoadOrder = loadOrder?.Where(pickedSet.Contains).ToList(),
+                Overrides = overrides?.Where(o => pickedSet.Contains(o.WinnerKey)).ToList(),
+            });
+
             _shellService.SetClipboardText(code);
             Activity.Record(ActivityKind.Export, "生成并复制联机短分享码", $"{pickedWorkshopIds.Count} 项工坊 MOD");
             ShowToast($"已复制短分享码（含 {pickedWorkshopIds.Count} 项工坊 MOD，长 {code.Length} 字符），可直接粘贴发给好友！", "success");
         }
         catch (Exception ex)
         {
-            ShowToast($"复制短分享码失败：{ex.Message}", "error");
+            ShowToast($"生成或复制短分享码失败：{ex.Message}", "error");
         }
     }
 
@@ -708,7 +737,7 @@ public sealed partial class MainViewModel
         try
         {
             var result = await Task.Run(() =>
-                new ModPackInstaller(AddonListApplier.DefaultWorkDirectory, _diskSpaceProbe)
+                new ModPackInstaller(_workDirectory, _diskSpaceProbe)
                     .Install(
                         path,
                         installation,
@@ -725,28 +754,71 @@ public sealed partial class MainViewModel
             var commitFeedback = SharePackFeedbackCoordinator.BuildCommitImportFeedback(result);
             if (result.Success)
             {
-                // 若清单为 Schema v2（含加载顺序或结构化混搭规则），自动在好友端还原顺序并重建 _00_l4d2mods_override.vpk
-                var v2Notes = new List<string>();
+                // R-06：若清单为 Schema v2（含加载顺序或结构化混搭规则），自动在好友端还原并显式报告所有告警与失败（绝不静默吞错）
+                ShareV2ApplyOutcome? v2Outcome = null;
                 if (loadedManifest is not null)
                 {
-                    var v2Result = await Task.Run(() => ApplyImportedV2OrderAndOverrides(installation, loadedManifest, asLocalProxy));
-                    v2Notes.AddRange(v2Result);
+                    v2Outcome = await Task.Run(() => ApplyImportedV2OrderAndOverrides(
+                        installation,
+                        loadedManifest,
+                        asLocalProxy,
+                        requireGameStopped: true));
                 }
 
-                _targetGuard.RecordLastJournal(installation);
-                LastJournalPath = result.JournalPath;
-                OnPropertyChanged(nameof(CanUndoLastApply));
-                Activity.Record(ActivityKind.Import, $"导入联机包：{Path.GetFileName(path)}", commitFeedback.Message);
-                var finalMsg = v2Notes.Count > 0
-                    ? $"{commitFeedback.Message}（{string.Join("；", v2Notes)}）"
-                    : commitFeedback.Message;
-                ShowToast(finalMsg, commitFeedback.Severity);
+                var effectiveJournalPath = v2Outcome?.OrderJournalPath ?? result.JournalPath;
+                if (!string.IsNullOrWhiteSpace(effectiveJournalPath))
+                {
+                    _targetGuard.RecordLastJournal(installation);
+                    LastJournalPath = effectiveJournalPath;
+                    OnPropertyChanged(nameof(CanUndoLastApply));
+                }
+
+                var messageParts = new List<string> { commitFeedback.Message };
+                var finalSeverity = commitFeedback.Severity;
+
+                if (v2Outcome is not null)
+                {
+                    if (v2Outcome.Notes.Count > 0)
+                    {
+                        messageParts.Add(string.Join("；", v2Outcome.Notes));
+                    }
+
+                    if (v2Outcome.Warnings.Count > 0)
+                    {
+                        messageParts.Add("v2 提醒：" + string.Join("；", v2Outcome.Warnings));
+                        if (finalSeverity == "success") finalSeverity = "warning";
+                    }
+
+                    if (v2Outcome.Errors.Count > 0)
+                    {
+                        messageParts.Add("v2 附加还原失败：" + string.Join("；", v2Outcome.Errors));
+                        finalSeverity = (result.FilesCopied == 0
+                                         && result.ConfigChanges == 0
+                                         && !v2Outcome.OrderApplied
+                                         && v2Outcome.AppliedOverrideRuleCount == 0)
+                            ? "error"
+                            : "warning";
+                    }
+                }
+
+                var finalMsg = string.Join(" ｜ ", messageParts);
+                Activity.Record(ActivityKind.Import, $"导入联机包：{Path.GetFileName(path)}", finalMsg);
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
                 if (File.Exists(path))
                 {
                     await LoadPackForImportAsync(path);
                 }
+
+                // 在重扫（会重置 DiagnosticLogs）与重览完成后追加 v2 日志与最终 Toast，防止被覆盖丢失！
+                if (v2Outcome is not null)
+                {
+                    foreach (var n in v2Outcome.Notes) DiagnosticLogs.Add($"[import-v2] {n}");
+                    foreach (var w in v2Outcome.Warnings) DiagnosticLogs.Add($"[import-v2-warn] {w}");
+                    foreach (var e in v2Outcome.Errors) DiagnosticLogs.Add($"[import-v2-error] {e}");
+                }
+
+                ShowToast(finalMsg, finalSeverity);
                 return;
             }
 
@@ -762,101 +834,266 @@ public sealed partial class MainViewModel
         }
     }
 
-    private List<string> ApplyImportedV2OrderAndOverrides(
+    internal sealed record ShareV2ApplyOutcome
+    {
+        public bool HasAnyV2Directive { get; init; }
+        public bool OrderApplied { get; init; }
+        public int AppliedOverrideRuleCount { get; init; }
+        public int SkippedOverrideRuleCount { get; init; }
+        public string? OrderJournalPath { get; init; }
+        public string? OverrideJournalPath { get; init; }
+        public IReadOnlyList<string> Notes { get; init; } = Array.Empty<string>();
+        public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+        public IReadOnlyList<string> Errors { get; init; } = Array.Empty<string>();
+        public bool HasProblems => Errors.Count > 0 || Warnings.Count > 0;
+    }
+
+    internal ShareV2ApplyOutcome ApplyImportedV2OrderAndOverrides(
         L4D2Mods.Core.Environment.GameInstallation installation,
         ModPackManifest manifest,
-        bool installedAsLocalProxy)
+        bool installedAsLocalProxy,
+        bool requireGameStopped = true)
     {
         var notes = new List<string>();
+        var warnings = new List<string>();
+        var errors = new List<string>();
+        var orderApplied = false;
+        var appliedOverrideRuleCount = 0;
+        var skippedOverrideRuleCount = 0;
+        string? orderJournalPath = null;
+        string? overrideJournalPath = null;
+
+        var hasOrder = manifest.LoadOrder is { Count: > 1 };
+        var hasOverrides = manifest.OverrideRules is { Count: > 0 };
+        if (!hasOrder && !hasOverrides)
+        {
+            return new ShareV2ApplyOutcome { HasAnyV2Directive = false };
+        }
+
         try
         {
+            var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
+
             // 1) 同步加载顺序
-            if (manifest.LoadOrder is { Count: > 1 })
+            if (hasOrder)
             {
                 var doc = new AddonListReader().Read(installation.AddonListPath);
-                if (doc.Exists && doc.Problem is null)
+                if (!doc.Exists || doc.Problem is not null)
+                {
+                    errors.Add($"加载顺序同步失败：{doc.Problem ?? "缺少 addonlist.txt"}");
+                }
+                else
                 {
                     var orderedAddonKeys = new List<string>
                     {
                         ConflictOverrideService.PatchFileName,
                         L4D2Mods.Infrastructure.Optimization.SafehousePluginService.VmtFixPatchFileName,
                     };
-                    var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
-                    foreach (var k in manifest.LoadOrder)
+
+                    foreach (var k in manifest.LoadOrder!)
                     {
                         if (!itemByKey.TryGetValue(k, out var item) || item.Members.Count == 0) continue;
                         var primary = item.Members.FirstOrDefault(m => m.Role == "directory") ?? item.Members[0];
                         var isWorkshop = string.Equals(item.Source, "workshop", StringComparison.OrdinalIgnoreCase);
-                        var addonKey = isWorkshop
-                            ? (installedAsLocalProxy
-                                ? $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}"
-                                : $"workshop\\{primary.Name}")
-                            : primary.Name;
+                        string addonKey;
+                        if (isWorkshop)
+                        {
+                            var shareKey = $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}";
+                            var wsKey = $"workshop\\{primary.Name}";
+                            var stagedKey = $"{L4D2Mods.Infrastructure.Optimization.LocalStagingService.StagedFilePrefix}{primary.Name}";
+                            if (installedAsLocalProxy)
+                            {
+                                addonKey = doc.Find(shareKey) is not null
+                                    ? shareKey
+                                    : (doc.Find(stagedKey) is not null ? stagedKey : wsKey);
+                            }
+                            else
+                            {
+                                addonKey = doc.Find(wsKey) is not null
+                                    ? wsKey
+                                    : (doc.Find(stagedKey) is not null ? stagedKey : (doc.Find(shareKey) is not null ? shareKey : wsKey));
+                            }
+                        }
+                        else
+                        {
+                            addonKey = primary.Name;
+                        }
+
                         orderedAddonKeys.Add(addonKey);
                     }
 
                     var reorder = new AddonListEditor().ComputeReorder(doc, orderedAddonKeys);
-                    if (reorder.Changed)
+                    if (reorder.Warnings.Count > 0)
                     {
-                        var apply = new AddonListApplier(AddonListApplier.DefaultWorkDirectory).Apply(installation, reorder, requireGameStopped: true);
-                        if (apply.Success) notes.Add("已同步加载顺序");
+                        warnings.Add("加载顺序无法完全应用：" + string.Join("；", reorder.Warnings));
+                    }
+                    else if (reorder.Changed)
+                    {
+                        var apply = new AddonListApplier(_workDirectory).Apply(installation, reorder, requireGameStopped);
+                        if (apply.Success)
+                        {
+                            orderApplied = true;
+                            orderJournalPath = apply.JournalPath;
+                            notes.Add("已同步加载顺序");
+                        }
+                        else
+                        {
+                            errors.Add($"加载顺序同步失败：{apply.Error ?? "写入 addonlist.txt 失败"}");
+                        }
                     }
                 }
             }
 
             // 2) 自动重建结构化冲突混搭补丁
-            if (manifest.OverrideRules is { Count: > 0 })
+            if (hasOverrides)
             {
-                var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
                 var previews = new List<OverridePreview>();
-                foreach (var rule in manifest.OverrideRules)
+                foreach (var rule in manifest.OverrideRules!)
                 {
                     if (rule.ConflictPaths.Count == 0 || !itemByKey.TryGetValue(rule.WinnerKey, out var winItem) || winItem.Members.Count == 0)
                     {
+                        skippedOverrideRuleCount++;
+                        warnings.Add($"跳过无效混搭规则（{rule.WinnerKey}）：清单缺少对应条目或路径。");
                         continue;
                     }
 
                     var primary = winItem.Members.FirstOrDefault(m => m.Role == "directory") ?? winItem.Members[0];
                     var isWorkshop = string.Equals(winItem.Source, "workshop", StringComparison.OrdinalIgnoreCase);
-                    string? winnerVpk = null;
-                    if (isWorkshop)
+                    var (winnerVpk, vpkWarning) = ResolveOverrideWinnerVpk(installation, primary, isWorkshop, installedAsLocalProxy);
+                    if (!string.IsNullOrWhiteSpace(vpkWarning))
                     {
-                        var wsPath = Path.Combine(installation.WorkshopAddonsRoot, primary.Name);
-                        var sharePath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}");
-                        var stagedPath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Optimization.LocalStagingService.StagedFilePrefix}{primary.Name}");
-                        winnerVpk = File.Exists(wsPath) ? wsPath : (File.Exists(sharePath) ? sharePath : (File.Exists(stagedPath) ? stagedPath : null));
-                    }
-                    else
-                    {
-                        var localPath = Path.Combine(installation.AddonsRoot, primary.Name);
-                        winnerVpk = File.Exists(localPath) ? localPath : null;
+                        warnings.Add($"混搭规则「{rule.WinnerTitle ?? winItem.Title}」：{vpkWarning}");
                     }
 
-                    if (winnerVpk is null) continue;
+                    if (winnerVpk is null)
+                    {
+                        skippedOverrideRuleCount++;
+                        warnings.Add($"混搭规则「{rule.WinnerTitle ?? winItem.Title}」缺少本地源 VPK，未应用。");
+                        continue;
+                    }
+
                     var preview = _overrideService.BuildGroupPreview(
                         rule.ConflictPaths,
                         rule.WinnerKey,
                         winnerVpk,
                         rule.WinnerTitle ?? winItem.Title,
                         Array.Empty<string>());
-                    if (preview.Allowed) previews.Add(preview);
+                    if (preview.Allowed)
+                    {
+                        previews.Add(preview);
+                    }
+                    else
+                    {
+                        skippedOverrideRuleCount++;
+                        warnings.Add($"混搭规则「{rule.WinnerTitle ?? winItem.Title}」被安全策略拦截：{preview.BlockReason}");
+                    }
                 }
 
                 if (previews.Count > 0)
                 {
-                    var batch = _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped: true);
+                    var batch = _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped);
+                    if (batch.Warnings.Count > 0)
+                    {
+                        warnings.AddRange(batch.Warnings);
+                    }
+
                     if (batch.Success)
                     {
-                        notes.Add($"已自动重建 {previews.Count} 条混搭冲突规则");
+                        appliedOverrideRuleCount = batch.ActiveRuleCount;
+                        overrideJournalPath = batch.JournalPath;
+                        notes.Add($"已自动重建 {batch.ActiveRuleCount} 条混搭冲突规则");
+                    }
+                    else
+                    {
+                        errors.Add($"混搭冲突规则重建失败：{batch.Error ?? "未知错误"}");
                     }
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // v2 附加还原失败不影响主安装结果
+            errors.Add($"v2 顺序/混搭规则还原异常：{ex.GetType().Name}: {ex.Message}");
         }
 
-        return notes;
+        return new ShareV2ApplyOutcome
+        {
+            HasAnyV2Directive = true,
+            OrderApplied = orderApplied,
+            AppliedOverrideRuleCount = appliedOverrideRuleCount,
+            SkippedOverrideRuleCount = skippedOverrideRuleCount,
+            OrderJournalPath = orderJournalPath,
+            OverrideJournalPath = overrideJournalPath,
+            Notes = notes,
+            Warnings = warnings,
+            Errors = errors,
+        };
+    }
+
+    private static (string? VpkPath, string? Warning) ResolveOverrideWinnerVpk(
+        L4D2Mods.Core.Environment.GameInstallation installation,
+        ModPackMember primary,
+        bool isWorkshop,
+        bool installedAsLocalProxy)
+    {
+        var candidates = new List<string>();
+        if (isWorkshop)
+        {
+            var sharePath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}");
+            var wsPath = Path.Combine(installation.WorkshopAddonsRoot, primary.Name);
+            var stagedPath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Optimization.LocalStagingService.StagedFilePrefix}{primary.Name}");
+
+            // R-06：以本地代理模式导入时优先选用刚安装的 _share_ 代理，避免命中收件人旧版 workshop\ 订阅文件
+            if (installedAsLocalProxy)
+            {
+                if (File.Exists(sharePath)) candidates.Add(sharePath);
+                if (File.Exists(stagedPath)) candidates.Add(stagedPath);
+                if (File.Exists(wsPath)) candidates.Add(wsPath);
+            }
+            else
+            {
+                if (File.Exists(wsPath)) candidates.Add(wsPath);
+                if (File.Exists(stagedPath)) candidates.Add(stagedPath);
+                if (File.Exists(sharePath)) candidates.Add(sharePath);
+            }
+        }
+        else
+        {
+            var localPath = Path.Combine(installation.AddonsRoot, primary.Name);
+            if (File.Exists(localPath)) candidates.Add(localPath);
+        }
+
+        if (candidates.Count == 0)
+        {
+            return (null, null);
+        }
+
+        if (!string.IsNullOrWhiteSpace(primary.Sha256))
+        {
+            foreach (var candidate in candidates)
+            {
+                if (FileMatchesSha256(candidate, primary.Sha256))
+                {
+                    return (candidate, null);
+                }
+            }
+
+            return (candidates[0], $"本机文件 {Path.GetFileName(candidates[0])} 与清单声明的 SHA-256 不一致，已尝试按当前文件重建。");
+        }
+
+        return (candidates[0], null);
+    }
+
+    private static bool FileMatchesSha256(string path, string expectedSha256)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
+            return string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

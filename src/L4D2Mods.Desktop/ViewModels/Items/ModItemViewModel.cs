@@ -54,6 +54,8 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public bool IsSafehousePlugin => SafehousePluginService.IsManagedPluginFileName(AddonListKey);
 
+    public bool IsLocalStagedProxy => LocalStagingService.IsStagedProxyFileName(AddonListKey);
+
     public string SafehousePluginBadgeText =>
         string.Equals(AddonListKey, SafehousePluginService.VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase)
             ? "安全屋插件 · 着色器修复"
@@ -149,7 +151,9 @@ public sealed partial class ModItemViewModel : ObservableObject
         ? Tone.Pending
         : (HasProblem ? Tone.Danger : (DiskEnabled ? Tone.Ok : Tone.Neutral));
 
-    public string SourceText => Mod.Source == ModSource.Workshop ? "工坊" : "本地";
+    public string SourceText => Mod.Source == ModSource.Workshop
+        ? "工坊"
+        : (IsLocalStagedProxy ? "工坊(免热加载代理)" : "本地");
 
     public string ShapeText => Mod.Shape switch
     {
@@ -163,7 +167,7 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public string EntryCountText => Mod.EntryCount > 0 ? $"{Mod.EntryCount} 项资源" : "-";
 
-    public string SubtitleText => IsWorkshop
+    public string SubtitleText => (IsWorkshop || (IsLocalStagedProxy && !string.IsNullOrWhiteSpace(Mod.WorkshopId)))
         ? $"#{Mod.WorkshopId}  ·  {SizeText}  ·  {EntryCountText}"
         : $"{Path.GetFileName(Mod.PrimaryPath ?? Mod.StableKey)}  ·  {SizeText}  ·  {EntryCountText}";
 

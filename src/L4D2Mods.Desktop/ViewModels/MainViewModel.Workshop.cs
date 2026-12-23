@@ -36,7 +36,7 @@ public sealed partial class MainViewModel
         }
 
         var ids = _allMods
-            .Where(m => m.IsWorkshop && !string.IsNullOrWhiteSpace(m.WorkshopId))
+            .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(m.WorkshopId))
             .Select(m => m.WorkshopId!)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -176,12 +176,14 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var localByWid = _allMods
+        // 本地代理 _lm_<id>.vpk 与原工坊 workshop\<id>.vpk 可共享同一 WorkshopId，改用 HashSet 杜绝键重复异常
+        var localWorkshopIds = _allMods
             .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
-            .ToDictionary(m => m.WorkshopId!, StringComparer.Ordinal);
+            .Select(m => m.WorkshopId!)
+            .ToHashSet(StringComparer.Ordinal);
 
         var missingIds = snapshot.Items
-            .Where(s => !s.DisabledLocally && !localByWid.ContainsKey(s.WorkshopId))
+            .Where(s => !s.DisabledLocally && !localWorkshopIds.Contains(s.WorkshopId))
             .Select(s => s.WorkshopId)
             .ToList();
 

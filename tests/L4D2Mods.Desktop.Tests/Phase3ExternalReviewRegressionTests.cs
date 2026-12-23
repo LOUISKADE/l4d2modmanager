@@ -1,0 +1,557 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows.Threading;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Packing;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Desktop.ViewModels;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Persistence;
+using L4D2Mods.Infrastructure.Profiles;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
+using L4D2Mods.Infrastructure.Watching;
+using ValvePak;
+using Xunit;
+
+namespace L4D2Mods.Desktop.Tests;
+
+/// <summary>
+/// 外部独立审查 Round 2 专属 Desktop ViewModel STA 回归测试：
+/// 覆盖 R-06（v2 纯顺序/规则更新露出提交按钮、v2 还原失败绝不静默吞错、本地代理模式优先 _share_ 文件）、
+/// AutoResolveSafeConflictsCommand、MoveSelectedModToTopCommand、CopyShareCodeCommand、BuildGameLaunchUri 默认值。
+/// 全程使用隔离临时目录与注入 workDirectory，绝不写入真实 L4D2 或 %LocalAppData%\L4D2ModManager。
+/// </summary>
+public sealed class Phase3ExternalReviewRegressionTests
+{
+    private static readonly JsonSerializerOptions ManifestJson = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private static void RunOnStaAndWait(Func<Task> asyncAction)
+    {
+        StaTestRunner.Run(() =>
+        {
+            var frame = new DispatcherFrame();
+            Exception? failure = null;
+            var task = asyncAction();
+            task.ContinueWith(t =>
+            {
+                if (t.IsFaulted)
+                {
+                    failure = t.Exception?.InnerExceptions.Count == 1
+                        ? t.Exception.InnerExceptions[0]
+                        : (Exception?)t.Exception;
+                }
+                else if (t.IsCanceled)
+                {
+                    failure = new TaskCanceledException(t);
+                }
+
+                frame.Continue = false;
+            }, TaskScheduler.Default);
+
+            Dispatcher.PushFrame(frame);
+
+            if (failure is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+        });
+    }
+
+    [Fact]
+    public void R06_v2_only_order_and_override_update_enables_CanCommitImport_and_commits_cleanly()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+
+            // 构造纯 v2 更新清单：两个工坊 MOD 已在本地且已启用（无文件复制、无启停变更），但 LoadOrder 颠倒且带 1 条覆盖规则
+            var manifestPath = Path.Combine(env.RootDir, "v2-only-update.l4d2mods.json");
+            var manifest = new ModPackManifest
+            {
+                SchemaVersion = 2,
+                PackId = "v2-only",
+                Name = "仅更新顺序与混搭",
+                Items = new[]
+                {
+                    MakeWorkshopItem("8100001", "Mod A", env.ModAVpkPath),
+                    MakeWorkshopItem("8100002", "Mod B", env.ModBVpkPath),
+                },
+                LoadOrder = new[] { "workshop:8100002", "workshop:8100001" },
+                OverrideRules = new[]
+                {
+                    new ModPackOverrideRule
+                    {
+                        ConflictPaths = new[] { "materials/weapons/skin.vmt" },
+                        WinnerKey = "workshop:8100002",
+                        WinnerTitle = "Mod B",
+                    },
+                },
+            };
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, ManifestJson), new UTF8Encoding(false));
+
+            await vm.LoadPackForImportAsync(manifestPath);
+
+            // R-06：纯 v2 顺序/规则更新必须把提交按钮置为可见可用！
+            Assert.True(vm.CanCommitImport);
+            Assert.Contains("v2", vm.CommitImportButtonLabel, StringComparison.OrdinalIgnoreCase);
+
+            await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+
+            // 校验加载顺序已生效（_00_l4d2mods_override.vpk 置顶，且 8100002 排在 8100001 之前）
+            var doc = new AddonListReader().Read(env.Installation.AddonListPath);
+            var idxB = doc.Entries.ToList().FindIndex(e => e.NormalizedKey == "workshop/8100002.vpk");
+            var idxA = doc.Entries.ToList().FindIndex(e => e.NormalizedKey == "workshop/8100001.vpk");
+            Assert.True(idxB >= 0 && idxA >= 0 && idxB < idxA, $"Expected 8100002 before 8100001, got idxB={idxB}, idxA={idxA}");
+
+            // 校验 _00_l4d2mods_override.vpk 已使用 Mod B 重建
+            var patchPath = Path.Combine(env.Installation.AddonsRoot, ConflictOverrideService.PatchFileName);
+            Assert.True(File.Exists(patchPath));
+            using (var pkg = Package.Open(patchPath, StringComparison.OrdinalIgnoreCase))
+            {
+                var tex = pkg.FindEntry("materials/weapons/skin_b.vtf");
+                Assert.NotNull(tex);
+            }
+
+            Assert.True(vm.CanUndoLastApply);
+            }
+            finally
+            {
+                vm.ShutdownOnExit();
+            }
+        });
+    }
+
+    [Fact]
+    public void R06_v2_override_failure_is_not_swallowed_and_surfaces_error_toast_and_diagnostic_log()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateConflictingSharedDependencyMods();
+            var vm = env.ViewModel;
+            try
+            {
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+
+            // 两条规则引用不同字节的共享贴图 materials/shared_atlas.vtf -> ApplyOverridesBatch 必须拒绝，且 UI 绝不能吞错报成功
+            var manifestPath = Path.Combine(env.RootDir, "v2-bad-shared-dep.l4d2mods.json");
+            var manifest = new ModPackManifest
+            {
+                SchemaVersion = 2,
+                PackId = "v2-dep-fail",
+                Name = "含共享依赖冲突的 v2",
+                Items = new[]
+                {
+                    MakeWorkshopItem("8200001", "Atlas A", env.ModAVpkPath),
+                    MakeWorkshopItem("8200002", "Atlas B", env.ModBVpkPath),
+                },
+                OverrideRules = new[]
+                {
+                    new ModPackOverrideRule
+                    {
+                        ConflictPaths = new[] { "materials/atlas_a.vmt" },
+                        WinnerKey = "workshop:8200001",
+                        WinnerTitle = "Atlas A",
+                    },
+                    new ModPackOverrideRule
+                    {
+                        ConflictPaths = new[] { "materials/atlas_b.vmt" },
+                        WinnerKey = "workshop:8200002",
+                        WinnerTitle = "Atlas B",
+                    },
+                },
+            };
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, ManifestJson), new UTF8Encoding(false));
+
+            await vm.LoadPackForImportAsync(manifestPath);
+            Assert.True(vm.CanCommitImport);
+
+            await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+
+            Assert.NotEqual(Tone.Ok, vm.ToastTone);
+            Assert.Contains("v2 附加还原失败", vm.ToastMessage);
+            Assert.Contains("共享依赖冲突", vm.ToastMessage);
+            Assert.Contains(vm.DiagnosticLogs, l => l.Contains("[import-v2-error]", StringComparison.Ordinal));
+            Assert.False(File.Exists(Path.Combine(env.Installation.AddonsRoot, ConflictOverrideService.PatchFileName)));
+            }
+            finally
+            {
+                vm.ShutdownOnExit();
+            }
+        });
+    }
+
+    [Fact]
+    public void R06_local_proxy_mode_prefers_share_proxy_vpk_over_stale_workshop_vpk()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+
+            // 在 addons\ 放入新版本 _share_8100001.vpk，而 addons\workshop\8100001.vpk 为旧版本
+            var shareProxyPath = Path.Combine(env.Installation.AddonsRoot, "_share_8100001.vpk");
+            VpkPatchWriter.WriteVpk1(shareProxyPath, new Dictionary<string, byte[]>
+            {
+                ["materials/weapons/skin.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"weapons/skin_fresh_share\"\n}\n"),
+                ["materials/weapons/skin_fresh_share.vtf"] = Encoding.UTF8.GetBytes("FRESH-SHARE-PROXY-BYTES"),
+            });
+
+            var manifest = new ModPackManifest
+            {
+                SchemaVersion = 2,
+                PackId = "v2-proxy",
+                Name = "本地代理优先测试",
+                Items = new[] { MakeWorkshopItem("8100001", "Mod A Fresh", shareProxyPath) },
+                OverrideRules = new[]
+                {
+                    new ModPackOverrideRule
+                    {
+                        ConflictPaths = new[] { "materials/weapons/skin.vmt" },
+                        WinnerKey = "workshop:8100001",
+                        WinnerTitle = "Mod A Fresh",
+                    },
+                },
+            };
+
+            var outcome = vm.ApplyImportedV2OrderAndOverrides(
+                env.Installation,
+                manifest,
+                installedAsLocalProxy: true,
+                requireGameStopped: false);
+
+            Assert.Empty(outcome.Errors);
+            Assert.Equal(1, outcome.AppliedOverrideRuleCount);
+
+            var patchPath = Path.Combine(env.Installation.AddonsRoot, ConflictOverrideService.PatchFileName);
+            using var pkg = Package.Open(patchPath, StringComparison.OrdinalIgnoreCase);
+            var entry = pkg.FindEntry("materials/weapons/skin_fresh_share.vtf");
+            Assert.NotNull(entry);
+            pkg.ReadEntry(entry!, out var data, validateCrc: false);
+            Assert.Equal("FRESH-SHARE-PROXY-BYTES", Encoding.UTF8.GetString(data!));
+            Assert.Null(pkg.FindEntry("materials/weapons/skin_a.vtf"));
+
+            await Task.CompletedTask;
+            }
+            finally
+            {
+                vm.ShutdownOnExit();
+            }
+        });
+    }
+
+    [Fact]
+    public void Desktop_commands_AutoResolve_MoveToTop_CopyShareCode_and_LaunchUri_work_end_to_end()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+
+            // 1) BuildGameLaunchUri 默认带 -novid，可拼接所有参数且全关闭时返回裸 URI
+            vm.LaunchSkipIntro = true;
+            vm.LaunchEnableConsole = false;
+            vm.LaunchHighPriority = false;
+            vm.LaunchLowViolence = false;
+            vm.LaunchInDebugMode = false;
+            vm.CustomLaunchArguments = string.Empty;
+            Assert.Equal("steam://rungameid/550//-novid", vm.BuildGameLaunchUri());
+
+            vm.LaunchEnableConsole = true;
+            vm.LaunchHighPriority = true;
+            vm.LaunchInDebugMode = true;
+            vm.CustomLaunchArguments = "+exec custom.cfg";
+            Assert.Equal("steam://rungameid/550//-novid -console -high -condebug -conclearlog +exec custom.cfg", vm.BuildGameLaunchUri());
+
+            vm.LaunchSkipIntro = false;
+            vm.LaunchEnableConsole = false;
+            vm.LaunchHighPriority = false;
+            vm.LaunchInDebugMode = false;
+            vm.CustomLaunchArguments = string.Empty;
+            Assert.Equal("steam://rungameid/550", vm.BuildGameLaunchUri());
+
+            // 2) MoveSelectedModToTopCommand：把第 2 个 MOD (8100002) 置顶到第 1 位
+            var modB = Assert.Single(vm.FilteredMods, m => m.WorkshopId == "8100002");
+            vm.SelectedMod = modB;
+            await vm.MoveSelectedModToTopCommand.ExecuteAsync(null);
+            var reorderedDoc = new AddonListReader().Read(env.Installation.AddonListPath);
+            Assert.Equal(@"workshop\8100002.vpk", reorderedDoc.Entries[0].Key);
+
+            // 3) AutoResolveSafeConflictsCommand：按加载顺序高位优先自动解决 materials/weapons/skin.vmt 冲突（8100002 胜出）
+            await vm.AutoResolveSafeConflictsCommand.ExecuteAsync("Order");
+            Assert.True(vm.ActiveOverrideRuleCount >= 1);
+            Assert.Equal(Tone.Ok, vm.ToastTone);
+
+            // 4) CopyShareCodeCommand：勾选后生成可解码的 L4D2M1:... 分享码；超长名称不抛异常而是提示错误 Toast
+            foreach (var m in vm.FilteredMods)
+            {
+                if (!m.IsSafehousePlugin) m.IsPickedForProfile = true;
+            }
+
+            vm.ExportPackName = "测试短码";
+            vm.CopyShareCodeCommand.Execute(null);
+            Assert.Single(env.Shell.ClipboardTexts);
+            Assert.True(ShareCodeCodec.TryDecode(env.Shell.ClipboardTexts[0], out var decoded, out var decodeErr), decodeErr);
+            Assert.Equal("测试短码", decoded!.Name);
+            Assert.Contains("8100001", decoded.WorkshopIds);
+            Assert.Contains("8100002", decoded.WorkshopIds);
+
+            vm.ExportPackName = new string('X', ShareCodeCodec.MaxNameLength + 20);
+            vm.CopyShareCodeCommand.Execute(null);
+            Assert.Equal(Tone.Danger, vm.ToastTone);
+            }
+            finally
+            {
+                vm.ShutdownOnExit();
+            }
+        });
+    }
+
+    private static ModPackItem MakeWorkshopItem(string wid, string title, string vpkPath)
+    {
+        var fi = new FileInfo(vpkPath);
+        string sha;
+        using (var fs = File.OpenRead(vpkPath))
+        {
+            sha = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+        }
+
+        return new ModPackItem
+        {
+            Key = $"workshop:{wid}",
+            WorkshopId = wid,
+            Source = "workshop",
+            Title = title,
+            Enabled = true,
+            Scope = "review",
+            Evidence = "unknown",
+            VersionState = "known",
+            Members = new[]
+            {
+                new ModPackMember
+                {
+                    Name = $"{wid}.vpk",
+                    Role = "vpk",
+                    Sha256 = sha,
+                    Bytes = fi.Length,
+                },
+            },
+        };
+    }
+
+    private sealed class DesktopTestEnv : IDisposable
+    {
+        public required string RootDir { get; init; }
+        public required GameInstallation Installation { get; init; }
+        public required MainViewModel ViewModel { get; init; }
+        public required RecordingShellService Shell { get; init; }
+        public required string ModAVpkPath { get; init; }
+        public required string ModBVpkPath { get; init; }
+
+        public static DesktopTestEnv CreateTwoWorkshopMods()
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-{Guid.NewGuid():N}");
+            var gameData = Path.Combine(root, "left4dead2");
+            var addons = Path.Combine(gameData, "addons");
+            var workshop = Path.Combine(addons, "workshop");
+            var dataDir = Path.Combine(root, "appdata");
+            Directory.CreateDirectory(workshop);
+            Directory.CreateDirectory(Path.Combine(gameData, "cfg"));
+            Directory.CreateDirectory(dataDir);
+
+            var modA = Path.Combine(workshop, "8100001.vpk");
+            var modB = Path.Combine(workshop, "8100002.vpk");
+            VpkPatchWriter.WriteVpk1(modA, new Dictionary<string, byte[]>
+            {
+                ["materials/weapons/skin.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"weapons/skin_a\"\n}\n"),
+                ["materials/weapons/skin_a.vtf"] = Encoding.UTF8.GetBytes("SKIN-A"),
+            });
+            VpkPatchWriter.WriteVpk1(modB, new Dictionary<string, byte[]>
+            {
+                ["materials/weapons/skin.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"weapons/skin_b\"\n}\n"),
+                ["materials/weapons/skin_b.vtf"] = Encoding.UTF8.GetBytes("SKIN-B"),
+            });
+
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002");
+        }
+
+        public static DesktopTestEnv CreateConflictingSharedDependencyMods()
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-dep-{Guid.NewGuid():N}");
+            var gameData = Path.Combine(root, "left4dead2");
+            var addons = Path.Combine(gameData, "addons");
+            var workshop = Path.Combine(addons, "workshop");
+            var dataDir = Path.Combine(root, "appdata");
+            Directory.CreateDirectory(workshop);
+            Directory.CreateDirectory(Path.Combine(gameData, "cfg"));
+            Directory.CreateDirectory(dataDir);
+
+            var modA = Path.Combine(workshop, "8200001.vpk");
+            var modB = Path.Combine(workshop, "8200002.vpk");
+            VpkPatchWriter.WriteVpk1(modA, new Dictionary<string, byte[]>
+            {
+                ["materials/atlas_a.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
+                ["materials/atlas_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
+                ["materials/shared_atlas.vtf"] = Encoding.UTF8.GetBytes("ATLAS-FROM-A"),
+            });
+            VpkPatchWriter.WriteVpk1(modB, new Dictionary<string, byte[]>
+            {
+                ["materials/atlas_a.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
+                ["materials/atlas_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
+                ["materials/shared_atlas.vtf"] = Encoding.UTF8.GetBytes("ATLAS-FROM-B-DIFF"),
+            });
+
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8200001", "8200002");
+        }
+
+        private static DesktopTestEnv BuildEnv(
+            string root,
+            string gameData,
+            string dataDir,
+            string modA,
+            string modB,
+            string widA,
+            string widB)
+        {
+            var installation = new GameInstallation
+            {
+                SteamLibraryRoot = root,
+                InstallRoot = root,
+                GameDataRoot = gameData,
+                InstallDirectoryName = "Left 4 Dead 2",
+                ManifestValid = true,
+                IsUsable = true,
+            };
+
+            File.WriteAllText(
+                installation.AddonListPath,
+                $"\"AddonList\"\r\n{{\r\n\t\"workshop\\{widA}.vpk\"\t\t\"1\"\r\n\t\"workshop\\{widB}.vpk\"\t\t\"1\"\r\n}}\r\n",
+                new UTF8Encoding(false));
+
+            var workDir = Path.Combine(dataDir, "work");
+            var overrideService = new ConflictOverrideService(
+                manifestPath: Path.Combine(workDir, "override_patch_manifest.json"),
+                workDirectory: workDir);
+            var shell = new RecordingShellService();
+
+            var vm = new MainViewModel(
+                conflictAnalyzer: null,
+                workspaceStateStore: new WorkspaceStateStore(Path.Combine(dataDir, "workspace_state.json")),
+                detectGame: _ => new GameDetectionResult
+                {
+                    SteamRoot = root,
+                    GameRunState = GameRunState.NotRunning,
+                    Account = new AccountScope { SteamId64 = "76561198000000088", Confidence = AccountConfidence.High, Evidence = "r2-test" },
+                    Candidates = new[] { installation },
+                    Preferred = installation,
+                    Diagnostics = new[] { "r2-isolated-test" },
+                },
+                recoveryService: null,
+                watchController: new NoOpWatchController(),
+                searchDebounceDelay: TimeSpan.Zero,
+                fetchWorkshopMetadata: (_, _) => Task.FromResult(new WorkshopSyncResult
+                {
+                    NetworkSucceeded = true,
+                    Requested = 0,
+                    UpdatedCount = 0,
+                    Items = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal),
+                }),
+                scanCoordinator: new IsolatedScanCoordinator(Path.Combine(dataDir, "catalog.db")),
+                profileStore: new ProfileStore(Path.Combine(dataDir, "profiles.json")),
+                diskSpaceProbe: null,
+                dialogService: new AutoConfirmDialogService(),
+                shellService: shell,
+                fileDialogService: new NoOpFileDialogService(),
+                activityLog: new InMemoryActivityLog(),
+                overrideService: overrideService,
+                workDirectory: workDir);
+
+            return new DesktopTestEnv
+            {
+                RootDir = root,
+                Installation = installation,
+                ViewModel = vm,
+                Shell = shell,
+                ModAVpkPath = modA,
+                ModBVpkPath = modB,
+            };
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(RootDir))
+            {
+                try { Directory.Delete(RootDir, recursive: true); } catch { }
+            }
+        }
+    }
+
+    private sealed class IsolatedScanCoordinator(string databasePath) : ILibraryScanCoordinator
+    {
+        private readonly LibraryScanCoordinator _inner = new();
+        public Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default) =>
+            _inner.ScanAsync(request with { DatabasePath = databasePath }, cancellationToken);
+    }
+
+    private sealed class AutoConfirmDialogService : IDialogService
+    {
+        public Task<ConfirmResult> ConfirmAsync(ConfirmRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(ConfirmResult.Primary);
+    }
+
+    private sealed class RecordingShellService : IShellService
+    {
+        public List<string> ClipboardTexts { get; } = new();
+        public void OpenUri(string uri) { }
+        public void RevealInExplorer(string path) { }
+        public void SetClipboardText(string text) => ClipboardTexts.Add(text);
+    }
+
+    private sealed class NoOpFileDialogService : IFileDialogService
+    {
+        public string? PickOpenFile(string title, string filter) => null;
+        public string? PickSaveFile(string title, string defaultFileName, string filter) => null;
+        public string? PickFolder(string title) => null;
+    }
+
+    private sealed class InMemoryActivityLog : IActivityLog
+    {
+        private readonly ObservableCollection<ActivityEntry> _items = new();
+        public InMemoryActivityLog() => Items = new ReadOnlyObservableCollection<ActivityEntry>(_items);
+        public ReadOnlyObservableCollection<ActivityEntry> Items { get; }
+        public void Record(ActivityKind kind, string title, string? detail = null) =>
+            _items.Add(new ActivityEntry { TimestampUtc = DateTimeOffset.UtcNow, Kind = kind, Title = title, Detail = detail });
+        public void Clear() => _items.Clear();
+    }
+
+    private sealed class NoOpWatchController : IAddonWatchController
+    {
+        public string? ActiveNormalizedInstallRoot => null;
+        public bool IsWatching => false;
+        public event Action<AddonWatchBatch>? BatchReady { add { } remove { } }
+        public Task SwitchInstallationAsync(GameInstallation? installation, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task StopAsync() => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

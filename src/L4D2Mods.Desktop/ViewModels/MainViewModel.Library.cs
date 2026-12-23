@@ -95,7 +95,7 @@ public sealed partial class MainViewModel
                 }
 
                 var apply = new L4D2Mods.Infrastructure.Operations.AddonListApplier(
-                    L4D2Mods.Infrastructure.Operations.AddonListApplier.DefaultWorkDirectory).Apply(installation, edit, requireGameStopped: true);
+                    _workDirectory).Apply(installation, edit, requireGameStopped: true);
                 return apply.Success
                     ? (Ok: true, Changed: true, Message: $"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。")
                     : (Ok: false, Changed: false, Message: apply.Error ?? "写入 addonlist.txt 失败。");

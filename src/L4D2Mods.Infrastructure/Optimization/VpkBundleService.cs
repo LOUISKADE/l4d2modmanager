@@ -112,15 +112,23 @@ public sealed class VpkBundleService
 
     public IReadOnlyList<VpkBundleCandidate> FindEligibleCandidates(
         GameInstallation installation,
-        long maxSingleSourceBytes = DefaultMaxSingleSourceBytes)
+        long maxSingleSourceBytes = DefaultMaxSingleSourceBytes) =>
+        AnalyzeEligibleCandidates(installation, maxSingleSourceBytes).Candidates;
+
+    private (List<VpkBundleCandidate> Candidates, int SkippedStagedProxyCount, int SkippedPriorityConflictCount) AnalyzeEligibleCandidates(
+        GameInstallation installation,
+        long maxSingleSourceBytes)
     {
         var config = new AddonListReader().Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
         {
-            return Array.Empty<VpkBundleCandidate>();
+            return (new List<VpkBundleCandidate>(), 0, 0);
         }
 
-        var result = new List<VpkBundleCandidate>();
+        var unbundledOccupiedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var tentative = new List<(VpkBundleCandidate Candidate, HashSet<string> Paths)>();
+        var skippedStagedProxy = 0;
+
         for (var i = 0; i < config.Entries.Count; i++)
         {
             var entry = config.Entries[i];
@@ -130,11 +138,15 @@ public sealed class VpkBundleService
             var fullPath = Path.GetFullPath(Path.Combine(installation.AddonsRoot, entry.Key.Replace('/', '\\')));
             if (!File.Exists(fullPath)) continue;
 
-            // 跳过分卷 _dir.vpk（只合单卷包）
-            if (fullPath.EndsWith("_dir.vpk", StringComparison.OrdinalIgnoreCase)) continue;
+            var isStagedProxy = LocalStagingService.IsStagedProxyFileName(entry.Key);
+            if (isStagedProxy)
+            {
+                skippedStagedProxy++;
+            }
 
+            var isSplitVolume = fullPath.EndsWith("_dir.vpk", StringComparison.OrdinalIgnoreCase);
             var fi = new FileInfo(fullPath);
-            if (fi.Length <= 0 || fi.Length > maxSingleSourceBytes) continue;
+            var withinSizeLimit = fi.Length > 0 && fi.Length <= maxSingleSourceBytes;
 
             try
             {
@@ -144,6 +156,7 @@ public sealed class VpkBundleService
                 var entryCount = 0;
                 var allSafe = true;
                 var hasExternalArchive = false;
+                var nonMetaPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var (_, list) in pkg.Entries)
                 {
@@ -154,30 +167,50 @@ public sealed class VpkBundleService
                         {
                             hasExternalArchive = true;
                             allSafe = false;
-                            break;
                         }
 
-                        var p = pe.GetFullPath() ?? string.Empty;
+                        var p = (pe.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (string.IsNullOrEmpty(p)) continue;
+
                         if (!IsSafeCosmeticBundleEntryPath(p))
                         {
                             allSafe = false;
-                            break;
+                        }
+
+                        if (!IsPackageRootMetadata(p))
+                        {
+                            nonMetaPaths.Add(p);
                         }
                     }
-
-                    if (!allSafe) break;
                 }
 
-                if (allSafe && !hasExternalArchive && entryCount > 0)
+                // R-02：跳过本地化硬链接代理 _lm_<id>.vpk（它只是原工坊 VPK 的别名，合包会导致双重代理状态损坏）
+                var eligible = !isStagedProxy
+                               && !isSplitVolume
+                               && withinSizeLimit
+                               && allSafe
+                               && !hasExternalArchive
+                               && entryCount > 0
+                               && nonMetaPaths.Count > 0;
+
+                if (eligible)
                 {
-                    result.Add(new VpkBundleCandidate
+                    tentative.Add((new VpkBundleCandidate
                     {
                         AddonListKey = entry.Key,
                         VpkPath = fullPath,
                         Bytes = fi.Length,
                         EntryCount = entryCount,
                         PriorityRank = i,
-                    });
+                    }, nonMetaPaths));
+                }
+                else
+                {
+                    // 未合包启用包（含脚本/地图/超大包/分卷包/_lm_ 代理）的全部资源路径纳入占用图，用于 R-03 优先级守恒检查
+                    foreach (var p in nonMetaPaths)
+                    {
+                        unbundledOccupiedPaths.Add(p);
+                    }
                 }
             }
             catch
@@ -186,7 +219,35 @@ public sealed class VpkBundleService
             }
         }
 
-        return result;
+        // R-03 不动点闭包：任何与未合包启用 MOD 共享资源路径的候选包都不得自动合包（将其移出并把其路径加入占用图，循环至收敛），
+        // 确保最终合包集合 S 与全部未合包启用集合 U 的资源路径严格不相交，100% 保持相对优先级无损。
+        var skippedPriorityConflict = 0;
+        bool removedAny;
+        do
+        {
+            removedAny = false;
+            for (var i = tentative.Count - 1; i >= 0; i--)
+            {
+                if (tentative[i].Paths.Any(unbundledOccupiedPaths.Contains))
+                {
+                    foreach (var p in tentative[i].Paths)
+                    {
+                        unbundledOccupiedPaths.Add(p);
+                    }
+
+                    tentative.RemoveAt(i);
+                    skippedPriorityConflict++;
+                    removedAny = true;
+                }
+            }
+        } while (removedAny);
+
+        var candidates = tentative
+            .Select(x => x.Candidate)
+            .OrderBy(c => c.PriorityRank)
+            .ToList();
+
+        return (candidates, skippedStagedProxy, skippedPriorityConflict);
     }
 
     public VpkBundleStatus InspectStatus(GameInstallation installation)
@@ -214,8 +275,13 @@ public sealed class VpkBundleService
             }
         }
 
-        var candidates = FindEligibleCandidates(installation);
+        var (candidates, skippedStaged, skippedPriority) = AnalyzeEligibleCandidates(installation, DefaultMaxSingleSourceBytes);
         var totalBytes = candidates.Sum(c => c.Bytes);
+        var noteParts = new List<string>();
+        if (skippedStaged > 0) noteParts.Add($"已自动排除 {skippedStaged} 个本地硬链接代理");
+        if (skippedPriority > 0) noteParts.Add($"已保留 {skippedPriority} 个与未合包 MOD 共享路径的小包以防优先级变化");
+        var extraNote = noteParts.Count > 0 ? $"（{string.Join("，", noteParts)}）" : string.Empty;
+
         return new VpkBundleStatus
         {
             IsActive = false,
@@ -224,8 +290,8 @@ public sealed class VpkBundleService
             EligibleCandidateCount = candidates.Count,
             EligibleCandidateBytes = totalBytes,
             Summary = candidates.Count >= 3
-                ? $"检测到 {candidates.Count} 个纯外观/音效/模型小包（共 {totalBytes / 1024.0 / 1024.0:F1} MB）可一键合包为 1~2 个顺序读取大包，缩短引擎挂载链。"
-                : $"当前仅有 {candidates.Count} 个可合包的外观小包（建议至少 3 个以上再合包）。",
+                ? $"检测到 {candidates.Count} 个纯外观/音效/模型小包（共 {totalBytes / 1024.0 / 1024.0:F1} MB）可一键合包为 1~2 个顺序读取大包，缩短引擎挂载链{extraNote}。"
+                : $"当前仅有 {candidates.Count} 个可安全合包的外观小包（建议至少 3 个以上再合包）{extraNote}。",
         };
     }
 
@@ -238,7 +304,16 @@ public sealed class VpkBundleService
         bool requireGameStopped = true,
         long maxSingleSourceBytes = DefaultMaxSingleSourceBytes,
         long maxChunkBytes = DefaultMaxChunkBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        BuildBundlesInternal(installation, requireGameStopped, maxSingleSourceBytes, maxChunkBytes, beforeSaveManifest: null, cancellationToken);
+
+    internal VpkBundleOperationResult BuildBundlesInternal(
+        GameInstallation installation,
+        bool requireGameStopped,
+        long maxSingleSourceBytes,
+        long maxChunkBytes,
+        Action? beforeSaveManifest,
+        CancellationToken cancellationToken)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -259,6 +334,17 @@ public sealed class VpkBundleService
             };
         }
 
+        // R-01 预检：在改动任何文件或配置之前，先确认清单路径未被目录占用且工作目录可写
+        var manifestPath = ResolveManifestPath(installation);
+        if (Directory.Exists(manifestPath))
+        {
+            return new VpkBundleOperationResult
+            {
+                Success = false,
+                Error = $"无法写入合包清单：目标路径被目录占用（{manifestPath}），本次未改动配置或 MOD 文件。",
+            };
+        }
+
         var existing = LoadManifest(installation);
         if (existing is not null && existing.BundleFileNames.Count > 0)
         {
@@ -269,13 +355,17 @@ public sealed class VpkBundleService
             }
         }
 
-        var candidates = FindEligibleCandidates(installation, maxSingleSourceBytes);
+        var (candidates, skippedStaged, skippedPriority) = AnalyzeEligibleCandidates(installation, maxSingleSourceBytes);
         if (candidates.Count < 2)
         {
+            var reasons = new List<string>();
+            if (skippedStaged > 0) reasons.Add($"跳过 {skippedStaged} 个本地硬链接代理");
+            if (skippedPriority > 0) reasons.Add($"跳过 {skippedPriority} 个与未合包 MOD 存在路径重叠的小包以保持优先级");
+            var reasonText = reasons.Count > 0 ? $"（已{string.Join("、", reasons)}）" : string.Empty;
             return new VpkBundleOperationResult
             {
                 Success = false,
-                Error = $"仅找到 {candidates.Count} 个可安全合包的外观/音效小包（至少需要 2 个），无需合包。",
+                Error = $"仅找到 {candidates.Count} 个可安全合包的外观/音效小包（至少需要 2 个）{reasonText}，无需合包。",
             };
         }
 
@@ -291,6 +381,8 @@ public sealed class VpkBundleService
 
         var createdBundlePaths = new List<string>();
         var openedPackages = new List<Package>();
+        string? appliedJournalPath = null;
+        string? stagedManifestPath = null;
 
         try
         {
@@ -411,6 +503,31 @@ public sealed class VpkBundleService
             foreach (var p in openedPackages) p.Dispose();
             openedPackages.Clear();
 
+            var manifest = new VpkBundleManifest
+            {
+                BundleFileNames = bundleFileNames,
+                BundledSourceAddonKeys = bundledKeys,
+                TotalEntryCount = totalEntryCount,
+                TotalBundleBytes = totalWrittenBytes,
+            };
+
+            // R-01：先预写暂存清单验证目录可写与空间充足，再提交 addonlist.txt；
+            // 若提交后落盘清单失败，catch 会自动通过 journal 回滚 addonlist.txt 并清理合包产物。
+            if (Directory.Exists(manifestPath))
+            {
+                throw new IOException($"无法写入合包清单：目标路径被目录占用（{manifestPath}）。");
+            }
+
+            var manifestDir = Path.GetDirectoryName(Path.GetFullPath(manifestPath));
+            if (!string.IsNullOrEmpty(manifestDir))
+            {
+                Directory.CreateDirectory(manifestDir);
+            }
+
+            var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
+            stagedManifestPath = manifestPath + $".{Guid.NewGuid():N}.stage";
+            File.WriteAllText(stagedManifestPath, manifestJson, new UTF8Encoding(false));
+
             var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var key in bundledKeys) desired[key] = false;
             foreach (var bName in bundleFileNames) desired[bName] = true;
@@ -428,16 +545,16 @@ public sealed class VpkBundleService
                 {
                     throw new IOException(applyRes.Error ?? "更新 addonlist.txt 失败。");
                 }
+
+                appliedJournalPath = applyRes.JournalPath;
             }
 
-            var manifest = new VpkBundleManifest
-            {
-                BundleFileNames = bundleFileNames,
-                BundledSourceAddonKeys = bundledKeys,
-                TotalEntryCount = totalEntryCount,
-                TotalBundleBytes = totalWrittenBytes,
-            };
+            beforeSaveManifest?.Invoke();
             SaveManifest(installation, manifest);
+
+            var skippedHint = skippedPriority > 0
+                ? $"（另保留 {skippedPriority} 个与未合包 MOD 共享路径的小包以防优先级变化）"
+                : string.Empty;
 
             return new VpkBundleOperationResult
             {
@@ -446,7 +563,7 @@ public sealed class VpkBundleService
                 ConsolidatedModCount = bundledKeys.Count,
                 TotalEntryCount = totalEntryCount,
                 TotalBundleBytes = totalWrittenBytes,
-                Message = $"合包加速完成！已将 {bundledKeys.Count} 个小包（{totalEntryCount} 个资源）无损合并为 {bundleFileNames.Count} 个大包（{totalWrittenBytes / 1024.0 / 1024.0:F1} MB），原 MOD 零修改，随时可一键拆包还原。",
+                Message = $"合包加速完成！已将 {bundledKeys.Count} 个小包（{totalEntryCount} 个资源）无损合并为 {bundleFileNames.Count} 个大包（{totalWrittenBytes / 1024.0 / 1024.0:F1} MB）{skippedHint}，原 MOD 零修改，随时可一键拆包还原。",
             };
         }
         catch (Exception ex)
@@ -454,6 +571,11 @@ public sealed class VpkBundleService
             foreach (var p in openedPackages)
             {
                 try { p.Dispose(); } catch { }
+            }
+
+            if (appliedJournalPath is not null)
+            {
+                try { new AddonListApplier(_workRoot).Revert(appliedJournalPath); } catch { }
             }
 
             foreach (var f in createdBundlePaths)
@@ -466,6 +588,13 @@ public sealed class VpkBundleService
                 Success = false,
                 Error = $"{ex.GetType().Name}: {ex.Message}",
             };
+        }
+        finally
+        {
+            if (stagedManifestPath is not null)
+            {
+                try { if (File.Exists(stagedManifestPath)) File.Delete(stagedManifestPath); } catch { }
+            }
         }
     }
 
@@ -526,6 +655,17 @@ public sealed class VpkBundleService
                 {
                     desired[srcKey] = true;
                     restored++;
+                }
+                else if (LocalStagingService.TryExtractWorkshopId(srcKey) is { } legacyStagedWid)
+                {
+                    // R-02 历史兜底：旧版合包清单若曾记录已删除的 _lm_<id>.vpk，拆包时自动回退恢复原 workshop\<id>.vpk
+                    var wsKey = $"workshop\\{legacyStagedWid}.vpk";
+                    var wsPath = Path.Combine(installation.WorkshopAddonsRoot, $"{legacyStagedWid}.vpk");
+                    if (File.Exists(wsPath))
+                    {
+                        desired[wsKey] = true;
+                        restored++;
+                    }
                 }
             }
         }

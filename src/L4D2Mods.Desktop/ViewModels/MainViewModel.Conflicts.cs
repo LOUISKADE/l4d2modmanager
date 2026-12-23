@@ -1276,11 +1276,31 @@ public sealed partial class MainViewModel
                 ActiveOverrideRuleCount = res.ActiveRuleCount;
                 HasOrphanOverridePatchFile = false;
                 var strategyName = useFocused ? "专项小包优先" : "加载顺序高位优先";
-                Activity.Record(ActivityKind.Patch, $"一键解决 {previews.Count} 组安全冲突", $"策略：{strategyName}");
+                Activity.Record(ActivityKind.Patch, $"一键解决安全冲突（生效 {res.ActiveRuleCount} 条规则）", $"策略：{strategyName}");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                ShowToast($"一键解决完成！按「{strategyName}」批量处理了 {previews.Count} 组安全冲突（共打包 {res.TotalBundledFiles} 个文件）。", "success");
+                foreach (var w in res.Warnings)
+                {
+                    DiagnosticLogs.Add($"[auto-resolve] {w}");
+                }
+
+                if (res.Warnings.Count > 0)
+                {
+                    ShowToast(
+                        $"已按「{strategyName}」处理部分安全冲突（打包 {res.TotalBundledFiles} 个文件），但跳过 {res.Warnings.Count} 项共享依赖冲突：{string.Join("；", res.Warnings)}",
+                        "warning");
+                }
+                else
+                {
+                    ShowToast($"一键解决完成！按「{strategyName}」批量处理了 {previews.Count} 组安全冲突（共打包 {res.TotalBundledFiles} 个文件）。", "success");
+                }
+
                 return;
+            }
+
+            foreach (var w in res.Warnings)
+            {
+                DiagnosticLogs.Add($"[auto-resolve] {w}");
             }
 
             ShowToast($"一键解决失败：{res.Error}", "error");
