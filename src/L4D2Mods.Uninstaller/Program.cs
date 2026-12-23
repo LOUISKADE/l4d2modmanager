@@ -481,10 +481,32 @@ namespace L4D2Mods.Uninstaller
             finally
             {
                 try { if (File.Exists(specPath)) File.Delete(specPath); } catch { }
+                // 非管理员（PrivilegesRequired=lowest）时 MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT) 会静默失败；
+                // 额外派生延迟自删命令确保退出后清理 %TEMP% 下的副本，不再泄漏临时 exe。
+                TryScheduleSelfDelete(helperPath);
                 try { MoveFileEx(helperPath, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
             }
 
             return 0;
+        }
+
+        private static void TryScheduleSelfDelete(string helperPath)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(helperPath)) return;
+                string safePath = helperPath.Replace("\"", string.Empty);
+                var psi = new ProcessStartInfo("cmd.exe", "/C ping 127.0.0.1 -n 3 > nul & del /f /q \"" + safePath + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                Process.Start(psi);
+            }
+            catch
+            {
+            }
         }
 
         private static string ResolveInstanceDataDir(string installDir, out string mode)

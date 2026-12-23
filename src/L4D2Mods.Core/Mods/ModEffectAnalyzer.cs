@@ -78,9 +78,11 @@ public static class ModEffectAnalyzer
         ("sg552", "SG552 步枪"),
         ("m60", "M60 重机枪"),
         ("smg_silenced", "消音冲锋枪 (MAC-10)"),
+        ("silenced_smg", "消音冲锋枪 (MAC-10)"),
+        ("smg_a", "消音冲锋枪 (MAC-10)"),
         ("smg_mp5", "MP5 冲锋枪"),
         ("smg_uzi", "UZI 冲锋枪"),
-        ("smg_a", "UZI 冲锋枪"),
+        ("w_smg_uzi", "UZI 冲锋枪"),
         ("shotgun_chrome", "铬合金霰弹枪"),
         ("pumpshotgun", "木喷 (泵动霰弹枪)"),
         ("shotgun_spas", "SPAS-12 连喷"),
@@ -131,6 +133,9 @@ public static class ModEffectAnalyzer
         ("oxygentank", "氧气瓶"),
         ("gnome", "小矮人玩偶"),
         ("cola", "可乐箱"),
+        ("flashlight", "手电筒光束"),
+        ("music/unalive", "倒地 / 团灭音乐"),
+        ("music/flu", "安全屋 / 章节音乐"),
     };
 
     private static readonly (string Token, string Label)[] UiRules =
@@ -498,10 +503,11 @@ public static class ModEffectAnalyzer
     private static string? ExtractAddonInfoField(string? raw, string fieldName)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
+        // Valve 官方 addoninfo.txt 规范允许键名不带引号（如 addonDescription "..."）
         var match = System.Text.RegularExpressions.Regex.Match(
             raw,
-            $"\"{fieldName}\"\\s+\"([^\"]+)\"",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            $@"(?:^|\s)""?{System.Text.RegularExpressions.Regex.Escape(fieldName)}""?\s+""([^""]+)""",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
         var value = match.Success ? match.Groups[1].Value.Trim() : null;
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }

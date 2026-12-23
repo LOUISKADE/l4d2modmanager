@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Diagnostics;
@@ -7,6 +8,84 @@ namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    // ==================== LAUNCH OPTIONS MANAGER ====================
+    [ObservableProperty] private bool _launchSkipIntro = true;
+    [ObservableProperty] private bool _launchEnableConsole;
+    [ObservableProperty] private bool _launchHighPriority;
+    [ObservableProperty] private bool _launchLowViolence;
+    [ObservableProperty] private string _customLaunchArguments = string.Empty;
+
+    public string EffectiveLaunchArgsPreview
+    {
+        get
+        {
+            var args = BuildGameLaunchArguments();
+            return string.IsNullOrWhiteSpace(args) ? "纯净启动（无额外参数）" : args;
+        }
+    }
+
+    partial void OnLaunchSkipIntroChanged(bool value) => OnLaunchOptionsChanged();
+    partial void OnLaunchEnableConsoleChanged(bool value) => OnLaunchOptionsChanged();
+    partial void OnLaunchHighPriorityChanged(bool value) => OnLaunchOptionsChanged();
+    partial void OnLaunchLowViolenceChanged(bool value) => OnLaunchOptionsChanged();
+    partial void OnCustomLaunchArgumentsChanged(string value) => OnLaunchOptionsChanged();
+
+    private bool _suppressLaunchPrefSave;
+
+    private void OnLaunchOptionsChanged()
+    {
+        OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
+        if (!_suppressLaunchPrefSave)
+        {
+            PersistLaunchPreferences();
+        }
+    }
+
+    private void PersistLaunchPreferences()
+    {
+        try
+        {
+            var store = new UiPreferencesStore();
+            var existing = store.Load();
+            store.Save(existing with
+            {
+                LaunchSkipIntro = LaunchSkipIntro,
+                LaunchEnableConsole = LaunchEnableConsole,
+                LaunchHighPriority = LaunchHighPriority,
+                LaunchLowViolence = LaunchLowViolence,
+                LaunchInDebugMode = LaunchInDebugMode,
+                CustomLaunchArguments = CustomLaunchArguments ?? string.Empty,
+            });
+        }
+        catch
+        {
+            // 启动偏好持久化失败不阻塞交互
+        }
+    }
+
+    private void LoadLaunchPreferences()
+    {
+        _suppressLaunchPrefSave = true;
+        try
+        {
+            var prefs = new UiPreferencesStore().Load();
+            LaunchSkipIntro = prefs.LaunchSkipIntro;
+            LaunchEnableConsole = prefs.LaunchEnableConsole;
+            LaunchHighPriority = prefs.LaunchHighPriority;
+            LaunchLowViolence = prefs.LaunchLowViolence;
+            LaunchInDebugMode = prefs.LaunchInDebugMode;
+            CustomLaunchArguments = prefs.CustomLaunchArguments ?? string.Empty;
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _suppressLaunchPrefSave = false;
+            OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
+        }
+    }
+
     // ==================== GAME LAUNCH (F12) ====================
     [RelayCommand]
     private async Task LaunchGameAsync()
@@ -38,18 +117,49 @@ public sealed partial class MainViewModel
 
         try
         {
-            var uri = LaunchInDebugMode
-                ? "steam://rungameid/550//-condebug -conclearlog +developer 1"
-                : "steam://rungameid/550";
+            var uri = BuildGameLaunchUri();
             _shellService.OpenUri(uri);
             ShowToast(LaunchInDebugMode
-                ? "已以「诊断日志模式」启动 L4D2（-condebug，零 VAC 风险），后台将实时监控运行与崩溃。"
+                ? "已以「诊断日志模式」启动 L4D2（-condebug -conclearlog，零 VAC 风险），后台将实时监控运行与崩溃。"
                 : "已调用 Steam 启动 Left 4 Dead 2（AppID 550）。", "success");
         }
         catch (Exception ex)
         {
             ShowToast($"无法启动 Steam：{ex.Message}", "error");
         }
+    }
+
+    internal string BuildGameLaunchUri()
+    {
+        var args = BuildGameLaunchArguments();
+        return string.IsNullOrWhiteSpace(args)
+            ? "steam://rungameid/550"
+            : $"steam://rungameid/550//{args}";
+    }
+
+    internal string BuildGameLaunchArguments()
+    {
+        var parts = new List<string>();
+        if (LaunchSkipIntro) parts.Add("-novid");
+        if (LaunchEnableConsole) parts.Add("-console");
+        if (LaunchHighPriority) parts.Add("-high");
+        if (LaunchLowViolence) parts.Add("-lv");
+        if (LaunchInDebugMode)
+        {
+            parts.Add("-condebug");
+            parts.Add("-conclearlog");
+        }
+
+        if (!string.IsNullOrWhiteSpace(CustomLaunchArguments))
+        {
+            var sanitized = CustomLaunchArguments.Trim().Replace("\r", " ").Replace("\n", " ");
+            if (!string.IsNullOrWhiteSpace(sanitized))
+            {
+                parts.Add(sanitized);
+            }
+        }
+
+        return string.Join(" ", parts);
     }
 
     // ==================== LIVE GAME MONITOR & PCL2 CRASH REPORT ====================

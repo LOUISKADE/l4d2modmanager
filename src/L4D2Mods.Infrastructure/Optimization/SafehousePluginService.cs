@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
+using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Vpk;
@@ -44,16 +45,27 @@ public sealed record PluginOperationResult
 public sealed class SafehousePluginService
 {
     public const string VmtFixPatchFileName = "_01_l4d2mods_vmt_fix.vpk";
+    public const string VpkBundlePrefix = "_02_l4d2mods_bundle_";
 
     private const string CoopMarkerStart = "// >>> L4D2ModManager:CoopFastJoin START <<<";
     private const string CoopMarkerEnd = "// >>> L4D2ModManager:CoopFastJoin END <<<";
 
     private static readonly Regex LightmappedShaderRegex = new(
-        @"^(\s*""?)LightmappedGeneric(""?\b)",
+        @"^(\uFEFF?\s*""?)LightmappedGeneric(""?\b)",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
 
     private static readonly Regex ModelShaderParamRegex = new(
         @"\$(?:phong|halflambert|lightwarptexture|rimlight|model)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>仅模型着色器（VertexLitGeneric）合法、世界笔刷绝对不应使用的强模型参数。</summary>
+    private static readonly Regex StrictModelOnlyParamRegex = new(
+        @"\$(?:halflambert|lightwarptexture|rimlight|model)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>仅世界笔刷（LightmappedGeneric / WorldVertexTransition）合法的参数，命中则绝不改写为模型着色器。</summary>
+    private static readonly Regex WorldOnlyShaderParamRegex = new(
+        @"\$(?:ssbump|basetexture2|blendmodulatetexture|bumpmap2)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly string _workRoot;
@@ -63,9 +75,15 @@ public sealed class SafehousePluginService
         _workRoot = workRoot ?? L4D2Mods.Infrastructure.Persistence.AppDataPaths.RootDirectory;
     }
 
-    public static bool IsManagedPluginFileName(string? addonListKey) =>
-        string.Equals(addonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(addonListKey, VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase);
+    public static bool IsManagedPluginFileName(string? addonListKey)
+    {
+        if (string.IsNullOrWhiteSpace(addonListKey)) return false;
+        var name = Path.GetFileName(addonListKey.Replace('\\', '/'));
+        return string.Equals(name, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(name, VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase)
+               || (name.StartsWith(VpkBundlePrefix, StringComparison.OrdinalIgnoreCase)
+                   && name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase));
+    }
 
     public bool IsVmtFixInstalled(GameInstallation installation)
     {
@@ -78,6 +96,8 @@ public sealed class SafehousePluginService
     public IReadOnlyList<BrokenVmtEntry> ScanBrokenModelVmts(IReadOnlyList<string> vpkPaths)
     {
         var found = new Dictionary<string, BrokenVmtEntry>(StringComparer.OrdinalIgnoreCase);
+        // 记录高优先级 VPK 已声明的 VMT 路径（无论好坏），避免低优先级坏材质反盖高优先级正常材质
+        var resolvedHighestPriorityPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var vpkPath in vpkPaths)
         {
@@ -90,25 +110,38 @@ public sealed class SafehousePluginService
                 using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
                 if (pkg.Entries is null) continue;
 
+                // 判定该 VPK 是否包含地图 .bsp：L4D2 的 LightmappedGeneric 原生支持 $phong，
+                // 地图包在 materials/models/ 之外使用 LightmappedGeneric + $phong 通常是合法的世界笔刷墙面/地面！
+                var hasBspMaps = pkg.Entries.ContainsKey("bsp");
+
                 foreach (var (_, entries) in pkg.Entries)
                 {
                     foreach (var entry in entries)
                     {
                         var path = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
                         if (!path.EndsWith(".vmt", StringComparison.Ordinal)) continue;
+                        if (!resolvedHighestPriorityPaths.Add(path)) continue;
                         if (entry.TotalLength is 0 or > 65536) continue;
 
                         pkg.ReadEntry(entry, out var bytes, validateCrc: false);
                         if (bytes is null || bytes.Length == 0) continue;
 
-                        var text = Encoding.UTF8.GetString(bytes);
+                        var text = DecodeVmtText(bytes);
                         if (!LightmappedShaderRegex.IsMatch(text)) continue;
 
-                        var isModelPath = path.StartsWith("materials/models/", StringComparison.Ordinal);
-                        var hasModelParams = ModelShaderParamRegex.IsMatch(text);
-                        if (!isModelPath && !hasModelParams) continue;
+                        // 含世界笔刷专属参数（$ssbump / $basetexture2 等）的一律跳过，绝不破坏地图渲染
+                        if (WorldOnlyShaderParamRegex.IsMatch(text)) continue;
 
-                        var fixedText = LightmappedShaderRegex.Replace(text, "${1}VertexLitGeneric${2}", 1);
+                        var isModelPath = path.StartsWith("materials/models/", StringComparison.Ordinal);
+                        var hasStrictModelParams = StrictModelOnlyParamRegex.IsMatch(text);
+                        var hasAnyModelParams = hasStrictModelParams || ModelShaderParamRegex.IsMatch(text);
+
+                        // 地图包在 materials/models/ 之外，仅当命中强模型专属参数才视为坏模型材质，放过合法的 $phong 墙地贴图
+                        var isBroken = isModelPath
+                            || (hasBspMaps ? hasStrictModelParams : hasAnyModelParams);
+                        if (!isBroken) continue;
+
+                        var fixedText = LightmappedShaderRegex.Replace(text, "${1}VertexLitGeneric${2}", 1).TrimStart('\uFEFF');
                         found[path] = new BrokenVmtEntry
                         {
                             SourceVpkPath = vpkPath,
@@ -132,6 +165,29 @@ public sealed class SafehousePluginService
             .ToList();
     }
 
+    private static string DecodeVmtText(byte[] bytes)
+    {
+        if (bytes.Length >= 2)
+        {
+            if (bytes[0] == 0xFF && bytes[1] == 0xFE)
+            {
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            }
+
+            if (bytes[0] == 0xFE && bytes[1] == 0xFF)
+            {
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            }
+        }
+
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        }
+
+        return Encoding.UTF8.GetString(bytes);
+    }
+
     public PluginOperationResult InstallVmtFixMod(
         GameInstallation installation,
         IReadOnlyList<string> enabledVpkPaths,
@@ -142,7 +198,22 @@ public sealed class SafehousePluginService
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再插上修复 MOD。" };
         }
 
-        var broken = ScanBrokenModelVmts(enabledVpkPaths);
+        using var pluginLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_plugin.lock"), "vmt-fix-install");
+        if (!pluginLock.IsHeld)
+        {
+            return new PluginOperationResult { Success = false, Error = $"另一个安全屋插件写入正在进行（持有者：{pluginLock.OwnerInfo}），请稍候重试。" };
+        }
+
+        var reader = new AddonListReader();
+        var config = reader.Read(installation.AddonListPath);
+        if (!config.Exists || config.Problem is not null)
+        {
+            return new PluginOperationResult { Success = false, Error = config.Problem ?? "缺少 addonlist.txt，无法登记修复 MOD。" };
+        }
+
+        // 按 addonlist.txt 生效优先级从高到低排序扫描，避免低优先级坏材质覆盖高优先级正常材质
+        var orderedVpks = OrderVpksByAddonListPriority(installation, config, enabledVpkPaths);
+        var broken = ScanBrokenModelVmts(orderedVpks);
         if (broken.Count == 0)
         {
             return new PluginOperationResult
@@ -161,13 +232,6 @@ public sealed class SafehousePluginService
 
         try
         {
-            var reader = new AddonListReader();
-            var config = reader.Read(installation.AddonListPath);
-            if (!config.Exists || config.Problem is not null)
-            {
-                throw new IOException(config.Problem ?? "缺少 addonlist.txt，无法登记修复 MOD。");
-            }
-
             var vpkEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
             {
                 ["addoninfo.txt"] = new UTF8Encoding(false).GetBytes(
@@ -193,14 +257,7 @@ public sealed class SafehousePluginService
                 throw new IOException($"修复 MOD 校验失败：{verify.Error}");
             }
 
-            var edit = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = true });
-            if (edit.Changed)
-            {
-                var applyRes = applier.Apply(installation, edit, requireGameStopped);
-                if (!applyRes.Success) throw new IOException(applyRes.Error);
-                journal = applyRes.JournalPath;
-            }
-
+            // 严格遵守「先落盘 VPK，后更新 addonlist.txt」：防止移包失败留下悬空配置条目
             if (File.Exists(patchPath))
             {
                 File.Replace(staged, patchPath, backup);
@@ -210,6 +267,16 @@ public sealed class SafehousePluginService
                 File.Move(staged, patchPath);
             }
             replaced = true;
+
+            // 新条目置顶插入，确保 _01_l4d2mods_vmt_fix.vpk 立即具备高优先级
+            var editor = new AddonListEditor();
+            var edit = editor.Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = true }, insertAtTop: true);
+            if (edit.Changed)
+            {
+                var applyRes = applier.Apply(installation, edit, requireGameStopped);
+                if (!applyRes.Success) throw new IOException(applyRes.Error);
+                journal = applyRes.JournalPath;
+            }
 
             return new PluginOperationResult
             {
@@ -245,11 +312,51 @@ public sealed class SafehousePluginService
         }
     }
 
+    private static IReadOnlyList<string> OrderVpksByAddonListPriority(
+        GameInstallation installation,
+        AddonListDocument config,
+        IReadOnlyList<string> vpkPaths)
+    {
+        var rankByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < config.Entries.Count; i++)
+        {
+            rankByKey.TryAdd(config.Entries[i].NormalizedKey, i);
+        }
+
+        return vpkPaths
+            .Select((path, idx) =>
+            {
+                int rank = int.MaxValue;
+                try
+                {
+                    var rel = Path.GetRelativePath(installation.AddonsRoot, path);
+                    var norm = AddonListDocument.Normalize(rel);
+                    if (rankByKey.TryGetValue(norm, out var foundRank))
+                    {
+                        rank = foundRank;
+                    }
+                }
+                catch { }
+
+                return (Path: path, Rank: rank, OriginalIndex: idx);
+            })
+            .OrderBy(x => x.Rank)
+            .ThenBy(x => x.OriginalIndex)
+            .Select(x => x.Path)
+            .ToList();
+    }
+
     public PluginOperationResult RemoveVmtFixMod(GameInstallation installation, bool requireGameStopped = true)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除修复 MOD。" };
+        }
+
+        using var pluginLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_plugin.lock"), "vmt-fix-remove");
+        if (!pluginLock.IsHeld)
+        {
+            return new PluginOperationResult { Success = false, Error = $"另一个安全屋插件写入正在进行（持有者：{pluginLock.OwnerInfo}），请稍候重试。" };
         }
 
         var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
@@ -299,8 +406,19 @@ public sealed class SafehousePluginService
     public bool IsCoopFastJoinInstalled(GameInstallation installation) =>
         GetCoopFastJoinState(installation) == CoopFastJoinState.Installed;
 
-    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation)
+    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = false)
     {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再修改联机配置插件。" };
+        }
+
+        using var cfgLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_coop_cfg.lock"), "coop-fast-join-install");
+        if (!cfgLock.IsHeld)
+        {
+            return new PluginOperationResult { Success = false, Error = $"另一个 cfg 配置写入正在进行（持有者：{cfgLock.OwnerInfo}），请稍候重试。" };
+        }
+
         var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
         var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
         var listen = Path.Combine(cfgDir, "listenserver.cfg");
@@ -309,11 +427,22 @@ public sealed class SafehousePluginService
             cfgDir,
             (autoexec, raw => ComputeUpsertedCfgBytes(raw, new[] { "cl_downloadfilter none", "sv_consistency 0" })),
             (listen, raw => ComputeUpsertedCfgBytes(raw, new[] { "sv_consistency 0" })),
-            "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0；游戏内提速效果未实测）。");
+            "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0）。");
     }
 
-    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation)
+    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = false)
     {
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除联机配置插件。" };
+        }
+
+        using var cfgLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_coop_cfg.lock"), "coop-fast-join-remove");
+        if (!cfgLock.IsHeld)
+        {
+            return new PluginOperationResult { Success = false, Error = $"另一个 cfg 配置写入正在进行（持有者：{cfgLock.OwnerInfo}），请稍候重试。" };
+        }
+
         var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
         var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
         var listen = Path.Combine(cfgDir, "listenserver.cfg");

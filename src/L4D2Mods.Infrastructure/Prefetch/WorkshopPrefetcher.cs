@@ -108,6 +108,16 @@ public sealed class WorkshopPrefetcher
 
     private static readonly byte[] VpkMagic = { 0x34, 0x12, 0xAA, 0x55 };
 
+    public const string SharedLocalPrefix = "_share_";
+
+    public static bool IsSharedLocalFileName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        var name = Path.GetFileName(fileName.Replace('\\', '/'));
+        return name.StartsWith(SharedLocalPrefix, StringComparison.OrdinalIgnoreCase)
+               && name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<PrefetchDownloadResult> DownloadAndInstallAsync(
         GameInstallation installation,
         WorkshopItemMetadata meta,
@@ -118,7 +128,9 @@ public sealed class WorkshopPrefetcher
         bool? desiredEnabledState = null,
         string? expectedSha256 = null,
         long? expectedBytes = null,
-        bool overwriteExisting = true)
+        bool overwriteExisting = true,
+        bool allowVersionMismatch = false,
+        bool installAsLocalProxy = false)
     {
         // 工坊 ID 会直接拼进目标文件名；只接受规范十进制 ID，避免元数据/缓存被改写后逃逸出 workshop 目录。
         if (!ulong.TryParse(meta.WorkshopId?.Trim(), out var numericWorkshopId) || numericWorkshopId == 0)
@@ -140,11 +152,13 @@ public sealed class WorkshopPrefetcher
             return Fail(wid, "该条目未提供官方 Steam CDN 直链（可能是新版 UGC 或私密条目），需由游戏客户端拉取。");
         }
 
-        var workshopDir = installation.WorkshopAddonsRoot;
-        var targetVpk = Path.Combine(workshopDir, $"{wid}.vpk");
+        var targetDir = installAsLocalProxy ? installation.AddonsRoot : installation.WorkshopAddonsRoot;
+        var targetFileName = installAsLocalProxy ? $"{SharedLocalPrefix}{wid}.vpk" : $"{wid}.vpk";
+        var addonKey = installAsLocalProxy ? targetFileName : $"workshop\\{wid}.vpk";
+        var targetVpk = Path.Combine(targetDir, targetFileName);
         if (!overwriteExisting && File.Exists(targetVpk))
         {
-            return Fail(wid, $"本地已存在 {wid}.vpk，为保护现有文件未覆盖。");
+            return Fail(wid, $"本地已存在 {targetFileName}，为保护现有文件未覆盖。");
         }
 
         var mayModifyConfig = desiredEnabledState.HasValue || enableInAddonList;
@@ -163,8 +177,8 @@ public sealed class WorkshopPrefetcher
             return Fail(wid, lastSpaceEstimate.InsufficientSpaceMessage ?? "磁盘空间不足，已中止预下载。", lastSpaceEstimate);
         }
 
-        Directory.CreateDirectory(workshopDir);
-        var tempVpk = Path.Combine(workshopDir, $".{wid}.{Guid.NewGuid():N}.dl.tmp");
+        Directory.CreateDirectory(targetDir);
+        var tempVpk = Path.Combine(targetDir, $".{wid}.{Guid.NewGuid():N}.dl.tmp");
 
         try
         {
@@ -235,14 +249,14 @@ public sealed class WorkshopPrefetcher
                         if (read <= 0) break;
 
                         var nextWritten = written + read;
-                        if (expectedBytes is > 0 && nextWritten > expectedBytes.Value)
+                        if (!allowVersionMismatch && expectedBytes is > 0 && nextWritten > expectedBytes.Value)
                         {
                             streamAbortVersionMismatch = true;
                             streamAbortError = $"版本差异：工坊下载流超过分享清单声明大小（>{expectedBytes.Value} 字节），已立即中止并丢弃临时文件。";
                             break;
                         }
 
-                        if (meta.FileSize > 0 && nextWritten > meta.FileSize)
+                        if (!allowVersionMismatch && meta.FileSize > 0 && nextWritten > meta.FileSize)
                         {
                             streamAbortError = $"下载流超过元数据声明大小（>{meta.FileSize} 字节），已立即中止并丢弃临时文件。";
                             break;
@@ -300,14 +314,14 @@ public sealed class WorkshopPrefetcher
                 return Fail(wid, streamAbortError, lastSpaceEstimate);
             }
 
-            if (meta.FileSize > 0 && written != meta.FileSize)
+            if (!allowVersionMismatch && meta.FileSize > 0 && written != meta.FileSize)
             {
                 TryDelete(tempVpk);
                 return Fail(wid, $"下载大小不符：期望 {meta.FileSize} 字节，实际 {written} 字节。");
             }
 
-            // 校验分享清单声明的大小与 SHA-256（先核验临时文件再决定是否采用）
-            if (expectedBytes is > 0 && written != expectedBytes.Value)
+            // 校验分享清单声明的大小与 SHA-256（先核验临时文件再决定是否采用；用户显式选择「拉取工坊最新版」时放行）
+            if (!allowVersionMismatch && expectedBytes is > 0 && written != expectedBytes.Value)
             {
                 TryDelete(tempVpk);
                 return new PrefetchDownloadResult
@@ -324,7 +338,8 @@ public sealed class WorkshopPrefetcher
                 };
             }
 
-            if (!string.IsNullOrWhiteSpace(expectedSha256)
+            if (!allowVersionMismatch
+                && !string.IsNullOrWhiteSpace(expectedSha256)
                 && !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 TryDelete(tempVpk);
@@ -372,12 +387,28 @@ public sealed class WorkshopPrefetcher
 
             string? journal = null;
             bool configApplied = false;
+            var existedBeforeMove = File.Exists(targetVpk);
+            string? backupVpk = null;
+            bool movedToTarget = false;
             try
             {
-                if (!overwriteExisting && File.Exists(targetVpk))
+                if (!overwriteExisting && existedBeforeMove)
                 {
-                    throw new IOException($"本地已存在 {wid}.vpk，拒绝覆盖。");
+                    throw new IOException($"本地已存在 {targetFileName}，拒绝覆盖。");
                 }
+
+                // 严格遵守「先落盘 VPK 文件，后登记 addonlist.txt」，防止移包失败留下悬空配置条目
+                Directory.CreateDirectory(targetDir);
+                if (existedBeforeMove)
+                {
+                    backupVpk = targetVpk + $".{Guid.NewGuid():N}.bak";
+                    File.Replace(tempVpk, targetVpk, backupVpk, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(tempVpk, targetVpk);
+                }
+                movedToTarget = true;
 
                 if (desiredEnabledState.HasValue)
                 {
@@ -385,16 +416,15 @@ public sealed class WorkshopPrefetcher
                     var current = reader.Read(installation.AddonListPath);
                     if (!current.Exists || current.Problem is not null)
                         throw new IOException(current.Problem ?? "缺少 addonlist.txt，无法登记。");
-                    var key = $"workshop\\{wid}.vpk";
                     var want = desiredEnabledState.Value;
-                    var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [key] = want });
+                    var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [addonKey] = want });
                     if (edit.Changed)
                     {
                         var result = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
                         if (!result.Success) throw new IOException(result.Error);
                         journal = result.JournalPath;
                     }
-                    if (reader.Read(installation.AddonListPath).Find(key)?.Enabled != want)
+                    if (reader.Read(installation.AddonListPath).Find(addonKey)?.Enabled != want)
                         throw new IOException("未能验证目标启停状态。");
                     configApplied = true;
                 }
@@ -404,32 +434,55 @@ public sealed class WorkshopPrefetcher
                     var current = reader.Read(installation.AddonListPath);
                     if (!current.Exists || current.Problem is not null)
                         throw new IOException(current.Problem ?? "缺少 addonlist.txt，无法登记。");
-                    var key = $"workshop\\{wid}.vpk";
-                    if (current.Find(key) is null && !File.Exists(targetVpk))
+                    if (current.Find(addonKey) is null && !existedBeforeMove)
                     {
-                        var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [key] = true });
+                        var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [addonKey] = true });
                         var result = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
                         if (!result.Success) throw new IOException(result.Error);
                         journal = result.JournalPath;
-                        if (reader.Read(installation.AddonListPath).Find(key)?.Enabled != true)
+                        if (reader.Read(installation.AddonListPath).Find(addonKey)?.Enabled != true)
                             throw new IOException("未能验证新订阅的启用状态。");
                         configApplied = true;
                     }
                 }
 
-                File.Move(tempVpk, targetVpk, overwrite: overwriteExisting);
+                if (backupVpk is not null) TryDelete(backupVpk);
             }
-            catch when (journal is not null)
+            catch
             {
-                var undo = _applier.Revert(journal);
-                if (!undo.Success) throw new IOException($"替换下载文件失败，配置撤销失败：{undo.Error}");
+                if (journal is not null)
+                {
+                    try { _applier.Revert(journal); } catch { }
+                }
+
+                if (movedToTarget)
+                {
+                    try
+                    {
+                        if (backupVpk is not null && File.Exists(backupVpk))
+                        {
+                            File.Move(backupVpk, targetVpk, overwrite: true);
+                        }
+                        else if (!existedBeforeMove)
+                        {
+                            TryDelete(targetVpk);
+                        }
+                    }
+                    catch { }
+                }
+                else if (backupVpk is not null)
+                {
+                    TryDelete(backupVpk);
+                }
+
                 throw;
             }
 
             string? targetPreview = null;
             if (!string.IsNullOrWhiteSpace(meta.PreviewUrl) && (_allowNonOfficialUrls || IsOfficialSteamCdnUrl(meta.PreviewUrl)))
             {
-                targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, Path.Combine(workshopDir, $"{wid}.jpg"), cancellationToken);
+                var previewPath = Path.Combine(targetDir, Path.GetFileNameWithoutExtension(targetFileName) + ".jpg");
+                targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, previewPath, cancellationToken);
             }
 
             return new PrefetchDownloadResult

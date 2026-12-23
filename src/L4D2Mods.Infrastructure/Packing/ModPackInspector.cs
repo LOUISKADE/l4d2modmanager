@@ -72,8 +72,9 @@ public sealed class ModPackInspector
     /// </summary>
     public const long DefaultMaxTotalBytes = 8L * 1024 * 1024 * 1024;
 
-    /// <param name="maxTotalBytes">载荷总量上限；0 表示不限制。</param>
-    public PackInspection Inspect(string path, long maxTotalBytes = 0)
+    /// <param name="maxTotalBytes">载荷总量上限；0 表示使用默认上限（8 GiB）。</param>
+    /// <param name="verifyPayloadStreams">为 false 时仅校验清单、ZIP 结构与外层文件 SHA-256（供安装器跳过冗余二次全量解压，由落盘流式解压边写边算哈希）。</param>
+    public PackInspection Inspect(string path, long maxTotalBytes = 0, bool verifyPayloadStreams = true)
     {
         var issues = new List<ManifestIssue>();
 
@@ -123,10 +124,10 @@ public sealed class ModPackInspector
             };
         }
 
-        return InspectZip(path, maxTotalBytes, issues);
+        return InspectZip(path, maxTotalBytes, issues, verifyPayloadStreams);
     }
 
-    private PackInspection InspectZip(string path, long maxTotalBytes, List<ManifestIssue> issues)
+    private PackInspection InspectZip(string path, long maxTotalBytes, List<ManifestIssue> issues, bool verifyPayloadStreams)
     {
         try
         {
@@ -202,6 +203,8 @@ public sealed class ModPackInspector
             long actualBytes = 0;
             var payloadHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var declaredPayloads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 去重缓存：多个 MOD 引用同一个 payload/<sha>.vpk 时仅解压哈希与计费一次，防止重复累加误触 8 GiB 上限
+            var verifiedPayloads = new Dictionary<string, (long Bytes, string Sha256)>(StringComparer.OrdinalIgnoreCase);
             var withPayload = 0;
             var withoutPayload = 0;
             var abortInspection = false;
@@ -253,6 +256,44 @@ public sealed class ModPackInspector
                             $"载荷大小不符：声明 {member.Bytes}，实际 {entry.Length}（{member.Payload}）。", item.Key));
                     }
 
+                    if (!verifyPayloadStreams)
+                    {
+                        if (!verifiedPayloads.ContainsKey(member.Payload))
+                        {
+                            var nextTotal = actualBytes + entry.Length;
+                            if (nextTotal > effectiveMax)
+                            {
+                                issues.Add(Error("total-too-large",
+                                    $"载荷总大小超过安全上限 {effectiveMax / 1024 / 1024} MB，已中止校验。", item.Key));
+                                abortInspection = true;
+                                break;
+                            }
+
+                            actualBytes = nextTotal;
+                            verifiedPayloads[member.Payload] = (entry.Length, member.Sha256 ?? string.Empty);
+                        }
+
+                        continue;
+                    }
+
+                    if (verifiedPayloads.TryGetValue(member.Payload, out var cached))
+                    {
+                        if (cached.Bytes != member.Bytes)
+                        {
+                            issues.Add(Error("payload-size",
+                                $"载荷实际解压字节与声明大小 {member.Bytes} 不符（{member.Payload}）。", item.Key));
+                        }
+
+                        if (!string.IsNullOrEmpty(member.Sha256) &&
+                            !string.Equals(cached.Sha256, member.Sha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            issues.Add(Error("payload-hash",
+                                $"载荷摘要不符：声明 {Short(member.Sha256)}，实际 {Short(cached.Sha256)}（{member.Payload}）。", item.Key));
+                        }
+
+                        continue;
+                    }
+
                     // 流式读取并边读边校验：既受总量上限约束，也受该成员声明大小约束。
                     // 即使 ZIP 头/清单谎报大小，实际解压出的每个字节也要计数后才能写出临时文件。
                     var remainingLimit = Math.Max(0, effectiveMax - actualBytes);
@@ -276,6 +317,8 @@ public sealed class ModPackInspector
                         abortInspection = true;
                         break;
                     }
+
+                    verifiedPayloads[member.Payload] = (readBytes, hash);
 
                     if (!string.IsNullOrEmpty(member.Sha256) &&
                         !string.Equals(hash, member.Sha256, StringComparison.OrdinalIgnoreCase))

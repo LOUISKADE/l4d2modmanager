@@ -129,6 +129,8 @@ public sealed class DiscoveryTrial
                 : $"工坊日志不存在：{logPath}；L1 观测缺席。");
         }
 
+        var startLogOffset = logOffset;
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalToken);
         cts.CancelAfter(duration);
 
@@ -186,7 +188,7 @@ public sealed class DiscoveryTrial
             DurationSeconds = (int)(endedUtc - startedUtc).TotalSeconds,
             AppId = appId,
             LogPath = logPath,
-            LogOffsetStart = logOffset == 0 ? 0 : logOffset,
+            LogOffsetStart = startLogOffset,
             LogOffsetEnd = logOffset,
             StartItemCount = startCount,
             EndItemCount = endCount,

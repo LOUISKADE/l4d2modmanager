@@ -91,16 +91,18 @@ public sealed partial class MainViewModel
         }
     }
 
+    private string? _lastVmtFixDetailedSummary;
+
     [RelayCommand]
-    private void ToggleCoopFastJoinPlugin()
+    private async Task ToggleCoopFastJoinPluginAsync()
     {
         if (IsCoopFastJoinInstalled)
         {
-            RemoveCoopFastJoinPlugin();
+            await RemoveCoopFastJoinPluginAsync();
         }
         else
         {
-            InstallCoopFastJoinPlugin();
+            await InstallCoopFastJoinPluginAsync();
         }
     }
 
@@ -117,7 +119,13 @@ public sealed partial class MainViewModel
         CoopFastJoinState = _pluginService.GetCoopFastJoinState(_installation);
         if (IsVmtFixInstalled)
         {
-            VmtFixStatusSummary = $"独立插件 addons\\{SafehousePluginService.VmtFixPatchFileName} 正在生效，已修正坏模型材质，随时可一键拔除。";
+            VmtFixStatusSummary = !string.IsNullOrWhiteSpace(_lastVmtFixDetailedSummary)
+                ? _lastVmtFixDetailedSummary
+                : $"独立插件 addons\\{SafehousePluginService.VmtFixPatchFileName} 正在生效，已修正坏模型材质，随时可一键拔除。";
+        }
+        else
+        {
+            _lastVmtFixDetailedSummary = null;
         }
     }
 
@@ -148,7 +156,8 @@ public sealed partial class MainViewModel
             var res = await Task.Run(() => _pluginService.InstallVmtFixMod(installation, enabledVpks, requireGameStopped: true));
             if (res.Success)
             {
-                VmtFixStatusSummary = $"已修复 {res.AffectedCount} 个模型材质：{string.Join("；", res.Details.Take(4))}{(res.Details.Count > 4 ? " 等" : "")}";
+                _lastVmtFixDetailedSummary = $"已修复 {res.AffectedCount} 个模型材质：{string.Join("；", res.Details.Take(4))}{(res.Details.Count > 4 ? " 等" : "")}";
+                VmtFixStatusSummary = _lastVmtFixDetailedSummary;
                 Activity.Record(ActivityKind.Plugin, "安装着色器修复插件", $"修复 {res.AffectedCount} 个模型材质");
                 ShowToast(res.Message ?? "已插上安全屋着色器修复 MOD。", "success");
                 EndBusy(ref lease);
@@ -187,6 +196,7 @@ public sealed partial class MainViewModel
             var res = await Task.Run(() => _pluginService.RemoveVmtFixMod(installation, requireGameStopped: true));
             if (res.Success)
             {
+                _lastVmtFixDetailedSummary = null;
                 VmtFixStatusSummary = "已拔除修复 MOD，可随时再次扫描并插上。";
                 Activity.Record(ActivityKind.Plugin, "拔除着色器修复插件");
                 ShowToast(res.Message ?? "已拔除安全屋着色器修复 MOD。", "success");
@@ -208,8 +218,9 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    private void InstallCoopFastJoinPlugin()
+    private async Task InstallCoopFastJoinPluginAsync()
     {
+        if (IsBusy) return;
         var guard = _targetGuard.ValidateGameMutation("开启联机秒进优化插件");
         if (!guard.Allowed || guard.Installation is null)
         {
@@ -217,19 +228,29 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var res = _pluginService.InstallCoopFastJoin(guard.Installation);
-        RefreshSafehousePluginState();
-        if (res.Success)
+        var installation = guard.Installation;
+        var lease = BeginBusy("plugin-coop-install", "正在安全写入联机秒进配置块…");
+        try
         {
-            Activity.Record(ActivityKind.Plugin, "开启联机秒进优化插件");
-        }
+            var res = await Task.Run(() => _pluginService.InstallCoopFastJoin(installation, requireGameStopped: true));
+            RefreshSafehousePluginState();
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "开启联机秒进优化插件");
+            }
 
-        ShowToast(res.Success ? (res.Message ?? "已插上联机秒进防卡顿插件。") : $"开启失败：{res.Error}", res.Success ? "success" : "error");
+            ShowToast(res.Success ? (res.Message ?? "已插上联机秒进防卡顿插件。") : $"开启失败：{res.Error}", res.Success ? "success" : "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
     }
 
     [RelayCommand]
-    private void RemoveCoopFastJoinPlugin()
+    private async Task RemoveCoopFastJoinPluginAsync()
     {
+        if (IsBusy) return;
         var guard = _targetGuard.ValidateGameMutation("拔除联机秒进优化插件");
         if (!guard.Allowed || guard.Installation is null)
         {
@@ -237,13 +258,22 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var res = _pluginService.RemoveCoopFastJoin(guard.Installation);
-        RefreshSafehousePluginState();
-        if (res.Success)
+        var installation = guard.Installation;
+        var lease = BeginBusy("plugin-coop-remove", "正在安全拔除联机秒进配置块…");
+        try
         {
-            Activity.Record(ActivityKind.Plugin, "拔除联机秒进优化插件");
-        }
+            var res = await Task.Run(() => _pluginService.RemoveCoopFastJoin(installation, requireGameStopped: true));
+            RefreshSafehousePluginState();
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "拔除联机秒进优化插件");
+            }
 
-        ShowToast(res.Success ? (res.Message ?? "已拔除联机秒进防卡顿插件。") : $"拔除失败：{res.Error}", res.Success ? "success" : "error");
+            ShowToast(res.Success ? (res.Message ?? "已拔除联机秒进防卡顿插件。") : $"拔除失败：{res.Error}", res.Success ? "success" : "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
     }
 }

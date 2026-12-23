@@ -256,7 +256,6 @@ public sealed class GameProbe
 
         var loginUsers = Path.Combine(steamRoot, "config", "loginusers.vdf");
         string? bestId = null;
-        string? bestPersona = null;
         long bestTimestamp = -1;
         var bestAutoLogin = false;
         var candidates = new List<string>();
@@ -278,21 +277,21 @@ public sealed class GameProbe
                         continue;
                     }
 
-                    var persona = userNode.Children.FirstOrDefault(c => c.Key.Equals("PersonaName", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
                     var autoLogin = userNode.Children.FirstOrDefault(c => c.Key.Equals("AutoLogin", StringComparison.OrdinalIgnoreCase)).Value?.ToString() == "1";
+                    var mostRecent = userNode.Children.FirstOrDefault(c => c.Key.Equals("MostRecent", StringComparison.OrdinalIgnoreCase)).Value?.ToString() == "1";
+                    var preferredFlag = mostRecent || autoLogin;
                     var timestampText = userNode.Children.FirstOrDefault(c => c.Key.Equals("timestamp", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
                     var timestamp = long.TryParse(timestampText, out var ts) ? ts : 0;
 
-                    candidates.Add($"{user.Key}(auto={autoLogin}, ts={timestamp}, persona={persona})");
+                    candidates.Add($"{MaskSteamId(user.Key)}(recent={mostRecent}, auto={autoLogin}, ts={timestamp})");
 
-                    // 优先 AutoLogin=1；同组内取最近 timestamp
-                    var betterAuto = autoLogin && !bestAutoLogin;
-                    if (bestId is null || betterAuto || (autoLogin == bestAutoLogin && timestamp > bestTimestamp))
+                    // 优先 MostRecent=1 / AutoLogin=1；同组内取最近 timestamp
+                    var betterFlag = preferredFlag && !bestAutoLogin;
+                    if (bestId is null || betterFlag || (preferredFlag == bestAutoLogin && timestamp > bestTimestamp))
                     {
                         bestId = user.Key;
-                        bestPersona = persona;
                         bestTimestamp = timestamp;
-                        bestAutoLogin = autoLogin;
+                        bestAutoLogin = preferredFlag;
                     }
                 }
 
@@ -318,7 +317,7 @@ public sealed class GameProbe
                 // 两个历史线索一致只能说明「这台机器上次被谁用过」，
                 // 不等于当前 Steam 会话登录的是这个账号（换号后 loginusers 里旧记录仍在）。
                 // 真正的会话确认要靠 Steam 会话内的 GetSteamID，本程序不读取凭证、不调用 Steam SDK。
-                diagnostics.Add($"账号推断：loginusers 首选 {bestId} 与 appmanifest LastOwner 一致（历史推断，非会话确认）。");
+                diagnostics.Add($"账号推断：loginusers 首选 {MaskSteamId(bestId)} 与 appmanifest LastOwner 一致（历史推断，非会话确认）。");
                 return new AccountScope
                 {
                     SteamId64 = bestId,
@@ -329,7 +328,7 @@ public sealed class GameProbe
 
             if (!string.IsNullOrEmpty(lastOwner))
             {
-                diagnostics.Add($"账号推断：loginusers 首选 {bestId} 与 appmanifest LastOwner {lastOwner} 不一致，仅取 loginusers。");
+                diagnostics.Add($"账号推断：loginusers 首选 {MaskSteamId(bestId)} 与 appmanifest LastOwner {MaskSteamId(lastOwner)} 不一致，仅取 loginusers。");
             }
 
             return new AccountScope
@@ -344,7 +343,7 @@ public sealed class GameProbe
 
         if (!string.IsNullOrEmpty(lastOwner))
         {
-            diagnostics.Add($"账号线索：仅 appmanifest LastOwner={lastOwner}，未验证登录状态。");
+            diagnostics.Add($"账号线索：仅 appmanifest LastOwner={MaskSteamId(lastOwner)}，未验证登录状态。");
             return new AccountScope
             {
                 SteamId64 = lastOwner,
@@ -354,5 +353,12 @@ public sealed class GameProbe
         }
 
         return AccountScope.Unknown("unverified");
+    }
+
+    private static string MaskSteamId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "(none)";
+        if (id.Length <= 8) return "***";
+        return $"{id[..4]}***{id[^4..]}";
     }
 }

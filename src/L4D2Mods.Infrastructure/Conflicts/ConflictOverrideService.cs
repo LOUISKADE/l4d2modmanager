@@ -95,9 +95,14 @@ public sealed class ConflictOverrideService
         PropertyNameCaseInsensitive = true,
     };
 
+    // 支持 Valve VMT 合法的有引号与无引号两种写法（实测 1,500+ 工坊 VMT 使用无引号 $basetexture / $bumpmap）
     private static readonly Regex VmtTextureRefRegex = new(
-        "\"\\$(?:basetexture|basetexture2|bumpmap|bumpmap2|detail|selfillummask|envmapmask|phongexponenttexture|lightwarptexture)\"\\s+\"([^\"]+)\"",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"(?:^|\s)""?\$(?:basetexture|basetexture2|bumpmap|bumpmap2|detail|selfillummask|envmapmask|phongexponenttexture|lightwarptexture|iris|corneatexture|envmap)""?\s+""?([^""\s\}]+)""?",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+
+    private static readonly Regex VmtIncludeRefRegex = new(
+        @"(?:^|\s)""?include""?\s+""?([^""\s\}]+)""?",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
 
     private readonly string _manifestPath;
     private readonly string _workDir;
@@ -113,6 +118,46 @@ public sealed class ConflictOverrideService
 
     public static string DefaultManifestPath =>
         L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("override_patch_manifest.json");
+
+    /// <summary>
+    /// 按游戏安装实例隔离覆盖规则清单路径，防止多 L4D2 安装目录切换时规则串库。
+    /// 若本目录已有专属清单则直接返回；否则若传统全局清单已存在且当前游戏目录已有补丁，兼容沿用或按安装哈希隔离。
+    /// </summary>
+    public static string ResolveManifestPathForInstallation(GameInstallation installation, string? workRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(installation);
+        var root = string.IsNullOrWhiteSpace(workRoot)
+            ? L4D2Mods.Infrastructure.Persistence.AppDataPaths.RootDirectory
+            : Path.GetFullPath(workRoot);
+
+        var normalized = GameInstallation.NormalizeInstallRoot(installation.InstallRoot).ToLowerInvariant();
+        var installHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8].ToLowerInvariant();
+        var scopedPath = Path.Combine(root, $"override_patch_manifest.{installHash}.json");
+        var legacyPath = Path.Combine(root, "override_patch_manifest.json");
+
+        if (File.Exists(scopedPath))
+        {
+            return scopedPath;
+        }
+
+        // 平滑兼容升级：若用户此前已在全局文件存有规则且对应此安装目录的补丁文件存在，直接迁移一份到专属清单
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+        if (File.Exists(legacyPath) && File.Exists(patchPath))
+        {
+            try
+            {
+                Directory.CreateDirectory(root);
+                File.Copy(legacyPath, scopedPath, overwrite: false);
+                return scopedPath;
+            }
+            catch
+            {
+                return legacyPath;
+            }
+        }
+
+        return scopedPath;
+    }
 
     public string ManifestPath => _manifestPath;
 
@@ -824,7 +869,11 @@ public sealed class ConflictOverrideService
 
         if (files is not null || config.Find(PatchFileName)?.Enabled == true)
         {
-            var computed = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [PatchFileName] = files is not null });
+            // 新建覆盖补丁条目时强制置顶插入 addonlist.txt，确保其高于其他本地/工坊 MOD 优先级
+            var computed = new AddonListEditor().Compute(
+                config,
+                new Dictionary<string, bool> { [PatchFileName] = files is not null },
+                insertAtTop: files is not null);
             if (computed.Warnings.Count > 0)
             {
                 throw new IOException("addonlist.txt 无法安全编辑：" + string.Join("；", computed.Warnings));
@@ -1958,17 +2007,28 @@ public sealed class ConflictOverrideService
                     if (allEntries.ContainsKey(twinVmt)) result.Add(twinVmt);
                 }
 
-                var vmts = result.Where(p => p.EndsWith(".vmt", StringComparison.Ordinal)).ToList();
-                foreach (var vmtPath in vmts)
+                var vmtQueue = new Queue<(string Path, int Depth)>();
+                var visitedVmts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var vmtPath in result.Where(p => p.EndsWith(".vmt", StringComparison.Ordinal)).ToList())
                 {
+                    if (visitedVmts.Add(vmtPath))
+                    {
+                        vmtQueue.Enqueue((vmtPath, 0));
+                    }
+                }
+
+                while (vmtQueue.Count > 0)
+                {
+                    var (vmtPath, depth) = vmtQueue.Dequeue();
                     if (!allEntries.TryGetValue(vmtPath, out var entry)) continue;
                     pkg.ReadEntry(entry, out var bytes, validateCrc: false);
                     if (bytes is null || bytes.Length == 0) continue;
 
-                    var text = Encoding.UTF8.GetString(bytes);
+                    var text = DecodeTextWithBom(bytes);
                     foreach (Match m in VmtTextureRefRegex.Matches(text))
                     {
                         var rel = m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (string.IsNullOrEmpty(rel)) continue;
                         if (!rel.StartsWith("materials/", StringComparison.Ordinal))
                         {
                             rel = "materials/" + rel;
@@ -1984,6 +2044,30 @@ public sealed class ConflictOverrideService
                             result.Add(rel);
                         }
                     }
+
+                    if (depth < 4)
+                    {
+                        foreach (Match inc in VmtIncludeRefRegex.Matches(text))
+                        {
+                            var relInc = inc.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                            if (string.IsNullOrEmpty(relInc)) continue;
+                            if (!relInc.StartsWith("materials/", StringComparison.Ordinal))
+                            {
+                                relInc = "materials/" + relInc;
+                            }
+
+                            if (!relInc.EndsWith(".vmt", StringComparison.Ordinal))
+                            {
+                                relInc += ".vmt";
+                            }
+
+                            if (allEntries.ContainsKey(relInc) && visitedVmts.Add(relInc))
+                            {
+                                result.Add(relInc);
+                                vmtQueue.Enqueue((relInc, depth + 1));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1993,6 +2077,22 @@ public sealed class ConflictOverrideService
         }
 
         return result.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static string DecodeTextWithBom(byte[] bytes)
+    {
+        if (bytes.Length >= 2)
+        {
+            if (bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            if (bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+        }
+
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        }
+
+        return Encoding.UTF8.GetString(bytes);
     }
 
     private static string StripModelExtensions(string path)

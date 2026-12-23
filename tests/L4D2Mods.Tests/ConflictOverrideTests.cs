@@ -108,7 +108,7 @@ public sealed class ConflictOverrideTests : IDisposable
     {
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
-        foreach (var (_, entries) in pkg.Entries)
+        foreach (var (_, entries) in pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录"))
         {
             foreach (var entry in entries)
             {

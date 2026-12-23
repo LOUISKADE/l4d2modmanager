@@ -91,13 +91,15 @@ public sealed class ModPackInstaller
         long maxBytes = 0,
         bool requireGameStopped = true,
         CancellationToken cancellationToken = default,
-        string? expectedPackSha256 = null)
+        string? expectedPackSha256 = null,
+        bool installWorkshopAsLocalProxy = false)
     {
         var log = new List<string>();
         var steps = new List<InstallStep>();
 
-        // 落地前先过第一道安全与格式校验；清单/结构/体积超限等错误立刻停止，绝不进入规划
-        var inspection = new ModPackInspector().Inspect(packPath, maxBytes);
+        // 落地前先过第一道安全与格式校验；commit=true 时由后续 ExtractAndHashStream 边解压边逐字节校验 SHA-256，
+        // 避免对数 GB 联机包重复全量解压 2~3 次（dry-run 预览仍完整校验）。
+        var inspection = new ModPackInspector().Inspect(packPath, maxBytes, verifyPayloadStreams: !commit);
         var fatalInspectErrors = inspection.Issues
             .Where(i => i.Severity == "error"
                         && !string.Equals(i.Code, "payload-hash", StringComparison.Ordinal)
@@ -148,18 +150,30 @@ public sealed class ModPackInstaller
                 continue;
             }
             if (item.Action != ImportAction.ImportFile) continue;
-            var root = definition.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase)
-                ? installation.WorkshopAddonsRoot : installation.AddonsRoot;
+            var isWorkshop = definition.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase);
+            var useLocalProxy = isWorkshop && installWorkshopAsLocalProxy;
+            var rawRoot = (isWorkshop && !useLocalProxy)
+                ? installation.WorkshopAddonsRoot
+                : installation.AddonsRoot;
+            var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawRoot));
             var primary = definition.Members.FirstOrDefault(m => m.Role == "directory") ?? definition.Members[0];
             var memberTargets = new List<(ModPackMember Member, string TargetPath)>(definition.Members.Count);
             foreach (var member in definition.Members)
             {
-                var target = Path.GetFullPath(Path.Combine(root, member.Name));
-                if (!string.Equals(Path.GetDirectoryName(target), root, StringComparison.OrdinalIgnoreCase))
+                var targetFileName = useLocalProxy
+                    ? $"{Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{member.Name}"
+                    : member.Name;
+                var target = Path.GetFullPath(Path.Combine(normalizedRoot, targetFileName));
+                var targetDir = Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(target) ?? string.Empty);
+                if (!string.Equals(targetDir, normalizedRoot, StringComparison.OrdinalIgnoreCase))
                     return Fail("plan", $"无效的目标文件：{member.Name}", steps, log);
                 memberTargets.Add((member, target));
             }
-            var configRelKey = Path.GetRelativePath(installation.AddonsRoot, Path.Combine(root, primary.Name));
+
+            var primaryFileName = useLocalProxy
+                ? $"{Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}"
+                : primary.Name;
+            var configRelKey = Path.GetRelativePath(installation.AddonsRoot, Path.Combine(normalizedRoot, primaryFileName));
             importWorkItems.Add(new InstallItemWork(item.Key, configRelKey, definition.Enabled, memberTargets));
         }
 
@@ -234,6 +248,8 @@ public sealed class ModPackInstaller
         try
         {
             using var zip = isZip ? ZipFile.OpenRead(packPath) : null;
+            var effectiveTotalMax = maxBytes > 0 ? maxBytes : ModPackInspector.DefaultMaxTotalBytes;
+            var cumulativeExtractedBytes = 0L;
 
             foreach (var workItem in importWorkItems)
             {
@@ -288,9 +304,12 @@ public sealed class ModPackInstaller
 
                     try
                     {
-                        // 流式解包 + 边读边限制字节数（防 Zip Bomb）+ 流式计算 SHA-256（避免大包 OOM）
-                        var hardLimit = member.Bytes > 0 ? member.Bytes : (maxBytes > 0 ? maxBytes : long.MaxValue);
+                        // 流式解包 + 边读边限制字节数（单成员上限 + 全局累计上限，双重防 Zip Bomb）+ 流式计算 SHA-256
+                        var remainingTotal = Math.Max(0L, effectiveTotalMax - cumulativeExtractedBytes);
+                        var memberCap = member.Bytes > 0 ? member.Bytes : remainingTotal;
+                        var hardLimit = Math.Min(memberCap, remainingTotal);
                         var (written, hash, exceeded) = ExtractAndHashStream(entry, temp, hardLimit, cancellationToken);
+                        cumulativeExtractedBytes += written;
 
                         if (exceeded || (member.Bytes > 0 && written != member.Bytes))
                         {

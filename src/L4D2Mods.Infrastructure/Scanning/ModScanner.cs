@@ -317,7 +317,7 @@ public sealed class ModScanner
             Source = group.Source,
             WorkshopId = workshopId,
             DisplayName = displayName,
-            AddonListKey = listed?.Key ?? group.RelativeKey,
+            AddonListKey = listed?.Key ?? group.RelativeKey.Replace('/', '\\'),
             Shape = shape,
             Members = members,
             Enabled = listed?.Enabled,
@@ -362,9 +362,34 @@ public sealed class ModScanner
         {
             builder.Volumes.Sort((a, b) => a.Seq.CompareTo(b.Seq));
 
-            // 命名只是候选：名为 xxx_001.vpk 的单文件 VPK 是合法包，不能一律当成缺失 _dir 的分卷。
-            // 只有「没有 _dir、只有一个候选文件、且该文件本身带 VPK 魔数」时才提升为 SingleFile；
-            // 真正的裸分卷（无 VPK 头）继续按缺少索引的坏包报告。
+            // 命名只是候选：名为 xxx_001.vpk / xxx_002.vpk 的独立 VPK（各自带完整 VPK 魔数且无 _dir.vpk）
+            // 是合法的独立单卷包，不能误合并成「缺少 _dir.vpk」的损坏分卷。
+            if (builder.IndexFile is null
+                && builder.SingleFile is null
+                && builder.Volumes.Count > 1
+                && builder.Volumes.All(v => HasVpkMagic(v.File)))
+            {
+                foreach (var (_, volFile) in builder.Volumes)
+                {
+                    var volRelKey = Path.GetRelativePath(installation.AddonsRoot, volFile.FullName).Replace('\\', '/');
+                    var volBase = Path.GetFileNameWithoutExtension(volFile.Name);
+                    yield return new ModGroup
+                    {
+                        Key = ResolveWorkshopId(source, volBase, volFile) is { } volWid
+                            ? $"workshop:{volWid}"
+                            : $"local:{StableHash(volRelKey)}",
+                        BaseName = volBase,
+                        Source = source,
+                        RelativeKey = volRelKey,
+                        IndexFile = null,
+                        SingleFile = volFile,
+                        Volumes = Array.Empty<(int, FileInfo)>(),
+                    };
+                }
+
+                continue;
+            }
+
             var singleFile = builder.SingleFile;
             IReadOnlyList<(int Seq, FileInfo File)> volumes = builder.Volumes;
             if (builder.IndexFile is null

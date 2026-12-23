@@ -185,7 +185,10 @@ public sealed class ConflictItemViewModel
     public string? OverrideWinnerStableKey { get; }
     public string? OverrideWinnerDisplayName { get; }
 
-    /// <summary>通常无害、可安全忽略的冲突（如 sound.cache 音频缓存、缩略图缓存、或同内容重叠）。</summary>
+    /// <summary>是否全部为 L4D2 原生链式多插件脚本钩子（*_addon.nut）。</summary>
+    public bool IsCoexistentScriptHook => EntryPaths.Count > 0 && EntryPaths.All(ConflictGrouping.IsCoexistentVScriptHook);
+
+    /// <summary>通常无害、可安全忽略的冲突（如 sound.cache 音频缓存、缩略图缓存、*_addon.nut 链式钩子或同内容重叠）。</summary>
     public bool IsBenign => !IsOverridden && (SameContent || EntryPaths.All(IsBenignPath));
 
     /// <summary>排序优先级：0 = 待处理实质冲突，1 = 已补丁兼容，2 = 通常无害，3 = 用户已忽略。</summary>
@@ -209,8 +212,10 @@ public sealed class ConflictItemViewModel
             : "已手动忽略此冲突（草稿待保存或保存未成功，当前仅本次运行有效）。如需重新处理，可点击右侧「取消忽略」或直接操作下方卡片。")
         : IsOverridden
             ? $"已通过无损补丁兼容：当前「{CategoryLabel}」采用「{OverrideWinnerDisplayName}」的版本，其余 MOD 的其他内容不受影响。如需换边，点击另一列即可无损切换。"
-            : IsBenign
-                ? "通常无害（可安全忽略）：这是作者打包时附带的缓存/重复文件（如 sound.cache），一般不影响游玩，无需停用任何 MOD，直接忽略即可。"
+            : IsCoexistentScriptHook
+                ? "L4D2 原生多插件链式脚本钩子（*_addon.nut）：引擎会依次执行所有已启用 MOD 的该脚本，通常可安全共存，无需停用任何一方（仅在两者修改同一导演变量时才可能互相影响）。"
+                : IsBenign
+                    ? "通常无害（可安全忽略）：这是作者打包时附带的缓存/重复文件（如 sound.cache），一般不影响游玩，无需停用任何 MOD，直接忽略即可。"
                 : Providers.Count >= 3
                     ? $"提示：共 {Providers.Count} 个 MOD 竞争同一组「{CategoryLabel}」。可在矩阵中逐类选择胜出项，或在列头停用不需要的 MOD。"
                     : $"提示：以下 {Providers.Count} 个 MOD 修改了同一组「{CategoryLabel}」，只能生效其一。可在矩阵中选择胜出项，或在列头选择「只留这个」。";
@@ -219,8 +224,10 @@ public sealed class ConflictItemViewModel
         ? $"已忽略 · 共 {Providers.Count} 个 MOD（不计入冲突提醒）"
         : IsOverridden
             ? $"已补丁兼容 · 优先「{OverrideWinnerDisplayName}」（其余 MOD 保留）"
-            : IsBenign
-                ? $"通常无害 · {Providers.Count} 个 MOD 均含此缓存文件（可直接忽略）"
+            : IsCoexistentScriptHook
+                ? $"多插件链式脚本钩子 · {Providers.Count} 个 MOD 可顺序共存"
+                : IsBenign
+                    ? $"通常无害 · {Providers.Count} 个 MOD 均含此缓存文件（可直接忽略）"
                 : FileCount > 1
                     ? $"{Providers.Count} 个 MOD 竞争 {FileCount} 个同类文件（已自动合并）"
                     : $"{Providers.Count} 个 MOD 竞争同一资源";
@@ -228,16 +235,61 @@ public sealed class ConflictItemViewModel
     internal static bool IsBenignPath(string path) => ConflictGrouping.IsBenignPath(path);
     public string SeverityLabel => SameContent ? "内容可能相同（可折叠）" : "内容不同 · 仅会生效其一";
 
-    public string CategoryLabel => TopLevel.ToLowerInvariant() switch
+    public string CategoryLabel
     {
-        "materials" => "贴图 / 材质",
-        "models" => "3D 模型",
-        "sound" => "音效 / 语音",
-        "scripts" => "脚本 / 数值",
-        "maps" => "地图",
-        "missions" => "战役任务",
-        "particles" => "粒子特效",
-        "resource" => "界面 / HUD",
-        _ => TopLevel,
-    };
+        get
+        {
+            var top = TopLevel.ToLowerInvariant();
+            if (top == "sound")
+            {
+                if (EntryPaths.All(p => p.Contains("/gunfire/", StringComparison.OrdinalIgnoreCase)
+                                        || p.Contains("_fire", StringComparison.OrdinalIgnoreCase)
+                                        || p.Contains("shoot", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "开火音效";
+                }
+
+                if (EntryPaths.All(p => p.Contains("/gunother/", StringComparison.OrdinalIgnoreCase)
+                                        || p.Contains("reload", StringComparison.OrdinalIgnoreCase)
+                                        || p.Contains("deploy", StringComparison.OrdinalIgnoreCase)
+                                        || p.Contains("clip", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "换弹 / 机械音效";
+                }
+
+                if (EntryPaths.All(p => p.StartsWith("sound/music/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "背景音乐";
+                }
+
+                if (EntryPaths.All(p => p.Contains("/voice/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "角色语音";
+                }
+
+                return "音效 / 语音";
+            }
+
+            if (top == "materials")
+            {
+                if (EntryPaths.All(p => p.StartsWith("materials/vgui/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return "图标 / 界面贴图";
+                }
+
+                return "贴图 / 材质";
+            }
+
+            return top switch
+            {
+                "models" => "3D 模型",
+                "scripts" => IsCoexistentScriptHook ? "链式脚本钩子" : "脚本 / 数值",
+                "maps" => "地图",
+                "missions" => "战役任务",
+                "particles" => "粒子特效",
+                "resource" => "界面 / HUD",
+                _ => TopLevel,
+            };
+        }
+    }
 }

@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Vpk;
 using L4D2Mods.Infrastructure.Configuration;
@@ -62,6 +63,13 @@ public sealed class CrashAnalyzer
     private static readonly Regex ResourcePathRegex = new(
         @"\b((?:models|materials|sound|scripts|maps|missions|particles|resource)[\\/][a-zA-Z0-9_\-/\.\\]+\.[a-zA-Z0-9]{2,5})\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>匹配 L4D2 控制台裸材质路径告警，例如 <c>Material lemon2022/char/all_lance_base uses unknown shader ...</c>。</summary>
+    private static readonly Regex BareMaterialPathRegex = new(
+        @"\bMaterial\s+['""]?([a-zA-Z0-9_\-]+(?:[\\/][a-zA-Z0-9_\-\.]+)+)['""]?",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private const int MaxTailReadBytes = 256 * 1024;
 
     private static readonly string[] ErrorKeywords =
     {
@@ -131,7 +139,7 @@ public sealed class CrashAnalyzer
         var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors.Count > 0 ? keyErrors : tail.TakeLast(60).ToList(), titleByKey);
 
         var (causeTitle, causeExplain, advice) = DiagnoseRootCause(
-            exitCode, peakWorkingSetMb, peakVirtualMb, faultModule, faultException, keyErrors, suspects, latestMdmp);
+            exitCode, peakWorkingSetMb, peakVirtualMb, faultModule, faultException, keyErrors, suspects, latestMdmp, abnormal);
 
         var report = new CrashDiagnosisReport
         {
@@ -272,7 +280,30 @@ public sealed class CrashAnalyzer
         string? faultException,
         IReadOnlyList<string> keyErrors,
         IReadOnlyList<CrashSuspectMod> suspects,
-        string? latestMdmp)
+        string? latestMdmp) =>
+        DiagnoseRootCause(
+            exitCode,
+            peakWorkingSetMb,
+            peakVirtualMb,
+            faultModule,
+            faultException,
+            keyErrors,
+            suspects,
+            latestMdmp,
+            isAbnormalExit: (exitCode.HasValue && exitCode.Value != 0)
+                            || latestMdmp is not null
+                            || faultModule is not null);
+
+    internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
+        int? exitCode,
+        double peakWorkingSetMb,
+        double peakVirtualMb,
+        string? faultModule,
+        string? faultException,
+        IReadOnlyList<string> keyErrors,
+        IReadOnlyList<CrashSuspectMod> suspects,
+        string? latestMdmp,
+        bool isAbnormalExit)
     {
         var joined = string.Join("\n", keyErrors);
 
@@ -299,7 +330,7 @@ public sealed class CrashAnalyzer
 
         if (string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase)
             || joined.Contains("bad inline", StringComparison.OrdinalIgnoreCase)
-            || joined.Contains("vertex", StringComparison.OrdinalIgnoreCase))
+            || (isAbnormalExit && joined.Contains("vertex", StringComparison.OrdinalIgnoreCase)))
         {
             return (
                 "3D 模型渲染异常 (studiorender.dll)",
@@ -357,6 +388,17 @@ public sealed class CrashAnalyzer
             );
         }
 
+        if (suspects.Count > 0 || keyErrors.Count > 0)
+        {
+            return (
+                "游戏正常退出（发现非致命资源告警）",
+                "本次运行未发生崩溃或异常退出，但控制台日志中存在材质/模型/脚本告警（可能影响画面显示或造成帧率波动）。",
+                suspects.Count > 0
+                    ? $"如遇到贴图异常或刷屏掉帧，可优先排查「{suspects[0].DisplayName}」，或在插件舱尝试「模型材质着色器修复」。"
+                    : "如游戏体验正常可忽略；若遇到局部紫黑贴图可查看下方去重后的告警行。"
+            );
+        }
+
         return (
             "未检测到致命崩溃特征",
             "本次运行未捕获到明显的异常退出码或崩溃转储文件（或游戏为正常退出）。",
@@ -375,6 +417,25 @@ public sealed class CrashAnalyzer
             foreach (Match m in ResourcePathRegex.Matches(line))
             {
                 mentionedPaths.Add(m.Groups[1].Value.Replace('\\', '/').TrimStart('/').ToLowerInvariant());
+            }
+
+            foreach (Match m in BareMaterialPathRegex.Matches(line))
+            {
+                var rel = m.Groups[1].Value.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                if (!rel.StartsWith("materials/", StringComparison.Ordinal))
+                {
+                    rel = "materials/" + rel;
+                }
+
+                if (!rel.EndsWith(".vmt", StringComparison.Ordinal) && !rel.EndsWith(".vtf", StringComparison.Ordinal))
+                {
+                    mentionedPaths.Add(rel + ".vmt");
+                    mentionedPaths.Add(rel + ".vtf");
+                }
+                else
+                {
+                    mentionedPaths.Add(rel);
+                }
             }
         }
 
@@ -432,17 +493,39 @@ public sealed class CrashAnalyzer
         if (!File.Exists(path)) return Array.Empty<string>();
         try
         {
-            var queue = new Queue<string>(maxLines + 1);
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            if (checkpoint is not null && string.Equals(checkpoint.Path, path, StringComparison.OrdinalIgnoreCase)
-                && checkpoint.Length <= fs.Length && checkpoint.LastBytes.Length <= checkpoint.Length)
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length == 0) return Array.Empty<string>();
+
+            long startPos = 0;
+            var hasValidCheckpoint = false;
+            if (checkpoint is not null
+                && string.Equals(checkpoint.Path, path, StringComparison.OrdinalIgnoreCase)
+                && checkpoint.Length <= fs.Length
+                && checkpoint.LastBytes.Length <= checkpoint.Length)
             {
                 fs.Position = checkpoint.Length - checkpoint.LastBytes.Length;
                 var sample = new byte[checkpoint.LastBytes.Length];
                 fs.ReadExactly(sample);
-                if (!sample.AsSpan().SequenceEqual(checkpoint.LastBytes)) fs.Position = 0;
+                if (sample.AsSpan().SequenceEqual(checkpoint.LastBytes))
+                {
+                    startPos = checkpoint.Length;
+                    hasValidCheckpoint = true;
+                }
             }
-            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+
+            // 防止超大的 console.log（如 100+ MB）从头全量扫描：始终只从 EOF 前最多 256 KB 读取
+            var tailFloor = Math.Max(0L, fs.Length - MaxTailReadBytes);
+            var seekPos = hasValidCheckpoint ? Math.Max(startPos, tailFloor) : tailFloor;
+            fs.Position = seekPos;
+
+            var queue = new Queue<string>(maxLines + 1);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: seekPos == 0);
+            if (seekPos > 0 && seekPos != startPos)
+            {
+                // 丢弃从文件中间切入的第一条半行
+                sr.ReadLine();
+            }
+
             while (sr.ReadLine() is string line)
             {
                 if (queue.Count >= maxLines) queue.Dequeue();
@@ -459,17 +542,29 @@ public sealed class CrashAnalyzer
 
     private static IReadOnlyList<string> ExtractKeyErrorLines(IReadOnlyList<string> tail)
     {
-        var list = new List<string>();
+        // 去重并折叠重复刷屏告警，保留最后一次出现顺序与重复次数，避免单条刷屏淹没真正崩溃根因
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var order = new List<string>();
         foreach (var line in tail)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            if (ErrorKeywords.Any(k => line.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            if (!ErrorKeywords.Any(k => line.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
+
+            var trimmed = line.Trim();
+            if (counts.TryGetValue(trimmed, out var count))
             {
-                list.Add(line.Trim());
+                counts[trimmed] = count + 1;
+            }
+            else
+            {
+                counts[trimmed] = 1;
+                order.Add(trimmed);
             }
         }
 
-        return list;
+        return order
+            .Select(line => counts[line] > 1 ? $"{line} (×{counts[line]})" : line)
+            .ToList();
     }
 
     private static string? FindRecentMdmp(string installRoot, DateTimeOffset sinceUtc)
@@ -489,7 +584,7 @@ public sealed class CrashAnalyzer
         }
     }
 
-    /// <summary>通过 Windows 内置 wevtutil 查询最近一次 left4dead2.exe 崩溃事件（Event ID 1000）的故障模块与异常码（零额外依赖、普通用户可读）。</summary>
+    /// <summary>通过 Windows 内置 wevtutil 查询最近一次 left4dead2.exe 崩溃事件（Event ID 1000）的故障模块与异常码（使用 /f:xml 规避系统语言与代码页乱码）。</summary>
     private static (string? Module, string? ExceptionCode) TryQueryWindowsCrashEvent(DateTimeOffset sinceUtc)
     {
         try
@@ -508,7 +603,7 @@ public sealed class CrashAnalyzer
             psi.ArgumentList.Add($"/q:*[System[(EventID=1000) and TimeCreated[@SystemTime>='{sinceIso}']]]");
             psi.ArgumentList.Add("/c:10");
             psi.ArgumentList.Add("/rd:true");
-            psi.ArgumentList.Add("/f:text");
+            psi.ArgumentList.Add("/f:xml");
 
             using var proc = Process.Start(psi);
             if (proc is null) return (null, null);
@@ -518,17 +613,71 @@ public sealed class CrashAnalyzer
 
             if (string.IsNullOrWhiteSpace(output)) return (null, null);
 
-            foreach (var block in output.Split("Event[", StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (!block.Contains("left4dead2.exe", StringComparison.OrdinalIgnoreCase)) continue;
-
-                var parsed = ParseFaultingEventBlock(block);
-                return (parsed.Module ?? "left4dead2.exe", parsed.ExceptionCode);
-            }
+            return ParseFaultingEventXml(output);
         }
         catch
         {
             // 非 Windows 或事件服务不可用时优雅降级
+        }
+
+        return (null, null);
+    }
+
+    /// <summary>语言无关地解析 wevtutil /f:xml 输出的 Event ID 1000 事件，精准提取故障模块与异常码。</summary>
+    internal static (string? Module, string? ExceptionCode) ParseFaultingEventXml(string rawXml)
+    {
+        if (string.IsNullOrWhiteSpace(rawXml)) return (null, null);
+        try
+        {
+            var wrapped = $"<Events>{rawXml}</Events>";
+            var doc = XDocument.Parse(wrapped);
+            foreach (var ev in doc.Descendants().Where(e => e.Name.LocalName == "Event"))
+            {
+                var dataElements = ev.Descendants().Where(e => e.Name.LocalName == "Data").ToList();
+                string? appName = null;
+                string? moduleName = null;
+                string? exceptionCode = null;
+
+                foreach (var d in dataElements)
+                {
+                    var nameAttr = d.Attribute("Name")?.Value;
+                    var val = d.Value?.Trim();
+                    if (string.IsNullOrEmpty(val)) continue;
+                    if (string.Equals(nameAttr, "AppName", StringComparison.OrdinalIgnoreCase))
+                        appName = val;
+                    else if (string.Equals(nameAttr, "ModuleName", StringComparison.OrdinalIgnoreCase))
+                        moduleName = val;
+                    else if (string.Equals(nameAttr, "ExceptionCode", StringComparison.OrdinalIgnoreCase))
+                        exceptionCode = val.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? val : "0x" + val;
+                }
+
+                // 兼容某些旧 Windows 仅按顺序给匿名 <Data>（0=AppName, 3=ModuleName, 6=ExceptionCode）
+                if (appName is null && dataElements.Count >= 7)
+                {
+                    appName = dataElements[0].Value?.Trim();
+                    moduleName ??= dataElements[3].Value?.Trim();
+                    var rawEx = dataElements[6].Value?.Trim();
+                    if (!string.IsNullOrEmpty(rawEx))
+                    {
+                        exceptionCode ??= rawEx.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? rawEx : "0x" + rawEx;
+                    }
+                }
+
+                if (!string.Equals(appName, "left4dead2.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                return (string.IsNullOrWhiteSpace(moduleName) ? "left4dead2.exe" : moduleName, exceptionCode);
+            }
+        }
+        catch
+        {
+            // XML 解析异常时回退文本解析
+            if (rawXml.Contains("left4dead2.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseFaultingEventBlock(rawXml);
+            }
         }
 
         return (null, null);

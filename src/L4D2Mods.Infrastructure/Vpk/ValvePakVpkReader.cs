@@ -180,15 +180,17 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
             return null;
         }
 
-        entries.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        var normalized = entries
+            .Select(e => (Path: e.Path.ToLowerInvariant(), e.Crc, e.Length, e.PreloadHash))
+            .OrderBy(e => e.Path, StringComparer.Ordinal)
+            .ToList();
 
         // 沿用原有 UTF-8 格式，分块计算，避免整份目录同时驻留为字符、字符串和字节数组。
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new StringBuilder(Math.Min(entries.Count, 64) * 64);
-        foreach (var (path, crc, length, preloadHash) in entries)
+        var buffer = new StringBuilder(Math.Min(normalized.Count, 64) * 64);
+        foreach (var (lower, crc, length, preloadHash) in normalized)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var lower = path.ToLowerInvariant();
             buffer.Append($"{lower.Length}:{lower}|{crc:X8}|{length:D12}|{preloadHash ?? "-"}\n");
             if (buffer.Length >= 4096) Flush();
         }
@@ -254,6 +256,24 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
                 return null;
             }
 
+            if (data.Length >= 2)
+            {
+                if (data[0] == 0xFF && data[1] == 0xFE)
+                {
+                    return System.Text.Encoding.Unicode.GetString(data, 2, data.Length - 2);
+                }
+
+                if (data[0] == 0xFE && data[1] == 0xFF)
+                {
+                    return System.Text.Encoding.BigEndianUnicode.GetString(data, 2, data.Length - 2);
+                }
+            }
+
+            if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+            {
+                return System.Text.Encoding.UTF8.GetString(data, 3, data.Length - 3);
+            }
+
             return System.Text.Encoding.UTF8.GetString(data);
         }
         catch
@@ -288,8 +308,8 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
 
         var match = System.Text.RegularExpressions.Regex.Match(
             raw,
-            "\"addonTitle\"\\s+\"([^\"]*)\"",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            @"(?:^|\s)""?addonTitle""?\s+""([^""]*)""",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
         return match.Success ? match.Groups[1].Value.Trim() : null;
     }
 }

@@ -5,6 +5,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <RootNamespace>L4D2Mods.Desktop</RootNamespace>
     <AssemblyName>L4D2Mods.Desktop</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>

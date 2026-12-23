@@ -66,7 +66,8 @@ public sealed class AddonListEditor
     public AddonEditResult Compute(
         AddonListDocument document,
         IReadOnlyDictionary<string, bool> desired,
-        string? newline = null)
+        string? newline = null,
+        bool insertAtTop = false)
     {
         var warnings = new List<string>();
         var changes = new List<AddonChange>();
@@ -195,7 +196,7 @@ public sealed class AddonListEditor
         if (toAdd.Count > 0)
         {
             var warningCountBeforeInsert = warnings.Count;
-            var inserted = InsertEntries(text, toAdd, document, nl, warnings);
+            var inserted = InsertEntries(text, toAdd, document, nl, warnings, insertAtTop);
             if (warnings.Count > warningCountBeforeInsert)
             {
                 // 内联/缺右花括号等紧凑 KV 无法安全追加时，不能返回「Changed=true」却把新键丢掉。
@@ -228,13 +229,128 @@ public sealed class AddonListEditor
         };
     }
 
-    /// <summary>把新条目插到最后一个 <c>}</c> 之前，缩进与分隔符模仿现有条目。</summary>
+    /// <summary>
+    /// 按给定顺序重排 <c>addonlist.txt</c> 中已存在的条目行（其余未列出的条目保持原相对顺序跟在后面；
+    /// 注释、头部、缩进、编码与 BOM 全部保留）。L4D2 越靠前的条目优先级越高。
+    /// </summary>
+    public AddonEditResult ComputeReorder(
+        AddonListDocument document,
+        IReadOnlyList<string> orderedKeys,
+        string? newline = null)
+    {
+        if (!document.Exists)
+        {
+            return new AddonEditResult
+            {
+                Changed = false,
+                Text = string.Empty,
+                Bytes = Array.Empty<byte>(),
+                Changes = Array.Empty<AddonChange>(),
+                NewSha256 = string.Empty,
+                Warnings = new[] { "addonlist.txt 不存在，无法重排加载顺序。" },
+            };
+        }
+
+        if (document.Problem is not null || document.Entries.Count < 2 || orderedKeys.Count == 0)
+        {
+            return new AddonEditResult
+            {
+                Changed = false,
+                Text = document.Text,
+                Bytes = document.RawBytes,
+                Changes = Array.Empty<AddonChange>(),
+                BaselineSha256 = document.Sha256,
+                NewSha256 = document.Sha256,
+                Warnings = document.Problem is not null ? new[] { document.Problem } : Array.Empty<string>(),
+            };
+        }
+
+        var lines = document.Text.Split('\n');
+        var entrySlots = new List<(int LineIndex, string NormalizedKey, string RawLine)>(document.Entries.Count);
+        var seenLines = new HashSet<int>();
+        foreach (var e in document.Entries)
+        {
+            var idx = e.LineNumber - 1;
+            if (idx < 0 || idx >= lines.Length || !seenLines.Add(idx))
+            {
+                continue;
+            }
+
+            entrySlots.Add((idx, e.NormalizedKey, lines[idx]));
+        }
+
+        if (entrySlots.Count < 2)
+        {
+            return new AddonEditResult
+            {
+                Changed = false,
+                Text = document.Text,
+                Bytes = document.RawBytes,
+                Changes = Array.Empty<AddonChange>(),
+                BaselineSha256 = document.Sha256,
+                NewSha256 = document.Sha256,
+            };
+        }
+
+        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < orderedKeys.Count; i++)
+        {
+            var norm = AddonListDocument.Normalize(orderedKeys[i]);
+            rank.TryAdd(norm, i);
+        }
+
+        var sortedLines = entrySlots
+            .Select((slot, originalPos) => (slot.RawLine, Rank: rank.TryGetValue(slot.NormalizedKey, out var r) ? r : int.MaxValue, OriginalPos: originalPos))
+            .OrderBy(x => x.Rank)
+            .ThenBy(x => x.OriginalPos)
+            .Select(x => x.RawLine)
+            .ToList();
+
+        var changed = false;
+        for (var i = 0; i < entrySlots.Count; i++)
+        {
+            var lineIdx = entrySlots[i].LineIndex;
+            if (!string.Equals(lines[lineIdx], sortedLines[i], StringComparison.Ordinal))
+            {
+                lines[lineIdx] = sortedLines[i];
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            return new AddonEditResult
+            {
+                Changed = false,
+                Text = document.Text,
+                Bytes = document.RawBytes,
+                Changes = Array.Empty<AddonChange>(),
+                BaselineSha256 = document.Sha256,
+                NewSha256 = document.Sha256,
+            };
+        }
+
+        var newText = string.Join('\n', lines);
+        var newBytes = Encode(newText, document.EncodingName);
+        return new AddonEditResult
+        {
+            Changed = true,
+            Text = newText,
+            Bytes = newBytes,
+            Changes = Array.Empty<AddonChange>(),
+            BaselineSha256 = document.Sha256,
+            NewSha256 = Convert.ToHexString(SHA256.HashData(newBytes)),
+        };
+    }
+
+    /// <summary>把新条目插到顶部（首对 <c>{</c> 后）或最后一个 <c>}</c> 之前，缩进与分隔符模仿现有条目。</summary>
     private static string InsertEntries(
         string text,
         IReadOnlyList<(string Key, bool Enabled)> toAdd,
         AddonListDocument document,
         string newline,
-        List<string> warnings)
+        List<string> warnings,
+        bool insertAtTop = false)
     {
         var lines = text.Split('\n').ToList();
 
@@ -264,7 +380,7 @@ public sealed class AddonListEditor
             }
         }
 
-        // 找最后一个只含 } 的行
+        // 找最后一个只含 } 的行；若要求置顶插入，则找第一个含 { 的行
         var closeIndex = -1;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
@@ -281,6 +397,19 @@ public sealed class AddonListEditor
             return text;
         }
 
+        var insertIndex = closeIndex;
+        if (insertAtTop)
+        {
+            for (var i = 0; i < closeIndex; i++)
+            {
+                if (lines[i].Trim() == "{")
+                {
+                    insertIndex = i + 1;
+                    break;
+                }
+            }
+        }
+
         var cr = newline == "\r\n" ? "\r" : string.Empty;
         var additions = new List<string>(toAdd.Count);
         foreach (var (key, enabled) in toAdd)
@@ -289,7 +418,7 @@ public sealed class AddonListEditor
             additions.Add($"{indent}\"{written}\"{separator}\"{(enabled ? 1 : 0)}\"{cr}");
         }
 
-        lines.InsertRange(closeIndex, additions);
+        lines.InsertRange(insertIndex, additions);
         return string.Join("\n", lines);
     }
 

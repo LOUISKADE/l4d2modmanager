@@ -9,7 +9,15 @@ namespace L4D2Mods.Desktop.Services;
 /// v3.0 界面外观偏好（主题与缩略图预览模式）。
 /// 通过 <see cref="AppDataPaths"/> 落盘至 <c>ui_preferences.json</c>，自动跟随便携模式与隔离数据目录。
 /// </summary>
-public sealed record UiPreferences(string Theme = "Safehouse", string PreviewMode = "Soft");
+public sealed record UiPreferences(
+    string Theme = "Safehouse",
+    string PreviewMode = "Soft",
+    bool LaunchSkipIntro = true,
+    bool LaunchEnableConsole = false,
+    bool LaunchHighPriority = false,
+    bool LaunchLowViolence = false,
+    bool LaunchInDebugMode = false,
+    string CustomLaunchArguments = "");
 
 /// <summary>
 /// 本地界面偏好读写服务（复用 <see cref="AppDataPaths.AtomicWriteWithBackup"/> 与 <see cref="AppDataPaths.LoadJsonWithBackupFallback{T}"/>）。
@@ -86,6 +94,14 @@ public sealed class UiPreferencesStore
             _ => "Soft",
         };
 
-        return new UiPreferences(theme, previewMode);
+        return new UiPreferences(
+            theme,
+            previewMode,
+            prefs.LaunchSkipIntro,
+            prefs.LaunchEnableConsole,
+            prefs.LaunchHighPriority,
+            prefs.LaunchLowViolence,
+            prefs.LaunchInDebugMode,
+            (prefs.CustomLaunchArguments ?? string.Empty).Trim());
     }
 }

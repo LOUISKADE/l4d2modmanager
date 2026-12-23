@@ -21,6 +21,8 @@ public interface ISteamUgcClient
     bool TryInit(uint appId, out string? error);
     ulong? GetCurrentUserSteamId64();
     Task<UnsubscribeCallOutcome> UnsubscribeAndAwaitAsync(ulong workshopId, TimeSpan timeout, CancellationToken ct);
+    Task<UnsubscribeCallOutcome> SubscribeAndAwaitAsync(ulong workshopId, TimeSpan timeout, CancellationToken ct) =>
+        Task.FromResult(new UnsubscribeCallOutcome { Succeeded = false, Error = "当前 Steamworks 客户端未实现订阅接口。" });
     uint GetItemState(ulong workshopId);
     void PumpCallbacks();
     void Shutdown();
@@ -133,6 +135,67 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
             {
                 Succeeded = false,
                 Error = $"Steam 服务器返回退订失败：{result.m_eResult}（未删除任何本地文件）。",
+            };
+        }
+        catch (Exception ex)
+        {
+            return new UnsubscribeCallOutcome { Succeeded = false, Error = ex.Message };
+        }
+    }
+
+    public async Task<UnsubscribeCallOutcome> SubscribeAndAwaitAsync(ulong workshopId, TimeSpan timeout, CancellationToken ct)
+    {
+        if (!_initialized)
+        {
+            return new UnsubscribeCallOutcome { Succeeded = false, Error = "Steamworks 尚未初始化。" };
+        }
+
+        var tcs = new TaskCompletionSource<RemoteStorageSubscribePublishedFileResult_t>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var callResult = CallResult<RemoteStorageSubscribePublishedFileResult_t>.Create((res, ioFailure) =>
+        {
+            if (ioFailure)
+            {
+                tcs.TrySetException(new IOException("Steamworks IPC 通信失败（ioFailure=true）。"));
+            }
+            else
+            {
+                tcs.TrySetResult(res);
+            }
+        });
+
+        var handle = SteamUGC.SubscribeItem(new PublishedFileId_t(workshopId));
+        if (handle == SteamAPICall_t.Invalid)
+        {
+            return new UnsubscribeCallOutcome { Succeeded = false, Error = "SteamUGC.SubscribeItem 返回无效调用句柄。" };
+        }
+
+        callResult.Set(handle);
+        var sw = Stopwatch.StartNew();
+
+        while (!tcs.Task.IsCompleted)
+        {
+            ct.ThrowIfCancellationRequested();
+            SteamAPI.RunCallbacks();
+            if (sw.Elapsed >= timeout)
+            {
+                return new UnsubscribeCallOutcome { Succeeded = false, Error = $"等待 Steam 云端订阅确认超时（>{timeout.TotalSeconds:F0} 秒）。" };
+            }
+
+            await Task.Delay(50, ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var result = await tcs.Task.ConfigureAwait(false);
+            if (result.m_eResult == EResult.k_EResultOK)
+            {
+                return new UnsubscribeCallOutcome { Succeeded = true };
+            }
+
+            return new UnsubscribeCallOutcome
+            {
+                Succeeded = false,
+                Error = $"Steam 服务器返回订阅失败：{result.m_eResult}。",
             };
         }
         catch (Exception ex)
@@ -258,9 +321,9 @@ public sealed class SteamWorkshopUnsubscriber
 
         try
         {
-            // 若调用方未提供账号，尝试从已登录的 Steamworks 会话获取精确 SteamID64
+            // Steamworks 实时会话返回的 SteamID64 置信度最高，始终优先于 loginusers.vdf 历史猜测
             var liveSid64 = _ugcClient.GetCurrentUserSteamId64();
-            if ((effectiveAccount is null || !effectiveAccount.IsKnown) && liveSid64 is ulong sid)
+            if (liveSid64 is ulong sid)
             {
                 effectiveAccount = new AccountScope { SteamId64 = sid.ToString(), Confidence = AccountConfidence.High, Evidence = "steamworks-live" };
             }

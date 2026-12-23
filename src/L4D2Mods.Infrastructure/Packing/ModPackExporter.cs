@@ -106,6 +106,15 @@ public sealed class ModPackExporter
 
         foreach (var group in groups)
         {
+            // 绝不把管理器自动生成的托管补丁/合包 VPK（_00_l4d2mods_override.vpk 等）当作普通本地 MOD 打包发给好友，
+            // 否则好友端缺少 override_patch_manifest.json 会直接锁死冲突补丁引擎。
+            if (Optimization.SafehousePluginService.IsManagedPluginFileName(group.RelativeKey)
+                || Optimization.SafehousePluginService.IsManagedPluginFileName(group.Primary.Name))
+            {
+                log.Add($"已跳过托管补丁 VPK：{group.Primary.Name}（冲突规则请通过清单 v2 规则同步，不直接打包本机补丁二进制）。");
+                continue;
+            }
+
             var listed = addonList.Find(group.RelativeKey);
             if (selectedStableKeys is not null)
             {

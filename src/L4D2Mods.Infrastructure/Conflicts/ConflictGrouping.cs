@@ -48,6 +48,18 @@ public static class ConflictGrouping
             ? string.Empty
             : path.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
 
+    /// <summary>
+    /// L4D2（自 The Last Stand 更新起）原生支持跨所有已启用 VPK 顺序链式执行 <c>scripts/vscripts/*_addon.nut</c>
+    /// （如 <c>director_base_addon.nut</c>、<c>scriptedmode_addon.nut</c>、<c>mapspawn_addon.nut</c>），
+    /// 它们不是传统意义的文件覆盖冲突，不应误报为红色阻断冲突。
+    /// </summary>
+    public static bool IsCoexistentVScriptHook(string path)
+    {
+        var lower = NormalizeEntryPath(path);
+        return lower.StartsWith("scripts/vscripts/", StringComparison.Ordinal)
+               && lower.EndsWith("_addon.nut", StringComparison.Ordinal);
+    }
+
     public static bool IsBenignPath(string path)
     {
         var lower = NormalizeEntryPath(path);
@@ -56,7 +68,8 @@ public static class ConflictGrouping
                || lower.EndsWith("/thumbs.db", StringComparison.Ordinal)
                || lower == "thumbs.db"
                || lower.EndsWith("/desktop.ini", StringComparison.Ordinal)
-               || lower.EndsWith("/.ds_store", StringComparison.Ordinal);
+               || lower.EndsWith("/.ds_store", StringComparison.Ordinal)
+               || IsCoexistentVScriptHook(lower);
     }
 
     /// <summary>
@@ -299,8 +312,9 @@ public static class ConflictGrouping
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(k => k, StringComparer.Ordinal));
                 var category = (c.TopLevel ?? string.Empty).ToLowerInvariant();
+                var isCoexistentHook = IsCoexistentVScriptHook(c.EntryPath);
                 var isBenign = c.SameContent || IsBenignPath(c.EntryPath);
-                var isBlocked = ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic;
+                var isBlocked = !isCoexistentHook && ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic;
                 return $"{modPair}|{category}|{c.SameContent}|{isBenign}|{isBlocked}";
             }, StringComparer.Ordinal);
 
@@ -336,7 +350,9 @@ public static class ConflictGrouping
                 .ToList();
 
             var sameContent = items.All(c => c.SameContent);
-            var isBlocked = items.Any(c => ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic);
+            var isCoexistentHookGroup = entryPaths.Count > 0 && entryPaths.All(IsCoexistentVScriptHook);
+            var isBlocked = !isCoexistentHookGroup
+                            && items.Any(c => ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic);
 
             var isOverridden = false;
             string? winnerStableKey = null;

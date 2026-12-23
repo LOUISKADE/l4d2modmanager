@@ -654,7 +654,14 @@ internal static class Program
                 return 3;
             }
 
-            installId = store.EnsureInstallation(detection.Preferred);
+            var foundId = store.TryFindInstallationId(detection.Preferred.InstallRoot);
+            if (!foundId.HasValue)
+            {
+                Console.Error.WriteLine($"库里尚无 {detection.Preferred.InstallRoot} 的索引记录；先跑 probe index。");
+                return 3;
+            }
+
+            installId = foundId.Value;
         }
         else
         {

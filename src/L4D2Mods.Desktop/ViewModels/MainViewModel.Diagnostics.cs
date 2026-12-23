@@ -145,7 +145,7 @@ public sealed partial class MainViewModel
     public ObservableCollection<string> DiagnosticLogs { get; } = new();
 
     [ObservableProperty] private ScanPerformanceTelemetry? _latestScanTelemetry;
-    [ObservableProperty] private bool _launchInDebugMode = true;
+    [ObservableProperty] private bool _launchInDebugMode = false;
     [ObservableProperty] private bool _isCrashDialogOpen;
     [ObservableProperty] private CrashDiagnosisReport? _latestCrashReport;
     [ObservableProperty] private bool _isCrashRawLogExpanded;
