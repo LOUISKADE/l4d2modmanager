@@ -198,6 +198,36 @@
                               IsChecked="{Binding ShowSameContentConflicts}"
                               VerticalAlignment="Center" />
                 </DockPanel>
+
+                <!-- One-Click Smart Conflict Resolution & Top Priority Actions -->
+                <WrapPanel Margin="0,8,0,0">
+                    <Button Style="{StaticResource Style.Button.Primary}"
+                            MinHeight="26"
+                            Padding="9,0"
+                            Margin="0,0,6,6"
+                            Content="一键按序解决安全冲突"
+                            ToolTip="按 addonlist.txt 高位优先策略，一次性批量生成全部贴图/音效安全冲突的覆盖补丁"
+                            IsEnabled="{Binding IsNotBusy}"
+                            Command="{Binding AutoResolveSafeConflictsCommand}"
+                            CommandParameter="LoadOrder" />
+                    <Button Style="{StaticResource Style.Button}"
+                            MinHeight="26"
+                            Padding="9,0"
+                            Margin="0,0,6,6"
+                            Content="专项小包优先"
+                            ToolTip="让文件数更少的专项单品 MOD 自动胜过大合集，一次性批量生成补丁"
+                            IsEnabled="{Binding IsNotBusy}"
+                            Command="{Binding AutoResolveSafeConflictsCommand}"
+                            CommandParameter="Focused" />
+                    <Button Style="{StaticResource Style.Button.Ghost}"
+                            MinHeight="26"
+                            Padding="8,0"
+                            Margin="0,0,0,6"
+                            Content="置顶补丁优先级"
+                            ToolTip="将 _00_l4d2mods_override.vpk 与 _01_l4d2mods_vmt_fix.vpk 移至 addonlist.txt 最顶部"
+                            IsEnabled="{Binding IsNotBusy}"
+                            Command="{Binding PromoteManagedPatchesToTopCommand}" />
+                </WrapPanel>
             </StackPanel>
 
             <!-- Honest Report Source / Draft Stale / Unchecked Broken Banner -->

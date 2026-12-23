@@ -223,6 +223,17 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
     }
 }
 
+public sealed record WorkshopBatchSubscribeResult
+{
+    public required bool Success { get; init; }
+    public int RequestedCount { get; init; }
+    public int SubscribedCount { get; init; }
+    public int FailedCount { get; init; }
+    public IReadOnlyList<string> FailedDetails { get; init; } = Array.Empty<string>();
+    public string? Message { get; init; }
+    public string? Error { get; init; }
+}
+
 public sealed record WorkshopUnsubscribeResult
 {
     public required bool Success { get; init; }
@@ -278,6 +289,105 @@ public sealed class SteamWorkshopUnsubscriber
         _itemStateTimeout = itemStateTimeout ?? TimeSpan.FromSeconds(4);
         _vdfSettleTimeout = vdfSettleTimeout ?? TimeSpan.FromSeconds(6);
         _postVdfDelay = postVdfDelay ?? TimeSpan.FromMilliseconds(350);
+    }
+
+    /// <summary>通过官方 Steamworks ISteamUGC::SubscribeItem 批量订阅好友分享的缺失工坊 MOD。</summary>
+    public async Task<WorkshopBatchSubscribeResult> SubscribeBatchAsync(
+        IReadOnlyList<string> workshopIds,
+        bool requireGameStopped = true,
+        IProgress<(int Done, int Total, string CurrentId)>? progress = null,
+        CancellationToken ct = default)
+    {
+        var parsedIds = new List<(string Text, ulong Id)>();
+        foreach (var raw in workshopIds ?? Array.Empty<string>())
+        {
+            if (ulong.TryParse(raw?.Trim(), out var id) && id > 0)
+            {
+                parsedIds.Add((id.ToString(CultureInfo.InvariantCulture), id));
+            }
+        }
+
+        parsedIds = parsedIds.DistinctBy(x => x.Id).ToList();
+        if (parsedIds.Count == 0)
+        {
+            return new WorkshopBatchSubscribeResult
+            {
+                Success = false,
+                Error = "没有有效的创意工坊 ID 可订阅。",
+            };
+        }
+
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new WorkshopBatchSubscribeResult
+            {
+                Success = false,
+                RequestedCount = parsedIds.Count,
+                Error = "L4D2 正在运行，请先退出游戏后再批量订阅工坊 MOD。",
+            };
+        }
+
+        var lockPath = Path.Combine(_workRoot, "workshop_unsubscribe.lock");
+        using var writeLock = WriteLock.TryAcquire(lockPath, "subscribe-batch");
+        if (!writeLock.IsHeld)
+        {
+            return new WorkshopBatchSubscribeResult
+            {
+                Success = false,
+                RequestedCount = parsedIds.Count,
+                Error = "另一个 Steam 订阅/退订操作正在进行，请稍候。",
+            };
+        }
+
+        if (!_ugcClient.TryInit(L4D2AppId, out var initErr))
+        {
+            return new WorkshopBatchSubscribeResult
+            {
+                Success = false,
+                RequestedCount = parsedIds.Count,
+                Error = initErr ?? "无法连接 Steam 客户端。",
+            };
+        }
+
+        var ok = 0;
+        var failed = new List<string>();
+        try
+        {
+            for (var i = 0; i < parsedIds.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (text, id) = parsedIds[i];
+                progress?.Report((i, parsedIds.Count, text));
+                var outcome = await _ugcClient.SubscribeAndAwaitAsync(id, _cloudTimeout, ct).ConfigureAwait(false);
+                if (outcome.Succeeded)
+                {
+                    ok++;
+                }
+                else
+                {
+                    failed.Add($"#{text}: {outcome.Error ?? "订阅失败"}");
+                }
+            }
+
+            progress?.Report((parsedIds.Count, parsedIds.Count, string.Empty));
+        }
+        finally
+        {
+            _ugcClient.Shutdown();
+        }
+
+        return new WorkshopBatchSubscribeResult
+        {
+            Success = ok > 0 && failed.Count == 0,
+            RequestedCount = parsedIds.Count,
+            SubscribedCount = ok,
+            FailedCount = failed.Count,
+            FailedDetails = failed,
+            Message = failed.Count == 0
+                ? $"已通过 Steamworks 成功订阅全部 {ok} 项工坊 MOD，Steam 客户端将同步管理其更新。"
+                : $"已订阅 {ok}/{parsedIds.Count} 项，失败 {failed.Count} 项：{string.Join("；", failed.Take(3))}",
+            Error = ok == 0 ? (failed.FirstOrDefault() ?? "批量订阅失败。") : null,
+        };
     }
 
     public async Task<WorkshopUnsubscribeResult> UnsubscribeAndCleanAsync(

@@ -90,7 +90,11 @@ public sealed partial class MainViewModel
         }
     }
 
-    public int InstalledPluginCount => (IsVmtFixInstalled ? 1 : 0) + (IsCoopFastJoinInstalled ? 1 : 0);
+    public int InstalledPluginCount =>
+        (IsVmtFixInstalled ? 1 : 0)
+        + (IsCoopFastJoinInstalled ? 1 : 0)
+        + (IsLocalStagingActive ? 1 : 0)
+        + (IsVpkBundleActive ? 1 : 0);
     public int LobbyAllModCount => _allMods.Count(m => m.DraftEnabled && m.ScopeCode == LobbyScope.All);
     public bool HasOpenConflicts => ConflictPathCount > 0;
 

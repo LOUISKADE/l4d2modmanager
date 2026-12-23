@@ -1,19 +1,38 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Core.Packing;
 using L4D2Mods.Desktop.Coordinators;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Packing;
+using L4D2Mods.Infrastructure.Persistence;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    // ==================== EXPORT & IMPORT STATE (F10) ====================
+    // ==================== EXPORT & IMPORT STATE (F10 + Share v2 / Collection / ShareCode) ====================
+    [ObservableProperty] private bool _includeOverridesInShare = true;
+    [ObservableProperty] private bool _importWorkshopAsLocalProxy;
+    [ObservableProperty] private bool _allowLatestWorkshopVersion;
+    [ObservableProperty] private string _shareQuickInputText = string.Empty;
+
+    private static readonly JsonSerializerOptions ShareManifestJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        PropertyNameCaseInsensitive = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
     private bool _exportWithFiles = true;
     public bool ExportWithFiles
     {
@@ -278,13 +297,19 @@ public sealed partial class MainViewModel
         try
         {
             var titles = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
+            var (overrideRules, loadOrder) = IncludeOverridesInShare
+                ? BuildShareV2Extras()
+                : ((IReadOnlyList<ModPackOverrideRule>?)null, (IReadOnlyList<string>?)null);
+
             var res = await Task.Run(() => new ModPackExporter(_diskSpaceProbe).Export(
                 installation,
                 targetPath,
                 defaultName,
                 withFiles: withFiles,
                 selectedStableKeys: selectedKeys,
-                titleByKey: titles));
+                titleByKey: titles,
+                overrideRules: overrideRules,
+                loadOrder: loadOrder));
 
             if (res.DiskSpaceEstimate is not null)
             {
@@ -451,6 +476,212 @@ public sealed partial class MainViewModel
         }
     }
 
+    private (IReadOnlyList<ModPackOverrideRule>? OverrideRules, IReadOnlyList<string>? LoadOrder) BuildShareV2Extras()
+    {
+        var rules = _overrideService.LoadRules()
+            .Select(r => new ModPackOverrideRule
+            {
+                ConflictPaths = r.ConflictPath.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                WinnerKey = r.WinnerStableKey,
+                WinnerTitle = r.WinnerDisplayName,
+            })
+            .Where(r => r.ConflictPaths.Count > 0)
+            .ToList();
+
+        List<string>? loadOrder = null;
+        if (_baselineDocument is { Exists: true, Problem: null })
+        {
+            var keyByNormAddon = _allMods
+                .Where(m => !m.IsSafehousePlugin && !string.IsNullOrWhiteSpace(m.AddonListKey))
+                .GroupBy(m => AddonListDocument.Normalize(m.AddonListKey!), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    g => g.Key,
+                    g =>
+                    {
+                        var m = g.First();
+                        var stagedWid = L4D2Mods.Infrastructure.Optimization.LocalStagingService.TryExtractWorkshopId(m.AddonListKey);
+                        return stagedWid is not null ? $"workshop:{stagedWid}" : m.StableKey;
+                    },
+                    StringComparer.OrdinalIgnoreCase);
+
+            loadOrder = _baselineDocument.Entries
+                .Where(e => e.Enabled)
+                .Select(e => keyByNormAddon.TryGetValue(e.NormalizedKey, out var stableKey) ? stableKey : null)
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Select(k => k!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        return (rules.Count > 0 ? rules : null, loadOrder is { Count: > 0 } ? loadOrder : null);
+    }
+
+    [RelayCommand]
+    private void CopyShareCode()
+    {
+        var pickedWorkshopIds = _allMods
+            .Where(m => m.IsPickedForProfile && !m.IsSafehousePlugin)
+            .Select(m => m.WorkshopId ?? L4D2Mods.Infrastructure.Optimization.LocalStagingService.TryExtractWorkshopId(m.AddonListKey))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (pickedWorkshopIds.Count == 0)
+        {
+            ShowToast("请先勾选至少 1 个工坊 MOD（短分享码仅传输工坊 ID、加载顺序与混搭规则）。", "warning");
+            return;
+        }
+
+        var (overrides, loadOrder) = IncludeOverridesInShare
+            ? BuildShareV2Extras()
+            : ((IReadOnlyList<ModPackOverrideRule>?)null, (IReadOnlyList<string>?)null);
+
+        var pickedSet = pickedWorkshopIds.Select(id => $"workshop:{id}").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var code = ShareCodeCodec.Encode(new ShareCodePayload
+        {
+            Name = string.IsNullOrWhiteSpace(ExportPackName) ? "我的联机方案" : ExportPackName.Trim(),
+            WorkshopIds = pickedWorkshopIds,
+            LoadOrder = loadOrder?.Where(pickedSet.Contains).ToList(),
+            Overrides = overrides?.Where(o => pickedSet.Contains(o.WinnerKey)).ToList(),
+        });
+
+        try
+        {
+            _shellService.SetClipboardText(code);
+            Activity.Record(ActivityKind.Export, "生成并复制联机短分享码", $"{pickedWorkshopIds.Count} 项工坊 MOD");
+            ShowToast($"已复制短分享码（含 {pickedWorkshopIds.Count} 项工坊 MOD，长 {code.Length} 字符），可直接粘贴发给好友！", "success");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"复制短分享码失败：{ex.Message}", "error");
+        }
+    }
+
+    [RelayCommand]
+    private async Task ImportFromShareCodeOrCollectionAsync()
+    {
+        if (IsBusy) return;
+        var input = ShareQuickInputText?.Trim();
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            ShowToast("请先粘贴好友发来的 L4D2M1:... 分享码或 Steam 创意工坊合集链接。", "warning");
+            return;
+        }
+
+        var guard = _targetGuard.ValidateReadOnlyView("解析分享码或工坊合集");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "请先定位 Left 4 Dead 2 目录。", "warning");
+            return;
+        }
+
+        ModPackManifest? manifest = null;
+        var lease = BeginBusy("parse-share-input", "正在解析分享码或 Steam 创意工坊合集…");
+
+        try
+        {
+            if (input.Contains(ShareCodeCodec.Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ShareCodeCodec.TryDecode(input, out var payload, out var err) || payload is null)
+                {
+                    ShowToast(err ?? "分享码解析失败。", "error");
+                    return;
+                }
+
+                // 拉取工坊标题以方便预览
+                var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (payload.WorkshopIds.Count > 0)
+                {
+                    var sync = await _workshopClient.FetchAndCacheAsync(payload.WorkshopIds);
+                    foreach (var (wid, meta) in sync.Items)
+                    {
+                        if (!string.IsNullOrWhiteSpace(meta.Title)) titles[wid] = meta.Title!;
+                    }
+                }
+
+                manifest = ShareCodeCodec.ToManifest(payload, titles);
+            }
+            else
+            {
+                var col = await _workshopClient.FetchCollectionAsync(input);
+                if (!col.Success)
+                {
+                    ShowToast(col.Error ?? "解析 Steam 合集失败。", "error");
+                    return;
+                }
+
+                var titles = col.ItemMetadata
+                    .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Title))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value.Title!, StringComparer.Ordinal);
+
+                manifest = ShareCodeCodec.ToManifest(new ShareCodePayload
+                {
+                    Name = col.Title ?? $"Steam 合集 #{col.CollectionId}",
+                    WorkshopIds = col.ChildWorkshopIds,
+                }, titles);
+            }
+
+            // 将解析后的清单写入持久化临时目录，再走统一的 LoadPackForImportAsync 安全预检流水线
+            var importDir = Path.Combine(AppDataPaths.RootDirectory, "imported-manifests");
+            Directory.CreateDirectory(importDir);
+            var fileName = $"{SanitizeFileName(manifest.Name)}-{DateTime.Now:HHmmss}.l4d2mods.json";
+            var manifestPath = Path.Combine(importDir, fileName);
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, ShareManifestJsonOptions), new UTF8Encoding(false));
+
+            ShareQuickInputText = string.Empty;
+            EndBusy(ref lease);
+            await LoadPackForImportAsync(manifestPath);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"解析输入异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SubscribeMissingOnSteamAsync()
+    {
+        if (IsBusy || IsPrefetching) return;
+
+        var missingIds = ImportItems
+            .Where(i => i.Action == ImportAction.NeedDownload && i.CanOpenWorkshop && !string.IsNullOrWhiteSpace(i.WorkshopId))
+            .Select(i => i.WorkshopId!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (missingIds.Count == 0)
+        {
+            ShowToast("没有需要通过 Steam 订阅的缺失工坊 MOD。", "info");
+            return;
+        }
+
+        var lease = BeginBusy("steam-subscribe-batch", $"正在通过 Steamworks 批量订阅 {missingIds.Count} 项工坊 MOD…");
+        try
+        {
+            var progress = new Progress<(int Done, int Total, string CurrentId)>(p =>
+            {
+                UpdateBusy(lease, $"正在订阅工坊 MOD ({p.Done + 1}/{p.Total})：#{p.CurrentId}…");
+            });
+
+            var res = await _unsubscriber.SubscribeBatchAsync(missingIds, requireGameStopped: true, progress: progress);
+            if (res.SubscribedCount > 0)
+            {
+                Activity.Record(ActivityKind.Import, $"Steam 批量订阅 {res.SubscribedCount} 项工坊 MOD");
+            }
+
+            ShowToast(res.Message ?? res.Error ?? "订阅操作结束。", res.Success ? "success" : (res.SubscribedCount > 0 ? "warning" : "error"));
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
     [RelayCommand]
     private async Task CommitLoadedPackAsync()
     {
@@ -470,13 +701,21 @@ public sealed partial class MainViewModel
         var installation = guard.Installation;
         var path = LoadedPackPath;
         var expectedSha = _verifiedLoadedPackSha256;
+        var loadedManifest = _loadedManifest;
+        var asLocalProxy = ImportWorkshopAsLocalProxy;
         var lease = BeginBusy("commit-pack", "正在安全解包并写入配置（含快照回滚）…");
 
         try
         {
             var result = await Task.Run(() =>
                 new ModPackInstaller(AddonListApplier.DefaultWorkDirectory, _diskSpaceProbe)
-                    .Install(path, installation, commit: true, requireGameStopped: true, expectedPackSha256: expectedSha));
+                    .Install(
+                        path,
+                        installation,
+                        commit: true,
+                        requireGameStopped: true,
+                        expectedPackSha256: expectedSha,
+                        installWorkshopAsLocalProxy: asLocalProxy));
 
             if (result.DiskSpaceEstimate is not null)
             {
@@ -486,11 +725,22 @@ public sealed partial class MainViewModel
             var commitFeedback = SharePackFeedbackCoordinator.BuildCommitImportFeedback(result);
             if (result.Success)
             {
+                // 若清单为 Schema v2（含加载顺序或结构化混搭规则），自动在好友端还原顺序并重建 _00_l4d2mods_override.vpk
+                var v2Notes = new List<string>();
+                if (loadedManifest is not null)
+                {
+                    var v2Result = await Task.Run(() => ApplyImportedV2OrderAndOverrides(installation, loadedManifest, asLocalProxy));
+                    v2Notes.AddRange(v2Result);
+                }
+
                 _targetGuard.RecordLastJournal(installation);
                 LastJournalPath = result.JournalPath;
                 OnPropertyChanged(nameof(CanUndoLastApply));
                 Activity.Record(ActivityKind.Import, $"导入联机包：{Path.GetFileName(path)}", commitFeedback.Message);
-                ShowToast(commitFeedback.Message, commitFeedback.Severity);
+                var finalMsg = v2Notes.Count > 0
+                    ? $"{commitFeedback.Message}（{string.Join("；", v2Notes)}）"
+                    : commitFeedback.Message;
+                ShowToast(finalMsg, commitFeedback.Severity);
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
                 if (File.Exists(path))
@@ -510,5 +760,103 @@ public sealed partial class MainViewModel
         {
             EndBusy(ref lease);
         }
+    }
+
+    private List<string> ApplyImportedV2OrderAndOverrides(
+        L4D2Mods.Core.Environment.GameInstallation installation,
+        ModPackManifest manifest,
+        bool installedAsLocalProxy)
+    {
+        var notes = new List<string>();
+        try
+        {
+            // 1) 同步加载顺序
+            if (manifest.LoadOrder is { Count: > 1 })
+            {
+                var doc = new AddonListReader().Read(installation.AddonListPath);
+                if (doc.Exists && doc.Problem is null)
+                {
+                    var orderedAddonKeys = new List<string>
+                    {
+                        ConflictOverrideService.PatchFileName,
+                        L4D2Mods.Infrastructure.Optimization.SafehousePluginService.VmtFixPatchFileName,
+                    };
+                    var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
+                    foreach (var k in manifest.LoadOrder)
+                    {
+                        if (!itemByKey.TryGetValue(k, out var item) || item.Members.Count == 0) continue;
+                        var primary = item.Members.FirstOrDefault(m => m.Role == "directory") ?? item.Members[0];
+                        var isWorkshop = string.Equals(item.Source, "workshop", StringComparison.OrdinalIgnoreCase);
+                        var addonKey = isWorkshop
+                            ? (installedAsLocalProxy
+                                ? $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}"
+                                : $"workshop\\{primary.Name}")
+                            : primary.Name;
+                        orderedAddonKeys.Add(addonKey);
+                    }
+
+                    var reorder = new AddonListEditor().ComputeReorder(doc, orderedAddonKeys);
+                    if (reorder.Changed)
+                    {
+                        var apply = new AddonListApplier(AddonListApplier.DefaultWorkDirectory).Apply(installation, reorder, requireGameStopped: true);
+                        if (apply.Success) notes.Add("已同步加载顺序");
+                    }
+                }
+            }
+
+            // 2) 自动重建结构化冲突混搭补丁
+            if (manifest.OverrideRules is { Count: > 0 })
+            {
+                var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.OrdinalIgnoreCase);
+                var previews = new List<OverridePreview>();
+                foreach (var rule in manifest.OverrideRules)
+                {
+                    if (rule.ConflictPaths.Count == 0 || !itemByKey.TryGetValue(rule.WinnerKey, out var winItem) || winItem.Members.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var primary = winItem.Members.FirstOrDefault(m => m.Role == "directory") ?? winItem.Members[0];
+                    var isWorkshop = string.Equals(winItem.Source, "workshop", StringComparison.OrdinalIgnoreCase);
+                    string? winnerVpk = null;
+                    if (isWorkshop)
+                    {
+                        var wsPath = Path.Combine(installation.WorkshopAddonsRoot, primary.Name);
+                        var sharePath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}");
+                        var stagedPath = Path.Combine(installation.AddonsRoot, $"{L4D2Mods.Infrastructure.Optimization.LocalStagingService.StagedFilePrefix}{primary.Name}");
+                        winnerVpk = File.Exists(wsPath) ? wsPath : (File.Exists(sharePath) ? sharePath : (File.Exists(stagedPath) ? stagedPath : null));
+                    }
+                    else
+                    {
+                        var localPath = Path.Combine(installation.AddonsRoot, primary.Name);
+                        winnerVpk = File.Exists(localPath) ? localPath : null;
+                    }
+
+                    if (winnerVpk is null) continue;
+                    var preview = _overrideService.BuildGroupPreview(
+                        rule.ConflictPaths,
+                        rule.WinnerKey,
+                        winnerVpk,
+                        rule.WinnerTitle ?? winItem.Title,
+                        Array.Empty<string>());
+                    if (preview.Allowed) previews.Add(preview);
+                }
+
+                if (previews.Count > 0)
+                {
+                    var batch = _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped: true);
+                    if (batch.Success)
+                    {
+                        notes.Add($"已自动重建 {previews.Count} 条混搭冲突规则");
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // v2 附加还原失败不影响主安装结果
+        }
+
+        return notes;
     }
 }

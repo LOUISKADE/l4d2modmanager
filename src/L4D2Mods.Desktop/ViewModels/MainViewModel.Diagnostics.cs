@@ -145,10 +145,72 @@ public sealed partial class MainViewModel
     public ObservableCollection<string> DiagnosticLogs { get; } = new();
 
     [ObservableProperty] private ScanPerformanceTelemetry? _latestScanTelemetry;
+    [ObservableProperty] private MemoryBudgetReport? _latestMemoryBudget;
     [ObservableProperty] private bool _launchInDebugMode = false;
     [ObservableProperty] private bool _isCrashDialogOpen;
     [ObservableProperty] private CrashDiagnosisReport? _latestCrashReport;
     [ObservableProperty] private bool _isCrashRawLogExpanded;
+
+    partial void OnLaunchInDebugModeChanged(bool value) => OnLaunchOptionsChanged();
+
+    public string MemoryBudgetHeadline => LatestMemoryBudget?.Headline ?? "尚未完成 32 位引擎内存健康度评估";
+    public string MemoryBudgetAdvice => LatestMemoryBudget?.Advice ?? "刷新模组库后自动评估启用体积、超大 4K 贴图与损坏/占位包。";
+    public bool HasBrokenOrPlaceholderMods => LatestMemoryBudget is { BrokenOrPlaceholderCount: > 0 };
+    public string MemoryBudgetBadgeText => LatestMemoryBudget?.RiskLevel switch
+    {
+        MemoryRiskLevel.HighRisk => "内存高风险",
+        MemoryRiskLevel.Caution => "负载偏高",
+        MemoryRiskLevel.Healthy => "健康可控",
+        _ => "未体检",
+    };
+
+    public Tone MemoryBudgetTone => LatestMemoryBudget?.RiskLevel switch
+    {
+        MemoryRiskLevel.HighRisk => Tone.Danger,
+        MemoryRiskLevel.Caution => Tone.Pending,
+        MemoryRiskLevel.Healthy => Tone.Ok,
+        _ => Tone.Neutral,
+    };
+
+    partial void OnLatestMemoryBudgetChanged(MemoryBudgetReport? value)
+    {
+        OnPropertyChanged(nameof(MemoryBudgetHeadline));
+        OnPropertyChanged(nameof(MemoryBudgetAdvice));
+        OnPropertyChanged(nameof(HasBrokenOrPlaceholderMods));
+        OnPropertyChanged(nameof(MemoryBudgetBadgeText));
+        OnPropertyChanged(nameof(MemoryBudgetTone));
+    }
+
+    [RelayCommand]
+    private async Task CleanupBrokenPlaceholdersAsync()
+    {
+        if (IsBusy || LatestMemoryBudget is null || LatestMemoryBudget.BrokenModKeys.Count == 0) return;
+
+        var guard = _targetGuard.ValidateGameMutation("停用损坏或无效占位 MOD");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许写入。", "warning");
+            return;
+        }
+
+        var targets = _allMods
+            .Where(m => LatestMemoryBudget.BrokenModKeys.Contains(m.StableKey) && m.DraftEnabled)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            ShowToast("损坏或占位 MOD 当前均未启用，不会影响游戏加载。", "info");
+            return;
+        }
+
+        foreach (var m in targets)
+        {
+            m.SetDraftSilent(false);
+        }
+
+        RecalculatePending();
+        await ApplyDraftAsync();
+    }
 
     public string LatestScanPerformanceSummary => LatestScanTelemetry?.FormatSanitizedSummary() ?? "尚未执行扫描";
     public bool HasLatestCrashReport => LatestCrashReport is not null;

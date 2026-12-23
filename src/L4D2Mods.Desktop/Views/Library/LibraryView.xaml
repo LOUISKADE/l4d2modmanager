@@ -633,6 +633,37 @@
                                 </Grid>
                             </Border>
 
+                            <!-- Load Order Priority Controls (addonlist.txt top = higher priority) -->
+                            <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                    BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                    Margin="0,12,0,0"
+                                    Padding="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
+                                               Text="加载优先级（越靠前优先级越高）"
+                                               Margin="0,0,0,6" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Content="置顶"
+                                                MinHeight="26"
+                                                Padding="10,0"
+                                                Margin="0,0,6,0"
+                                                Command="{Binding DataContext.MoveSelectedModToTopCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Content="上移一位"
+                                                MinHeight="26"
+                                                Padding="10,0"
+                                                Margin="0,0,6,0"
+                                                Command="{Binding DataContext.MoveSelectedModUpCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Content="下移一位"
+                                                MinHeight="26"
+                                                Padding="10,0"
+                                                Command="{Binding DataContext.MoveSelectedModDownCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
                             <!-- 2px Left-Rule Effect Annotations (No card-in-card!) -->
                             <StackPanel Margin="0,14,0,0"
                                         Visibility="{Binding HasAnnotations, Converter={StaticResource BoolToVis}}">

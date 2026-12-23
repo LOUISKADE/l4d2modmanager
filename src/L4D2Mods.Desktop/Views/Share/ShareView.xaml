@@ -454,7 +454,12 @@
                                 </RadioButton.Template>
                             </RadioButton>
 
-                            <!-- Step 3 Header + Single Primary CTA -->
+                            <!-- Step 3 Header + Share v2 & Share Code -->
+                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                      Content="同步携带冲突混搭规则与加载顺序（清单 v2）"
+                                      IsChecked="{Binding IncludeOverridesInShare, Mode=TwoWay}"
+                                      Margin="0,0,0,12" />
+
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
                                 <Border Width="22" Height="22"
                                         CornerRadius="{StaticResource Radius.Full}"
@@ -478,6 +483,18 @@
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ctrl:Icon Data="{StaticResource Icon.Package}" Size="15" Margin="0,0,7,0" />
                                     <TextBlock Text="{Binding ExportButtonLabel}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Style="{StaticResource Style.Button}"
+                                    MinHeight="32"
+                                    Margin="0,8,0,0"
+                                    IsEnabled="{Binding CanExportNow}"
+                                    ToolTip="把工坊 MOD ID、加载顺序与混搭规则编码为 L4D2M1:... 短码，直接粘贴进 QQ/微信/Discord"
+                                    Command="{Binding CopyShareCodeCommand}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ctrl:Icon Data="{StaticResource Icon.Copy}" Size="14" Margin="0,0,6,0" />
+                                    <TextBlock Text="复制短分享码（免传文件）" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
@@ -596,6 +613,30 @@
                                 <TextBlock Text="选择联机包或清单…" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
+
+                        <!-- Quick Import via Share Code or Steam Workshop Collection URL -->
+                        <Border Margin="0,18,0,0"
+                                Padding="14,12"
+                                Style="{StaticResource Style.Border.Card}">
+                            <StackPanel>
+                                <TextBlock Text="或者粘贴短分享码 (L4D2M1:...) / Steam 创意工坊合集链接"
+                                           Style="{StaticResource Style.Text.BodyS}"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,8" />
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource Style.Button.Primary}"
+                                            Content="解析预览"
+                                            Padding="12,0"
+                                            Margin="8,0,0,0"
+                                            IsEnabled="{Binding IsNotBusy}"
+                                            Command="{Binding ImportFromShareCodeOrCollectionCommand}" />
+                                    <TextBox Style="{StaticResource Style.TextBox}"
+                                             Text="{Binding ShareQuickInputText, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="支持粘贴 L4D2M1:... 分享码或 https://steamcommunity.com/sharedfiles/filedetails/?id=..." />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Grid>
 
@@ -769,45 +810,71 @@
                     <!-- Bottom Commit Action Bar -->
                     <Border DockPanel.Dock="Bottom"
                             Margin="0,12,0,0"
-                            Padding="0,12,0,0"
+                            Padding="0,10,0,0"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}">
-                        <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Style="{StaticResource Style.Button}"
-                                        Padding="12,0"
-                                        MinHeight="34"
-                                        Margin="0,0,8,0"
-                                        Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
-                                        IsEnabled="{Binding IsNotBusy}"
-                                        Command="{Binding DownloadMissingFromLoadedPackCommand}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ctrl:Icon Data="{StaticResource Icon.Cloud}" Size="14" Margin="0,0,6,0" />
-                                        <TextBlock Text="{Binding MissingWorkshopCountInLoadedPack, StringFormat='云端下载缺失的 {0} 个工坊 MOD'}"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
+                        <StackPanel>
+                            <WrapPanel Margin="0,0,0,8">
+                                <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                          Content="免订阅本地即玩（写至 addons\_share_*.vpk，不订阅也能直接生效）"
+                                          IsChecked="{Binding ImportWorkshopAsLocalProxy, Mode=TwoWay}"
+                                          Margin="0,0,16,4" />
+                                <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                          Content="工坊有更新时仍拉取最新版（忽略旧体积差异）"
+                                          IsChecked="{Binding AllowLatestWorkshopVersion, Mode=TwoWay}"
+                                          Margin="0,0,0,4" />
+                            </WrapPanel>
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource Style.Button}"
+                                            Padding="10,0"
+                                            MinHeight="34"
+                                            Margin="0,0,8,0"
+                                            Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
+                                            IsEnabled="{Binding IsNotBusy}"
+                                            ToolTip="通过 Steamworks 官方接口批量订阅缺失的工坊条目"
+                                            Command="{Binding SubscribeMissingOnSteamCommand}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ctrl:Icon Data="{StaticResource Icon.Pin}" Size="14" Margin="0,0,5,0" />
+                                            <TextBlock Text="Steam 一键订阅缺失项" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
 
-                                <Button Style="{StaticResource Style.Button.Primary}"
-                                        Padding="16,0"
-                                        MinHeight="34"
-                                        FontSize="{StaticResource FontSize.Body}"
-                                        IsEnabled="{Binding IsNotBusy}"
-                                        Visibility="{Binding CanCommitImport, Converter={StaticResource BoolToVis}}"
-                                        Command="{Binding CommitLoadedPackCommand}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ctrl:Icon Data="{StaticResource Icon.Check}" Size="14" Margin="0,0,6,0" />
-                                        <TextBlock Text="{Binding CommitImportButtonLabel}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
+                                    <Button Style="{StaticResource Style.Button}"
+                                            Padding="12,0"
+                                            MinHeight="34"
+                                            Margin="0,0,8,0"
+                                            Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
+                                            IsEnabled="{Binding IsNotBusy}"
+                                            Command="{Binding DownloadMissingFromLoadedPackCommand}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ctrl:Icon Data="{StaticResource Icon.Cloud}" Size="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding MissingWorkshopCountInLoadedPack, StringFormat='云端下载缺失的 {0} 个工坊 MOD'}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
 
-                            <TextBlock Text="写入前自动快照，异常即回滚；若全部文件本机已有、仅启停不同，主按钮仍可直接应用方案配置。"
-                                       Style="{StaticResource Style.Text.Muted}"
-                                       VerticalAlignment="Center"
-                                       TextWrapping="Wrap"
-                                       Margin="0,0,12,0" />
-                        </DockPanel>
+                                    <Button Style="{StaticResource Style.Button.Primary}"
+                                            Padding="16,0"
+                                            MinHeight="34"
+                                            FontSize="{StaticResource FontSize.Body}"
+                                            IsEnabled="{Binding IsNotBusy}"
+                                            Visibility="{Binding CanCommitImport, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding CommitLoadedPackCommand}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ctrl:Icon Data="{StaticResource Icon.Check}" Size="14" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding CommitImportButtonLabel}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+
+                                <TextBlock Text="写入前自动快照，异常即回滚；若清单含 v2 冲突混搭规则与加载顺序，导入后自动同步重建。"
+                                           Style="{StaticResource Style.Text.Muted}"
+                                           VerticalAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,12,0" />
+                            </DockPanel>
+                        </StackPanel>
                     </Border>
 
                     <!-- Pixel-Virtualized Import Items List -->

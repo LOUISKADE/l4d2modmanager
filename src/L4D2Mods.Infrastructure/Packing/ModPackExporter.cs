@@ -88,14 +88,16 @@ public sealed class ModPackExporter
         });
     }
 
-    /// <summary>只构建清单，不写盘、不算大文件摘要。支持单选/多选（<paramref name="selectedStableKeys"/>）或整套已启用方案。</summary>
+    /// <summary>只构建清单，不写盘、不算大文件摘要。支持单选/多选（<paramref name="selectedStableKeys"/>）或整套已启用方案；可选携带 v2 冲突混搭规则与加载顺序。</summary>
     public (ModPackManifest Manifest, IReadOnlyList<(ModPackMember Member, string AbsolutePath)> Payloads, List<string> Log)
         BuildManifest(
             GameInstallation installation,
             string name,
             string? mode = null,
             IReadOnlySet<string>? selectedStableKeys = null,
-            IReadOnlyDictionary<string, string>? titleByKey = null)
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            IReadOnlyList<ModPackOverrideRule>? overrideRules = null,
+            IReadOnlyList<string>? loadOrder = null)
     {
         var log = new List<string>();
         var groups = _scanner.Discover(installation, log);
@@ -103,6 +105,7 @@ public sealed class ModPackExporter
 
         var items = new List<ModPackItem>();
         var payloads = new List<(ModPackMember, string)>();
+        var exportedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var group in groups)
         {
@@ -128,16 +131,33 @@ public sealed class ModPackExporter
                 continue;
             }
 
-            var displayName = titleByKey is not null && titleByKey.TryGetValue(group.Key, out var knownTitle) && !string.IsNullOrWhiteSpace(knownTitle)
+            // 若启用了本地化免热加载硬链接代理（_lm_<id>.vpk），导出时自动还原为标准 workshop:<id> 与 <id>.vpk 供好友识别
+            var stagedWid = Optimization.LocalStagingService.TryExtractWorkshopId(group.Primary.Name);
+            var effectiveKey = stagedWid is not null ? $"workshop:{stagedWid}" : group.Key;
+            if (!exportedKeys.Add(effectiveKey))
+            {
+                continue;
+            }
+
+            var effectiveWorkshopId = stagedWid ?? ModScanner.ResolveWorkshopId(group);
+            var effectiveSource = (stagedWid is not null || group.Source == ModSource.Workshop) ? "workshop" : "local";
+
+            var displayName = titleByKey is not null
+                              && (titleByKey.TryGetValue(group.Key, out var knownTitle)
+                                  || titleByKey.TryGetValue(effectiveKey, out knownTitle))
+                              && !string.IsNullOrWhiteSpace(knownTitle)
                 ? knownTitle
                 : Path.GetFileNameWithoutExtension(group.Primary.Name);
             var members = new List<ModPackMember>();
 
             foreach (var (file, role) in EnumerateGroupFilesWithRole(group))
             {
+                var memberName = stagedWid is not null && file.FullName.Equals(group.Primary.FullName, StringComparison.OrdinalIgnoreCase)
+                    ? $"{stagedWid}.vpk"
+                    : Path.GetFileName(file.FullName);
                 var member = new ModPackMember
                 {
-                    Name = Path.GetFileName(file.FullName),
+                    Name = memberName,
                     Role = role,
                     Sha256 = string.Empty,
                     Bytes = file.Length,
@@ -149,9 +169,9 @@ public sealed class ModPackExporter
 
             items.Add(new ModPackItem
             {
-                Key = group.Key,
-                WorkshopId = ModScanner.ResolveWorkshopId(group),
-                Source = group.Source == ModSource.Workshop ? "workshop" : "local",
+                Key = effectiveKey,
+                WorkshopId = effectiveWorkshopId,
+                Source = effectiveSource,
                 Title = displayName,
                 // 用户明确勾选/单独导出时，接收端需要的是「可用」的分享包，因此强制启用；
                 // 只有「整套当前方案」导出才沿用磁盘上的启停状态（并已过滤掉停用项）。
@@ -163,11 +183,22 @@ public sealed class ModPackExporter
             });
         }
 
-        log.Add($"导出条目 {items.Count} 个，物理成员 {payloads.Count} 个。");
+        // 仅保留胜出方属于本次导出范围的覆盖规则与加载顺序
+        var filteredOverrides = overrideRules?
+            .Where(r => r.ConflictPaths.Count > 0 && exportedKeys.Contains(r.WinnerKey))
+            .ToList();
+        var filteredOrder = loadOrder?
+            .Where(k => exportedKeys.Contains(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var isV2 = (filteredOverrides is { Count: > 0 }) || (filteredOrder is { Count: > 0 });
+
+        log.Add($"导出条目 {items.Count} 个，物理成员 {payloads.Count} 个{(isV2 ? $"（含 {filteredOverrides?.Count ?? 0} 条混搭规则与加载顺序，Schema v2）" : string.Empty)}。");
         log.Add("scope 一律先标 review：没有作者声明或实测证据前，不猜「全员需要」还是「仅房主」。");
 
         var manifest = new ModPackManifest
         {
+            SchemaVersion = isV2 ? 2 : 1,
             PackId = Guid.NewGuid().ToString(),
             Revision = 1,
             Name = name,
@@ -175,6 +206,8 @@ public sealed class ModPackExporter
             Purpose = "coop",
             Mode = mode,
             Items = items,
+            OverrideRules = filteredOverrides is { Count: > 0 } ? filteredOverrides : null,
+            LoadOrder = filteredOrder is { Count: > 0 } ? filteredOrder : null,
         };
 
         return (manifest, payloads, log);
@@ -188,10 +221,13 @@ public sealed class ModPackExporter
         long maxBytes = 0,
         string? mode = null,
         IReadOnlySet<string>? selectedStableKeys = null,
-        IReadOnlyDictionary<string, string>? titleByKey = null)
+        IReadOnlyDictionary<string, string>? titleByKey = null,
+        IReadOnlyList<ModPackOverrideRule>? overrideRules = null,
+        IReadOnlyList<string>? loadOrder = null)
     {
         var log = new List<string>();
-        var (manifest, payloads, buildLog) = BuildManifest(installation, name, mode, selectedStableKeys, titleByKey);
+        var (manifest, payloads, buildLog) = BuildManifest(
+            installation, name, mode, selectedStableKeys, titleByKey, overrideRules, loadOrder);
         log.AddRange(buildLog);
 
         if (manifest.Items.Count == 0)

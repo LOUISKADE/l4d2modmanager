@@ -66,6 +66,7 @@ public sealed record LibraryScanOutcome
     public LobbyClassificationReport? ScopeReport { get; init; }
     public ConflictReport? ConflictReport { get; init; }
     public IReadOnlyDictionary<string, List<string>> ConflictsByMod { get; init; } = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    public MemoryBudgetReport? MemoryBudget { get; init; }
     public required VpkReaderMetrics VpkMetrics { get; init; }
 
     public double DiscoverMs { get; init; }
@@ -272,6 +273,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
             var swEffects = Stopwatch.StartNew();
             var effects = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
+            var entriesByKey = new Dictionary<string, IReadOnlyList<VpkEntryRef>>(StringComparer.Ordinal);
             var analyzedMods = 0;
             var skippedMods = 0;
             var cacheUpdates = new List<CachedVpkEntryData>();
@@ -288,6 +290,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 try
                 {
                     var entryDetails = scanSession.ListEntryDetails(mod.PrimaryPath, cancellationToken);
+                    entriesByKey[mod.StableKey] = entryDetails;
                     var addonInfoRaw = scanSession.TryGetCachedAddonInfo(mod.PrimaryPath);
                     effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entryDetails.Select(e => e.Path), addonInfoRaw);
                     analyzedMods++;
@@ -347,6 +350,8 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 preReadAddonList: doc);
             swLobby.Stop();
 
+            var memoryBudget = MemoryBudgetAnalyzer.Analyze(queriedMods, entriesByKey, titleMap);
+
             return new PreConflictState
             {
                 Scanner = scanner,
@@ -364,6 +369,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 TitleByKey = titleMap,
                 EffectsByKey = effects,
                 ScopeReport = scopes,
+                MemoryBudget = memoryBudget,
                 DiscoverMs = swDiscover.Elapsed.TotalMilliseconds,
                 IndexMs = swIndex.Elapsed.TotalMilliseconds,
                 EffectMs = swEffects.Elapsed.TotalMilliseconds,
@@ -446,6 +452,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             ScopeReport = preConflict.ScopeReport,
             ConflictReport = conflicts,
             ConflictsByMod = pathsByMod,
+            MemoryBudget = preConflict.MemoryBudget,
             VpkMetrics = scanSession.GetMetrics(),
             DiscoverMs = preConflict.DiscoverMs,
             IndexMs = preConflict.IndexMs,
@@ -475,6 +482,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         public IReadOnlyDictionary<string, string> TitleByKey { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
         public IReadOnlyDictionary<string, ModEffectAnalysis> EffectsByKey { get; init; } = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
         public LobbyClassificationReport? ScopeReport { get; init; }
+        public MemoryBudgetReport? MemoryBudget { get; init; }
         public double DiscoverMs { get; init; }
         public double IndexMs { get; init; }
         public double EffectMs { get; init; }

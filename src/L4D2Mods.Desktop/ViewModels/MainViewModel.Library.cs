@@ -30,6 +30,96 @@ public sealed partial class MainViewModel
     partial void OnSelectedModChanged(ModItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedMod));
 
     [RelayCommand]
+    private async Task MoveSelectedModUpAsync() => await ReorderSelectedModAsync(-1);
+
+    [RelayCommand]
+    private async Task MoveSelectedModDownAsync() => await ReorderSelectedModAsync(+1);
+
+    [RelayCommand]
+    private async Task MoveSelectedModToTopAsync() => await ReorderSelectedModAsync(int.MinValue);
+
+    private async Task ReorderSelectedModAsync(int delta)
+    {
+        if (IsBusy || SelectedMod is null || string.IsNullOrWhiteSpace(SelectedMod.AddonListKey)) return;
+
+        var guard = _targetGuard.ValidateGameMutation("调整 MOD 加载优先级顺序");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许调整加载顺序。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var targetKey = SelectedMod.AddonListKey!;
+        var targetName = SelectedMod.DisplayName;
+        var lease = BeginBusy("reorder-addonlist", $"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…");
+
+        try
+        {
+            var outcome = await Task.Run(() =>
+            {
+                var reader = new L4D2Mods.Infrastructure.Configuration.AddonListReader();
+                var doc = reader.Read(installation.AddonListPath);
+                if (!doc.Exists || doc.Problem is not null)
+                {
+                    return (Ok: false, Changed: false, Message: doc.Problem ?? "缺少 addonlist.txt");
+                }
+
+                var keys = doc.Entries.Select(e => e.Key).ToList();
+                var normTarget = L4D2Mods.Infrastructure.Configuration.AddonListDocument.Normalize(targetKey);
+                var currentIdx = keys.FindIndex(k =>
+                    string.Equals(L4D2Mods.Infrastructure.Configuration.AddonListDocument.Normalize(k), normTarget, StringComparison.OrdinalIgnoreCase));
+
+                if (currentIdx < 0)
+                {
+                    return (Ok: false, Changed: false, Message: "该 MOD 尚未登记在 addonlist.txt 中，请先启用并应用更改。");
+                }
+
+                var newIdx = delta == int.MinValue
+                    ? 0
+                    : Math.Clamp(currentIdx + delta, 0, keys.Count - 1);
+
+                if (newIdx == currentIdx)
+                {
+                    return (Ok: true, Changed: false, Message: newIdx == 0 ? "该 MOD 已在加载顺序最顶部。" : "该 MOD 已在加载顺序最底部。");
+                }
+
+                var item = keys[currentIdx];
+                keys.RemoveAt(currentIdx);
+                keys.Insert(newIdx, item);
+
+                var edit = new L4D2Mods.Infrastructure.Configuration.AddonListEditor().ComputeReorder(doc, keys);
+                if (!edit.Changed)
+                {
+                    return (Ok: true, Changed: false, Message: "加载顺序未发生变化。");
+                }
+
+                var apply = new L4D2Mods.Infrastructure.Operations.AddonListApplier(
+                    L4D2Mods.Infrastructure.Operations.AddonListApplier.DefaultWorkDirectory).Apply(installation, edit, requireGameStopped: true);
+                return apply.Success
+                    ? (Ok: true, Changed: true, Message: $"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。")
+                    : (Ok: false, Changed: false, Message: apply.Error ?? "写入 addonlist.txt 失败。");
+            });
+
+            EndBusy(ref lease);
+            if (outcome.Ok && outcome.Changed)
+            {
+                Activity.Record(Services.ActivityKind.Apply, $"调整加载顺序：{targetName}", outcome.Message);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                ShowToast(outcome.Message, "success");
+            }
+            else
+            {
+                ShowToast(outcome.Message, outcome.Ok ? "info" : "warning");
+            }
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
     private void ToggleLibraryDrawer() => IsLibraryDrawerOpen = !IsLibraryDrawerOpen;
 
     [RelayCommand]

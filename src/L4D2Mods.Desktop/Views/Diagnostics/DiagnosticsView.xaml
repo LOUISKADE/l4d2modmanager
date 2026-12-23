@@ -316,6 +316,185 @@
                                         </Border>
                                     </StackPanel>
                                 </Border>
+
+                                <!-- Plugin 3: Local Staging Hardlink Proxy (Goal 1: Zero Hot-Loading) -->
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        Padding="16,12">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Badge Tone="{Binding LocalStagingTone}"
+                                                            Text="{Binding LocalStagingBadgeText}"
+                                                            ShowDot="True"
+                                                            Margin="0,0,12,0" />
+                                                <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
+                                                          AutomationProperties.Name="开关本地化免热加载硬链接代理"
+                                                          IsChecked="{Binding IsLocalStagingActive, Mode=OneWay}"
+                                                          IsEnabled="{Binding IsNotBusy}"
+                                                          Command="{Binding ToggleLocalStagingPluginCommand}" />
+                                            </StackPanel>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock Text="本地化免热加载代理 (NTFS 硬链接)" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding LocalStagingStatusSummary}"
+                                                           Style="{StaticResource Style.Text.Muted}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <Button Style="{StaticResource Style.Button.Ghost}"
+                                                    Content="同步最新工坊硬链接"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    IsEnabled="{Binding IsNotBusy}"
+                                                    Command="{Binding SyncLocalStagingPluginCommand}" />
+                                            <Button Style="{StaticResource Style.Button.Danger}"
+                                                    Content="一键还原标准工坊模式"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    Margin="8,0,0,0"
+                                                    Visibility="{Binding IsLocalStagingActive, Converter={StaticResource BoolToVis}}"
+                                                    IsEnabled="{Binding IsNotBusy}"
+                                                    Command="{Binding DisableLocalStagingPluginCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Plugin 4: Cosmetic/Audio VPK Smart Bundler (Goal 2: Faster Mounting) -->
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        Padding="16,12">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Badge Tone="{Binding VpkBundleTone}"
+                                                            Text="{Binding VpkBundleBadgeText}"
+                                                            ShowDot="True"
+                                                            Margin="0,0,12,0" />
+                                                <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
+                                                          AutomationProperties.Name="开关外观与音效 VPK 合包加速"
+                                                          IsChecked="{Binding IsVpkBundleActive, Mode=OneWay}"
+                                                          IsEnabled="{Binding IsNotBusy}"
+                                                          Command="{Binding ToggleVpkBundlePluginCommand}" />
+                                            </StackPanel>
+                                            <StackPanel Margin="0,0,12,0">
+                                                <TextBlock Text="外观 / 音效 VPK 合包加速引擎" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding VpkBundleStatusSummary}"
+                                                           Style="{StaticResource Style.Text.Muted}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+
+                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                            <Button Style="{StaticResource Style.Button.Ghost}"
+                                                    Content="重新合包"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    IsEnabled="{Binding IsNotBusy}"
+                                                    Command="{Binding BuildVpkBundlesCommand}" />
+                                            <Button Style="{StaticResource Style.Button.Danger}"
+                                                    Content="一键拆包还原"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    Margin="8,0,0,0"
+                                                    Visibility="{Binding IsVpkBundleActive, Converter={StaticResource BoolToVis}}"
+                                                    IsEnabled="{Binding IsNotBusy}"
+                                                    Command="{Binding RemoveVpkBundlesCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Launch Options & 32-bit Engine Memory Health Card -->
+                    <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
+                        <Grid>
+                            <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
+                                    BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                    CornerRadius="{StaticResource Radius.M}"
+                                    IsHitTestVisible="False" />
+                            <StackPanel>
+                                <DockPanel Margin="16,12,16,12">
+                                    <ctrl:Badge DockPanel.Dock="Right"
+                                                Tone="{Binding MemoryBudgetTone}"
+                                                Text="{Binding MemoryBudgetBadgeText}"
+                                                ShowDot="True" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Icon Data="{StaticResource Icon.Play}"
+                                                   Size="15"
+                                                   Foreground="{DynamicResource Brush.Text.Secondary}"
+                                                   Margin="0,0,8,0" />
+                                        <TextBlock Text="启动提速参数与 32 位内存健康度" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Launch Options -->
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        Padding="16,12">
+                                    <StackPanel>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                                      Content="跳过开场动画 (-novid，省 12~14 秒)"
+                                                      IsChecked="{Binding LaunchSkipIntro, Mode=TwoWay}"
+                                                      Margin="0,0,16,6" />
+                                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                                      Content="开启控制台 (-console)"
+                                                      IsChecked="{Binding LaunchEnableConsole, Mode=TwoWay}"
+                                                      Margin="0,0,16,6" />
+                                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                                      Content="高优先级 (-high)"
+                                                      IsChecked="{Binding LaunchHighPriority, Mode=TwoWay}"
+                                                      Margin="0,0,16,6" />
+                                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                                      Content="低血腥省内存 (-lv)"
+                                                      IsChecked="{Binding LaunchLowViolence, Mode=TwoWay}"
+                                                      Margin="0,0,16,6" />
+                                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                                      Content="排错日志模式 (-condebug)"
+                                                      ToolTip="仅在排查闪退时开启，平时保持关闭可避免 console.log 膨胀"
+                                                      IsChecked="{Binding LaunchInDebugMode, Mode=TwoWay}"
+                                                      Margin="0,0,0,6" />
+                                        </WrapPanel>
+                                        <TextBox Style="{StaticResource Style.TextBox}"
+                                                 Text="{Binding CustomLaunchArguments, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="附加自定义启动参数（例如 -windowed -noborder）"
+                                                 Margin="0,0,0,6" />
+                                        <TextBlock Style="{StaticResource Style.Text.Mono}"
+                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                   Text="{Binding EffectiveLaunchArgsPreview, StringFormat='当前生效参数：{0}'}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 32-bit Memory Health & Broken Placeholder Cleanup -->
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        Padding="16,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding MemoryBudgetHeadline}"
+                                                   Style="{StaticResource Style.Text.Body}"
+                                                   FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding MemoryBudgetAdvice}"
+                                                   Style="{StaticResource Style.Text.Muted}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" />
+                                        <Button Style="{StaticResource Style.Button}"
+                                                HorizontalAlignment="Left"
+                                                Margin="0,8,0,0"
+                                                Padding="10,0"
+                                                Content="一键停用损坏与无效占位包"
+                                                IsEnabled="{Binding IsNotBusy}"
+                                                Visibility="{Binding HasBrokenOrPlaceholderMods, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding CleanupBrokenPlaceholdersCommand}" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Grid>
                     </Border>

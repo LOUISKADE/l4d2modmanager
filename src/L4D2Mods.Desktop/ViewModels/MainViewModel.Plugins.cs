@@ -15,6 +15,15 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _isVmtFixFilesExpanded;
     [ObservableProperty] private bool _isCoopFastJoinFilesExpanded;
 
+    // 目标 1：本地化免热加载硬链接代理
+    [ObservableProperty] private bool _isLocalStagingActive;
+    [ObservableProperty] private int _localStagingOutOfSyncCount;
+    [ObservableProperty] private string _localStagingStatusSummary = "把已启用工坊 VPK 零空间硬链接至 addons 根目录，消除进游戏主菜单热加载等待与离线清表。";
+
+    // 目标 2：外观/音效 VPK 智能合包加速
+    [ObservableProperty] private bool _isVpkBundleActive;
+    [ObservableProperty] private string _vpkBundleStatusSummary = "按优先级将零散外观/音效小包无损合并为 1~2 个大包，缩短引擎挂载链，随时可一键拆包还原。";
+
     public bool IsCoopFastJoinInstalled => CoopFastJoinState == CoopFastJoinState.Installed;
     public bool IsCoopFastJoinPartial => CoopFastJoinState == CoopFastJoinState.PartiallyInstalled;
     public bool HasAnyCoopFastJoinConfig => CoopFastJoinState != CoopFastJoinState.NotInstalled;
@@ -23,6 +32,36 @@ public sealed partial class MainViewModel
 
     /// <summary>v3.0 语义状态色调（§4.6：Ok=已生效 / Neutral=未安装）。</summary>
     public Tone VmtFixStateTone => IsVmtFixInstalled ? Tone.Ok : Tone.Neutral;
+
+    public string LocalStagingBadgeText => IsLocalStagingActive
+        ? (LocalStagingOutOfSyncCount > 0 ? $"有 {LocalStagingOutOfSyncCount} 项待同步" : "免热加载中")
+        : "未开启";
+    public Tone LocalStagingTone => IsLocalStagingActive
+        ? (LocalStagingOutOfSyncCount > 0 ? Tone.Pending : Tone.Ok)
+        : Tone.Neutral;
+
+    public string VpkBundleBadgeText => IsVpkBundleActive ? "合包生效中" : "未合包";
+    public Tone VpkBundleTone => IsVpkBundleActive ? Tone.Ok : Tone.Neutral;
+
+    partial void OnIsLocalStagingActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(LocalStagingBadgeText));
+        OnPropertyChanged(nameof(LocalStagingTone));
+        NotifyHomeHeroPropertiesChanged();
+    }
+
+    partial void OnLocalStagingOutOfSyncCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(LocalStagingBadgeText));
+        OnPropertyChanged(nameof(LocalStagingTone));
+    }
+
+    partial void OnIsVpkBundleActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(VpkBundleBadgeText));
+        OnPropertyChanged(nameof(VpkBundleTone));
+        NotifyHomeHeroPropertiesChanged();
+    }
 
     public string CoopFastJoinStateBadgeText => CoopFastJoinState switch
     {
@@ -112,6 +151,9 @@ public sealed partial class MainViewModel
         {
             IsVmtFixInstalled = false;
             CoopFastJoinState = CoopFastJoinState.NotInstalled;
+            IsLocalStagingActive = false;
+            LocalStagingOutOfSyncCount = 0;
+            IsVpkBundleActive = false;
             return;
         }
 
@@ -126,6 +168,189 @@ public sealed partial class MainViewModel
         else
         {
             _lastVmtFixDetailedSummary = null;
+        }
+
+        var staging = _localStagingService.InspectStatus(_installation);
+        IsLocalStagingActive = staging.IsActive;
+        LocalStagingOutOfSyncCount = staging.OutOfSyncCount;
+        LocalStagingStatusSummary = staging.Summary;
+
+        var bundle = _vpkBundleService.InspectStatus(_installation);
+        IsVpkBundleActive = bundle.IsActive;
+        VpkBundleStatusSummary = bundle.Summary;
+    }
+
+    [RelayCommand]
+    private async Task ToggleLocalStagingPluginAsync()
+    {
+        if (IsLocalStagingActive)
+        {
+            await DisableLocalStagingPluginAsync();
+        }
+        else
+        {
+            await SyncLocalStagingPluginAsync();
+        }
+    }
+
+    [RelayCommand]
+    private async Task SyncLocalStagingPluginAsync()
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("开启或同步本地化免热加载");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许写入。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var lease = BeginBusy("local-staging-sync", "正在通过 NTFS 硬链接同步工坊 MOD 至本地目录…");
+        try
+        {
+            var res = await Task.Run(() => _localStagingService.EnableAndSync(installation, requireGameStopped: true));
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "开启/同步本地化免热加载", $"代理 {res.StagedCount} 个工坊 MOD");
+                ShowToast(res.Message ?? "已完成本地化免热加载同步。", "success");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            ShowToast(res.Error ?? "本地化同步失败。", "warning");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"本地化同步异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private async Task DisableLocalStagingPluginAsync()
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("还原标准工坊加载模式");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许还原。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var lease = BeginBusy("local-staging-restore", "正在还原工坊条目并清理本地硬链接代理…");
+        try
+        {
+            var res = await Task.Run(() => _localStagingService.DisableAndRestore(installation, requireGameStopped: true));
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "还原标准工坊加载模式", $"还原 {res.RestoredCount} 项");
+                ShowToast(res.Message ?? "已还原为标准工坊加载模式。", "success");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            ShowToast(res.Error ?? "还原失败。", "error");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"还原异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleVpkBundlePluginAsync()
+    {
+        if (IsVpkBundleActive)
+        {
+            await RemoveVpkBundlesAsync();
+        }
+        else
+        {
+            await BuildVpkBundlesAsync();
+        }
+    }
+
+    [RelayCommand]
+    private async Task BuildVpkBundlesAsync()
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("执行外观/音效 VPK 合包加速");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许合包。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var lease = BeginBusy("vpk-bundle-build", "正在流式无损合并安全的外观/音效小包…");
+        try
+        {
+            var res = await Task.Run(() => _vpkBundleService.BuildBundles(installation, requireGameStopped: true));
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "开启 VPK 合包加速", $"合并 {res.ConsolidatedModCount} 个小包为 {res.BundleFileCount} 个大包");
+                ShowToast(res.Message ?? "合包加速完成。", "success");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            ShowToast(res.Error ?? "合包失败。", "warning");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"合包异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
+    private async Task RemoveVpkBundlesAsync()
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("拆包还原原始 MOD");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许拆包。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var lease = BeginBusy("vpk-bundle-remove", "正在拆包并还原所有原始外观/音效 MOD…");
+        try
+        {
+            var res = await Task.Run(() => _vpkBundleService.RemoveBundles(installation, requireGameStopped: true));
+            if (res.Success)
+            {
+                Activity.Record(ActivityKind.Plugin, "拆包还原原始 MOD", $"还原 {res.ConsolidatedModCount} 项");
+                ShowToast(res.Message ?? "已一键拆包还原。", "success");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                return;
+            }
+
+            ShowToast(res.Error ?? "拆包还原失败。", "error");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"拆包异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
         }
     }
 

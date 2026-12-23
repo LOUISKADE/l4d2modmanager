@@ -399,11 +399,11 @@ public sealed class ModPackInspector
             issues.Add(Error("format", $"format 必须是 {ModPackManifest.FormatId}，实际是 {manifest.Format}。"));
         }
 
-        if (manifest.SchemaVersion != 1)
+        if (manifest.SchemaVersion is < 1 or > 2)
         {
             issues.Add(Error("schema-version",
-                manifest.SchemaVersion > 1
-                    ? $"清单版本 {manifest.SchemaVersion} 高于本程序支持的 1，需要升级。"
+                manifest.SchemaVersion > 2
+                    ? $"清单版本 {manifest.SchemaVersion} 高于本程序支持的 2，需要升级。"
                     : $"清单版本 {manifest.SchemaVersion} 非法。"));
         }
 

@@ -33,6 +33,20 @@ public sealed record ModPackManifest
     public string? Mode { get; init; }
 
     public IReadOnlyList<ModPackItem> Items { get; init; } = Array.Empty<ModPackItem>();
+
+    /// <summary>v2 扩展：结构化冲突混搭覆盖规则（好友端按需重建 _00_l4d2mods_override.vpk，不再直接打包本机补丁二进制）。</summary>
+    public IReadOnlyList<ModPackOverrideRule>? OverrideRules { get; init; }
+
+    /// <summary>v2 扩展：建议的 addonlist.txt 加载顺序（高优先级在前，使用 ModPackItem.Key）。</summary>
+    public IReadOnlyList<string>? LoadOrder { get; init; }
+}
+
+/// <summary>清单 v2 携带的一条结构化冲突覆盖规则。</summary>
+public sealed record ModPackOverrideRule
+{
+    public required IReadOnlyList<string> ConflictPaths { get; init; }
+    public required string WinnerKey { get; init; }
+    public string? WinnerTitle { get; init; }
 }
 
 /// <summary>清单里的一条 MOD。</summary>

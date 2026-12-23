@@ -457,7 +457,9 @@ public sealed partial class MainViewModel
                     desiredEnabledState: desiredEnabled,
                     expectedSha256: expectedSha,
                     expectedBytes: expectedBytes,
-                    overwriteExisting: false);
+                    overwriteExisting: false,
+                    allowVersionMismatch: AllowLatestWorkshopVersion,
+                    installAsLocalProxy: ImportWorkshopAsLocalProxy);
 
                 if (res.Success)
                 {

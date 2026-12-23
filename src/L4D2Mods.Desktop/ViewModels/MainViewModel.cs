@@ -55,6 +55,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly bool _hasInjectedOverrideService;
     private ConflictOverrideService _overrideService;
     private readonly SafehousePluginService _pluginService = new();
+    private readonly LocalStagingService _localStagingService = new();
+    private readonly VpkBundleService _vpkBundleService = new();
     private readonly SteamWorkshopUnsubscriber _unsubscriber = new();
     private readonly CrashAnalyzer _crashAnalyzer = new();
     private readonly List<ModItemViewModel> _allMods = new();
@@ -507,6 +509,7 @@ public sealed partial class MainViewModel : ObservableObject
             ActiveOverrideRuleCount = _overrideService.LoadRules().Count;
             HasOrphanOverridePatchFile = ActiveOverrideRuleCount == 0
                 && File.Exists(Path.Combine(installation.AddonsRoot, ConflictOverrideService.PatchFileName));
+            LatestMemoryBudget = scanOutcome.MemoryBudget;
             RefreshMissingOverrideSourceStatus();
             RefreshSafehousePluginState();
             UpdateStats();

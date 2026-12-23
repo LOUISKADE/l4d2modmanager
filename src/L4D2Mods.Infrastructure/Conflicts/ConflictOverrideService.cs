@@ -491,6 +491,208 @@ public sealed class ConflictOverrideService
     }
 
     /// <summary>
+    /// 批量应用多组冲突覆盖预览（一键自动解决全部安全冲突 / 好友联机包 v2 重建混搭补丁）：
+    /// 仅取一次双锁、打包一次 _00_l4d2mods_override.vpk、提交一次三文件原子事务。
+    /// </summary>
+    public OverrideApplyResult ApplyOverridesBatch(
+        GameInstallation installation,
+        IReadOnlyList<OverridePreview> previews,
+        bool requireGameStopped = true)
+    {
+        if (previews is null || previews.Count == 0)
+        {
+            return new OverrideApplyResult { Success = false, Error = "没有需要应用的覆盖预览。" };
+        }
+
+        var allowed = previews.Where(p => p.Allowed).ToList();
+        if (allowed.Count == 0)
+        {
+            return new OverrideApplyResult { Success = false, Error = "所选冲突项均为逻辑/脚本硬拦截，无可安全混盖项。" };
+        }
+
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再批量生成覆盖补丁。" };
+        }
+
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+
+        try
+        {
+            using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override-batch");
+            if (!manifestLock.IsHeld)
+            {
+                throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
+            }
+
+            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-batch-addonlist");
+            if (!configLock.IsHeld)
+            {
+                throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
+            }
+
+            var existingRules = ReadRulesForUpdate(patchPath);
+            var warnings = new List<string>();
+            var allIncomingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var previewItems = new List<(OverridePreview Preview, List<string> Paths)>(allowed.Count);
+            foreach (var preview in allowed)
+            {
+                if (!File.Exists(preview.WinnerVpkPath)) continue;
+                var paths = ExtractNormalizedConflictPaths(preview);
+                if (paths.Count == 0) continue;
+                foreach (var p in paths) allIncomingPaths.Add(p);
+                previewItems.Add((preview, paths));
+            }
+
+            if (previewItems.Count == 0)
+            {
+                return new OverrideApplyResult { Success = false, Error = "覆盖规则路径为空或胜出方 VPK 不存在。" };
+            }
+
+            var nextRules = new List<OverrideRuleRecord>();
+            var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var oldRule in existingRules)
+            {
+                var oldPaths = SplitConflictPaths(oldRule.ConflictPath);
+                if (oldPaths.Count == 0) continue;
+                var remaining = oldPaths.Where(p => !allIncomingPaths.Contains(p)).ToList();
+                if (remaining.Count == 0) continue;
+
+                if (remaining.Count == oldPaths.Count && oldPaths.Count == 1)
+                {
+                    var singlePath = remaining[0];
+                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                    {
+                        fallbackFromExistingPatch.Add(singlePath);
+                        warnings.Add($"历史规则（{oldRule.WinnerDisplayName}）源 VPK 已不存在，已沿用现有补丁副本。");
+                        nextRules.Add(oldRule with { ConflictPath = singlePath });
+                    }
+                    else
+                    {
+                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, singlePath, ClassifyTier(singlePath), throwOnReadError: true);
+                        nextRules.Add(oldRule with { ConflictPath = singlePath, BundledFiles = deps });
+                    }
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
+                    {
+                        var remKey = string.Join("|", remaining);
+                        fallbackFromExistingPatch.Add(remKey);
+                        nextRules.Add(oldRule with { ConflictPath = remKey });
+                        continue;
+                    }
+
+                    foreach (var remPath in remaining)
+                    {
+                        var deps = ResolveDependencyPaths(oldRule.WinnerVpkPath, remPath, ClassifyTier(remPath), throwOnReadError: true);
+                        nextRules.Add(new OverrideRuleRecord
+                        {
+                            ConflictPath = remPath,
+                            WinnerStableKey = oldRule.WinnerStableKey,
+                            WinnerVpkPath = oldRule.WinnerVpkPath,
+                            WinnerDisplayName = oldRule.WinnerDisplayName,
+                            LoserDisplayNames = oldRule.LoserDisplayNames,
+                            BundledFiles = deps,
+                            CreatedUtc = oldRule.CreatedUtc,
+                        });
+                    }
+                }
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            foreach (var (preview, paths) in previewItems)
+            {
+                foreach (var targetPath in paths)
+                {
+                    var deps = ResolveDependencyPaths(preview.WinnerVpkPath, targetPath, ClassifyTier(targetPath), throwOnReadError: true);
+                    nextRules.Add(new OverrideRuleRecord
+                    {
+                        ConflictPath = targetPath,
+                        WinnerStableKey = preview.WinnerStableKey,
+                        WinnerVpkPath = preview.WinnerVpkPath,
+                        WinnerDisplayName = preview.WinnerDisplayName,
+                        LoserDisplayNames = preview.LoserDisplayNames,
+                        BundledFiles = deps,
+                        CreatedUtc = now,
+                    });
+                }
+            }
+
+            var finalRules = DeduplicateAndOrderRules(nextRules);
+            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
+            var kind = File.Exists(patchPath) ? OverrideOperationKind.Update : OverrideOperationKind.Create;
+            var (opId, journalPath) = CommitPatchWithLocksHeld(
+                installation,
+                patchPath,
+                kind,
+                finalRules,
+                mergedFiles,
+                requireGameStopped: false,
+                faultInjector: null);
+
+            return new OverrideApplyResult
+            {
+                Success = true,
+                PatchVpkPath = patchPath,
+                TotalBundledFiles = mergedFiles.Count,
+                ActiveRuleCount = finalRules.Count,
+                OperationId = opId,
+                JournalPath = journalPath,
+                Warnings = warnings,
+            };
+        }
+        catch (Exception ex)
+        {
+            return new OverrideApplyResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>强制把管理器托管补丁（_00_l4d2mods_override.vpk 与 _01_l4d2mods_vmt_fix.vpk）置顶至 addonlist.txt 首部。</summary>
+    public bool PromoteManagedPatchesToTop(GameInstallation installation, out string? error, bool requireGameStopped = true)
+    {
+        error = null;
+        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        {
+            error = "L4D2 正在运行，请先退出游戏后再调整加载顺序。";
+            return false;
+        }
+
+        try
+        {
+            var reader = new AddonListReader();
+            var doc = reader.Read(installation.AddonListPath);
+            if (!doc.Exists || doc.Problem is not null)
+            {
+                error = doc.Problem ?? "缺少 addonlist.txt。";
+                return false;
+            }
+
+            var topKeys = new[] { PatchFileName, Optimization.SafehousePluginService.VmtFixPatchFileName };
+            var reorder = new AddonListEditor().ComputeReorder(doc, topKeys);
+            if (!reorder.Changed)
+            {
+                return true;
+            }
+
+            var res = new AddonListApplier(_workDir).Apply(installation, reorder, requireGameStopped);
+            if (!res.Success)
+            {
+                error = res.Error;
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 安全移除指定的单条或多条覆盖规则（含历史胜出方 VPK 已退订删除的失效规则）。
     /// 若剩余规则为空则自动执行事务性清除；否则重建补丁并保留其余未受影响规则。
     /// </summary>

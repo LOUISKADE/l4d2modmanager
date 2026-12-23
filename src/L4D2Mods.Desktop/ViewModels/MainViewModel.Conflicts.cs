@@ -1171,6 +1171,179 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
+    private async Task AutoResolveSafeConflictsAsync(string? strategy)
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("一键智能解决全部安全冲突");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许生成覆盖补丁。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var useFocused = string.Equals(strategy, "Focused", StringComparison.OrdinalIgnoreCase);
+
+        // 收集所有尚未解决、未忽略、非无害、非逻辑阻断的可安全混盖冲突组
+        var candidates = _allConflicts
+            .Where(c => !c.IsOverridden && !c.IsIgnored && !c.IsBenign && !c.IsBlockedLogic && c.Providers.Count >= 2)
+            .ToList();
+
+        if (candidates.Count == 0)
+        {
+            ShowToast("当前没有待处理的安全资源冲突（贴图/材质/音效/模型）。", "info");
+            return;
+        }
+
+        // 建立加载顺序排名（addonlist.txt 越靠前优先级越高）与 MOD 查表
+        var rankByAddonKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (_baselineDocument is { Exists: true })
+        {
+            for (var i = 0; i < _baselineDocument.Entries.Count; i++)
+            {
+                rankByAddonKey.TryAdd(_baselineDocument.Entries[i].NormalizedKey, i);
+            }
+        }
+
+        var modsByKey = _allMods.ToDictionary(m => m.StableKey, StringComparer.Ordinal);
+        var previews = new List<OverridePreview>();
+
+        foreach (var group in candidates)
+        {
+            var validProviders = group.Providers
+                .Select(p => (Provider: p, Mod: modsByKey.TryGetValue(p.StableKey, out var m) ? m : null))
+                .Where(x => x.Mod is not null
+                            && !string.IsNullOrWhiteSpace(x.Mod.PrimaryPath)
+                            && File.Exists(x.Mod.PrimaryPath))
+                .ToList();
+
+            if (validProviders.Count < 2) continue;
+
+            // 仅自动解决纯外观/音效类（SafeCosmetic），避免静默强混高风险 3D 骨骼模型
+            var tier = group.EntryPaths.Select(ConflictOverrideService.ClassifyTier).DefaultIfEmpty(OverrideTier.BlockedLogic).Max();
+            if (tier != OverrideTier.SafeCosmetic) continue;
+
+            (ConflictProviderViewModel Provider, ModItemViewModel? Mod) winner;
+            if (useFocused)
+            {
+                // 专项小包优先策略：条目数越少越专一（例如单把武器皮肤胜过全武器合集）
+                winner = validProviders
+                    .OrderBy(x => x.Mod!.Mod.EntryCount > 0 ? x.Mod!.Mod.EntryCount : int.MaxValue)
+                    .ThenBy(x => GetRank(x.Mod!.AddonListKey))
+                    .First();
+            }
+            else
+            {
+                // 加载顺序高位优先策略：按 addonlist.txt 靠前条目胜出
+                winner = validProviders
+                    .OrderBy(x => GetRank(x.Mod!.AddonListKey))
+                    .First();
+            }
+
+            var losers = validProviders
+                .Where(x => !string.Equals(x.Provider.StableKey, winner.Provider.StableKey, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Provider.DisplayName)
+                .ToList();
+
+            var preview = _overrideService.BuildGroupPreview(
+                group.EntryPaths,
+                winner.Provider.StableKey,
+                winner.Mod!.PrimaryPath!,
+                winner.Provider.DisplayName,
+                losers);
+
+            if (preview.Allowed)
+            {
+                previews.Add(preview);
+            }
+        }
+
+        if (previews.Count == 0)
+        {
+            ShowToast("未找到可一键无损解决的纯贴图/音效安全冲突（3D 模型冲突请在矩阵中手动确认）。", "info");
+            return;
+        }
+
+        await _overrideApplyGate.WaitAsync();
+        IsPatchApplyInProgress = true;
+        var lease = BeginBusy("override-auto-resolve", $"正在一次性批量打包 {previews.Count} 组安全冲突的覆盖补丁…");
+
+        try
+        {
+            var res = await Task.Run(() => _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped: true));
+            if (res.Success)
+            {
+                ActiveOverrideRuleCount = res.ActiveRuleCount;
+                HasOrphanOverridePatchFile = false;
+                var strategyName = useFocused ? "专项小包优先" : "加载顺序高位优先";
+                Activity.Record(ActivityKind.Patch, $"一键解决 {previews.Count} 组安全冲突", $"策略：{strategyName}");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                ShowToast($"一键解决完成！按「{strategyName}」批量处理了 {previews.Count} 组安全冲突（共打包 {res.TotalBundledFiles} 个文件）。", "success");
+                return;
+            }
+
+            ShowToast($"一键解决失败：{res.Error}", "error");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"一键解决异常：{ex.Message}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+            IsPatchApplyInProgress = false;
+            _overrideApplyGate.Release();
+        }
+
+        int GetRank(string? addonKey)
+        {
+            if (string.IsNullOrWhiteSpace(addonKey)) return int.MaxValue;
+            return rankByAddonKey.TryGetValue(L4D2Mods.Infrastructure.Configuration.AddonListDocument.Normalize(addonKey), out var r)
+                ? r
+                : int.MaxValue;
+        }
+    }
+
+    [RelayCommand]
+    private async Task PromoteManagedPatchesToTopAsync()
+    {
+        if (IsBusy) return;
+        var guard = _targetGuard.ValidateGameMutation("置顶补丁加载优先级");
+        if (!guard.Allowed || guard.Installation is null)
+        {
+            ShowToast(guard.Reason ?? "当前目录状态不允许修改配置。", "warning");
+            return;
+        }
+
+        var installation = guard.Installation;
+        var lease = BeginBusy("promote-patches", "正在将覆盖补丁与 VMT 修复包置顶至 addonlist.txt 首部…");
+        try
+        {
+            var (ok, err) = await Task.Run(() =>
+            {
+                var success = _overrideService.PromoteManagedPatchesToTop(installation, out var error, requireGameStopped: true);
+                return (success, error);
+            });
+
+            if (ok)
+            {
+                Activity.Record(ActivityKind.Patch, "置顶安全屋补丁优先级");
+                EndBusy(ref lease);
+                await LoadAndIndexAsync(installation.InstallRoot);
+                ShowToast("已将覆盖补丁与着色器修复包置顶至 addonlist.txt 首部，确保最高加载优先级。", "success");
+                return;
+            }
+
+            ShowToast($"置顶失败：{err}", "error");
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+    }
+
+    [RelayCommand]
     private async Task ClearAllOverridePatchesAsync()
     {
         var guard = _targetGuard.ValidateGameMutation("清除覆盖补丁");

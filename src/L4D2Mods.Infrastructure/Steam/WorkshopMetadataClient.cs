@@ -32,14 +32,26 @@ public sealed record WorkshopSyncResult
     public required IReadOnlyDictionary<string, WorkshopItemMetadata> Items { get; init; }
 }
 
+public sealed record WorkshopCollectionResult
+{
+    public required bool Success { get; init; }
+    public string? CollectionId { get; init; }
+    public string? Title { get; init; }
+    public IReadOnlyList<string> ChildWorkshopIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyDictionary<string, WorkshopItemMetadata> ItemMetadata { get; init; } =
+        new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
+    public string? Error { get; init; }
+}
+
 /// <summary>
-/// 调用 Valve 公开的 ISteamRemoteStorage/GetPublishedFileDetails/v1/ 接口
-/// 批量拉取已知工坊条目的真实标题、简介、标签与远端更新时间（无需发布商 API Key，无需登录）。
+/// 调用 Valve 公开的 ISteamRemoteStorage/GetPublishedFileDetails/v1/ 与 GetCollectionDetails/v1/ 接口
+/// 批量拉取已知工坊条目与工坊合集的真实标题、简介、标签与远端更新时间（无需发布商 API Key，无需登录）。
 /// 离线或 Steam 不可达时自动降级返回本地缓存。
 /// </summary>
 public sealed class WorkshopMetadataClient
 {
     private const string Endpoint = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+    private const string CollectionEndpoint = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
     private const int BatchSize = 80;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -235,6 +247,138 @@ public sealed class WorkshopMetadataClient
             Error = lastError,
             Items = cache,
         };
+    }
+
+    /// <summary>从 Steam 创意工坊合集链接或纯数字 ID 中提取合集 ID。</summary>
+    public static string? TryExtractCollectionId(string? urlOrId)
+    {
+        if (string.IsNullOrWhiteSpace(urlOrId)) return null;
+        var trimmed = urlOrId.Trim();
+        if (trimmed.All(char.IsDigit))
+        {
+            return trimmed;
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(
+            trimmed,
+            @"[?&]id=(\d+)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>解析 Steam 创意工坊合集（支持 URL 或数字 ID），返回合集内全部工坊条目 ID 及元数据。</summary>
+    public async Task<WorkshopCollectionResult> FetchCollectionAsync(
+        string urlOrCollectionId,
+        HttpClient? httpOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        var collectionId = TryExtractCollectionId(urlOrCollectionId);
+        if (string.IsNullOrWhiteSpace(collectionId))
+        {
+            return new WorkshopCollectionResult
+            {
+                Success = false,
+                Error = "无法识别合集 ID，请粘贴 Steam 创意工坊合集链接（含 ?id=数字）或纯数字 ID。",
+            };
+        }
+
+        var http = httpOverride ?? SharedHttp;
+        try
+        {
+            using var content = new FormUrlEncodedContent(new[]
+            {
+                new KeyValuePair<string, string>("collectioncount", "1"),
+                new KeyValuePair<string, string>("publishedfileids[0]", collectionId),
+            });
+            using var response = await http.PostAsync(CollectionEndpoint, content, cancellationToken);
+            response.EnsureSuccessStatusCode();
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+            var childIds = new List<string>();
+            if (doc.RootElement.TryGetProperty("response", out var resp)
+                && resp.TryGetProperty("collectiondetails", out var colls)
+                && colls.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in colls.EnumerateArray())
+                {
+                    var rc = el.TryGetProperty("result", out var rp) && rp.TryGetInt32(out var code) ? code : 0;
+                    if (rc != 1)
+                    {
+                        return new WorkshopCollectionResult
+                        {
+                            Success = false,
+                            CollectionId = collectionId,
+                            Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
+                        };
+                    }
+
+                    if (el.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var child in children.EnumerateArray())
+                        {
+                            var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
+                            if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsDigit))
+                            {
+                                childIds.Add(cid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            childIds = childIds.Distinct(StringComparer.Ordinal).ToList();
+            if (childIds.Count == 0)
+            {
+                return new WorkshopCollectionResult
+                {
+                    Success = false,
+                    CollectionId = collectionId,
+                    Error = $"合集 #{collectionId} 内没有任何可导入的工坊条目。",
+                };
+            }
+
+            // 同时拉取合集自身标题与全部子条目详情（测试注入自定义 HttpClient 时跳过外网二次拉取）
+            IReadOnlyDictionary<string, WorkshopItemMetadata> metaMap = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
+            string? title = $"Steam 合集 #{collectionId}";
+            if (httpOverride is null)
+            {
+                var sync = await FetchAndCacheAsync(childIds.Prepend(collectionId), cancellationToken);
+                metaMap = sync.Items;
+                if (sync.Items.TryGetValue(collectionId, out var colMeta) && !string.IsNullOrWhiteSpace(colMeta.Title))
+                {
+                    title = colMeta.Title;
+                }
+            }
+
+            return new WorkshopCollectionResult
+            {
+                Success = true,
+                CollectionId = collectionId,
+                Title = title,
+                ChildWorkshopIds = childIds,
+                ItemMetadata = metaMap,
+            };
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new WorkshopCollectionResult
+            {
+                Success = false,
+                CollectionId = collectionId,
+                Error = "请求 Steam 合集接口超时，请检查网络或代理设置后重试。",
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new WorkshopCollectionResult
+            {
+                Success = false,
+                CollectionId = collectionId,
+                Error = $"解析合集失败：{ex.GetType().Name}: {ex.Message}",
+            };
+        }
     }
 
     private void SaveCache(Dictionary<string, WorkshopItemMetadata> cache)
