@@ -339,7 +339,36 @@ public sealed partial class MainViewModel
             new() { Id = "act:launch", Kind = PaletteItemKind.Action, Title = "启动 Left 4 Dead 2", Subtitle = "调用 Steam 启动游戏（AppID 550）", ShortcutHint = "F9", Tone = Tone.Ok, SearchKeywords = "launch play game steam", Execute = () => { if (LaunchGameCommand.CanExecute(null)) LaunchGameCommand.Execute(null); } },
             new() { Id = "act:sync", Kind = PaletteItemKind.Action, Title = "同步工坊名称与查更新", Subtitle = "拉取创意工坊真实名称与远端更新时间", SearchKeywords = "workshop sync update", Execute = () => { if (SyncWorkshopMetadataCommand.CanExecute(null)) SyncWorkshopMetadataCommand.Execute(null); } },
             new() { Id = "act:new-profile", Kind = PaletteItemKind.Action, Title = "新建配装方案", Subtitle = "打开自由挑选器创建本地方案", SearchKeywords = "profile new create", Execute = () => OpenNewProfileEditorCommand.Execute(null) },
+            new() { Id = "act:choose-bg", Kind = PaletteItemKind.Action, Title = "设置自定义背景图片…", Subtitle = "选择本地图片作为跨全主题自定义背景壁纸", SearchKeywords = "background wallpaper image 背景 壁纸 图片", Execute = () => ChooseBackgroundImageCommand.Execute(null) },
         };
+
+        if (HasCustomBackground)
+        {
+            entries.Add(new PaletteEntry
+            {
+                Id = "act:clear-bg",
+                Kind = PaletteItemKind.Action,
+                Title = "清除自定义背景图片",
+                Subtitle = "恢复当前主题纯色表面",
+                SearchKeywords = "background clear remove wallpaper 清除 背景 壁纸",
+                Execute = () => ClearBackgroundImageCommand.Execute(null),
+            });
+        }
+
+        foreach (var preset in ThemeService.AllPresets)
+        {
+            var capturedPreset = preset;
+            entries.Add(new PaletteEntry
+            {
+                Id = $"theme:{capturedPreset.Id}",
+                Kind = PaletteItemKind.Action,
+                Title = $"切换主题：{capturedPreset.DisplayName}（{capturedPreset.EnglishTag}）",
+                Subtitle = $"{capturedPreset.PolarityLabel} · {capturedPreset.Description}",
+                SearchKeywords = $"theme style 主题 风格 {capturedPreset.Id} {capturedPreset.DisplayName} {capturedPreset.EnglishTag} {capturedPreset.PolarityLabel}",
+                Tone = string.Equals(CurrentTheme, capturedPreset.Id, StringComparison.OrdinalIgnoreCase) ? Tone.Ok : Tone.Neutral,
+                Execute = () => SelectThemeCommand.Execute(capturedPreset.Id),
+            });
+        }
 
         if (HasPendingChanges)
         {

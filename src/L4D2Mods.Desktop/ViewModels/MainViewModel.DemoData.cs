@@ -4,6 +4,7 @@ using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Indexing;
 using L4D2Mods.Core.Mods;
+using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Lobby;
@@ -145,6 +146,11 @@ public sealed partial class MainViewModel
             },
         });
 
+        var uiPrefsStore = new UiPreferencesStore(Path.Combine(dataDir, UiPreferencesStore.FileName));
+        var demoThemeService = new ThemeService(uiPrefsStore);
+        var demoPreviewModeService = new PreviewModeService(uiPrefsStore);
+        var demoBackgroundService = new CustomBackgroundService(uiPrefsStore, Path.Combine(dataDir, "backgrounds"));
+
         var vm = new MainViewModel(
             conflictAnalyzer: null,
             workspaceStateStore: workspaceStore,
@@ -169,7 +175,11 @@ public sealed partial class MainViewModel
             }),
             scanCoordinator: null,
             profileStore: profileStore,
-            diskSpaceProbe: null);
+            diskSpaceProbe: null,
+            themeService: demoThemeService,
+            previewModeService: demoPreviewModeService,
+            workDirectory: dataDir,
+            backgroundService: demoBackgroundService);
 
         vm.PopulateDemoState(installation, baselineDoc, previewPaths, modCount);
 

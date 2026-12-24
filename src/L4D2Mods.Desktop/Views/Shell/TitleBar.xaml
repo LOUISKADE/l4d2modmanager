@@ -31,7 +31,7 @@
                                FontFamily="{StaticResource Font.Ui}"
                                FontSize="{StaticResource FontSize.Body}"
                                FontWeight="Bold"
-                               Foreground="{DynamicResource Brush.Text.Primary}"
+                               Foreground="{DynamicResource Brush.Text.OnBrand}"
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center" />
                 </Border>

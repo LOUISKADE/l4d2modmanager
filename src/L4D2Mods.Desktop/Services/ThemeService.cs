@@ -18,16 +18,19 @@ public sealed class ThemeService
     public ThemeService(UiPreferencesStore? preferencesStore = null)
     {
         _preferencesStore = preferencesStore ?? new UiPreferencesStore();
+        CurrentTheme = NormalizeThemeName(_preferencesStore.Load().Theme);
     }
 
-    public string CurrentTheme { get; private set; } = SafehouseTheme;
+    public string CurrentTheme { get; private set; }
+
+    public ThemePresetInfo CurrentPreset => ThemeCatalog.GetOrDefault(CurrentTheme);
+
+    public static IReadOnlyList<ThemePresetInfo> AllPresets => ThemeCatalog.All;
 
     public event Action<string>? ThemeChanged;
 
     public static string NormalizeThemeName(string? name) =>
-        string.Equals(name?.Trim(), CedaTheme, StringComparison.OrdinalIgnoreCase)
-            ? CedaTheme
-            : SafehouseTheme;
+        ThemeCatalog.Normalize(name);
 
     public static Uri BuildTokenDictionaryUri(string themeName)
     {
@@ -45,7 +48,9 @@ public sealed class ThemeService
     {
         var normalized = NormalizeThemeName(themeName);
         var app = System.Windows.Application.Current;
-        if (app is not null && app.Resources.MergedDictionaries.Count > TokenSlot)
+        if (app is not null
+            && (app.Dispatcher is null || app.Dispatcher.CheckAccess())
+            && app.Resources.MergedDictionaries.Count > TokenSlot)
         {
             var nextDict = new ResourceDictionary
             {

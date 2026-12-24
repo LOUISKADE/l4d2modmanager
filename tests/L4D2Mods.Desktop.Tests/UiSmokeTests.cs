@@ -19,13 +19,16 @@ public sealed class UiSmokeTests
             Assert.NotNull(app);
 
             var merged = app!.Resources.MergedDictionaries;
-            Assert.Equal(5, merged.Count);
+            Assert.Equal(6, merged.Count);
 
             Assert.EndsWith("Themes/Metrics.xaml", merged[0].Source?.OriginalString, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith("Themes/Icons.xaml", merged[1].Source?.OriginalString, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith("Themes/Tokens.Safehouse.xaml", merged[2].Source?.OriginalString, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith("Themes/Dpi.xaml", merged[3].Source?.OriginalString, StringComparison.OrdinalIgnoreCase);
             Assert.EndsWith("Themes/Controls/_All.xaml", merged[4].Source?.OriginalString, StringComparison.OrdinalIgnoreCase);
+            // Slot 5 为跨主题自定义背景半透明表面覆盖槽位（默认空字典，不覆盖默认主题画刷）
+            Assert.Null(merged[5].Source);
+            Assert.Empty(merged[5]);
 
             // 验证 _All.xaml 已按 §4.1/§5 完整挂载全部 10 个控件空壳字典
             var controlDicts = merged[4].MergedDictionaries;

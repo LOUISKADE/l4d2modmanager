@@ -17,14 +17,42 @@ namespace L4D2Mods.Desktop.ViewModels;
 public sealed partial class MainViewModel
 {
     private bool _appearanceEventsSubscribed;
+    private IReadOnlyList<ThemePresetItemViewModel>? _themePresetItems;
 
-    // ==================== APPEARANCE & PRIVACY SETTINGS (v3.0) ====================
+    // ==================== APPEARANCE, THEME PRESETS & CUSTOM BACKGROUND ====================
+    public IReadOnlyList<ThemePresetItemViewModel> ThemePresets
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            if (_themePresetItems is null)
+            {
+                var active = ThemeService.CurrentTheme;
+                _themePresetItems = ThemeService.AllPresets
+                    .Select(p => new ThemePresetItemViewModel(p, string.Equals(p.Id, active, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+            }
+
+            return _themePresetItems;
+        }
+    }
+
     public string CurrentTheme
     {
         get
         {
             EnsureAppearanceSubscriptions();
             return ThemeService.CurrentTheme;
+        }
+    }
+
+    public string CurrentThemeSummary
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            var preset = ThemeService.CurrentPreset;
+            return $"{preset.DisplayName} · {preset.EnglishTag}（{preset.PolarityLabel}）";
         }
     }
 
@@ -41,6 +69,115 @@ public sealed partial class MainViewModel
         ? "跟随系统（已开启动效）"
         : "跟随系统（已减弱动效）";
 
+    // 自定义背景图片（跨全主题通用）
+    public System.Windows.Media.ImageSource? CustomBackgroundImageSource
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.ImageSource;
+        }
+    }
+
+    public bool HasCustomBackground
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.HasBackground;
+        }
+    }
+
+    public string CustomBackgroundFileName
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.HasBackground
+                ? $"当前背景：{BackgroundService.ImageFileName}"
+                : "未设置背景图片（支持 PNG / JPG / WEBP / BMP，跨全部 16 套主题自动适配通透与对比度）";
+        }
+    }
+
+    public double BackgroundOpacity
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.ImageOpacity;
+        }
+        set
+        {
+            EnsureAppearanceSubscriptions();
+            BackgroundService.UpdateDisplaySettings(imageOpacity: value, persist: true);
+        }
+    }
+
+    public double BackgroundScrimOpacity
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.ScrimOpacity;
+        }
+        set
+        {
+            EnsureAppearanceSubscriptions();
+            BackgroundService.UpdateDisplaySettings(scrimOpacity: value, persist: true);
+        }
+    }
+
+    public double BackgroundPanelOpacity
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.PanelOpacity;
+        }
+        set
+        {
+            EnsureAppearanceSubscriptions();
+            BackgroundService.UpdateDisplaySettings(panelOpacity: value, persist: true);
+        }
+    }
+
+    public int BackgroundBlurRadius
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.BlurRadius;
+        }
+        set
+        {
+            EnsureAppearanceSubscriptions();
+            BackgroundService.UpdateDisplaySettings(blurRadius: value, persist: true);
+        }
+    }
+
+    public string BackgroundStretchKey
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.StretchKey;
+        }
+    }
+
+    public System.Windows.Media.Stretch BackgroundStretchMode
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.StretchMode;
+        }
+    }
+
+    public string BackgroundOpacityText => $"{(int)Math.Round(BackgroundOpacity * 100)}%";
+    public string BackgroundScrimOpacityText => $"{(int)Math.Round(BackgroundScrimOpacity * 100)}%";
+    public string BackgroundPanelOpacityText => $"{(int)Math.Round(BackgroundPanelOpacity * 100)}%";
+    public string BackgroundBlurText => BackgroundBlurRadius <= 0 ? "清晰 (0 px)" : $"柔化 {BackgroundBlurRadius} px";
+
     [RelayCommand]
     private void SelectTheme(string? themeName)
     {
@@ -51,7 +188,9 @@ public sealed partial class MainViewModel
 
         EnsureAppearanceSubscriptions();
         ThemeService.Apply(themeName);
+        SyncThemePresetSelection();
         OnPropertyChanged(nameof(CurrentTheme));
+        OnPropertyChanged(nameof(CurrentThemeSummary));
     }
 
     [RelayCommand]
@@ -68,6 +207,93 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(CurrentPreviewMode));
     }
 
+    [RelayCommand]
+    private void ChooseBackgroundImage()
+    {
+        EnsureAppearanceSubscriptions();
+        var picked = _fileDialogService.PickOpenFile(
+            title: "选择自定义背景图片",
+            filter: "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*");
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return;
+        }
+
+        var (ok, err) = BackgroundService.SetBackgroundImageFromFile(picked, copyToManagedStore: true, persist: true);
+        if (ok)
+        {
+            ShowToast($"已应用自定义背景图片「{Path.GetFileName(picked)}」，切换任意预设主题时均会自动适配遮罩与面板通透度。", "success");
+        }
+        else
+        {
+            ShowToast(err ?? "无法应用该背景图片。", "error");
+        }
+    }
+
+    [RelayCommand]
+    private void ClearBackgroundImage()
+    {
+        EnsureAppearanceSubscriptions();
+        if (!BackgroundService.HasBackground)
+        {
+            return;
+        }
+
+        BackgroundService.ClearBackground(persist: true);
+        ShowToast("已清除自定义背景图片，恢复纯色主题界面。", "info");
+    }
+
+    [RelayCommand]
+    private void SelectBackgroundStretch(string? stretchKey)
+    {
+        if (string.IsNullOrWhiteSpace(stretchKey))
+        {
+            return;
+        }
+
+        EnsureAppearanceSubscriptions();
+        BackgroundService.UpdateDisplaySettings(stretchKey: stretchKey, persist: true);
+    }
+
+    [RelayCommand]
+    private void ResetBackgroundSettings()
+    {
+        EnsureAppearanceSubscriptions();
+        BackgroundService.ResetDisplaySettings(persist: true);
+        ShowToast("已重置自定义背景图片的可见度、遮罩、面板通透度与柔化参数。", "info");
+    }
+
+    private void SyncThemePresetSelection()
+    {
+        if (_themePresetItems is null)
+        {
+            return;
+        }
+
+        var active = ThemeService.CurrentTheme;
+        foreach (var item in _themePresetItems)
+        {
+            item.IsSelected = string.Equals(item.Id, active, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void NotifyBackgroundPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(CustomBackgroundImageSource));
+        OnPropertyChanged(nameof(HasCustomBackground));
+        OnPropertyChanged(nameof(CustomBackgroundFileName));
+        OnPropertyChanged(nameof(BackgroundOpacity));
+        OnPropertyChanged(nameof(BackgroundScrimOpacity));
+        OnPropertyChanged(nameof(BackgroundPanelOpacity));
+        OnPropertyChanged(nameof(BackgroundBlurRadius));
+        OnPropertyChanged(nameof(BackgroundStretchKey));
+        OnPropertyChanged(nameof(BackgroundStretchMode));
+        OnPropertyChanged(nameof(BackgroundOpacityText));
+        OnPropertyChanged(nameof(BackgroundScrimOpacityText));
+        OnPropertyChanged(nameof(BackgroundPanelOpacityText));
+        OnPropertyChanged(nameof(BackgroundBlurText));
+    }
+
     private void EnsureAppearanceSubscriptions()
     {
         if (_appearanceEventsSubscribed)
@@ -75,14 +301,20 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (ThemeService is null || PreviewModeService is null)
+        if (ThemeService is null || PreviewModeService is null || BackgroundService is null)
         {
             return;
         }
 
         _appearanceEventsSubscribed = true;
-        ThemeService.ThemeChanged += _ => OnPropertyChanged(nameof(CurrentTheme));
+        ThemeService.ThemeChanged += _ =>
+        {
+            SyncThemePresetSelection();
+            OnPropertyChanged(nameof(CurrentTheme));
+            OnPropertyChanged(nameof(CurrentThemeSummary));
+        };
         PreviewModeService.ModeChanged += _ => OnPropertyChanged(nameof(CurrentPreviewMode));
+        BackgroundService.BackgroundChanged += NotifyBackgroundPropertiesChanged;
     }
 
     // ==================== DATA DIRECTORY & ENVIRONMENT HEALTH ====================

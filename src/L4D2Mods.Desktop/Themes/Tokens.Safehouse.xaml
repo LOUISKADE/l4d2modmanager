@@ -30,6 +30,7 @@
     <Color x:Key="Color.Text.Secondary">#FFA39E95</Color>
     <Color x:Key="Color.Text.Tertiary">#FF837E75</Color>
     <Color x:Key="Color.Text.OnAccent">#FF111113</Color>
+    <Color x:Key="Color.Text.OnBrand">#FFECE9E3</Color>
     <Color x:Key="Color.Text.Selection">#38ECE9E3</Color>
 
     <!-- Accent & Brand Colors -->
@@ -101,6 +102,7 @@
     <SolidColorBrush x:Key="Brush.Text.Secondary" Color="{StaticResource Color.Text.Secondary}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Text.Tertiary" Color="{StaticResource Color.Text.Tertiary}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Text.OnAccent" Color="{StaticResource Color.Text.OnAccent}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.OnBrand" Color="{StaticResource Color.Text.OnBrand}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Text.Selection" Color="{StaticResource Color.Text.Selection}" po:Freeze="True" />
 
     <!-- Accent & Brand Brushes -->

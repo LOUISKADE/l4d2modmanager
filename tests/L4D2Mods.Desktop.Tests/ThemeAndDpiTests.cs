@@ -250,6 +250,7 @@ public sealed class ThemeAndDpiTests
                     Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
 
                     ForceFullGarbageCollection();
+                    var managedBefore = GC.GetTotalMemory(true);
                     long workingSetBefore;
                     using (var procBefore = Process.GetCurrentProcess())
                     {
@@ -267,6 +268,7 @@ public sealed class ThemeAndDpiTests
                     Assert.Equal(expectedSafehouseBase, ((SolidColorBrush)probeBorder.Background).Color);
 
                     ForceFullGarbageCollection();
+                    var managedAfter = GC.GetTotalMemory(true);
 
                     Assert.False(firstReplacedDictRef.IsAlive, "Replaced token ResourceDictionary leaked and was not garbage collected.");
 
@@ -277,9 +279,10 @@ public sealed class ThemeAndDpiTests
                     }
 
                     var deltaBytes = workingSetAfter - workingSetBefore;
+                    var managedDeltaBytes = managedAfter - managedBefore;
                     Assert.True(
                         deltaBytes < 15L * 1024 * 1024,
-                        $"WorkingSet64 grew by {deltaBytes / (1024.0 * 1024.0):F2} MB across 50 theme roundtrips (limit < 15 MB).");
+                        $"WorkingSet64 grew by {deltaBytes / (1024.0 * 1024.0):F2} MB (managed delta {managedDeltaBytes / (1024.0 * 1024.0):F2} MB, before={workingSetBefore / (1024.0 * 1024.0):F1} MB, after={workingSetAfter / (1024.0 * 1024.0):F1} MB) across 50 theme roundtrips (limit < 15 MB).");
                 }
                 finally
                 {
@@ -439,6 +442,355 @@ public sealed class ThemeAndDpiTests
             Assert.Equal(new Duration(TimeSpan.Zero), (Duration)container["Motion.Base"]!);
             Assert.Equal(new Duration(TimeSpan.Zero), (Duration)container["Motion.Slow"]!);
         });
+    }
+
+    [Fact]
+    public void All16VibeHubThemes_have_strict_token_parity_frozen_brushes_and_hot_swap_cleanly()
+    {
+        StaTestRunner.Run(() =>
+        {
+            Assert.Equal(16, ThemeService.AllPresets.Count);
+
+            var baseline = new ResourceDictionary
+            {
+                Source = ThemeService.BuildTokenDictionaryUri(ThemeService.SafehouseTheme),
+            };
+            var baselineKeys = baseline.Keys.Cast<string>().ToHashSet(StringComparer.Ordinal);
+
+            var tempPrefsPath = Path.Combine(Path.GetTempPath(), $"l4d2mods-all16-{Guid.NewGuid():N}.json");
+            var store = new UiPreferencesStore(tempPrefsPath);
+            var themeService = new ThemeService(store);
+            var probeBorder = new Border();
+            probeBorder.SetResourceReference(Border.BackgroundProperty, "Brush.Surface.Base");
+            var probeWindow = new Window { Content = probeBorder };
+
+            try
+            {
+                var seenBaseColors = new HashSet<Color>();
+
+                foreach (var preset in ThemeService.AllPresets)
+                {
+                    Assert.Equal(preset.Id, ThemeService.NormalizeThemeName(preset.Id.ToLowerInvariant()));
+
+                    var dict = new ResourceDictionary
+                    {
+                        Source = ThemeService.BuildTokenDictionaryUri(preset.Id),
+                    };
+                    var keys = dict.Keys.Cast<string>().ToHashSet(StringComparer.Ordinal);
+                    Assert.True(baselineKeys.SetEquals(keys), $"Theme '{preset.Id}' token key set diverged from Safehouse.");
+
+                    foreach (var key in baselineKeys)
+                    {
+                        var val = dict[key];
+                        Assert.NotNull(val);
+                        Assert.Equal(baseline[key]!.GetType(), val!.GetType());
+                        if (val is Freezable freezable)
+                        {
+                            Assert.True(freezable.IsFrozen, $"Theme '{preset.Id}' token '{key}' must be frozen.");
+                        }
+
+                        if (key.StartsWith("Brush.", StringComparison.Ordinal) && val is SolidColorBrush brush)
+                        {
+                            var colorKey = "Color." + key["Brush.".Length..];
+                            Assert.True(dict.Contains(colorKey), $"Missing '{colorKey}' in theme '{preset.Id}'.");
+                            Assert.Equal((Color)dict[colorKey]!, brush.Color);
+                        }
+                    }
+
+                    // 热切换并验证窗口内 DynamicResource 与持久化均生效
+                    themeService.Apply(preset.Id, persist: true);
+                    Assert.Equal(preset.Id, themeService.CurrentTheme);
+                    Assert.Equal(preset.Id, store.Load().Theme);
+
+                    var expectedBase = (Color)dict["Color.Surface.Base"]!;
+                    Assert.Equal(expectedBase, ((SolidColorBrush)probeBorder.Background).Color);
+                    seenBaseColors.Add(expectedBase);
+                }
+
+                // 确认所有 16 套预设主题底色各具辨识度
+                Assert.True(seenBaseColors.Count >= 14, $"Expected distinct base palettes across themes, got {seenBaseColors.Count}.");
+            }
+            finally
+            {
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                probeWindow.Content = null;
+                probeWindow.Close();
+                if (File.Exists(tempPrefsPath))
+                {
+                    File.Delete(tempPrefsPath);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void CustomBackgroundService_adapts_across_dark_and_light_themes_blurs_persists_and_clears_cleanly()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-bgtest-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var prefsPath = Path.Combine(tempDir, UiPreferencesStore.FileName);
+            var managedDir = Path.Combine(tempDir, "backgrounds");
+            var sourcePng = Path.Combine(tempDir, "sample-wallpaper.png");
+            var corruptPng = Path.Combine(tempDir, "corrupt.png");
+            var badExt = Path.Combine(tempDir, "readme.txt");
+
+            WriteTestPng(sourcePng, width: 128, height: 72);
+            File.WriteAllText(corruptPng, "not-a-valid-png");
+            File.WriteAllText(badExt, "plain text");
+
+            var store = new UiPreferencesStore(prefsPath);
+            var themeService = new ThemeService(store);
+            var bgService = new CustomBackgroundService(store, managedDir);
+            bgService.AttachThemeService(themeService);
+
+            var appResources = Application.Current!.Resources;
+            var cardProbe = new Border();
+            cardProbe.SetResourceReference(Border.BackgroundProperty, "Brush.Surface.Raised");
+            var probeWindow = new Window { Content = cardProbe };
+
+            try
+            {
+                // 1) 非法扩展名与损坏图片被拒绝且保持无背景
+                Assert.False(bgService.SetBackgroundImageFromFile(badExt).Success);
+                Assert.False(bgService.SetBackgroundImageFromFile(corruptPng).Success);
+                Assert.False(bgService.HasBackground);
+
+                // 2) 设置合法背景图 -> 托管复制成功、图像冻结、槽位 5 生效半透明深色画刷
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                var setRes = bgService.SetBackgroundImageFromFile(sourcePng, copyToManagedStore: true, persist: true);
+                Assert.True(setRes.Success, setRes.Error);
+                Assert.True(bgService.HasBackground);
+                Assert.NotNull(bgService.ImageSource);
+                Assert.True(bgService.ImageSource!.IsFrozen);
+                Assert.StartsWith(managedDir, bgService.ImagePath, StringComparison.OrdinalIgnoreCase);
+
+                var darkTranslucent = Assert.IsType<SolidColorBrush>(cardProbe.Background).Color;
+                Assert.Equal(0x17, darkTranslucent.R);
+                Assert.True(darkTranslucent.A < 255 && darkTranslucent.A > 180, $"Expected translucent alpha, got {darkTranslucent.A}");
+
+                // 3) 切换至浅色 Notion 主题 -> 背景保持激活，槽位 5 自动重算为浅色半透明白卡
+                themeService.Apply("Notion", persist: true);
+                Assert.True(bgService.HasBackground);
+                var lightTranslucent = Assert.IsType<SolidColorBrush>(cardProbe.Background).Color;
+                Assert.Equal(0xFF, lightTranslucent.R);
+                Assert.Equal(0xFF, lightTranslucent.G);
+                Assert.Equal(0xFF, lightTranslucent.B);
+                Assert.True(lightTranslucent.A < 255 && lightTranslucent.A > 180);
+
+                // 4) 切换至赛博朋克深色主题 -> 槽位 5 自动重算为夜城深紫蓝半透明卡
+                themeService.Apply("Cyberpunk", persist: true);
+                var cyberTranslucent = Assert.IsType<SolidColorBrush>(cardProbe.Background).Color;
+                Assert.Equal(0x10, cyberTranslucent.R);
+                Assert.Equal(0x13, cyberTranslucent.G);
+                Assert.Equal(0x25, cyberTranslucent.B);
+                Assert.True(cyberTranslucent.A < 255);
+
+                // 5) 调整参数与纯 CPU 零 Effect 柔化模糊 -> 位图保持冻结、参数持久化
+                bgService.UpdateDisplaySettings(
+                    imageOpacity: 0.75,
+                    scrimOpacity: 0.25,
+                    panelOpacity: 0.72,
+                    blurRadius: 8,
+                    stretchKey: "Uniform",
+                    persist: true);
+                Assert.Equal(0.75, bgService.ImageOpacity, precision: 2);
+                Assert.Equal(0.25, bgService.ScrimOpacity, precision: 2);
+                Assert.Equal(0.72, bgService.PanelOpacity, precision: 2);
+                Assert.Equal(8, bgService.BlurRadius);
+                Assert.Equal(Stretch.Uniform, bgService.StretchMode);
+                Assert.NotNull(bgService.ImageSource);
+                Assert.True(bgService.ImageSource!.IsFrozen);
+
+                // 6) 新实例冷启动重载偏好 -> 100% 恢复背景图与全部参数
+                var reloaded = new CustomBackgroundService(store, managedDir);
+                reloaded.AttachThemeService(themeService);
+                try
+                {
+                    reloaded.ApplySavedSettings();
+                    Assert.True(reloaded.HasBackground);
+                    Assert.Equal(0.75, reloaded.ImageOpacity, precision: 2);
+                    Assert.Equal(0.25, reloaded.ScrimOpacity, precision: 2);
+                    Assert.Equal(0.72, reloaded.PanelOpacity, precision: 2);
+                    Assert.Equal(8, reloaded.BlurRadius);
+                    Assert.Equal("Uniform", reloaded.StretchKey);
+                }
+                finally
+                {
+                    reloaded.DetachThemeService();
+                }
+
+                // 7) 清除背景 -> 删除托管副本、清空槽位 5，恢复原主题不透明画刷
+                var managedCopyPath = bgService.ImagePath;
+                bgService.ClearBackground(persist: true);
+                Assert.False(bgService.HasBackground);
+                Assert.False(File.Exists(managedCopyPath));
+                Assert.Empty(appResources.MergedDictionaries[CustomBackgroundService.BackgroundSurfaceSlot].Keys);
+                Assert.Equal((byte)255, ((SolidColorBrush)cardProbe.Background).Color.A);
+            }
+            finally
+            {
+                bgService.ClearBackground(persist: false);
+                bgService.DetachThemeService();
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                probeWindow.Content = null;
+                probeWindow.Close();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_renders_offscreen_cleanly_across_light_dark_VibeHub_themes_with_custom_wallpaper_and_blur()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-render-themes-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var sampleImage = Path.Combine(tempDir, "wallpaper.png");
+            WriteTestPng(sampleImage, 192, 108);
+
+            var snapshotDir = Environment.GetEnvironmentVariable("L4D2MODS_THEME_SNAPSHOT_DIR");
+
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(modCount: 40);
+            var window = new MainWindow(vm, enableAutoLoad: false, enableTrayIcon: false)
+            {
+                Width = 1280,
+                Height = 800,
+            };
+            try
+            {
+                Assert.Equal(16, vm.ThemePresets.Count);
+                var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+
+                // 先在 Diagnostics 视图验证 16 套主题画廊 + 自定义背景卡片能完整 Measure/Arrange/Render
+                vm.ActiveSection = "Diagnostics";
+                var darkBaseLuma = RenderMeanLuma(root, 1280, 800, snapshotDir, "01-safehouse-diagnostics.png");
+
+                // 切到浅色 Notion 风格主题 -> 整体亮度显著上升
+                vm.SelectThemeCommand.Execute("Notion");
+                Assert.Equal("Notion", vm.CurrentTheme);
+                Assert.Single(vm.ThemePresets, p => p.IsSelected && p.Id == "Notion");
+                var lightNotionLuma = RenderMeanLuma(root, 1280, 800, snapshotDir, "02-notion-diagnostics.png");
+                Assert.True(lightNotionLuma > darkBaseLuma + 40.0, $"Expected light Notion theme to be much brighter than Safehouse dark ({lightNotionLuma:F1} vs {darkBaseLuma:F1}).");
+
+                // 加载自定义背景图 + 柔化模糊 + 跨主题切换（浅色 Brutalism -> 深色 Cyberpunk / Glass），并在 Home 视图渲染验证
+                var (ok, err) = vm.BackgroundService.SetBackgroundImageFromFile(sampleImage, persist: true);
+                Assert.True(ok, err);
+                vm.BackgroundBlurRadius = 6;
+                vm.BackgroundOpacity = 0.70;
+                vm.BackgroundScrimOpacity = 0.30;
+                vm.BackgroundPanelOpacity = 0.80;
+                Assert.True(vm.HasCustomBackground);
+
+                foreach (var themeId in new[] { "Brutalism", "Cyberpunk", "Glass", "Wabisabi" })
+                {
+                    vm.SelectThemeCommand.Execute(themeId);
+                    Assert.Equal(themeId, vm.CurrentTheme);
+                    vm.ActiveSection = "Home";
+                    var lumaHome = RenderMeanLuma(root, 1280, 800, snapshotDir, $"03-{themeId.ToLowerInvariant()}-home-wallpaper.png");
+                    Assert.True(lumaHome > 0 && lumaHome < 255);
+
+                    vm.ActiveSection = "Diagnostics";
+                    var lumaDiag = RenderMeanLuma(root, 1280, 800, snapshotDir, $"04-{themeId.ToLowerInvariant()}-diag-wallpaper.png");
+                    Assert.True(lumaDiag > 0 && lumaDiag < 255);
+                }
+
+                // 验证 Reset 与 Clear 命令能干净复原
+                vm.ResetBackgroundSettingsCommand.Execute(null);
+                Assert.Equal(0, vm.BackgroundBlurRadius);
+                Assert.Equal("UniformToFill", vm.BackgroundStretchKey);
+
+                vm.ClearBackgroundImageCommand.Execute(null);
+                Assert.False(vm.HasCustomBackground);
+            }
+            finally
+            {
+                vm.BackgroundService.ClearBackground(persist: false);
+                vm.ThemeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                window.Close();
+                vm.ShutdownOnExit();
+                scope.Dispose();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    private static double RenderMeanLuma(
+        FrameworkElement root,
+        int width,
+        int height,
+        string? snapshotDir = null,
+        string? fileName = null)
+    {
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
+        root.UpdateLayout();
+
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(root);
+
+        if (!string.IsNullOrWhiteSpace(snapshotDir) && !string.IsNullOrWhiteSpace(fileName))
+        {
+            Directory.CreateDirectory(snapshotDir);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(snapshotDir, fileName));
+            encoder.Save(fs);
+        }
+
+        var stride = width * 4;
+        var pixels = new byte[height * stride];
+        rtb.CopyPixels(pixels, stride, 0);
+
+        double sum = 0;
+        var count = 0;
+        // 按 4px 步长抽样均值亮度，兼顾精度与速度
+        for (var y = 0; y < height; y += 4)
+        {
+            for (var x = 0; x < width; x += 4)
+            {
+                var idx = y * stride + x * 4;
+                var b = pixels[idx];
+                var g = pixels[idx + 1];
+                var r = pixels[idx + 2];
+                sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                count++;
+            }
+        }
+
+        return count == 0 ? 0 : sum / count;
+    }
+
+    private static void WriteTestPng(string path, int width, int height)
+    {
+        var stride = width * 4;
+        var pixels = new byte[height * stride];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var idx = y * stride + x * 4;
+                pixels[idx] = (byte)(x * 2 % 256);     // B
+                pixels[idx + 1] = (byte)(y * 3 % 256); // G
+                pixels[idx + 2] = 0xC8;                // R
+                pixels[idx + 3] = 0xFF;                // A
+            }
+        }
+
+        var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+            width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        encoder.Save(fs);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

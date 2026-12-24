@@ -17,7 +17,13 @@ public sealed record UiPreferences(
     bool LaunchHighPriority = false,
     bool LaunchLowViolence = false,
     bool LaunchInDebugMode = false,
-    string CustomLaunchArguments = "");
+    string CustomLaunchArguments = "",
+    string BackgroundImagePath = "",
+    double BackgroundOpacity = 0.55,
+    double BackgroundScrimOpacity = 0.40,
+    double BackgroundPanelOpacity = 0.86,
+    int BackgroundBlurRadius = 0,
+    string BackgroundStretch = "UniformToFill");
 
 /// <summary>
 /// 本地界面偏好读写服务（复用 <see cref="AppDataPaths.AtomicWriteWithBackup"/> 与 <see cref="AppDataPaths.LoadJsonWithBackupFallback{T}"/>）。
@@ -83,15 +89,30 @@ public sealed class UiPreferencesStore
 
     public static UiPreferences Normalize(UiPreferences prefs)
     {
-        var theme = string.Equals(prefs.Theme?.Trim(), ThemeService.CedaTheme, StringComparison.OrdinalIgnoreCase)
-            ? ThemeService.CedaTheme
-            : ThemeService.SafehouseTheme;
+        var theme = ThemeService.NormalizeThemeName(prefs.Theme);
 
         var previewMode = prefs.PreviewMode?.Trim().ToLowerInvariant() switch
         {
             "color" => "Color",
             "privacy" => "Privacy",
             _ => "Soft",
+        };
+
+        var bgOpacity = double.IsFinite(prefs.BackgroundOpacity)
+            ? Math.Clamp(Math.Round(prefs.BackgroundOpacity, 2), 0.10, 1.00)
+            : 0.55;
+        var bgScrim = double.IsFinite(prefs.BackgroundScrimOpacity)
+            ? Math.Clamp(Math.Round(prefs.BackgroundScrimOpacity, 2), 0.00, 0.85)
+            : 0.40;
+        var bgPanel = double.IsFinite(prefs.BackgroundPanelOpacity)
+            ? Math.Clamp(Math.Round(prefs.BackgroundPanelOpacity, 2), 0.55, 1.00)
+            : 0.86;
+        var bgBlur = Math.Clamp(prefs.BackgroundBlurRadius, 0, 24);
+        var bgStretch = prefs.BackgroundStretch?.Trim().ToLowerInvariant() switch
+        {
+            "uniform" => "Uniform",
+            "fill" => "Fill",
+            _ => "UniformToFill",
         };
 
         return new UiPreferences(
@@ -102,6 +123,12 @@ public sealed class UiPreferencesStore
             prefs.LaunchHighPriority,
             prefs.LaunchLowViolence,
             prefs.LaunchInDebugMode,
-            (prefs.CustomLaunchArguments ?? string.Empty).Trim());
+            (prefs.CustomLaunchArguments ?? string.Empty).Trim(),
+            (prefs.BackgroundImagePath ?? string.Empty).Trim(),
+            bgOpacity,
+            bgScrim,
+            bgPanel,
+            bgBlur,
+            bgStretch);
     }
 }

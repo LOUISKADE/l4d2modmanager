@@ -60,7 +60,7 @@ function Test-HasForbiddenEmoji {
 }
 
 # ==============================================================================
-# Rule 1: Token parity between Themes/Tokens.Safehouse.xaml and Themes/Tokens.Ceda.xaml
+# Rule 1: Token parity across ALL Themes/Tokens.*.xaml dictionaries (baseline: Safehouse)
 # ==============================================================================
 $safehouseTokenPath = Join-Path $desktopRoot 'Themes\Tokens.Safehouse.xaml'
 $cedaTokenPath = Join-Path $desktopRoot 'Themes\Tokens.Ceda.xaml'
@@ -72,34 +72,41 @@ if (-not (Test-Path $cedaTokenPath)) {
     Add-Violation 'R1-TokenParity' $cedaTokenPath 'Missing Themes/Tokens.Ceda.xaml'
 }
 
+$allTokenFiles = Get-ChildItem -Path (Join-Path $desktopRoot 'Themes') -Filter 'Tokens.*.xaml' -File -ErrorAction SilentlyContinue | Sort-Object Name
 $safehouseKeys = @{}
-$cedaKeys = @{}
-if ((Test-Path $safehouseTokenPath) -and (Test-Path $cedaTokenPath)) {
+if (Test-Path $safehouseTokenPath) {
     try {
         $safehouseKeys = Get-XamlKeysAndTypes $safehouseTokenPath
-        $cedaKeys = Get-XamlKeysAndTypes $cedaTokenPath
-
-        foreach ($k in $safehouseKeys.Keys) {
-            if (-not $cedaKeys.ContainsKey($k)) {
-                Add-Violation 'R1-TokenParity' $cedaTokenPath "Key '$k' exists in Safehouse but missing in Ceda"
-            } elseif ($cedaKeys[$k] -ne $safehouseKeys[$k]) {
-                Add-Violation 'R1-TokenParity' $cedaTokenPath "Key '$k' type mismatch: Safehouse=$($safehouseKeys[$k]), Ceda=$($cedaKeys[$k])"
-            }
-        }
-        foreach ($k in $cedaKeys.Keys) {
-            if (-not $safehouseKeys.ContainsKey($k)) {
-                Add-Violation 'R1-TokenParity' $safehouseTokenPath "Key '$k' exists in Ceda but missing in Safehouse"
-            }
-        }
     } catch {
         Add-Violation 'R1-TokenParity' $safehouseTokenPath "Failed to parse token XAML: $($_.Exception.Message)"
     }
 
-    # Token files must not contain DynamicResource references (ADR §4.2)
-    foreach ($tokenFile in @($safehouseTokenPath, $cedaTokenPath)) {
-        $tokenText = Get-Content -LiteralPath $tokenFile -Raw -Encoding UTF8
+    foreach ($tf in $allTokenFiles) {
+        $tokenText = Get-Content -LiteralPath $tf.FullName -Raw -Encoding UTF8
         if ($tokenText -match '\{DynamicResource\b') {
-            Add-Violation 'R1-TokenLiteralOnly' $tokenFile 'DynamicResource is forbidden inside Tokens.*.xaml'
+            Add-Violation 'R1-TokenLiteralOnly' $tf.FullName 'DynamicResource is forbidden inside Tokens.*.xaml'
+        }
+
+        if ($tf.FullName -ieq $safehouseTokenPath) {
+            continue
+        }
+
+        try {
+            $themeKeys = Get-XamlKeysAndTypes $tf.FullName
+            foreach ($k in $safehouseKeys.Keys) {
+                if (-not $themeKeys.ContainsKey($k)) {
+                    Add-Violation 'R1-TokenParity' $tf.FullName "Key '$k' exists in Safehouse but missing in $($tf.Name)"
+                } elseif ($themeKeys[$k] -ne $safehouseKeys[$k]) {
+                    Add-Violation 'R1-TokenParity' $tf.FullName "Key '$k' type mismatch: Safehouse=$($safehouseKeys[$k]), $($tf.Name)=$($themeKeys[$k])"
+                }
+            }
+            foreach ($k in $themeKeys.Keys) {
+                if (-not $safehouseKeys.ContainsKey($k)) {
+                    Add-Violation 'R1-TokenParity' $tf.FullName "Extra key '$k' exists in $($tf.Name) but missing in Safehouse"
+                }
+            }
+        } catch {
+            Add-Violation 'R1-TokenParity' $tf.FullName "Failed to parse token XAML: $($_.Exception.Message)"
         }
     }
 }

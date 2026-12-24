@@ -93,6 +93,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>v3.0 缩略图预览模式服务（供主窗口与诊断设置页复用）。</summary>
     internal PreviewModeService PreviewModeService { get; }
 
+    /// <summary>跨全主题通用的自定义背景图片服务。</summary>
+    internal CustomBackgroundService BackgroundService { get; }
+
     public MainViewModel() : this(
         conflictAnalyzer: null,
         workspaceStateStore: null,
@@ -111,7 +114,8 @@ public sealed partial class MainViewModel : ObservableObject
         overrideService: null,
         themeService: null,
         previewModeService: null,
-        workDirectory: null)
+        workDirectory: null,
+        backgroundService: null)
     {
     }
 
@@ -133,7 +137,8 @@ public sealed partial class MainViewModel : ObservableObject
         ConflictOverrideService? overrideService = null,
         ThemeService? themeService = null,
         PreviewModeService? previewModeService = null,
-        string? workDirectory = null)
+        string? workDirectory = null,
+        CustomBackgroundService? backgroundService = null)
     {
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
@@ -147,6 +152,13 @@ public sealed partial class MainViewModel : ObservableObject
         _diskSpaceProbe = diskSpaceProbe;
         ThemeService = themeService ?? new ThemeService();
         PreviewModeService = previewModeService ?? new PreviewModeService();
+        BackgroundService = backgroundService ?? new CustomBackgroundService();
+        BackgroundService.AttachThemeService(ThemeService);
+        var currentApp = System.Windows.Application.Current;
+        if (backgroundService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
+        {
+            BackgroundService.ApplySavedSettings();
+        }
         _dialogService = dialogService ?? new ModalDialogService(Confirm, DispatchToUi);
         _shellService = shellService ?? new ShellService();
         _fileDialogService = fileDialogService ?? new FileDialogService();
@@ -774,6 +786,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        BackgroundService.DetachThemeService();
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();
@@ -799,6 +812,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        BackgroundService.DetachThemeService();
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();

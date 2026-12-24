@@ -30,53 +30,307 @@
                                            Size="16"
                                            Foreground="{DynamicResource Brush.Text.Secondary}"
                                            Margin="0,0,8,0" />
-                                <TextBlock Text="外观与隐私设置" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                <TextBlock Text="外观、设计风格预设与自定义背景" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                             </StackPanel>
-                            <TextBlock Text="两套主题结构同构、实时热切换零闪烁；预览图模式全局即时生效"
-                                       Style="{StaticResource Style.Text.Muted}"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"
-                                       Margin="16,0,0,0" />
+                            <ctrl:Badge DockPanel.Dock="Right"
+                                        Tone="Patched"
+                                        Text="{Binding CurrentThemeSummary}"
+                                        Margin="12,0,0,0" />
                         </DockPanel>
 
-                        <!-- Row 1: Theme Toggle -->
+                        <!-- Row 1: 16 VibeHub Design Style Preset Theme Gallery -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                 BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                 Padding="16,12">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Right"
-                                        VerticalAlignment="Center"
-                                        Background="{DynamicResource Brush.Surface.Sunken}"
-                                        BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline}"
-                                        CornerRadius="{StaticResource Radius.S}"
-                                        Padding="2">
-                                    <StackPanel Orientation="Horizontal">
-                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                                     GroupName="DiagTheme"
-                                                     Content="Safehouse（暖炭）"
-                                                     Padding="12,4"
-                                                     IsChecked="{Binding CurrentTheme, Converter={StaticResource EqToBool}, ConverterParameter=Safehouse, Mode=OneWay}"
-                                                     Command="{Binding SelectThemeCommand}"
-                                                     CommandParameter="Safehouse" />
-                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                                     GroupName="DiagTheme"
-                                                     Content="CEDA（冷石板）"
-                                                     Padding="12,4"
-                                                     Margin="2,0,0,0"
-                                                     IsChecked="{Binding CurrentTheme, Converter={StaticResource EqToBool}, ConverterParameter=Ceda, Mode=OneWay}"
-                                                     Command="{Binding SelectThemeCommand}"
-                                                     CommandParameter="Ceda" />
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="16 套同构主题实时热切换零闪烁（含深色 / 浅色 / 玻璃 / 赛博 / 复古等，亦支持 Ctrl+K 秒切）"
+                                               Style="{StaticResource Style.Text.Caption}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="预设设计风格主题（VibeHub 设计图鉴）"
+                                               Style="{StaticResource Style.Text.Body}"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <ItemsControl ItemsSource="{Binding ThemePresets}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:ThemePresetItemViewModel}">
+                                            <Button Command="{Binding DataContext.SelectThemeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    ToolTip="{Binding Description}">
+                                                <Button.Style>
+                                                    <Style TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button.ThemeCard}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="Tag" Value="Selected" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                                <StackPanel>
+                                                    <!-- Live 4-color mini UI preview swatch -->
+                                                    <Border Height="28"
+                                                            Background="{Binding SwatchBase}"
+                                                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                                                            CornerRadius="{StaticResource Radius.S}"
+                                                            Padding="5,4"
+                                                            Margin="0,0,0,7">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0"
+                                                                    Width="18"
+                                                                    CornerRadius="2"
+                                                                    Background="{Binding SwatchSurface}"
+                                                                    Margin="0,0,5,0" />
+                                                            <Border Grid.Column="1"
+                                                                    CornerRadius="2"
+                                                                    Background="{Binding SwatchSurface}"
+                                                                    Padding="4,3">
+                                                                <StackPanel VerticalAlignment="Center">
+                                                                    <Border Height="3"
+                                                                            Width="46"
+                                                                            HorizontalAlignment="Left"
+                                                                            CornerRadius="1"
+                                                                            Background="{Binding SwatchText}"
+                                                                            Opacity="0.85" />
+                                                                    <Border Height="2"
+                                                                            Width="30"
+                                                                            HorizontalAlignment="Left"
+                                                                            Margin="0,3,0,0"
+                                                                            CornerRadius="1"
+                                                                            Background="{Binding SwatchAccent}" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <Border Grid.Column="2"
+                                                                    Width="12"
+                                                                    Height="12"
+                                                                    CornerRadius="6"
+                                                                    Margin="5,0,0,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Background="{Binding SwatchBrand}" />
+                                                        </Grid>
+                                                    </Border>
+
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right"
+                                                                   Text="{Binding PolarityLabel}"
+                                                                   Style="{StaticResource Style.Text.Caption}"
+                                                                   VerticalAlignment="Center" />
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <ctrl:Icon Data="{StaticResource Icon.Check}"
+                                                                       Size="12"
+                                                                       Foreground="{DynamicResource Brush.Brand}"
+                                                                       Margin="0,0,4,0"
+                                                                       Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBlock Text="{Binding DisplayName}"
+                                                                       Style="{StaticResource Style.Text.BodyS}"
+                                                                       FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+
+                                                    <TextBlock Text="{Binding EnglishTag}"
+                                                               Style="{StaticResource Style.Text.Mono}"
+                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                               Margin="0,2,0,0"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Row 2: Cross-Theme Custom Background Wallpaper -->
+                        <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                Padding="16,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource Style.Button.Primary}"
+                                                Padding="12,0"
+                                                Command="{Binding ChooseBackgroundImageCommand}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ctrl:Icon Data="{StaticResource Icon.Cat.Texture}" Size="13" Margin="0,0,6,0" />
+                                                <TextBlock Text="选择背景图片…" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource Style.Button}"
+                                                Content="重置参数"
+                                                Padding="10,0"
+                                                Margin="8,0,0,0"
+                                                Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding ResetBackgroundSettingsCommand}" />
+                                        <Button Style="{StaticResource Style.Button.Danger}"
+                                                Content="清除背景"
+                                                Padding="10,0"
+                                                Margin="8,0,0,0"
+                                                Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding ClearBackgroundImageCommand}" />
                                     </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="自定义背景图片（跨全部主题通用）" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding CustomBackgroundFileName}"
+                                                   Style="{StaticResource Style.Text.Muted}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Live Wallpaper Fine-Tuning Panel (shown when wallpaper is active) -->
+                                <Border Margin="0,12,0,0"
+                                        Padding="14,12"
+                                        Style="{StaticResource Style.Border.Sunken}"
+                                        Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="200" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Left: Live Miniature Preview with Theme Veil -->
+                                        <Border Grid.Column="0"
+                                                Height="118"
+                                                CornerRadius="{StaticResource Radius.S}"
+                                                Background="{DynamicResource Brush.Surface.Base}"
+                                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                                ClipToBounds="True"
+                                                VerticalAlignment="Top">
+                                            <Grid>
+                                                <Image Source="{Binding CustomBackgroundImageSource}"
+                                                       Stretch="{Binding BackgroundStretchMode}"
+                                                       Opacity="{Binding BackgroundOpacity}"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <Rectangle Fill="{DynamicResource Brush.Surface.Base}"
+                                                           Opacity="{Binding BackgroundScrimOpacity}" />
+                                                <Border Margin="10"
+                                                        Padding="8,6"
+                                                        VerticalAlignment="Bottom"
+                                                        CornerRadius="{StaticResource Radius.S}"
+                                                        Background="{DynamicResource Brush.Surface.Raised}"
+                                                        BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                                        BorderThickness="{DynamicResource Dpi.Hairline}">
+                                                    <TextBlock Text="实时主题融合预览"
+                                                               Style="{StaticResource Style.Text.Caption}"
+                                                               Foreground="{DynamicResource Brush.Text.Primary}" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Right: Stretch + 4 Sliders -->
+                                        <StackPanel Grid.Column="2">
+                                            <DockPanel Margin="0,0,0,10">
+                                                <Border DockPanel.Dock="Right"
+                                                        Background="{DynamicResource Brush.Surface.Base}"
+                                                        BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                                                        CornerRadius="{StaticResource Radius.S}"
+                                                        Padding="2">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                                     GroupName="BgStretch"
+                                                                     Content="铺满裁切"
+                                                                     Padding="10,3"
+                                                                     IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=UniformToFill, Mode=OneWay}"
+                                                                     Command="{Binding SelectBackgroundStretchCommand}"
+                                                                     CommandParameter="UniformToFill" />
+                                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                                     GroupName="BgStretch"
+                                                                     Content="完整适应"
+                                                                     Padding="10,3"
+                                                                     Margin="2,0,0,0"
+                                                                     IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=Uniform, Mode=OneWay}"
+                                                                     Command="{Binding SelectBackgroundStretchCommand}"
+                                                                     CommandParameter="Uniform" />
+                                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                                     GroupName="BgStretch"
+                                                                     Content="拉伸填充"
+                                                                     Padding="10,3"
+                                                                     Margin="2,0,0,0"
+                                                                     IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=Fill, Mode=OneWay}"
+                                                                     Command="{Binding SelectBackgroundStretchCommand}"
+                                                                     CommandParameter="Fill" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <TextBlock Text="铺放模式"
+                                                           Style="{StaticResource Style.Text.BodyS}"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center" />
+                                            </DockPanel>
+
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="16" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="8" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <!-- Slider 1: Image Opacity -->
+                                                <StackPanel Grid.Row="0" Grid.Column="0">
+                                                    <DockPanel Margin="0,0,0,2">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock Text="背景图片可见度" Style="{StaticResource Style.Text.Caption}" />
+                                                    </DockPanel>
+                                                    <Slider Minimum="0.10" Maximum="1.00" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
+                                                            Value="{Binding BackgroundOpacity, Mode=TwoWay}" />
+                                                </StackPanel>
+
+                                                <!-- Slider 2: Theme Veil Scrim -->
+                                                <StackPanel Grid.Row="0" Grid.Column="2">
+                                                    <DockPanel Margin="0,0,0,2">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundScrimOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock Text="主题底色融合遮罩" Style="{StaticResource Style.Text.Caption}" />
+                                                    </DockPanel>
+                                                    <Slider Minimum="0.00" Maximum="0.85" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
+                                                            Value="{Binding BackgroundScrimOpacity, Mode=TwoWay}" />
+                                                </StackPanel>
+
+                                                <!-- Slider 3: Panel Translucency -->
+                                                <StackPanel Grid.Row="2" Grid.Column="0">
+                                                    <DockPanel Margin="0,0,0,2">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock Text="卡片与侧栏不透明度" Style="{StaticResource Style.Text.Caption}" />
+                                                    </DockPanel>
+                                                    <Slider Minimum="0.55" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
+                                                            Value="{Binding BackgroundPanelOpacity, Mode=TwoWay}" />
+                                                </StackPanel>
+
+                                                <!-- Slider 4: Zero-Effect CPU Soft Blur -->
+                                                <StackPanel Grid.Row="2" Grid.Column="2">
+                                                    <DockPanel Margin="0,0,0,2">
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock Text="背景柔化模糊（零 Effect）" Style="{StaticResource Style.Text.Caption}" />
+                                                    </DockPanel>
+                                                    <Slider Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="2" SmallChange="2" LargeChange="4"
+                                                            Value="{Binding BackgroundBlurRadius, Mode=TwoWay}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="界面主题" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
-                                    <TextBlock Text="Safehouse 暖炭默认主题与 CEDA 冷石板高对比主题自由切换，偏好随数据目录自动持久化。"
-                                               Style="{StaticResource Style.Text.Muted}"
-                                               Margin="0,2,0,0" />
-                                </StackPanel>
-                            </DockPanel>
+                            </StackPanel>
                         </Border>
 
                         <!-- Row 2: Thumbnail Preview Mode -->

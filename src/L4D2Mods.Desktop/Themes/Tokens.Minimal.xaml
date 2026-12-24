@@ -1,0 +1,148 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+                    mc:Ignorable="po">
+
+    <!-- ==================== MINIMALISM THEME TOKENS (VibeHub #1 Minimalism) ==================== -->
+    <!-- Strictly isomorphic with Tokens.Safehouse.xaml (same keys & types, frozen brushes, literals only). -->
+
+    <!-- Surface Colors -->
+    <Color x:Key="Color.Surface.Base">#FFF8F8FA</Color>
+    <Color x:Key="Color.Surface.Sunken">#FFF0F1F4</Color>
+    <Color x:Key="Color.Surface.Raised">#FFFFFFFF</Color>
+    <Color x:Key="Color.Surface.Overlay">#FFFFFFFF</Color>
+    <Color x:Key="Color.Surface.Hover">#0D0A0A0C</Color>
+    <Color x:Key="Color.Surface.Selected">#170A0A0C</Color>
+    <Color x:Key="Color.Surface.Scrim">#8C0A0A0C</Color>
+    <Color x:Key="Color.Surface.ImageDim">#59000000</Color>
+    <Color x:Key="Color.Surface.PrimaryOverlay">#18FFFFFF</Color>
+
+    <!-- Stroke & Focus Colors -->
+    <Color x:Key="Color.Stroke.Subtle">#140A0A0C</Color>
+    <Color x:Key="Color.Stroke.Default">#240A0A0C</Color>
+    <Color x:Key="Color.Stroke.Strong">#420A0A0C</Color>
+    <Color x:Key="Color.Stroke.Highlight">#CCFFFFFF</Color>
+    <Color x:Key="Color.Focus.Ring">#FF0A0A0C</Color>
+
+    <!-- Text Colors -->
+    <Color x:Key="Color.Text.Primary">#FF0A0A0C</Color>
+    <Color x:Key="Color.Text.Secondary">#FF52525B</Color>
+    <Color x:Key="Color.Text.Tertiary">#FF71717A</Color>
+    <Color x:Key="Color.Text.OnAccent">#FFFFFFFF</Color>
+    <Color x:Key="Color.Text.OnBrand">#FFFFFFFF</Color>
+    <Color x:Key="Color.Text.Selection">#2B0A0A0C</Color>
+
+    <!-- Accent & Brand Colors -->
+    <Color x:Key="Color.Accent.Primary">#FF0A0A0C</Color>
+    <Color x:Key="Color.Accent.Primary.Hover">#FF27272A</Color>
+    <Color x:Key="Color.Accent.Primary.Pressed">#FF3F3F46</Color>
+    <Color x:Key="Color.Brand">#FF18181B</Color>
+    <Color x:Key="Color.Brand.Pressed">#FF09090B</Color>
+    <Color x:Key="Color.Accent.CloseHover">#FFD92D20</Color>
+
+    <!-- Signal Colors (5 Tones x 4 Variants) -->
+    <Color x:Key="Color.Signal.Neutral">#FF64748B</Color>
+    <Color x:Key="Color.Signal.Neutral.Fg">#FF475569</Color>
+    <Color x:Key="Color.Signal.Neutral.Soft">#1764748B</Color>
+    <Color x:Key="Color.Signal.Neutral.Line">#4D64748B</Color>
+
+    <Color x:Key="Color.Signal.Pending">#FFB45309</Color>
+    <Color x:Key="Color.Signal.Pending.Fg">#FF92400E</Color>
+    <Color x:Key="Color.Signal.Pending.Soft">#1AB45309</Color>
+    <Color x:Key="Color.Signal.Pending.Line">#59B45309</Color>
+
+    <Color x:Key="Color.Signal.Patched">#FF1D4ED8</Color>
+    <Color x:Key="Color.Signal.Patched.Fg">#FF1E40AF</Color>
+    <Color x:Key="Color.Signal.Patched.Soft">#171D4ED8</Color>
+    <Color x:Key="Color.Signal.Patched.Line">#521D4ED8</Color>
+
+    <Color x:Key="Color.Signal.Ok">#FF15803D</Color>
+    <Color x:Key="Color.Signal.Ok.Fg">#FF166534</Color>
+    <Color x:Key="Color.Signal.Ok.Soft">#1715803D</Color>
+    <Color x:Key="Color.Signal.Ok.Line">#5215803D</Color>
+
+    <Color x:Key="Color.Signal.Danger">#FFDC2626</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FFB91C1C</Color>
+    <Color x:Key="Color.Signal.Danger.Soft">#17DC2626</Color>
+    <Color x:Key="Color.Signal.Danger.Line">#59DC2626</Color>
+
+    <!-- Elevation & Scrollbar Colors -->
+    <Color x:Key="Color.Shadow.Ambient">#14000000</Color>
+    <Color x:Key="Color.Shadow.Key">#24000000</Color>
+    <Color x:Key="Color.Scroll.Thumb">#260A0A0C</Color>
+    <Color x:Key="Color.Scroll.Thumb.Hover">#470A0A0C</Color>
+
+    <!-- ==================== FROZEN BRUSHES ==================== -->
+
+    <!-- Surface Brushes -->
+    <SolidColorBrush x:Key="Brush.Surface.Base" Color="{StaticResource Color.Surface.Base}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Sunken" Color="{StaticResource Color.Surface.Sunken}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Raised" Color="{StaticResource Color.Surface.Raised}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Overlay" Color="{StaticResource Color.Surface.Overlay}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Hover" Color="{StaticResource Color.Surface.Hover}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Selected" Color="{StaticResource Color.Surface.Selected}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.Scrim" Color="{StaticResource Color.Surface.Scrim}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.ImageDim" Color="{StaticResource Color.Surface.ImageDim}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Surface.PrimaryOverlay" Color="{StaticResource Color.Surface.PrimaryOverlay}" po:Freeze="True" />
+    <RadialGradientBrush x:Key="Brush.Surface.Vignette" Center="0.85,-0.1" GradientOrigin="0.85,-0.1" RadiusX="0.85" RadiusY="0.7" po:Freeze="True">
+        <GradientStop Color="#0A0A0A0C" Offset="0" />
+        <GradientStop Color="#000A0A0C" Offset="0.6" />
+    </RadialGradientBrush>
+
+    <!-- Stroke & Focus Brushes -->
+    <SolidColorBrush x:Key="Brush.Stroke.Subtle" Color="{StaticResource Color.Stroke.Subtle}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Stroke.Default" Color="{StaticResource Color.Stroke.Default}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Stroke.Strong" Color="{StaticResource Color.Stroke.Strong}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Stroke.Highlight" Color="{StaticResource Color.Stroke.Highlight}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Focus.Ring" Color="{StaticResource Color.Focus.Ring}" po:Freeze="True" />
+
+    <!-- Text Brushes -->
+    <SolidColorBrush x:Key="Brush.Text.Primary" Color="{StaticResource Color.Text.Primary}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.Secondary" Color="{StaticResource Color.Text.Secondary}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.Tertiary" Color="{StaticResource Color.Text.Tertiary}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.OnAccent" Color="{StaticResource Color.Text.OnAccent}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.OnBrand" Color="{StaticResource Color.Text.OnBrand}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Text.Selection" Color="{StaticResource Color.Text.Selection}" po:Freeze="True" />
+
+    <!-- Accent & Brand Brushes -->
+    <SolidColorBrush x:Key="Brush.Accent.Primary" Color="{StaticResource Color.Accent.Primary}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Accent.Primary.Hover" Color="{StaticResource Color.Accent.Primary.Hover}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Accent.Primary.Pressed" Color="{StaticResource Color.Accent.Primary.Pressed}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Brand" Color="{StaticResource Color.Brand}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Brand.Pressed" Color="{StaticResource Color.Brand.Pressed}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Accent.CloseHover" Color="{StaticResource Color.Accent.CloseHover}" po:Freeze="True" />
+
+    <!-- Signal Brushes -->
+    <SolidColorBrush x:Key="Brush.Signal.Neutral" Color="{StaticResource Color.Signal.Neutral}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Neutral.Fg" Color="{StaticResource Color.Signal.Neutral.Fg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Neutral.Soft" Color="{StaticResource Color.Signal.Neutral.Soft}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Neutral.Line" Color="{StaticResource Color.Signal.Neutral.Line}" po:Freeze="True" />
+
+    <SolidColorBrush x:Key="Brush.Signal.Pending" Color="{StaticResource Color.Signal.Pending}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Pending.Fg" Color="{StaticResource Color.Signal.Pending.Fg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Pending.Soft" Color="{StaticResource Color.Signal.Pending.Soft}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Pending.Line" Color="{StaticResource Color.Signal.Pending.Line}" po:Freeze="True" />
+
+    <SolidColorBrush x:Key="Brush.Signal.Patched" Color="{StaticResource Color.Signal.Patched}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Patched.Fg" Color="{StaticResource Color.Signal.Patched.Fg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Patched.Soft" Color="{StaticResource Color.Signal.Patched.Soft}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Patched.Line" Color="{StaticResource Color.Signal.Patched.Line}" po:Freeze="True" />
+
+    <SolidColorBrush x:Key="Brush.Signal.Ok" Color="{StaticResource Color.Signal.Ok}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Ok.Fg" Color="{StaticResource Color.Signal.Ok.Fg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Ok.Soft" Color="{StaticResource Color.Signal.Ok.Soft}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Ok.Line" Color="{StaticResource Color.Signal.Ok.Line}" po:Freeze="True" />
+
+    <SolidColorBrush x:Key="Brush.Signal.Danger" Color="{StaticResource Color.Signal.Danger}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Danger.Fg" Color="{StaticResource Color.Signal.Danger.Fg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Danger.Soft" Color="{StaticResource Color.Signal.Danger.Soft}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Signal.Danger.Line" Color="{StaticResource Color.Signal.Danger.Line}" po:Freeze="True" />
+
+    <!-- Elevation & Scrollbar Brushes -->
+    <SolidColorBrush x:Key="Brush.Shadow.Ambient" Color="{StaticResource Color.Shadow.Ambient}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Shadow.Key" Color="{StaticResource Color.Shadow.Key}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Scroll.Thumb" Color="{StaticResource Color.Scroll.Thumb}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Scroll.Thumb.Hover" Color="{StaticResource Color.Scroll.Thumb.Hover}" po:Freeze="True" />
+
+</ResourceDictionary>

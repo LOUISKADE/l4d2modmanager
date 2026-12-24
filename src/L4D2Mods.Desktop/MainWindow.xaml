@@ -46,6 +46,18 @@
             Background="{DynamicResource Brush.Surface.Base}"
             SnapsToDevicePixels="True">
         <Grid>
+            <!-- Cross-Theme Custom Background Wallpaper Layer (0 Effect, auto-tints with active theme Brush.Surface.Base) -->
+            <Grid IsHitTestVisible="False"
+                  ClipToBounds="True"
+                  Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}">
+                <Image Source="{Binding CustomBackgroundImageSource}"
+                       Stretch="{Binding BackgroundStretchMode}"
+                       Opacity="{Binding BackgroundOpacity}"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <Rectangle Fill="{DynamicResource Brush.Surface.Base}"
+                           Opacity="{Binding BackgroundScrimOpacity}" />
+            </Grid>
+
             <!-- Single Static Ambient Vignette (0 textures, 0 watermarks, 0 Effect) -->
             <Rectangle Fill="{DynamicResource Brush.Surface.Vignette}" IsHitTestVisible="False" />
 

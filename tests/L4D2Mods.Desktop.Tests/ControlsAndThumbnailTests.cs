@@ -325,10 +325,18 @@ public sealed class ControlsAndThumbnailTests
                     Assert.Null(image.Source);
 
                     // 坏图文件应写入负缓存并保持 Image.Source == null
+                    var corruptInfo = new FileInfo(corruptFile);
+                    var corruptKey = ThumbnailCache.BuildKey(
+                        PreviewDisplayMode.Soft,
+                        128,
+                        corruptFile,
+                        corruptInfo.Length,
+                        corruptInfo.LastWriteTimeUtc.Ticks);
                     ThumbnailLoader.SetSource(image, corruptFile);
                     Assert.True(
-                        PumpUntil(() => isolatedCache.NegativeCount == 1, TimeSpan.FromSeconds(5)),
-                        "损坏图片未能写入负缓存。");
+                        PumpUntil(() => isolatedCache.TryGet(corruptKey, out var neg) && neg is null, TimeSpan.FromSeconds(5)),
+                        $"损坏图片未能写入负缓存。Neg={isolatedCache.NegativeCount}, Count={isolatedCache.Count}, Bytes={isolatedCache.CurrentBytes}, ImgSrc={image.Source?.GetType().Name ?? "null"}");
+                    Assert.True(isolatedCache.NegativeCount >= 1);
                     Assert.Null(image.Source);
                 }
                 finally
