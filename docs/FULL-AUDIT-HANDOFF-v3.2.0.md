@@ -2,7 +2,7 @@
 
 > 本文档面向外部独立审查员 / 架构师 / 跨模型二次审计，提供自已发布基线 `v3.1.0`（`7bfb4a3`）起至当前本地提交 `d399e33` 的完整变更清单、核心不变量、16 套主题 WCAG 对比度实测数据、**已知残余风险与对抗性审查清单**，以及一键回滚与隔离复现命令。
 >
-> **当前发布状态**：尚未推送（`git push`）至远端，尚未提升 `Directory.Build.props` 版本号或构建安装包，等待外部独立审查闭环后再执行修复/打包/推送。
+> **当前发布状态**：已完成全部独立审查项闭环修复（R-01 ~ R-07 及 4 项附加项）、升版至 `v3.2.0`、构建五件套发布成品并完成成品隔离启动冒烟验收（`WindowReady=2.5s, WS=233.5 MB, ExitCode=0`）。
 
 ---
 
@@ -212,3 +212,17 @@ Start-Process 'src\L4D2Mods.Desktop\bin\Release\net10.0-windows\win-x64\L4D2Mods
 | **R-06** | 中低（新发现） | 精准调优 10 套主题的 `Text.Tertiary`（11px 辅助字）、`Risograph.Accent.Primary`、`OnBrand` 与 `Signal.*.Fg`，全部 16 套 × 9 组 = **144/144 达成严格 WCAG AA+（≥ 4.5:1，正文 ≥ 12.26:1）**；面板不透明度下限收紧至 `0.65`；更新设置页说明诚实提示极端壁纸配低遮罩会降低可读性；修正本文档 §3 对比度表 | `R06_All16Themes_satisfy_strict_WCAG_AA_contrast_on_primary_secondary_tertiary_accent_brand_and_signals` | 已闭环 |
 | **R-07** | 低 | `CustomBackgroundService.ToPersistedPath` 对托管目录内副本只存相对路径 `backgrounds/<file>`；`TryResolvePersistedPath` 优先解析相对路径并拦截 `..` 目录穿越，且在旧版绝对路径失效时按安全单段文件名自动回退探测当前 `_managedDirectory` | `R07_Portable_relative_path_survives_directory_move_tolerant_prefs_keeps_theme_and_bg_thread_theme_marshals` | 已闭环 |
 | **§4 附加 #1/#2/#3/#4** | 低 | ① `ThemeService.Apply` 与 `CustomBackgroundService.RefreshTranslucentSurfaceSlot` 非 UI 线程调用改为封送至 `Dispatcher.Invoke`（不再静默分裂）；② `UiPreferencesStore.DeserializeTolerant` 对单个非法/溢出数字（如 `1e400`）逐字段容错回退，保留同文件内有效主题等设置；③ 本文档 §1.1 已如实披露 `--no-incremental` 警告分布；④ 清晰上限提升至只缩不放 `2560×1600`（4K 下缩至 `2560×1440`） | 已合并纳入 `R01`、`R07` 回归并全绿通过 | 已闭环 |
+
+---
+
+## 9. `v3.2.0` 正式发布成品清单（`artifacts\release\v3.2.0\`）
+
+基于提交 `b5418a0c564b89f50542c22a4b46bd5a42dc1c7e` 构建（内含 `steam_api64.dll`，全部 3 个 EXE 均验证 `FileVersion = 3.2.0.0`、`ProductVersion = 3.2.0+b5418a0c564b89f50542c22a4b46bd5a42dc1c7e`；成品单文件桌面端在隔离临时目录启动冒烟 **PASS：`WindowReady=2.5s, WS=233.5 MB, ExitCode=0`**）：
+
+| 文件名 | 大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| `L4D2ModManager-Setup-v3.2.0-win-x64.exe` | 67,508,040 | `49fdf7cac15e6550366d5cd3ccaaf6830d44da0c8b5586ea8173b097119a9a9c` |
+| `L4D2ModManager-Portable-v3.2.0-win-x64.zip` | 66,980,143 | `0ba4e4cbb7bf2bd3928a3725e3e6ebfa6099cc439d59006bcc13d43b1230d0f0` |
+| `L4D2Mods.Desktop.exe` | 72,447,543 | `e74bd11f2a799afd0a538554f318c3fae85d3a1ec3b00ca2f3a1281ca8f8c333` |
+| `Uninstall.exe` | 129,024 | `82ef6a0a7e879bcfdd2ff8e83e0f4f44599bb3855b2453f86dfae3915bc7c2c4` |
+| `SHA256SUMS.txt` | 386 | — |
