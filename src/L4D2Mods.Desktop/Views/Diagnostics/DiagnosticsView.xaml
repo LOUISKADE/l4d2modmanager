@@ -180,7 +180,7 @@
                                                 Content="清除背景"
                                                 Padding="10,0"
                                                 Margin="8,0,0,0"
-                                                Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}"
+                                                Visibility="{Binding CanClearBackground, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding ClearBackgroundImageCommand}" />
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -313,7 +313,7 @@
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
                                                         <TextBlock Text="卡片与侧栏不透明度" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
-                                                    <Slider Minimum="0.55" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
+                                                    <Slider Minimum="0.65" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
                                                             Value="{Binding BackgroundPanelOpacity, Mode=TwoWay}" />
                                                 </StackPanel>
 

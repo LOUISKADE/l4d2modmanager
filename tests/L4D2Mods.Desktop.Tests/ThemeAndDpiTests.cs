@@ -242,22 +242,26 @@ public sealed class ThemeAndDpiTests
                     // 第 1 次切换并捕获被替换字典的 WeakReference（放进独立 NoInlining 帧防止栈槽残留强引用）
                     var firstReplacedDictRef = CaptureFirstReplacedTokenDictionary(themeService, appResources);
 
-                    // 预热 1 轮 + 排空初始化 Dispatcher 队列后记录基线工作集
+                    // 预热 20 轮使 JIT/BAML 缓存进入稳态（R-04：避免 OS WorkingSet64/PrivateMemory 段提交阶跃造成假红）
                     themeService.Apply(ThemeService.CedaTheme, persist: false);
                     Assert.Equal(expectedCedaBase, ((SolidColorBrush)probeBorder.Background).Color);
                     themeService.Apply(ThemeService.SafehouseTheme, persist: false);
                     Assert.Equal(expectedSafehouseBase, ((SolidColorBrush)probeBorder.Background).Color);
-                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
 
-                    ForceFullGarbageCollection();
-                    var managedBefore = GC.GetTotalMemory(true);
-                    long workingSetBefore;
-                    using (var procBefore = Process.GetCurrentProcess())
+                    for (var w = 0; w < 20; w++)
                     {
-                        workingSetBefore = procBefore.WorkingSet64;
+                        themeService.Apply(ThemeService.CedaTheme, persist: false);
+                        themeService.Apply(ThemeService.SafehouseTheme, persist: false);
                     }
 
-                    // 连续 50 次 Ceda <-> Safehouse 往返热切换
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+                    ForceFullGarbageCollection();
+                    Assert.False(firstReplacedDictRef.IsAlive, "Replaced token ResourceDictionary leaked and was not garbage collected.");
+
+                    var managedBefore = GC.GetTotalMemory(true);
+                    var heapBefore = GC.GetGCMemoryInfo().HeapSizeBytes;
+
+                    // 稳态下再连续执行 50 次 Ceda <-> Safehouse 往返热切换（100 次资源字典热替换）
                     for (var i = 0; i < 50; i++)
                     {
                         themeService.Apply(ThemeService.CedaTheme, persist: false);
@@ -269,20 +273,16 @@ public sealed class ThemeAndDpiTests
 
                     ForceFullGarbageCollection();
                     var managedAfter = GC.GetTotalMemory(true);
+                    var heapAfter = GC.GetGCMemoryInfo().HeapSizeBytes;
 
-                    Assert.False(firstReplacedDictRef.IsAlive, "Replaced token ResourceDictionary leaked and was not garbage collected.");
-
-                    long workingSetAfter;
-                    using (var procAfter = Process.GetCurrentProcess())
-                    {
-                        workingSetAfter = procAfter.WorkingSet64;
-                    }
-
-                    var deltaBytes = workingSetAfter - workingSetBefore;
                     var managedDeltaBytes = managedAfter - managedBefore;
+                    var heapDeltaBytes = heapAfter - heapBefore;
                     Assert.True(
-                        deltaBytes < 15L * 1024 * 1024,
-                        $"WorkingSet64 grew by {deltaBytes / (1024.0 * 1024.0):F2} MB (managed delta {managedDeltaBytes / (1024.0 * 1024.0):F2} MB, before={workingSetBefore / (1024.0 * 1024.0):F1} MB, after={workingSetAfter / (1024.0 * 1024.0):F1} MB) across 50 theme roundtrips (limit < 15 MB).");
+                        managedDeltaBytes < 4L * 1024 * 1024,
+                        $"Managed live bytes grew by {managedDeltaBytes / (1024.0 * 1024.0):F2} MB across 50 steady-state theme roundtrips (limit < 4 MB).");
+                    Assert.True(
+                        heapDeltaBytes < 8L * 1024 * 1024,
+                        $"GC HeapSizeBytes grew by {heapDeltaBytes / (1024.0 * 1024.0):F2} MB (managed live delta {managedDeltaBytes / (1024.0 * 1024.0):F2} MB) across 50 steady-state theme roundtrips (limit < 8 MB).");
                 }
                 finally
                 {
@@ -787,6 +787,428 @@ public sealed class ThemeAndDpiTests
 
         var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
             width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        encoder.Save(fs);
+    }
+
+    [Fact]
+    public void R01_CustomBackground_shrink_only_never_upscales_small_or_tall_and_rejects_pixel_bombs()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-r01-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var smallPng = Path.Combine(tempDir, "small_128x72.png");
+            var tallPng = Path.Combine(tempDir, "tall_16x128.png");
+            var extremeStripPng = Path.Combine(tempDir, "strip_16x1280.png");
+            var fourKPng = Path.Combine(tempDir, "uhd_3840x2160.png");
+            var bombPng = Path.Combine(tempDir, "bomb_6000x5000.png");
+
+            WriteTestPng(smallPng, 128, 72);
+            WriteTestPng(tallPng, 16, 128);
+            WriteTestPng(extremeStripPng, 16, 1280);
+            WriteSolidIndexedPng(fourKPng, 3840, 2160);
+            WriteSolidIndexedPng(bombPng, 6000, 5000); // 30 MP > 24 MP 上限，但压缩体积仅几十 KB
+
+            // 1) 小图绝不放大：128x72 清晰与柔化均保持原尺寸 128x72
+            var smallSharp = CustomBackgroundService.TryLoadFrozenBitmap(smallPng, blurRadius: 0);
+            Assert.NotNull(smallSharp);
+            Assert.Equal(128, smallSharp!.PixelWidth);
+            Assert.Equal(72, smallSharp.PixelHeight);
+
+            var smallBlur = CustomBackgroundService.TryLoadFrozenBitmap(smallPng, blurRadius: 6);
+            Assert.NotNull(smallBlur);
+            Assert.Equal(128, smallBlur!.PixelWidth);
+            Assert.Equal(72, smallBlur.PixelHeight);
+
+            // 2) 细长图 16x128（8:1）绝不放大到 1920x15360（112.5 MiB），保持原生 16x128（8 KB）
+            var tallSharp = CustomBackgroundService.TryLoadFrozenBitmap(tallPng, blurRadius: 0);
+            Assert.NotNull(tallSharp);
+            Assert.Equal(16, tallSharp!.PixelWidth);
+            Assert.Equal(128, tallSharp.PixelHeight);
+
+            // 3) 4K 3840x2160 按宽高双上限等比缩小：清晰 <= 2560x1600 -> 2560x1440，柔化 <= 960x600 -> 960x540
+            var uhdSharp = CustomBackgroundService.TryLoadFrozenBitmap(fourKPng, blurRadius: 0);
+            Assert.NotNull(uhdSharp);
+            Assert.Equal(2560, uhdSharp!.PixelWidth);
+            Assert.Equal(1440, uhdSharp.PixelHeight);
+
+            var uhdBlur = CustomBackgroundService.TryLoadFrozenBitmap(fourKPng, blurRadius: 4);
+            Assert.NotNull(uhdBlur);
+            Assert.Equal(960, uhdBlur!.PixelWidth);
+            Assert.Equal(540, uhdBlur.PixelHeight);
+
+            // 4) 病态宽高比（80:1）与超像素炸弹（30 MP > 24 MP）在元数据阶段直接拦截
+            var stripInspect = CustomBackgroundService.InspectAndValidateImageFile(extremeStripPng);
+            Assert.False(stripInspect.Valid);
+            Assert.Contains("宽高比", stripInspect.Error);
+            Assert.Null(CustomBackgroundService.TryLoadFrozenBitmap(extremeStripPng, blurRadius: 0));
+
+            var bombInspect = CustomBackgroundService.InspectAndValidateImageFile(bombPng);
+            Assert.False(bombInspect.Valid);
+            Assert.Contains("像素总数", bombInspect.Error);
+            Assert.Null(CustomBackgroundService.TryLoadFrozenBitmap(bombPng, blurRadius: 0));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public void R02_CustomBackground_async_blur_uses_cached_memory_base_and_vm_debounces_slider_writes()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-r02-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var samplePng = Path.Combine(tempDir, "bg.png");
+            WriteTestPng(samplePng, 320, 180);
+
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(modCount: 16);
+            try
+            {
+                var (ok, err) = vm.BackgroundService.SetBackgroundImageFromFile(samplePng, copyToManagedStore: true, persist: true);
+                Assert.True(ok, err);
+
+                // 删除托管磁盘文件以证明内存基图缓存后调整模糊半径完全不再读盘
+                var managedCopy = vm.BackgroundService.ImagePath;
+                File.Delete(managedCopy);
+                Assert.False(File.Exists(managedCopy));
+
+                var prefsPath = Path.Combine(scope.DataDirectory, UiPreferencesStore.FileName);
+                var writeTimeBefore = File.GetLastWriteTimeUtc(prefsPath);
+
+                // 连续高频拖动 15 次滑块：不立即落盘，异步模糊完成后正确产出冻结位图
+                for (var i = 1; i <= 15; i++)
+                {
+                    vm.BackgroundOpacity = 0.20 + i * 0.05;
+                    vm.BackgroundScrimOpacity = 0.05 + i * 0.04;
+                    vm.BackgroundPanelOpacity = 0.65 + i * 0.02;
+                }
+
+                vm.BackgroundBlurRadius = 10;
+                Assert.True(vm.BackgroundService.WaitForPendingBlurAsync().Wait(TimeSpan.FromSeconds(5)));
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+
+                // 立即刷新防抖落盘：最终参数写入磁盘
+                vm.FlushPendingBackgroundPersist();
+                var store = new UiPreferencesStore(prefsPath);
+                var saved = store.Load();
+                Assert.Equal(0.95, saved.BackgroundOpacity, precision: 2);
+                Assert.Equal(0.65, saved.BackgroundScrimOpacity, precision: 2);
+                Assert.Equal(0.95, saved.BackgroundPanelOpacity, precision: 2);
+                Assert.Equal(10, saved.BackgroundBlurRadius);
+                Assert.True(File.GetLastWriteTimeUtc(prefsPath) >= writeTimeBefore);
+                Assert.NotNull(vm.CustomBackgroundImageSource);
+                Assert.True(vm.CustomBackgroundImageSource!.IsFrozen);
+            }
+            finally
+            {
+                vm.BackgroundService.ClearBackground(persist: false);
+                vm.ThemeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                vm.ShutdownOnExit();
+                scope.Dispose();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void R03_Glass_theme_panel_opacity_scales_monotonically_to_opaque_255_without_dead_zone()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-r03-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var prefsPath = Path.Combine(tempDir, UiPreferencesStore.FileName);
+            var samplePng = Path.Combine(tempDir, "bg.png");
+            WriteTestPng(samplePng, 128, 72);
+
+            var store = new UiPreferencesStore(prefsPath);
+            var themeService = new ThemeService(store);
+            var bgService = new CustomBackgroundService(store, Path.Combine(tempDir, "backgrounds"));
+            bgService.AttachThemeService(themeService);
+
+            var cardProbe = new Border();
+            cardProbe.SetResourceReference(Border.BackgroundProperty, "Brush.Surface.Raised");
+            var probeWindow = new Window { Content = cardProbe };
+            try
+            {
+                themeService.Apply("Glass", persist: false);
+                Assert.Equal((byte)0xBF, ((SolidColorBrush)cardProbe.Background).Color.A);
+
+                var (ok, err) = bgService.SetBackgroundImageFromFile(samplePng, copyToManagedStore: true, persist: true);
+                Assert.True(ok, err);
+
+                byte GetRaisedAlpha(double panelOpacity)
+                {
+                    bgService.UpdateDisplaySettings(panelOpacity: panelOpacity, persist: false);
+                    return ((SolidColorBrush)cardProbe.Background).Color.A;
+                }
+
+                var a70 = GetRaisedAlpha(0.70);
+                var a86 = GetRaisedAlpha(0.86);
+                var a95 = GetRaisedAlpha(0.95);
+                var a100 = GetRaisedAlpha(1.00);
+
+                Assert.True(a70 < a86 && a86 < a95 && a95 < a100, $"Expected strictly increasing Glass alpha across 0.70/0.86/0.95/1.00, got {a70}/{a86}/{a95}/{a100}.");
+                Assert.Equal((byte)255, a100);
+
+                // 清除背景后恢复 Glass 原生通透 0xBF
+                bgService.ClearBackground(persist: false);
+                Assert.Equal((byte)0xBF, ((SolidColorBrush)cardProbe.Background).Color.A);
+            }
+            finally
+            {
+                bgService.ClearBackground(persist: false);
+                bgService.DetachThemeService();
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                probeWindow.Content = null;
+                probeWindow.Close();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void R05_CustomBackground_save_failure_rolls_back_preserves_old_copy_and_exposes_broken_saved_state()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-r05-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var prefsPath = Path.Combine(tempDir, UiPreferencesStore.FileName);
+            var managedDir = Path.Combine(tempDir, "backgrounds");
+            var pngA = Path.Combine(tempDir, "a.png");
+            var pngB = Path.Combine(tempDir, "b.png");
+            WriteTestPng(pngA, 96, 64);
+            WriteTestPng(pngB, 128, 72);
+
+            var store = new UiPreferencesStore(prefsPath);
+            var themeService = new ThemeService(store);
+            var bgService = new CustomBackgroundService(store, managedDir);
+            bgService.AttachThemeService(themeService);
+            try
+            {
+                var setA = bgService.SetBackgroundImageFromFile(pngA, copyToManagedStore: true, persist: true);
+                Assert.True(setA.Success, setA.Error);
+                var managedA = bgService.ImagePath;
+                Assert.True(File.Exists(managedA));
+
+                // 用同名目录占住 ui_preferences.json 迫使原子写盘必然失败
+                File.Delete(prefsPath);
+                Directory.CreateDirectory(prefsPath);
+
+                // 1) 替换图片写盘失败：必须返回失败、保留原背景与原托管文件，且清理新建孤儿文件
+                var setB = bgService.SetBackgroundImageFromFile(pngB, copyToManagedStore: true, persist: true);
+                Assert.False(setB.Success);
+                Assert.False(string.IsNullOrWhiteSpace(setB.Error));
+                Assert.Equal(managedA, bgService.ImagePath);
+                Assert.True(File.Exists(managedA));
+                Assert.Single(Directory.GetFiles(managedDir));
+
+                // 2) 清除背景写盘失败：必须返回失败、保留当前背景与托管文件
+                Assert.False(bgService.ClearBackground(persist: true));
+                Assert.True(bgService.HasBackground);
+                Assert.True(File.Exists(managedA));
+
+                // 3) 恢复可写目录并删除托管图，冷启动加载后必须暴露失效状态且可一键清除
+                Directory.Delete(prefsPath, recursive: true);
+                Assert.True(bgService.PersistCurrent());
+                File.Delete(managedA);
+
+                var restarted = new CustomBackgroundService(store, managedDir);
+                restarted.ApplySavedSettings();
+                Assert.False(restarted.HasBackground);
+                Assert.True(restarted.HasBrokenSavedBackground);
+                Assert.False(string.IsNullOrWhiteSpace(restarted.BrokenSavedBackgroundError));
+
+                Assert.True(restarted.ClearBackground(persist: true));
+                Assert.False(restarted.HasBrokenSavedBackground);
+                Assert.Equal(string.Empty, store.Load().BackgroundImagePath);
+            }
+            finally
+            {
+                if (Directory.Exists(prefsPath))
+                {
+                    try { Directory.Delete(prefsPath, recursive: true); } catch { }
+                }
+
+                bgService.ClearBackground(persist: false);
+                bgService.DetachThemeService();
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void R06_All16Themes_satisfy_strict_WCAG_AA_contrast_on_primary_secondary_tertiary_accent_brand_and_signals()
+    {
+        StaTestRunner.Run(() =>
+        {
+            foreach (var preset in ThemeService.AllPresets)
+            {
+                var dict = new ResourceDictionary
+                {
+                    Source = ThemeService.BuildTokenDictionaryUri(preset.Id),
+                };
+
+                Color GetColor(string key) => Assert.IsType<Color>(dict[key]);
+                static Color Blend(Color fg, Color bg)
+                {
+                    var a = fg.A / 255.0;
+                    return Color.FromRgb(
+                        (byte)Math.Round(fg.R * a + bg.R * (1 - a)),
+                        (byte)Math.Round(fg.G * a + bg.G * (1 - a)),
+                        (byte)Math.Round(fg.B * a + bg.B * (1 - a)));
+                }
+
+                static double Linear(byte channel)
+                {
+                    var s = channel / 255.0;
+                    return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+                }
+
+                static double Contrast(Color fg, Color bg)
+                {
+                    var eff = fg.A < 255 ? Blend(fg, bg) : fg;
+                    var l1 = 0.2126 * Linear(eff.R) + 0.7152 * Linear(eff.G) + 0.0722 * Linear(eff.B);
+                    var l2 = 0.2126 * Linear(bg.R) + 0.7152 * Linear(bg.G) + 0.0722 * Linear(bg.B);
+                    if (l1 < l2) (l1, l2) = (l2, l1);
+                    return (l1 + 0.05) / (l2 + 0.05);
+                }
+
+                var baseBg = GetColor("Color.Surface.Base");
+                var raisedBg = Blend(GetColor("Color.Surface.Raised"), baseBg);
+
+                Assert.True(Contrast(GetColor("Color.Text.Primary"), raisedBg) >= 7.0, $"{preset.Id} Text.Primary < 7.0");
+                Assert.True(Contrast(GetColor("Color.Text.Secondary"), raisedBg) >= 4.5, $"{preset.Id} Text.Secondary < 4.5");
+                Assert.True(Contrast(GetColor("Color.Text.Tertiary"), raisedBg) >= 4.5, $"{preset.Id} Text.Tertiary < 4.5");
+                Assert.True(Contrast(GetColor("Color.Text.OnAccent"), Blend(GetColor("Color.Accent.Primary"), raisedBg)) >= 4.5, $"{preset.Id} Text.OnAccent < 4.5");
+                Assert.True(Contrast(GetColor("Color.Text.OnBrand"), Blend(GetColor("Color.Brand"), raisedBg)) >= 4.5, $"{preset.Id} Text.OnBrand < 4.5");
+
+                foreach (var sig in new[] { "Ok", "Pending", "Danger", "Patched" })
+                {
+                    var sigBg = Blend(GetColor($"Color.Signal.{sig}.Soft"), raisedBg);
+                    var ratio = Contrast(GetColor($"Color.Signal.{sig}.Fg"), sigBg);
+                    Assert.True(ratio >= 4.5, $"{preset.Id} Signal.{sig}.Fg contrast {ratio:F2} < 4.5");
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task R07_Portable_relative_path_survives_directory_move_tolerant_prefs_keeps_theme_and_bg_thread_theme_marshals()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"l4d2mods-r07-{Guid.NewGuid():N}");
+        var portableA = Path.Combine(tempRoot, "portableA");
+        var portableB = Path.Combine(tempRoot, "portableB");
+        Directory.CreateDirectory(portableA);
+        Directory.CreateDirectory(portableB);
+        var sourcePng = Path.Combine(tempRoot, "user-wallpaper.png");
+        WriteTestPng(sourcePng, 128, 72);
+
+        try
+        {
+            // 1) 在 portableA 设置背景 -> 落盘为相对路径 backgrounds/wallpaper-...
+            var storeA = new UiPreferencesStore(Path.Combine(portableA, UiPreferencesStore.FileName));
+            var bgA = new CustomBackgroundService(storeA, Path.Combine(portableA, "backgrounds"));
+            var res = bgA.SetBackgroundImageFromFile(sourcePng, copyToManagedStore: true, persist: true);
+            Assert.True(res.Success, res.Error);
+
+            var persistedA = storeA.Load().BackgroundImagePath;
+            Assert.StartsWith("backgrounds/", persistedA, StringComparison.OrdinalIgnoreCase);
+
+            // 模拟便携目录迁移到 portableB 并删除原 portableA
+            File.Copy(Path.Combine(portableA, UiPreferencesStore.FileName), Path.Combine(portableB, UiPreferencesStore.FileName));
+            Directory.CreateDirectory(Path.Combine(portableB, "backgrounds"));
+            foreach (var f in Directory.GetFiles(Path.Combine(portableA, "backgrounds")))
+            {
+                File.Copy(f, Path.Combine(portableB, "backgrounds", Path.GetFileName(f)));
+            }
+
+            Directory.Delete(portableA, recursive: true);
+
+            var storeB = new UiPreferencesStore(Path.Combine(portableB, UiPreferencesStore.FileName));
+            var bgB = new CustomBackgroundService(storeB, Path.Combine(portableB, "backgrounds"));
+            bgB.ApplySavedSettings();
+            Assert.True(bgB.HasBackground);
+            Assert.StartsWith(Path.Combine(portableB, "backgrounds"), bgB.ImagePath, StringComparison.OrdinalIgnoreCase);
+
+            // 2) 旧版绝对路径迁移兜底 + 路径穿越拦截
+            var fileName = Path.GetFileName(bgB.ImagePath);
+            Assert.True(storeB.Save(storeB.Load() with { BackgroundImagePath = Path.Combine(portableA, "backgrounds", fileName) }));
+            var bgLegacy = new CustomBackgroundService(storeB, Path.Combine(portableB, "backgrounds"));
+            bgLegacy.ApplySavedSettings();
+            Assert.True(bgLegacy.HasBackground);
+
+            Assert.Null(bgLegacy.TryResolvePersistedPath("backgrounds/../../user-wallpaper.png"));
+
+            // 3) Bonus #2: 单个超限浮点数（1e400）仅回退该字段默认值，保留同文件内的 Theme="Ceda"
+            var tolerantPrefsPath = Path.Combine(tempRoot, "tolerant_prefs.json");
+            File.WriteAllText(
+                tolerantPrefsPath,
+                """{"theme":"Ceda","previewMode":"Privacy","backgroundOpacity":1e400,"backgroundBlurRadius":"bad"}""");
+            var tolerantLoaded = new UiPreferencesStore(tolerantPrefsPath).Load();
+            Assert.Equal("Ceda", tolerantLoaded.Theme);
+            Assert.Equal("Privacy", tolerantLoaded.PreviewMode);
+            Assert.Equal(0.55, tolerantLoaded.BackgroundOpacity, precision: 2);
+            Assert.Equal(0, tolerantLoaded.BackgroundBlurRadius);
+
+            // 4) Bonus #1: 后台非 UI 线程调用 ThemeService.Apply 自动封送回 STA Dispatcher 刷新资源槽
+            StaTestRunner.Run(() => { /* 确保 Application.Current 与 STA Dispatcher 已初始化 */ });
+            var bgThemeStore = new UiPreferencesStore(Path.Combine(tempRoot, "bg-thread-prefs.json"));
+            var crossThreadThemeService = new ThemeService(bgThemeStore);
+            try
+            {
+                await Task.Run(
+                    () => crossThreadThemeService.Apply("Notion", persist: false),
+                    TestContext.Current.CancellationToken);
+
+                StaTestRunner.Run(() =>
+                {
+                    var slotSource = Application.Current!.Resources.MergedDictionaries[ThemeService.TokenSlot].Source?.OriginalString;
+                    Assert.EndsWith("Themes/Tokens.Notion.xaml", slotSource, StringComparison.OrdinalIgnoreCase);
+                });
+            }
+            finally
+            {
+                StaTestRunner.Run(() => crossThreadThemeService.Apply(ThemeService.SafehouseTheme, persist: false));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    private static void WriteSolidIndexedPng(string path, int width, int height)
+    {
+        // 生成 1bpp 索引色纯色 PNG（6000x5000 压缩后仅约 30 KB，用于高速构造超像素测试样本）
+        var stride = (width + 7) / 8;
+        var pixels = new byte[height * stride];
+        var palette = new System.Windows.Media.Imaging.BitmapPalette(new[] { Colors.DarkSlateBlue, Colors.White });
+        var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+            width, height, 96, 96, PixelFormats.Indexed1, palette, pixels, stride);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
         using var fs = File.Create(path);

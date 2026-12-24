@@ -63,7 +63,7 @@
     <Color x:Key="Color.Signal.Ok.Line">#5215803D</Color>
 
     <Color x:Key="Color.Signal.Danger">#FFDC2626</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FFB91C1C</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FF9E1414</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#17DC2626</Color>
     <Color x:Key="Color.Signal.Danger.Line">#59DC2626</Color>
 

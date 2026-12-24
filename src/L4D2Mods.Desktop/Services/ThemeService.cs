@@ -48,15 +48,28 @@ public sealed class ThemeService
     {
         var normalized = NormalizeThemeName(themeName);
         var app = System.Windows.Application.Current;
-        if (app is not null
-            && (app.Dispatcher is null || app.Dispatcher.CheckAccess())
-            && app.Resources.MergedDictionaries.Count > TokenSlot)
+        if (app is not null)
         {
-            var nextDict = new ResourceDictionary
+            void ApplyDictionary()
             {
-                Source = BuildTokenDictionaryUri(normalized),
-            };
-            app.Resources.MergedDictionaries[TokenSlot] = nextDict;
+                if (app.Resources.MergedDictionaries.Count > TokenSlot)
+                {
+                    var nextDict = new ResourceDictionary
+                    {
+                        Source = BuildTokenDictionaryUri(normalized),
+                    };
+                    app.Resources.MergedDictionaries[TokenSlot] = nextDict;
+                }
+            }
+
+            if (app.Dispatcher is null || app.Dispatcher.CheckAccess())
+            {
+                ApplyDictionary();
+            }
+            else if (!app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished)
+            {
+                app.Dispatcher.Invoke(ApplyDictionary);
+            }
         }
 
         CurrentTheme = normalized;

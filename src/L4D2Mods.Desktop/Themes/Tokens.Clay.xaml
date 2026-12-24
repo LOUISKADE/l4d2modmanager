@@ -28,9 +28,9 @@
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FF2A2140</Color>
     <Color x:Key="Color.Text.Secondary">#FF5F537A</Color>
-    <Color x:Key="Color.Text.Tertiary">#FF8478A0</Color>
+    <Color x:Key="Color.Text.Tertiary">#FF6D6287</Color>
     <Color x:Key="Color.Text.OnAccent">#FFFFFFFF</Color>
-    <Color x:Key="Color.Text.OnBrand">#FFFFFFFF</Color>
+    <Color x:Key="Color.Text.OnBrand">#FF1E132B</Color>
     <Color x:Key="Color.Text.Selection">#336D4AFF</Color>
 
     <!-- Accent & Brand Colors -->

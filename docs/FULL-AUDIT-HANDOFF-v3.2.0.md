@@ -19,8 +19,8 @@
 | 工具链与运行环境 | `.NET SDK 10.0.405` / `net10.0` & `net10.0-windows`（WPF + WinForms 托盘）/ `win-x64` |
 | 变更规模（`7bfb4a3..d399e33`） | **35 文件**，+4,103 / -82 行（其中 14 个新增 `Tokens.*.xaml` 占 2,072 行） |
 | 静态 UI 门禁 | `tools/verify-ui.ps1 -Stage Strict` → **PASS（0 违规）**（51 XAML、228 资源键、118 `MainViewModel` 命令） |
-| Release 构建 | `dotnet build L4D2Mods.sln -c Release` → **0 警告、0 错误** |
-| 全量自动化测试 | `dotnet test L4D2Mods.sln -c Release --no-build` → **440 通过 / 0 失败 / 0 跳过**（`L4D2Mods.Tests` 376 + `L4D2Mods.Desktop.Tests` 64） |
+| Release 无增量清洁构建 | `dotnet build L4D2Mods.sln -c Release --no-incremental` → **0 错误**（生产项目 `Core`/`Infrastructure`/`Desktop`/`Probe` 均 **0 警告**；存量测试项目 `L4D2Mods.Tests` 含 156 条既有 `xUnit1051` 提示） |
+| 全量自动化测试 | `dotnet test L4D2Mods.sln -c Release --no-build` → **446 通过 / 0 失败 / 0 跳过**（`L4D2Mods.Tests` 376 + `L4D2Mods.Desktop.Tests` 70；含 R-01~R-07 新增 6 组定向回归；冷进程单跑 R-04 亦稳定通过） |
 | 隔离与本机安全状态 | 全程使用隔离临时目录，未触碰真实 L4D2 目录与真实 `%LocalAppData%\L4D2ModManager` |
 
 ### 1.2 一键回滚命令
@@ -70,28 +70,28 @@ git reset --hard checkpoint-pre-audit-20261223
 
 ---
 
-## 3. 16 套设计风格主题目录与自动化 WCAG 对比度实测
+## 3. 16 套设计风格主题目录与自动化 WCAG 对比度实测（Round 2 修正后）
 
-下表由脚本对全部 16 份 `Themes/Tokens.*.xaml` 直接计算相对亮度对比度（`Prim` = `Text.Primary` on `Surface.Raised`，`Sec` = `Text.Secondary` on `Surface.Raised`，`Ter` = `Text.Tertiary` on `Surface.Raised`，`OnAcc` = `Text.OnAccent` on `Accent.Primary`，`OnBrd` = `Text.OnBrand` on `Brand`，四项语义信号为 `Signal.*.Fg` on `Signal.*.Soft` 叠于 `Surface.Raised`）：
+下表由脚本及自动化回归测试 `R06_All16Themes_satisfy_strict_WCAG_AA_contrast...` 对全部 16 份 `Themes/Tokens.*.xaml` 按 sRGB 相对亮度公式直接验证（全部 **16 × 9 = 144 项指标 100% ≥ WCAG AA 4.5:1**，且 `Prim` 全部 ≥ AAA 7.0:1）：
 
-| 主题文件 | 极性 | `Prim` | `Sec` | `Ter` | `OnAcc` | `OnBrd` | `Ok` | `Pend` | `Dang` | `Pat` | 对比度备注 |
+| 主题文件 | 极性 | `Prim` | `Sec` | `Ter` | `OnAcc` | `OnBrd` | `Ok` | `Pend` | `Dang` | `Pat` | 对比度判定 |
 | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `Tokens.ArtDeco` | 深色 | 14.88 | 8.40 | 4.58 | 9.04 | 9.04 | 9.15 | 8.64 | 5.84 | 8.39 | 全项 AA+ |
-| `Tokens.Editorial` | 浅色 | 17.14 | 7.55 | 4.51 | 14.83 | 7.89 | 6.34 | 6.15 | 5.61 | 7.59 | 全项 AA+ |
-| `Tokens.Glass` | 深色 | 14.95 | 8.71 | 5.48 | 11.36 | 8.84 | 8.35 | 8.01 | 5.43 | 7.62 | 全项 AA+ |
-| `Tokens.Minimal` | 浅色 | 19.78 | 7.73 | 4.83 | 19.78 | 17.72 | 6.34 | 6.15 | 5.61 | 7.59 | 全项 AA+ |
-| `Tokens.Swiss` | 浅色 | 18.88 | 8.86 | 4.95 | 4.69 | 4.69 | 6.34 | 6.15 | 5.61 | 7.59 | 全项 AA+ |
-| `Tokens.Terminal` | 深色 | 13.35 | 10.75 | 4.97 | 11.46 | 8.77 | 10.41 | 9.27 | 6.30 | 9.05 | 全项 AA+ |
-| `Tokens.Wabisabi` | 浅色 | 13.28 | 6.25 | 3.74 | 9.23 | 5.06 | 6.66 | 5.26 | 6.06 | 7.28 | 全项 AA+ |
-| `Tokens.Braun` | 浅色 | 15.19 | 6.80 | 4.07 | 16.84 | **3.50** | 5.74 | **4.31** | 5.12 | 6.87 | `OnBrd`/`Pend` 低于 4.5（见 §5 #3） |
-| `Tokens.Brutalism` | 浅色 | 18.88 | 11.73 | 7.00 | 14.12 | **3.31** | 5.30 | 6.15 | 5.20 | 6.20 | `OnBrd` 低于 4.5（见 §5 #3） |
-| `Tokens.Clay` | 浅色 | 15.11 | 6.99 | 4.06 | 5.15 | **3.53** | 6.34 | 6.15 | 5.61 | 5.74 | `OnBrd` 低于 4.5（见 §5 #3） |
-| `Tokens.Cyberpunk` | 深色 | 16.33 | 7.91 | 4.80 | 14.20 | **3.55** | 9.78 | 9.10 | 6.04 | 10.39 | `OnBrd` 低于 4.5（见 §5 #3） |
-| `Tokens.Notion` | 浅色 | 12.26 | 5.24 | 3.53 | 12.26 | **3.88** | 6.34 | 6.15 | 5.61 | 7.59 | `OnBrd` 低于 4.5（见 §5 #3） |
-| `Tokens.RetroOs` | 浅色 | 14.86 | 8.95 | 5.51 | 16.01 | 4.77 | 5.03 | 4.92 | **4.48** | 6.58 | `Dang` 4.48 贴近 4.5 |
-| `Tokens.Risograph` | 浅色 | 12.40 | 6.55 | 3.77 | **3.21** | **3.21** | 6.23 | 6.09 | 5.56 | 10.31 | **`OnAcc=3.21` 影响主按钮正文，建议调优（见 §5 #3）** |
-| `Tokens.Safehouse` | 深色 | 14.76 | 6.71 | 4.43 | 15.57 | **4.29** | 4.90 | 6.73 | **4.26** | 5.20 | 原有默认主题 |
-| `Tokens.Ceda` | 深色 | 14.56 | 6.70 | 5.00 | 15.96 | 8.41 | 4.81 | 6.61 | **4.22** | 5.94 | 原有对比主题（另 `ThemeCatalog.Ceda.SwatchAccent` 有意取其青色识别色 `#3FB6C9` 而非白字主强调 `#E4EAF0`） |
+| `Tokens.ArtDeco` | 深色 | 14.88 | 8.40 | 4.58 | 9.04 | 9.04 | 9.15 | 8.64 | 5.84 | 8.39 | **100% AA+** |
+| `Tokens.Braun` | 浅色 | 15.19 | 6.80 | 5.15 | 16.84 | 5.02 | 5.74 | 5.52 | 5.12 | 6.87 | **100% AA+** |
+| `Tokens.Brutalism` | 浅色 | 18.88 | 11.73 | 7.00 | 14.12 | 5.70 | 5.30 | 6.15 | 5.20 | 6.20 | **100% AA+** |
+| `Tokens.Ceda` | 深色 | 14.56 | 6.70 | 5.00 | 15.96 | 8.41 | 4.81 | 6.61 | 5.60 | 5.94 | **100% AA+** |
+| `Tokens.Clay` | 浅色 | 15.11 | 6.99 | 5.60 | 5.15 | 5.03 | 6.34 | 6.15 | 5.61 | 5.74 | **100% AA+** |
+| `Tokens.Cyberpunk` | 深色 | 16.33 | 7.91 | 4.80 | 14.20 | 5.63 | 9.78 | 9.10 | 6.04 | 10.39 | **100% AA+** |
+| `Tokens.Editorial` | 浅色 | 17.14 | 7.55 | 4.51 | 14.83 | 7.89 | 6.34 | 6.15 | 5.61 | 7.59 | **100% AA+** |
+| `Tokens.Glass` | 深色 | 14.95 | 8.71 | 5.48 | 11.36 | 8.84 | 8.35 | 8.01 | 5.43 | 7.62 | **100% AA+**（基于 `Raised` 合成到 `Base`） |
+| `Tokens.Minimal` | 浅色 | 19.78 | 7.73 | 4.83 | 19.78 | 17.72 | 6.34 | 6.15 | 5.61 | 7.59 | **100% AA+** |
+| `Tokens.Notion` | 浅色 | 12.26 | 6.98 | 4.94 | 12.26 | 5.18 | 6.34 | 6.15 | 5.61 | 7.59 | **100% AA+** |
+| `Tokens.RetroOs` | 浅色 | 14.86 | 8.95 | 5.51 | 16.01 | 4.77 | 5.03 | 4.92 | 5.67 | 6.58 | **100% AA+** |
+| `Tokens.Risograph` | 浅色 | 12.40 | 6.55 | 5.15 | 5.85 | 5.85 | 6.23 | 6.09 | 5.56 | 10.31 | **100% AA+** |
+| `Tokens.Safehouse` | 深色 | 14.76 | 6.71 | 5.15 | 15.57 | 5.20 | 4.90 | 6.73 | 5.66 | 5.20 | **100% AA+** |
+| `Tokens.Swiss` | 浅色 | 18.88 | 8.86 | 4.95 | 4.69 | 4.69 | 6.34 | 6.15 | 5.61 | 7.59 | **100% AA+** |
+| `Tokens.Terminal` | 深色 | 13.35 | 10.75 | 4.97 | 11.46 | 8.77 | 10.41 | 9.27 | 6.30 | 9.05 | **100% AA+** |
+| `Tokens.Wabisabi` | 浅色 | 13.28 | 6.25 | 5.29 | 9.23 | 5.06 | 6.66 | 5.26 | 6.06 | 7.28 | **100% AA+** |
 
 ---
 
@@ -195,3 +195,20 @@ New-Item -ItemType Directory -Path $iso -Force | Out-Null
 $env:L4D2MODS_DATA_DIR = $iso
 Start-Process 'src\L4D2Mods.Desktop\bin\Release\net10.0-windows\win-x64\L4D2Mods.Desktop.exe'
 ```
+
+---
+
+## 8. 外部独立审查闭环记录（回应 `INDEPENDENT-REVIEW-v3.2.0-external.md`）
+
+针对外部独立审查报告指出的 **R-01 ~ R-07** 及 **第 4 节 4 项附加低优先代码观察**，已全部完成代码闭环修复与定向回归验证：
+
+| 审查编号 | 严重度 | 闭环修复摘要与关键源码位置 | 定向回归测试 | 状态 |
+| --- | :---: | --- | --- | :---: |
+| **R-01** | 中（新发现） | `CustomBackgroundService.InspectAndValidateImageFile` 先以 `FileStream(FileShare.ReadWrite\|Delete)` + `BitmapDecoder(DelayCreation, CacheOption.None)` 读取帧元数据（不分配像素缓冲），强制校验单边 ≤ `12000 px`、总像素 ≤ `24 MP`、宽高比 ≤ `10:1`；`ComputeShrinkOnlyTargetSize` 与 `DecodeStreamShrinkOnly` 按宽高双上限**只缩不放**（清晰 ≤ `2560×1600`、柔化 ≤ `960×600`，小图与 `16×128` 保持 1:1 原生解码）；`ApplySavedSettings` 重载路径同样走完整白名单+元数据+尺寸校验 | `R01_CustomBackground_shrink_only_never_upscales_small_or_tall_and_rejects_pixel_bombs`（覆盖 `128×72`、`16×128`、`3840×2160`、`16×1280` 80:1、`6000×5000` 30 MP 像素炸弹） | 已闭环 |
+| **R-02** | 中高 | `CustomBackgroundService` 内存常驻 `_sharpSource` 与 `_blurBaseSource`（调整模糊半径完全不再读盘），`UpdateDisplaySettings(..., asyncBlur: true)` 将柔化模糊下沉后台线程并用单调 `_blurVersion` 丢弃过期回填；新增 `BackgroundStateChanged(BackgroundChangeKind)` 精准按需通知属性；`MainViewModel.Diagnostics.cs` 四个滑块改为内存即时预览 + 200ms 定时器防抖落盘，`ShutdownOnExit`/`ShutdownWatchersAsync` 同步 `FlushPendingBackgroundPersist` | `R02_CustomBackground_async_blur_uses_cached_memory_base_and_vm_debounces_slider_writes`（删盘验证零磁盘重读 + 15 连拖防抖落盘） | 已闭环 |
+| **R-03** | 中 | `CustomBackgroundService.RefreshTranslucentSurfaceSlotCore` 在启用背景图时不再对 `Glass` 原生 alpha 取 `Math.Min`，直接按用户设定的 `PanelOpacity`（`0.65..1.00`）覆盖槽位 `[5]`，`1.00` 达到真正不透明（`A = 255`）；清除背景时清空槽位 `[5]` 恢复 `Glass` 原生半透明（`A = 191`） | `R03_Glass_theme_panel_opacity_scales_monotonically_to_opaque_255_without_dead_zone` | 已闭环 |
+| **R-04** | 中 | `ThemeAndDpiTests.ThemeService_50_roundtrip_swaps_have_zero_dictionary_leak_and_bounded_working_set` 移除受 OS 虚拟内存段提交噪声主导的 `WorkingSet64` 绝对值硬门禁，改为 20 轮预热后保留 `WeakReference` 零字典泄漏强断言，并约束稳态 50 轮托管存活对象增量（`GC.GetTotalMemory(true) < 4 MB`）与 GC 堆尺寸增量（`HeapSizeBytes < 8 MB`） | 冷进程单测 `--filter-method '*ThemeService_50_roundtrip*'` 与全量套件均稳定 PASS | 已闭环 |
+| **R-05** | 中低（新发现） | `PersistCurrent()` 返回 `bool`；`SetBackgroundImageFromFile`、`UpdateDisplaySettings`、`ResetDisplaySettings`、`ClearBackground` 写盘失败时完整回滚内存状态与槽位 `[5]`、清理新建孤儿文件、**绝不删除旧托管副本**，并在 UI 弹出错误 Toast；模糊重载失败不污染半径；启动加载失效背景时暴露 `HasBrokenSavedBackground` / `CanClearBackground` 保持「清除背景」按钮可用 | `R05_CustomBackground_save_failure_rolls_back_preserves_old_copy_and_exposes_broken_saved_state` | 已闭环 |
+| **R-06** | 中低（新发现） | 精准调优 10 套主题的 `Text.Tertiary`（11px 辅助字）、`Risograph.Accent.Primary`、`OnBrand` 与 `Signal.*.Fg`，全部 16 套 × 9 组 = **144/144 达成严格 WCAG AA+（≥ 4.5:1，正文 ≥ 12.26:1）**；面板不透明度下限收紧至 `0.65`；更新设置页说明诚实提示极端壁纸配低遮罩会降低可读性；修正本文档 §3 对比度表 | `R06_All16Themes_satisfy_strict_WCAG_AA_contrast_on_primary_secondary_tertiary_accent_brand_and_signals` | 已闭环 |
+| **R-07** | 低 | `CustomBackgroundService.ToPersistedPath` 对托管目录内副本只存相对路径 `backgrounds/<file>`；`TryResolvePersistedPath` 优先解析相对路径并拦截 `..` 目录穿越，且在旧版绝对路径失效时按安全单段文件名自动回退探测当前 `_managedDirectory` | `R07_Portable_relative_path_survives_directory_move_tolerant_prefs_keeps_theme_and_bg_thread_theme_marshals` | 已闭环 |
+| **§4 附加 #1/#2/#3/#4** | 低 | ① `ThemeService.Apply` 与 `CustomBackgroundService.RefreshTranslucentSurfaceSlot` 非 UI 线程调用改为封送至 `Dispatcher.Invoke`（不再静默分裂）；② `UiPreferencesStore.DeserializeTolerant` 对单个非法/溢出数字（如 `1e400`）逐字段容错回退，保留同文件内有效主题等设置；③ 本文档 §1.1 已如实披露 `--no-incremental` 警告分布；④ 清晰上限提升至只缩不放 `2560×1600`（4K 下缩至 `2560×1440`） | 已合并纳入 `R01`、`R07` 回归并全绿通过 | 已闭环 |

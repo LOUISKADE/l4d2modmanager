@@ -18,6 +18,10 @@ public sealed partial class MainViewModel
 {
     private bool _appearanceEventsSubscribed;
     private IReadOnlyList<ThemePresetItemViewModel>? _themePresetItems;
+    private readonly object _backgroundPersistGate = new();
+    private System.Threading.Timer? _backgroundPersistTimer;
+    private bool _hasPendingBackgroundPersist;
+    private static readonly TimeSpan BackgroundPersistDebounce = TimeSpan.FromMilliseconds(200);
 
     // ==================== APPEARANCE, THEME PRESETS & CUSTOM BACKGROUND ====================
     public IReadOnlyList<ThemePresetItemViewModel> ThemePresets
@@ -88,14 +92,40 @@ public sealed partial class MainViewModel
         }
     }
 
+    public bool HasBrokenSavedBackground
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.HasBrokenSavedBackground;
+        }
+    }
+
+    public bool CanClearBackground
+    {
+        get
+        {
+            EnsureAppearanceSubscriptions();
+            return BackgroundService.HasBackground || BackgroundService.HasBrokenSavedBackground;
+        }
+    }
+
     public string CustomBackgroundFileName
     {
         get
         {
             EnsureAppearanceSubscriptions();
-            return BackgroundService.HasBackground
-                ? $"当前背景：{BackgroundService.ImageFileName}"
-                : "未设置背景图片（支持 PNG / JPG / WEBP / BMP，跨全部 16 套主题自动适配通透与对比度）";
+            if (BackgroundService.HasBackground)
+            {
+                return $"当前背景：{BackgroundService.ImageFileName}（高对比壁纸配低遮罩时会降低文字可读性，可按需调高融合遮罩或面板不透明度）";
+            }
+
+            if (BackgroundService.HasBrokenSavedBackground)
+            {
+                return BackgroundService.BrokenSavedBackgroundError;
+            }
+
+            return "未设置背景图片（支持 PNG / JPG / WEBP / BMP，跨全部 16 套主题联动遮罩与面板通透度；极端壁纸配低遮罩时建议适当调高遮罩）";
         }
     }
 
@@ -109,7 +139,10 @@ public sealed partial class MainViewModel
         set
         {
             EnsureAppearanceSubscriptions();
-            BackgroundService.UpdateDisplaySettings(imageOpacity: value, persist: true);
+            if (BackgroundService.UpdateDisplaySettings(imageOpacity: value, persist: false))
+            {
+                ScheduleBackgroundPersist();
+            }
         }
     }
 
@@ -123,7 +156,10 @@ public sealed partial class MainViewModel
         set
         {
             EnsureAppearanceSubscriptions();
-            BackgroundService.UpdateDisplaySettings(scrimOpacity: value, persist: true);
+            if (BackgroundService.UpdateDisplaySettings(scrimOpacity: value, persist: false))
+            {
+                ScheduleBackgroundPersist();
+            }
         }
     }
 
@@ -137,7 +173,10 @@ public sealed partial class MainViewModel
         set
         {
             EnsureAppearanceSubscriptions();
-            BackgroundService.UpdateDisplaySettings(panelOpacity: value, persist: true);
+            if (BackgroundService.UpdateDisplaySettings(panelOpacity: value, persist: false))
+            {
+                ScheduleBackgroundPersist();
+            }
         }
     }
 
@@ -151,7 +190,10 @@ public sealed partial class MainViewModel
         set
         {
             EnsureAppearanceSubscriptions();
-            BackgroundService.UpdateDisplaySettings(blurRadius: value, persist: true);
+            if (BackgroundService.UpdateDisplaySettings(blurRadius: value, persist: false, asyncBlur: true))
+            {
+                ScheduleBackgroundPersist();
+            }
         }
     }
 
@@ -219,10 +261,11 @@ public sealed partial class MainViewModel
             return;
         }
 
+        CancelPendingBackgroundPersist();
         var (ok, err) = BackgroundService.SetBackgroundImageFromFile(picked, copyToManagedStore: true, persist: true);
         if (ok)
         {
-            ShowToast($"已应用自定义背景图片「{Path.GetFileName(picked)}」，切换任意预设主题时均会自动适配遮罩与面板通透度。", "success");
+            ShowToast($"已应用自定义背景图片「{Path.GetFileName(picked)}」，切换任意预设主题时均会联动遮罩与面板通透度。", "success");
         }
         else
         {
@@ -234,13 +277,21 @@ public sealed partial class MainViewModel
     private void ClearBackgroundImage()
     {
         EnsureAppearanceSubscriptions();
-        if (!BackgroundService.HasBackground)
+        if (!BackgroundService.HasBackground && !BackgroundService.HasBrokenSavedBackground)
         {
             return;
         }
 
-        BackgroundService.ClearBackground(persist: true);
-        ShowToast("已清除自定义背景图片，恢复纯色主题界面。", "info");
+        CancelPendingBackgroundPersist();
+        var wasBrokenOnly = !BackgroundService.HasBackground && BackgroundService.HasBrokenSavedBackground;
+        if (BackgroundService.ClearBackground(persist: true))
+        {
+            ShowToast(wasBrokenOnly ? "已清除失效的背景图片记录。" : "已清除自定义背景图片，恢复纯色主题界面。", "info");
+        }
+        else
+        {
+            ShowToast("保存偏好失败，未能清除自定义背景设置（配置目录可能只读）。", "error");
+        }
     }
 
     [RelayCommand]
@@ -252,15 +303,85 @@ public sealed partial class MainViewModel
         }
 
         EnsureAppearanceSubscriptions();
-        BackgroundService.UpdateDisplaySettings(stretchKey: stretchKey, persist: true);
+        CancelPendingBackgroundPersist();
+        if (!BackgroundService.UpdateDisplaySettings(stretchKey: stretchKey, persist: true))
+        {
+            ShowToast("保存背景铺放模式失败（配置目录可能只读）。", "error");
+        }
     }
 
     [RelayCommand]
     private void ResetBackgroundSettings()
     {
         EnsureAppearanceSubscriptions();
-        BackgroundService.ResetDisplaySettings(persist: true);
-        ShowToast("已重置自定义背景图片的可见度、遮罩、面板通透度与柔化参数。", "info");
+        CancelPendingBackgroundPersist();
+        if (BackgroundService.ResetDisplaySettings(persist: true))
+        {
+            ShowToast("已重置自定义背景图片的可见度、遮罩、面板通透度与柔化参数。", "info");
+        }
+        else
+        {
+            ShowToast("保存重置后的背景参数失败（配置目录可能只读）。", "error");
+        }
+    }
+
+    private void ScheduleBackgroundPersist()
+    {
+        lock (_backgroundPersistGate)
+        {
+            _hasPendingBackgroundPersist = true;
+            if (_backgroundPersistTimer is null)
+            {
+                _backgroundPersistTimer = new System.Threading.Timer(
+                    _ => FlushPendingBackgroundPersist(notifyOnError: true),
+                    null,
+                    BackgroundPersistDebounce,
+                    Timeout.InfiniteTimeSpan);
+            }
+            else
+            {
+                _backgroundPersistTimer.Change(BackgroundPersistDebounce, Timeout.InfiniteTimeSpan);
+            }
+        }
+    }
+
+    private void CancelPendingBackgroundPersist()
+    {
+        lock (_backgroundPersistGate)
+        {
+            _hasPendingBackgroundPersist = false;
+            _backgroundPersistTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    internal void FlushPendingBackgroundPersist(bool notifyOnError = false, bool disposeTimer = false)
+    {
+        bool shouldPersist;
+        lock (_backgroundPersistGate)
+        {
+            shouldPersist = _hasPendingBackgroundPersist;
+            _hasPendingBackgroundPersist = false;
+            if (disposeTimer)
+            {
+                _backgroundPersistTimer?.Dispose();
+                _backgroundPersistTimer = null;
+            }
+            else
+            {
+                _backgroundPersistTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        if (!shouldPersist)
+        {
+            return;
+        }
+
+        var saved = BackgroundService.PersistCurrent();
+        if (!saved && notifyOnError)
+        {
+            DispatchToUi(() => ShowToast("保存背景显示参数失败（配置目录可能只读或被占用）。", "error"));
+        }
     }
 
     private void SyncThemePresetSelection()
@@ -277,21 +398,52 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void NotifyBackgroundPropertiesChanged()
+    private void NotifyBackgroundPropertiesChanged(BackgroundChangeKind kind)
     {
-        OnPropertyChanged(nameof(CustomBackgroundImageSource));
-        OnPropertyChanged(nameof(HasCustomBackground));
-        OnPropertyChanged(nameof(CustomBackgroundFileName));
-        OnPropertyChanged(nameof(BackgroundOpacity));
-        OnPropertyChanged(nameof(BackgroundScrimOpacity));
-        OnPropertyChanged(nameof(BackgroundPanelOpacity));
-        OnPropertyChanged(nameof(BackgroundBlurRadius));
-        OnPropertyChanged(nameof(BackgroundStretchKey));
-        OnPropertyChanged(nameof(BackgroundStretchMode));
-        OnPropertyChanged(nameof(BackgroundOpacityText));
-        OnPropertyChanged(nameof(BackgroundScrimOpacityText));
-        OnPropertyChanged(nameof(BackgroundPanelOpacityText));
-        OnPropertyChanged(nameof(BackgroundBlurText));
+        if ((kind & BackgroundChangeKind.Image) != 0)
+        {
+            OnPropertyChanged(nameof(CustomBackgroundImageSource));
+            OnPropertyChanged(nameof(HasCustomBackground));
+            OnPropertyChanged(nameof(CanClearBackground));
+            OnPropertyChanged(nameof(CustomBackgroundFileName));
+        }
+
+        if ((kind & BackgroundChangeKind.BrokenState) != 0)
+        {
+            OnPropertyChanged(nameof(HasBrokenSavedBackground));
+            OnPropertyChanged(nameof(CanClearBackground));
+            OnPropertyChanged(nameof(CustomBackgroundFileName));
+        }
+
+        if ((kind & BackgroundChangeKind.ImageOpacity) != 0)
+        {
+            OnPropertyChanged(nameof(BackgroundOpacity));
+            OnPropertyChanged(nameof(BackgroundOpacityText));
+        }
+
+        if ((kind & BackgroundChangeKind.ScrimOpacity) != 0)
+        {
+            OnPropertyChanged(nameof(BackgroundScrimOpacity));
+            OnPropertyChanged(nameof(BackgroundScrimOpacityText));
+        }
+
+        if ((kind & BackgroundChangeKind.PanelOpacity) != 0)
+        {
+            OnPropertyChanged(nameof(BackgroundPanelOpacity));
+            OnPropertyChanged(nameof(BackgroundPanelOpacityText));
+        }
+
+        if ((kind & BackgroundChangeKind.BlurRadius) != 0)
+        {
+            OnPropertyChanged(nameof(BackgroundBlurRadius));
+            OnPropertyChanged(nameof(BackgroundBlurText));
+        }
+
+        if ((kind & BackgroundChangeKind.Stretch) != 0)
+        {
+            OnPropertyChanged(nameof(BackgroundStretchKey));
+            OnPropertyChanged(nameof(BackgroundStretchMode));
+        }
     }
 
     private void EnsureAppearanceSubscriptions()
@@ -314,7 +466,7 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(CurrentThemeSummary));
         };
         PreviewModeService.ModeChanged += _ => OnPropertyChanged(nameof(CurrentPreviewMode));
-        BackgroundService.BackgroundChanged += NotifyBackgroundPropertiesChanged;
+        BackgroundService.BackgroundStateChanged += NotifyBackgroundPropertiesChanged;
     }
 
     // ==================== DATA DIRECTORY & ENVIRONMENT HEALTH ====================

@@ -23,12 +23,12 @@
     <Color x:Key="Color.Stroke.Default">#2937352F</Color>
     <Color x:Key="Color.Stroke.Strong">#4737352F</Color>
     <Color x:Key="Color.Stroke.Highlight">#D9FFFFFF</Color>
-    <Color x:Key="Color.Focus.Ring">#FF2383E2</Color>
+    <Color x:Key="Color.Focus.Ring">#FF1B6EC2</Color>
 
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FF37352F</Color>
-    <Color x:Key="Color.Text.Secondary">#FF6F6C65</Color>
-    <Color x:Key="Color.Text.Tertiary">#FF8C887F</Color>
+    <Color x:Key="Color.Text.Secondary">#FF5C5953</Color>
+    <Color x:Key="Color.Text.Tertiary">#FF737069</Color>
     <Color x:Key="Color.Text.OnAccent">#FFFFFFFF</Color>
     <Color x:Key="Color.Text.OnBrand">#FFFFFFFF</Color>
     <Color x:Key="Color.Text.Selection">#2E2383E2</Color>
@@ -37,8 +37,8 @@
     <Color x:Key="Color.Accent.Primary">#FF37352F</Color>
     <Color x:Key="Color.Accent.Primary.Hover">#FF25241F</Color>
     <Color x:Key="Color.Accent.Primary.Pressed">#FF171613</Color>
-    <Color x:Key="Color.Brand">#FF2383E2</Color>
-    <Color x:Key="Color.Brand.Pressed">#FF1A6AC0</Color>
+    <Color x:Key="Color.Brand">#FF1B6EC2</Color>
+    <Color x:Key="Color.Brand.Pressed">#FF1458A0</Color>
     <Color x:Key="Color.Accent.CloseHover">#FFD92D20</Color>
 
     <!-- Signal Colors (5 Tones x 4 Variants) -->

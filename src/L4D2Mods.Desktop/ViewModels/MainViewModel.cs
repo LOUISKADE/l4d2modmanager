@@ -786,6 +786,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
@@ -812,6 +813,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();

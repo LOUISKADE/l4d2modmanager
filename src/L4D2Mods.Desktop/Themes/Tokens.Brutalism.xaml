@@ -30,7 +30,7 @@
     <Color x:Key="Color.Text.Secondary">#FF383838</Color>
     <Color x:Key="Color.Text.Tertiary">#FF595959</Color>
     <Color x:Key="Color.Text.OnAccent">#FF111111</Color>
-    <Color x:Key="Color.Text.OnBrand">#FFFFFFFF</Color>
+    <Color x:Key="Color.Text.OnBrand">#FF111111</Color>
     <Color x:Key="Color.Text.Selection">#4DFFDE03</Color>
 
     <!-- Accent & Brand Colors -->
