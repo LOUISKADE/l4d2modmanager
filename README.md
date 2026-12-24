@@ -2,17 +2,17 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.1「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.2「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的高密度、零 VAC 风险、纯本地桌面 MOD 管理器。<br />
-  集工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭、联机分享短码/合集导入与崩溃诊断于一体。
+  集 16 套 VibeHub 设计风格预设主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.1.0-C8372D?style=flat-square" alt="v3.1.0" />
+  <img src="https://img.shields.io/badge/Version-v3.2.0-C8372D?style=flat-square" alt="v3.2.0" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
-  <img src="https://img.shields.io/badge/Tests-437%20Passed-4FA36B?style=flat-square" alt="437 Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-446%20Passed-4FA36B?style=flat-square" alt="446 Tests Passed" />
   <img src="https://img.shields.io/badge/VAC%20Safety-Zero%20Injection-5E9ED6?style=flat-square" alt="Zero VAC Risk" />
   <img src="https://img.shields.io/badge/License-MIT-ECE9E3?style=flat-square" alt="MIT License" />
 </p>
@@ -39,8 +39,9 @@
 
 ## 核心特性
 
-### 1. 「Safehouse Ops」双同构主题与高 DPI 工艺
-- **双主题运行时热切换**：内置 **Safehouse（暖炭暗色）** 与 **CEDA（冷石板高密度排查向）** 两套 100% 同构 Token 主题，秒切零闪烁、50 轮往返测试零字典泄漏。
+### 1. 「Safehouse Ops」16 套同构设计风格主题、跨主题自定义背景与高 DPI 工艺（v3.2.0 升级）
+- **16 套同构设计风格预设主题（全项 WCAG AA+）**：保留 **Safehouse（暖炭暗色）** 与 **CEDA（冷石板高对比）**，新增取自 [VibeHub 设计风格图鉴](https://vibe-hub.org/topics/design) 的 **14 套深/浅色设计风格主题**（现代简约、Notion 暖纸、玻璃拟态、新粗野、瑞士排版、杂志编辑、终端极客、日式侘寂、装饰艺术、赛博朋克、复古桌面、博朗功能、孔版印刷、黏土拟态）；全部 16 套 107 项令牌 100% 同构、通过严格 WCAG AA+（144/144 项 ≥ 4.5:1）自动化校验，支持诊断页 4×4 缩略色卡画廊与 `Ctrl+K` 瞬切零闪烁、50 轮热切换零字典泄漏。
+- **跨全主题通用自定义背景图片**：支持导入本地 `PNG / JPG / WEBP / BMP`（前置帧元数据安全校验：32 MB / 24 MP / 10:1 宽高比上限、只缩不放防内存放大），自动托管至 `backgrounds/` 并采用相对路径持久化（便携模式跨盘符迁移无缝保留）；切换任意深浅主题时自动联动融合遮罩与卡片/侧栏半透明通透度（`0.65–1.00`，`100%` 真正不透明含玻璃拟态），内置零 WPF `Effect` 的后台异步 CPU 两趟盒式柔化模糊、3 种铺放模式、防抖落盘与写盘失败原子回滚。
 - **全项目 0 `Effect` 与 DPI 发丝线补偿**：摒弃模糊阴影与背景纹理，采用多层零模糊 Elevation 描边与 `1.0 / dpiScale` 动态物理 1px 发丝线（100% / 125% / 150% / 200% DPI 粗细一致），并自动响应 Windows「关闭动画」辅助设置。
 
 ### 2. 隐私降噪与 48 MB 异步缩略图管线
@@ -70,12 +71,12 @@
 
 ## 下载、安装与首次运行（SmartScreen 指引）
 
-前往 GitHub Releases 页面下载对应版本（推荐 `v3.1.0` 四件套之一）：
+前往 GitHub Releases 页面下载对应版本（推荐 `v3.2.0` 四件套之一）：
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.1.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.1.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Setup-v3.2.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.2.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
 | `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10`，无需额外安装运行时） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
@@ -84,7 +85,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.1.0-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.2.0-win-x64.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 
@@ -114,13 +115,13 @@ dotnet restore L4D2Mods.sln --locked-mode
 # 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全部 437 项隔离自动化测试（不触碰真实游戏库与用户数据）
+# 3. Release 构建与全部 446 项隔离自动化测试（不触碰真实游戏库与用户数据）
 dotnet build L4D2Mods.sln -c Release --no-restore
 dotnet test L4D2Mods.sln -c Release --no-build
 ```
 
 ### 可选：为发布版启用 `steam_api64.dll`
-出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 437 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
+出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 446 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
 
 1. 从官方 [Steamworks SDK](https://partner.steamgames.com/)（或本机合法 Steam 客户端目录）获取 64 位 `steam_api64.dll`；
 2. 放置于 `src\L4D2Mods.Desktop\Native\win-x64\steam_api64.dll`（已被 `.gitignore` 忽略，不会被误提交）；
@@ -137,15 +138,15 @@ dotnet test L4D2Mods.sln -c Release --no-build
 src/
   L4D2Mods.Core            纯领域模型、效果/对象识别与边界接口（net10.0）
   L4D2Mods.Infrastructure  Steam 定位、VPK/KV 读取、SQLite 索引、冲突分析、覆盖补丁、联机包与事务恢复
-  L4D2Mods.Desktop         WPF v3.0「Safehouse Ops」桌面端（双主题、异步缩略图、混搭矩阵、命令面板）
+  L4D2Mods.Desktop         WPF v3.2「Safehouse Ops」桌面端（16 套主题、自定义背景、异步缩略图、混搭矩阵、命令面板）
   L4D2Mods.Uninstaller     独立白名单安全卸载器（Uninstall.exe）
 tools/
   L4D2Mods.Probe           命令行只读诊断与运维探针
-  verify-ui.ps1            v3.0 UI 静态门禁检查脚本（Draft / Strict）
+  verify-ui.ps1            UI 静态门禁检查脚本（Draft / Strict）
 installer/                 Inno Setup 6 安装包脚本
 tests/
   L4D2Mods.Tests           Core + Infrastructure + 协调器测试（376 项）
-  L4D2Mods.Desktop.Tests   WPF STA、主题零泄漏、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（61 项）
+  L4D2Mods.Desktop.Tests   WPF STA、16 主题 WCAG/零泄漏、自定义背景、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（70 项）
 ```
 
 ---

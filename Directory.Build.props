@@ -12,9 +12,9 @@
     <AnalysisLevel>latest</AnalysisLevel>
     <Product>L4D2ModManager</Product>
     <Company>L4D2ModManager</Company>
-    <Version>3.1.0</Version>
-    <FileVersion>3.1.0.0</FileVersion>
-    <AssemblyVersion>3.1.0.0</AssemblyVersion>
+    <Version>3.2.0</Version>
+    <FileVersion>3.2.0.0</FileVersion>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup>
