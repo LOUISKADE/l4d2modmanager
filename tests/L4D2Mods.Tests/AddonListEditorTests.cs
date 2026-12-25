@@ -370,4 +370,123 @@ public sealed class AddonListEditorSafetyTests
         Assert.NotEmpty(result.Warnings);
         Assert.Equal(bytes, result.Bytes);
     }
+
+    [Fact]
+    public void Utf8_and_utf8_bom_with_chinese_filenames_edit_losslessly_and_preserve_bom()
+    {
+        const string content = "\"AddonList\"\n{\n\t\"本地中文地图.vpk\"\t\t\"0\"\n\t\"workshop\\111.vpk\"\t\t\"1\"\n}\n";
+
+        foreach (var (enc, expectBom) in new (Encoding, bool)[]
+        {
+            (new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), false),
+            (new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), true),
+        })
+        {
+            var raw = enc.GetPreamble().Concat(enc.GetBytes(content)).ToArray();
+            var doc = ReadBytes(raw);
+            Assert.Null(doc.Problem);
+
+            var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["本地中文地图.vpk"] = true });
+
+            Assert.True(result.Changed);
+            Assert.Empty(result.Warnings);
+            Assert.Contains("\"本地中文地图.vpk\"\t\t\"1\"", result.Text);
+            if (expectBom)
+            {
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, result.Bytes[..3]);
+            }
+            else
+            {
+                Assert.NotEqual((byte)0xEF, result.Bytes[0]);
+            }
+        }
+    }
+
+    [Fact]
+    public void Utf8_bom_with_gbk_comment_or_invalid_body_bytes_refuses_edit_and_leaves_disk_untouched()
+    {
+        var utf8Bom = new byte[] { 0xEF, 0xBB, 0xBF };
+        var gbkComment = utf8Bom
+            .Concat(Encoding.ASCII.GetBytes("\"AddonList\"\n{\n\t// "))
+            .Concat(new byte[] { 0xD6, 0xD0, 0xCE, 0xC4 })
+            .Concat(Encoding.ASCII.GetBytes("\n\t\"a.vpk\"\t\t\"0\"\n}\n"))
+            .ToArray();
+        var invalidBody = utf8Bom
+            .Concat(Encoding.ASCII.GetBytes("\"AddonList\"\n{\n\t\"x"))
+            .Concat(new byte[] { 0x80, 0xFF })
+            .Concat(Encoding.ASCII.GetBytes(".vpk\"\t\t\"1\"\n\t\"a.vpk\"\t\t\"0\"\n}\n"))
+            .ToArray();
+
+        foreach (var raw in new[] { gbkComment, invalidBody })
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-bom-apply-{Guid.NewGuid():N}");
+            var gameData = Path.Combine(root, "left4dead2");
+            var workDir = Path.Combine(root, "work");
+            Directory.CreateDirectory(Path.Combine(gameData, "addons"));
+            var install = new L4D2Mods.Core.Environment.GameInstallation
+            {
+                SteamLibraryRoot = root,
+                InstallRoot = root,
+                GameDataRoot = gameData,
+                InstallDirectoryName = "Left 4 Dead 2",
+                ManifestValid = true,
+                IsUsable = true,
+            };
+            File.WriteAllBytes(install.AddonListPath, raw);
+            try
+            {
+                var doc = new AddonListReader().Read(install.AddonListPath);
+                Assert.NotNull(doc.Problem);
+                Assert.Equal("unknown", doc.EncodingName);
+
+                var edit = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["a.vpk"] = true });
+                Assert.False(edit.Changed);
+                Assert.NotEmpty(edit.Warnings);
+                Assert.Equal(raw, edit.Bytes);
+
+                var applier = new L4D2Mods.Infrastructure.Operations.AddonListApplier(workDir);
+                var applyResult = applier.Apply(install, edit, requireGameStopped: false);
+                Assert.False(applyResult.Success);
+                Assert.Equal(raw, File.ReadAllBytes(install.AddonListPath));
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Editor_refuses_unknown_encoding_even_when_problem_is_null()
+    {
+        const string content = "\"AddonList\"\n{\n\t\"a.vpk\"\t\t\"0\"\n\t\"b.vpk\"\t\t\"1\"\n}\n";
+        var raw = Encoding.ASCII.GetBytes(content);
+        var validDoc = Read(content);
+        var syntheticUnknown = new AddonListDocument
+        {
+            Path = validDoc.Path,
+            Exists = true,
+            RawBytes = raw,
+            Sha256 = validDoc.Sha256,
+            EncodingName = "unknown",
+            NewlineStyle = validDoc.NewlineStyle,
+            Entries = validDoc.Entries,
+            Text = validDoc.Text,
+            Problem = null,
+        };
+
+        var editor = new AddonListEditor();
+        var edit = editor.Compute(syntheticUnknown, new Dictionary<string, bool> { ["a.vpk"] = true });
+        Assert.False(edit.Changed);
+        Assert.NotEmpty(edit.Warnings);
+        Assert.Equal(raw, edit.Bytes);
+
+        var reorder = editor.ComputeReorder(syntheticUnknown, new[] { "b.vpk", "a.vpk" });
+        Assert.False(reorder.Changed);
+        Assert.NotEmpty(reorder.Warnings);
+        Assert.Equal(raw, reorder.Bytes);
+    }
 }

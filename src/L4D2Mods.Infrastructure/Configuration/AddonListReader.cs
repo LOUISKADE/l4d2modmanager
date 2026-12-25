@@ -83,6 +83,10 @@ public sealed class AddonListDocument
 /// <summary>读取 addonlist.txt。只读：绝不写入。</summary>
 public sealed class AddonListReader
 {
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictUtf16Le = new UnicodeEncoding(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictUtf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
+
     private static readonly Regex EntryRegex = new(
         "^\\s*\"(?<key>(?:[^\"\\\\]|\\\\.)*)\"\\s+\"(?<value>[^\"]*)\"",
         RegexOptions.Compiled);
@@ -196,27 +200,72 @@ public sealed class AddonListReader
 
     private static (string Text, string EncodingName, string? Problem) Decode(byte[] raw)
     {
+        // 先排除 UTF-32 BOM，避免 FF FE 00 00 被误判为 UTF-16LE BOM（FF FE）
+        if (raw.Length >= 4
+            && ((raw[0] == 0xFF && raw[1] == 0xFE && raw[2] == 0x00 && raw[3] == 0x00)
+                || (raw[0] == 0x00 && raw[1] == 0x00 && raw[2] == 0xFE && raw[3] == 0xFF)))
+        {
+            return (Encoding.Latin1.GetString(raw), "unknown",
+                "文件为 UTF-32 编码，暂不支持自动改写；为避免破坏原编码，仅只读展示并拒绝自动写回");
+        }
+
         if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
         {
-            return (Encoding.UTF8.GetString(raw, 3, raw.Length - 3), "utf-8-bom", null);
+            try
+            {
+                // 严格解码：带 UTF-8 BOM 但正文/注释混入 GBK 或非法字节时，绝不能静默替换为 U+FFFD 后写回。
+                return (StrictUtf8.GetString(raw, 3, raw.Length - 3), "utf-8-bom", null);
+            }
+            catch (DecoderFallbackException)
+            {
+                return (Encoding.Latin1.GetString(raw, 3, raw.Length - 3), "unknown",
+                    "文件带有 UTF-8 BOM，但内容不是有效 UTF-8（可能混入 GBK/ANSI 或非法字节）；为避免产生乱码，仅只读展示并拒绝自动写回");
+            }
         }
 
         if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
         {
-            return (Encoding.Unicode.GetString(raw, 2, raw.Length - 2), "utf-16le", null);
+            if ((raw.Length - 2) % 2 != 0)
+            {
+                return (Encoding.Latin1.GetString(raw, 2, raw.Length - 2), "unknown",
+                    "文件带有 UTF-16LE BOM，但字节长度不完整；为避免产生乱码，仅只读展示并拒绝自动写回");
+            }
+
+            try
+            {
+                return (StrictUtf16Le.GetString(raw, 2, raw.Length - 2), "utf-16le", null);
+            }
+            catch (DecoderFallbackException)
+            {
+                return (Encoding.Latin1.GetString(raw, 2, raw.Length - 2), "unknown",
+                    "文件带有 UTF-16LE BOM，但包含非法 UTF-16 序列（如孤立代理项）；为避免产生乱码，仅只读展示并拒绝自动写回");
+            }
         }
 
         if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
         {
-            return (Encoding.BigEndianUnicode.GetString(raw, 2, raw.Length - 2), "utf-16be", null);
+            if ((raw.Length - 2) % 2 != 0)
+            {
+                return (Encoding.Latin1.GetString(raw, 2, raw.Length - 2), "unknown",
+                    "文件带有 UTF-16BE BOM，但字节长度不完整；为避免产生乱码，仅只读展示并拒绝自动写回");
+            }
+
+            try
+            {
+                return (StrictUtf16Be.GetString(raw, 2, raw.Length - 2), "utf-16be", null);
+            }
+            catch (DecoderFallbackException)
+            {
+                return (Encoding.Latin1.GetString(raw, 2, raw.Length - 2), "unknown",
+                    "文件带有 UTF-16BE BOM，但包含非法 UTF-16 序列（如孤立代理项）；为避免产生乱码，仅只读展示并拒绝自动写回");
+            }
         }
 
         var isAscii = Array.TrueForAll(raw, b => b < 0x80);
         try
         {
             // 严格解码：无 BOM 的 GBK/ANSI 文件不能静默替换成 U+FFFD 后再按 UTF-8 写回。
-            var strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            return (strict.GetString(raw), isAscii ? "ascii" : "utf-8", null);
+            return (StrictUtf8.GetString(raw), isAscii ? "ascii" : "utf-8", null);
         }
         catch (DecoderFallbackException)
         {

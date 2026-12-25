@@ -63,6 +63,13 @@ public sealed record AddonEditResult
 /// </summary>
 public sealed class AddonListEditor
 {
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictUtf16Le = new UnicodeEncoding(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
+    private static readonly Encoding StrictUtf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
+
+    private static bool IsSupportedEncoding(string? encodingName) =>
+        encodingName is "ascii" or "utf-8" or "utf-8-bom" or "utf-16le" or "utf-16be";
+
     public AddonEditResult Compute(
         AddonListDocument document,
         IReadOnlyDictionary<string, bool> desired,
@@ -95,6 +102,19 @@ public sealed class AddonListEditor
                 Changes = Array.Empty<AddonChange>(),
                 NewSha256 = document.Sha256,
                 Warnings = new[] { $"配置文件存在未解决的解析问题，拒绝自动改写：{document.Problem}" },
+            };
+        }
+
+        if (!IsSupportedEncoding(document.EncodingName))
+        {
+            return new AddonEditResult
+            {
+                Changed = false,
+                Text = document.Text,
+                Bytes = document.RawBytes,
+                Changes = Array.Empty<AddonChange>(),
+                NewSha256 = document.Sha256,
+                Warnings = new[] { $"配置文件编码不受安全写回支持（{document.EncodingName}），拒绝自动改写。" },
             };
         }
 
@@ -251,8 +271,14 @@ public sealed class AddonListEditor
             };
         }
 
-        if (document.Problem is not null || document.Entries.Count < 2 || orderedKeys.Count == 0)
+        if (document.Problem is not null || !IsSupportedEncoding(document.EncodingName) || document.Entries.Count < 2 || orderedKeys.Count == 0)
         {
+            var reorderWarnings = document.Problem is not null
+                ? new[] { document.Problem }
+                : (!IsSupportedEncoding(document.EncodingName)
+                    ? new[] { $"配置文件编码不受安全写回支持（{document.EncodingName}），拒绝自动改写。" }
+                    : Array.Empty<string>());
+
             return new AddonEditResult
             {
                 Changed = false,
@@ -261,7 +287,7 @@ public sealed class AddonListEditor
                 Changes = Array.Empty<AddonChange>(),
                 BaselineSha256 = document.Sha256,
                 NewSha256 = document.Sha256,
-                Warnings = document.Problem is not null ? new[] { document.Problem } : Array.Empty<string>(),
+                Warnings = reorderWarnings,
             };
         }
 
@@ -426,9 +452,13 @@ public sealed class AddonListEditor
     {
         switch (encodingName)
         {
+            case "ascii":
+            case "utf-8":
+                return StrictUtf8.GetBytes(text);
+
             case "utf-8-bom":
             {
-                var body = new UTF8Encoding(false).GetBytes(text);
+                var body = StrictUtf8.GetBytes(text);
                 var preamble = new UTF8Encoding(true).GetPreamble();
                 var result = new byte[preamble.Length + body.Length];
                 preamble.CopyTo(result, 0);
@@ -438,7 +468,7 @@ public sealed class AddonListEditor
 
             case "utf-16le":
             {
-                var body = Encoding.Unicode.GetBytes(text);
+                var body = StrictUtf16Le.GetBytes(text);
                 var preamble = Encoding.Unicode.GetPreamble();
                 var result = new byte[preamble.Length + body.Length];
                 preamble.CopyTo(result, 0);
@@ -448,7 +478,7 @@ public sealed class AddonListEditor
 
             case "utf-16be":
             {
-                var body = Encoding.BigEndianUnicode.GetBytes(text);
+                var body = StrictUtf16Be.GetBytes(text);
                 var preamble = Encoding.BigEndianUnicode.GetPreamble();
                 var result = new byte[preamble.Length + body.Length];
                 preamble.CopyTo(result, 0);
@@ -457,7 +487,7 @@ public sealed class AddonListEditor
             }
 
             default:
-                return new UTF8Encoding(false).GetBytes(text);
+                throw new NotSupportedException($"Unsupported addonlist encoding '{encodingName}'.");
         }
     }
 }
