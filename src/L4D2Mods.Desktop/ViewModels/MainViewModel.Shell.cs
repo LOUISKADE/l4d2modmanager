@@ -93,10 +93,164 @@ public sealed partial class MainViewModel
         };
     }
 
-    // ==================== ATTRIBUTION & ANTI-RESALE NOTICE ====================
+    // ==================== ATTRIBUTION, VERSION & RESPONSIVE VIEWPORT (v3.5) ====================
     public string BrandShortText => AppAttributionGuard.BrandShort;
     public string WatermarkStampText => AppAttributionGuard.CurrentWatermarkStamp;
     public string AntiResaleNoticeText => AppAttributionGuard.CurrentAntiResaleNotice;
+    public string AppVersionFull => AppVersionInfo.FullVersion;
+    public string AppVersionTag => AppVersionInfo.DisplayTag;
+    public string TitleBarSubText => Loc.Pick("安全屋", "Safehouse");
+    public string WindowTitle => Loc.Pick(
+        $"LEFT 4 DEAD 2 · 安全屋 MOD 管理器 {AppVersionTag}",
+        $"LEFT 4 DEAD 2 · Safehouse Mod Manager {AppVersionTag}");
+    public string AttributionVersionBadgeText => Loc.Pick(
+        $"{AppVersionTag} 正版免费",
+        $"{AppVersionTag} Free & Open Source");
+
+    private double _viewportWidth = 1380.0;
+    private double _viewportHeight = 820.0;
+
+    public double ViewportWidth => _viewportWidth;
+    public double ViewportHeight => _viewportHeight;
+
+    private double EffectiveViewportWidth => _viewportWidth / Math.Max(0.85, FontScaleService.CurrentScale);
+
+    public bool IsCompactWindow => _viewportWidth < 1120.0 || EffectiveViewportWidth < 1040.0;
+    public bool IsUltraCompactWindow => _viewportWidth < 940.0 || EffectiveViewportWidth < 880.0;
+    public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
+    public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
+    public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;
+
+    public double TitleBarHeight => FontScaleService.ComputeMetrics(FontScaleService.CurrentPercent).TitleBar;
+
+    public System.Windows.GridLength NavRailWidth
+    {
+        get
+        {
+            var basePx = IsUltraCompactWindow
+                ? 192.0
+                : (IsCompactWindow ? 208.0 : 232.0);
+            var px = Math.Round(basePx * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16));
+            return new System.Windows.GridLength(px);
+        }
+    }
+
+    public int HomeMetricsColumns => IsCompactWindow ? 2 : 4;
+
+    public double ProfileCardWidth
+    {
+        get
+        {
+            var stageWidth = Math.Max(460.0, _viewportWidth - NavRailWidth.Value - 64.0);
+            if (stageWidth < 680.0)
+            {
+                return Math.Max(280.0, Math.Floor(stageWidth - 8.0));
+            }
+
+            var scaled = Math.Round(346.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16));
+            return Math.Min(scaled, Math.Floor((stageWidth - 28.0) / 2.0));
+        }
+    }
+
+    public double ThemeCardWidth => Math.Round(214.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.24));
+
+    public double LibraryDrawerWidth
+    {
+        get
+        {
+            var stageWidth = Math.Max(520.0, _viewportWidth - NavRailWidth.Value - 48.0);
+            return Math.Round(Math.Clamp(stageWidth * 0.36, 268.0, 420.0));
+        }
+    }
+
+    public System.Windows.GridLength ConflictRailWidth
+    {
+        get
+        {
+            var stageWidth = Math.Max(520.0, _viewportWidth - NavRailWidth.Value - 40.0);
+            var px = Math.Round(Math.Clamp(stageWidth * 0.28, 240.0, 344.0));
+            return new System.Windows.GridLength(px);
+        }
+    }
+
+    public System.Windows.GridLength ConflictMatrixCategoryWidth =>
+        new(Math.Round(124.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.25)));
+
+    /// <summary>冲突混搭矩阵单列定宽：随可用舞台宽度与字号平滑缩放（192–248px），在横向 ScrollViewer 内防止无限撑开并保证长标题优雅换行。</summary>
+    public double ConflictMatrixColumnWidth
+    {
+        get
+        {
+            var matrixArea = Math.Max(420.0, _viewportWidth - NavRailWidth.Value - ConflictRailWidth.Value - ConflictMatrixCategoryWidth.Value - 72.0);
+            var idealFor3 = Math.Floor(matrixArea / 3.0);
+            var minW = Math.Round(190.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.15));
+            var maxW = Math.Round(248.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.15));
+            return Math.Clamp(idealFor3, minW, maxW);
+        }
+    }
+
+    public System.Windows.GridLength ShareSidePanelWidth
+    {
+        get
+        {
+            var stageWidth = Math.Max(520.0, _viewportWidth - NavRailWidth.Value - 64.0);
+            var px = Math.Round(Math.Clamp(stageWidth * 0.38, 300.0, 430.0));
+            return new System.Windows.GridLength(px);
+        }
+    }
+
+    public void UpdateViewportSize(double width, double height)
+    {
+        if (!double.IsFinite(width) || width <= 0)
+        {
+            return;
+        }
+
+        var nextWidth = Math.Round(width);
+        var nextHeight = double.IsFinite(height) && height > 0 ? Math.Round(height) : _viewportHeight;
+        if (Math.Abs(nextWidth - _viewportWidth) < 1.0 && Math.Abs(nextHeight - _viewportHeight) < 1.0)
+        {
+            return;
+        }
+
+        _viewportWidth = nextWidth;
+        _viewportHeight = nextHeight;
+        NotifyResponsiveLayoutProperties();
+    }
+
+    private void NotifyResponsiveLayoutProperties()
+    {
+        OnPropertyChanged(nameof(ViewportWidth));
+        OnPropertyChanged(nameof(ViewportHeight));
+        OnPropertyChanged(nameof(IsCompactWindow));
+        OnPropertyChanged(nameof(IsUltraCompactWindow));
+        OnPropertyChanged(nameof(IsDiagnosticsSingleColumn));
+        OnPropertyChanged(nameof(IsShareStacked));
+        OnPropertyChanged(nameof(IsBackgroundPanelStacked));
+        OnPropertyChanged(nameof(TitleBarHeight));
+        OnPropertyChanged(nameof(NavRailWidth));
+        OnPropertyChanged(nameof(HomeMetricsColumns));
+        OnPropertyChanged(nameof(ProfileCardWidth));
+        OnPropertyChanged(nameof(ThemeCardWidth));
+        OnPropertyChanged(nameof(LibraryDrawerWidth));
+        OnPropertyChanged(nameof(ConflictRailWidth));
+        OnPropertyChanged(nameof(ConflictMatrixCategoryWidth));
+        OnPropertyChanged(nameof(ConflictMatrixColumnWidth));
+        OnPropertyChanged(nameof(ShareSidePanelWidth));
+    }
+
+    private void OnFontScaleChanged(int percent)
+    {
+        DispatchToUi(() =>
+        {
+            OnPropertyChanged(nameof(FontScalePercent));
+            OnPropertyChanged(nameof(FontScaleText));
+            OnPropertyChanged(nameof(FontScaleSummaryText));
+            OnPropertyChanged(nameof(FontScalePresetKey));
+            OnPropertyChanged(nameof(IsCustomFontScale));
+            NotifyResponsiveLayoutProperties();
+        });
+    }
 
     // ==================== LIVE LANGUAGE SWITCHING (zh-CN / en-US) ====================
     public string CurrentLanguage => LocalizationService.CurrentLanguage;
@@ -130,6 +284,11 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(CurrentLanguage));
         OnPropertyChanged(nameof(IsEnglishUi));
+        OnPropertyChanged(nameof(TitleBarSubText));
+        OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(AttributionVersionBadgeText));
+        OnPropertyChanged(nameof(FontScaleSummaryText));
+        LoadCapabilities();
         OnPropertyChanged(nameof(WatermarkStampText));
         OnPropertyChanged(nameof(AntiResaleNoticeText));
         OnPropertyChanged(nameof(CurrentThemeSummary));
@@ -442,6 +601,9 @@ public sealed partial class MainViewModel
             new() { Id = "nav:share", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：联机分享", "Go to: Co-op Share"), Subtitle = Loc.Pick("导出离线包与导入朋友清单", "Export offline packs or import manifests"), SearchKeywords = "share export import pack 分享 联机", Execute = () => ActiveSection = "Profiles" },
             new() { Id = "nav:diag", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：插件与诊断", "Go to: Plugins & Diagnostics"), Subtitle = Loc.Pick("外观语言与隐私设置、安全屋插件舱、崩溃诊断", "Themes, language, plugins, health, crash logs"), SearchKeywords = "diagnostics settings theme language privacy plugins crash 诊断 主题 语言", Execute = () => ActiveSection = "Diagnostics" },
             new() { Id = "act:lang", Kind = PaletteItemKind.Action, Title = Loc.Pick("切换界面语言：English (英文)", "Switch Interface Language: 简体中文 (Chinese)"), Subtitle = Loc.Pick("实时热切换为英文界面，零闪烁生效", "Live hot-swap UI back to Simplified Chinese"), SearchKeywords = "language english chinese en zh 语言 英文 中文", Tone = Tone.Patched, Execute = () => ToggleLanguageCommand.Execute(null) },
+            new() { Id = "act:font-inc", Kind = PaletteItemKind.Action, Title = Loc.Pick("增大界面字体 (+5%)", "Increase Font Size (+5%)"), Subtitle = Loc.Pick($"当前字号缩放 {FontScaleSummaryText}", $"Current font scale: {FontScaleSummaryText}"), ShortcutHint = "Ctrl++", SearchKeywords = "font size scale larger zoom 字体 放大 字号", Execute = () => IncreaseFontScaleCommand.Execute(null) },
+            new() { Id = "act:font-dec", Kind = PaletteItemKind.Action, Title = Loc.Pick("减小界面字体 (-5%)", "Decrease Font Size (-5%)"), Subtitle = Loc.Pick($"当前字号缩放 {FontScaleSummaryText}", $"Current font scale: {FontScaleSummaryText}"), ShortcutHint = "Ctrl+-", SearchKeywords = "font size scale smaller zoom 字体 缩小 字号", Execute = () => DecreaseFontScaleCommand.Execute(null) },
+            new() { Id = "act:font-reset", Kind = PaletteItemKind.Action, Title = Loc.Pick("重置界面字体大小 (100%)", "Reset Font Size (100%)"), Subtitle = Loc.Pick("恢复默认 100% 字体比例", "Restore default 100% typography scale"), ShortcutHint = "Ctrl+0", SearchKeywords = "font size reset default 字体 重置 字号", Execute = () => ResetFontScaleCommand.Execute(null) },
             new() { Id = "act:refresh", Kind = PaletteItemKind.Action, Title = Loc.Pick("刷新 MOD 列表与索引", "Refresh Mod Library & Index"), Subtitle = Loc.Pick("重新扫描游戏目录并增量索引", "Rescan game folder and update SQLite index"), ShortcutHint = "F5", SearchKeywords = "refresh reload scan 刷新", Execute = () => { if (RefreshAllCommand.CanExecute(null)) RefreshAllCommand.Execute(null); } },
             new() { Id = "act:launch", Kind = PaletteItemKind.Action, Title = Loc.Pick("启动 Left 4 Dead 2", "Launch Left 4 Dead 2"), Subtitle = Loc.Pick("调用 Steam 启动游戏（AppID 550）", "Launch via Steam (AppID 550)"), ShortcutHint = "F9", Tone = Tone.Ok, SearchKeywords = "launch play game steam 启动 游戏", Execute = () => { if (LaunchGameCommand.CanExecute(null)) LaunchGameCommand.Execute(null); } },
             new() { Id = "act:sync", Kind = PaletteItemKind.Action, Title = Loc.Pick("同步工坊名称与查更新", "Sync Workshop Names & Check Updates"), Subtitle = Loc.Pick("拉取创意工坊真实名称与远端更新时间", "Fetch titles and check remote Workshop updates"), SearchKeywords = "workshop sync update 工坊 同步", Execute = () => { if (SyncWorkshopMetadataCommand.CanExecute(null)) SyncWorkshopMetadataCommand.Execute(null); } },

@@ -111,12 +111,12 @@
                                                             Margin="0,0,8,0" />
                                                 <TextBlock Text="{Binding OperationId}"
                                                            Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{StaticResource FontSize.Caption}"
+                                                           FontSize="{DynamicResource FontSize.Caption}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                            VerticalAlignment="Center" />
                                                 <TextBlock Text="{Binding StartedText}"
                                                            Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{StaticResource FontSize.Caption}"
+                                                           FontSize="{DynamicResource FontSize.Caption}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                            Margin="8,0,0,0"
                                                            VerticalAlignment="Center" />

@@ -1,3 +1,4 @@
+using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Verification;
 
 namespace L4D2Mods.Desktop.ViewModels;
@@ -11,10 +12,15 @@ public sealed class CapabilityRowViewModel
     public required string Evidence { get; init; }
     public required string Note { get; init; }
 
-    public string BadgeText => Usable ? "已实测可用" : "未实测 / 不可用";
+    public string? CustomBadgeText { get; init; }
+    public Tone? CustomBadgeTone { get; init; }
 
-    /// <summary>v3.0 语义徽标色调。</summary>
-    public Tone BadgeTone => Usable ? Tone.Ok : Tone.Pending;
+    public string BadgeText => !string.IsNullOrWhiteSpace(CustomBadgeText)
+        ? CustomBadgeText
+        : (Usable ? Loc.Pick("已就绪", "Ready") : Loc.Pick("需注意", "Attention"));
+
+    /// <summary>语义徽标色调。</summary>
+    public Tone BadgeTone => CustomBadgeTone ?? (Usable ? Tone.Ok : Tone.Pending);
 
     public static CapabilityRowViewModel From(CapabilityStatus cap) => new()
     {

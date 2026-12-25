@@ -5,7 +5,7 @@
     <Style x:Key="Style.Radio.Segment" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="MinHeight" Value="24" />
         <Setter Property="Padding" Value="10,0" />
@@ -78,7 +78,7 @@
     <Style x:Key="Style.Radio.Chip" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="MinHeight" Value="26" />
         <Setter Property="Padding" Value="10,0" />
@@ -147,10 +147,10 @@
     <Style x:Key="Style.Radio.Nav" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="10,6" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -256,10 +256,10 @@
     <Style x:Key="Style.Radio.MixCell" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="10,6" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="SnapsToDevicePixels" Value="True" />

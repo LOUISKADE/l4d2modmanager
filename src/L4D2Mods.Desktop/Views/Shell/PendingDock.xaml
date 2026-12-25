@@ -7,9 +7,9 @@
              UseLayoutRounding="True"
              Visibility="{Binding ShouldShowPendingDock, Converter={StaticResource BoolToVis}}">
     <Grid x:Name="DockRoot"
-          MaxWidth="760"
-          MinWidth="520"
-          Margin="24,0,24,18"
+          MaxWidth="820"
+          MinWidth="300"
+          Margin="16,0,16,14"
           Opacity="1">
         <Grid.RenderTransform>
             <TranslateTransform Y="0" />
@@ -198,18 +198,18 @@
                     </DockPanel>
                 </Border>
 
-                <!-- Primary Active Draft Bar -->
+                <!-- Primary Active Draft Bar (wraps gracefully at narrow window widths and large font scales) -->
                 <DockPanel MinHeight="52"
-                           Margin="16,8,10,8"
+                           Margin="14,8,10,8"
                            Visibility="{Binding HasPendingChanges, Converter={StaticResource BoolToVis}}">
-                    <StackPanel DockPanel.Dock="Right"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="12,0,0,0">
+                    <WrapPanel DockPanel.Dock="Right"
+                               Orientation="Horizontal"
+                               VerticalAlignment="Center"
+                               Margin="12,0,0,0">
                         <!-- Game Running Lock Reason -->
                         <StackPanel Orientation="Horizontal"
                                     VerticalAlignment="Center"
-                                    Margin="0,0,8,0"
+                                    Margin="0,2,8,2"
                                     Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                             <controls:Icon Data="{StaticResource Icon.Lock}"
                                            Size="13"
@@ -222,7 +222,7 @@
                         </StackPanel>
 
                         <Button Style="{StaticResource Style.Button.Ghost}"
-                                Margin="0,0,4,0"
+                                Margin="0,2,4,2"
                                 Command="{Binding PendingChanges.ToggleExpandedCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="{DynamicResource Str.Dock.Review}" VerticalAlignment="Center" Margin="0,0,4,0" />
@@ -232,13 +232,14 @@
 
                         <Button Style="{StaticResource Style.Button.Danger}"
                                 Content="{DynamicResource Str.Dock.Discard}"
-                                Margin="0,0,6,0"
+                                Margin="0,2,6,2"
                                 Command="{Binding DiscardDraftCommand}" />
 
                         <!-- Sole Bone-White Primary CTA -->
                         <Button Style="{StaticResource Style.Button.Primary}"
-                                Height="32"
-                                Padding="14,0"
+                                MinHeight="32"
+                                Padding="14,4"
+                                Margin="0,2,0,2"
                                 IsEnabled="{Binding CanApplyDraftNow}"
                                 Command="{Binding ApplyDraftCommand}"
                                 AutomationProperties.Name="应用更改到游戏（Ctrl+S）">
@@ -246,86 +247,88 @@
                                 <TextBlock Text="{DynamicResource Str.Dock.Apply}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <TextBlock Text="Ctrl+S"
                                            FontFamily="{DynamicResource Theme.Font.Mono}"
-                                           FontSize="{StaticResource FontSize.Caption}"
+                                           FontSize="{DynamicResource FontSize.Caption}"
                                            FontWeight="Normal"
                                            Opacity="0.65"
                                            Margin="8,0,0,0"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+                    </WrapPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="6"
-                                 Height="6"
-                                 Fill="{DynamicResource Brush.Signal.Pending}"
-                                 Margin="0,0,8,0"
-                                 VerticalAlignment="Center" />
-                        <TextBlock Text="{DynamicResource Str.Dock.Pending}"
-                                   Style="{StaticResource Style.Text.Body}"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center" />
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
+                            <Ellipse Width="6"
+                                     Height="6"
+                                     Fill="{DynamicResource Brush.Signal.Pending}"
+                                     Margin="0,0,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str.Dock.Pending}"
+                                       Style="{StaticResource Style.Text.Body}"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
 
-                        <controls:Badge Margin="8,0,0,0"
+                        <controls:Badge Margin="8,2,0,2"
                                         Tone="Patched"
                                         Text="{Binding PendingProfileBannerText}"
                                         Visibility="{Binding HasPendingProfile, Converter={StaticResource BoolToVis}}" />
 
-                        <StackPanel Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Margin="10,2,0,2" VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource Str.Dock.EnablePrefix}"
                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       FontSize="{DynamicResource FontSize.BodyS}"
                                        Foreground="{DynamicResource Brush.Text.Secondary}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{Binding PendingEnableCount}"
                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       FontSize="{DynamicResource FontSize.BodyS}"
                                        Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource Brush.Text.Primary}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{DynamicResource Str.Dock.DisablePrefix}"
                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       FontSize="{DynamicResource FontSize.BodyS}"
                                        Foreground="{DynamicResource Brush.Text.Secondary}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="{Binding PendingDisableCount}"
                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       FontSize="{DynamicResource FontSize.BodyS}"
                                        Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource Brush.Text.Primary}"
                                        VerticalAlignment="Center" />
                         </StackPanel>
-                    </StackPanel>
+                    </WrapPanel>
                 </DockPanel>
 
                 <!-- Secondary Bar: Apply Receipt / Startup Recovery / Workspace Concurrency Notice -->
                 <DockPanel MinHeight="48"
-                           Margin="16,8,10,8"
+                           Margin="14,8,10,8"
                            Visibility="{Binding HasPendingChanges, Converter={StaticResource InvBoolToVis}}">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{Binding StartupRecoveryBadgeText}"
-                                Margin="0,0,6,0"
+                                Margin="0,2,6,2"
                                 Visibility="{Binding HasPendingStartupRecovery, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding OpenStartupRecoveryDialogCommand}" />
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{DynamicResource Str.Dock.ReloadWorkspace}"
-                                Margin="0,0,6,0"
+                                Margin="0,2,6,2"
                                 Visibility="{Binding HasWorkspaceConcurrencyConflict, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ReloadWorkspaceFromDiskCommand}" />
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{DynamicResource Str.Dock.ImportLegacy}"
                                 ToolTip="{Binding UnassignedLegacySummaryText}"
-                                Margin="0,0,6,0"
+                                Margin="0,2,6,2"
                                 Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ImportLegacyWorkspaceCommand}" />
                         <Button Style="{StaticResource Style.Button.Ghost}"
                                 Content="{DynamicResource Str.Dock.DismissLegacy}"
-                                Margin="0,0,6,0"
+                                Margin="0,2,6,2"
                                 Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding DismissLegacyWorkspaceCommand}" />
                         <Button Style="{StaticResource Style.Button}"
-                                Margin="0,0,4,0"
+                                Margin="0,2,4,2"
                                 Visibility="{Binding CanUndoLastApply, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding RevertLastApplyCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -334,31 +337,36 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Style.Button.Icon}"
+                                Margin="0,2,0,2"
                                 ToolTip="收起回执"
                                 Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding DismissApplyReceiptCommand}">
                             <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
                         </Button>
-                    </StackPanel>
+                    </WrapPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <controls:Icon Data="{StaticResource Icon.Check}"
+                    <DockPanel VerticalAlignment="Center">
+                        <controls:Icon DockPanel.Dock="Left"
+                                       Data="{StaticResource Icon.Check}"
                                        Size="15"
                                        Foreground="{DynamicResource Brush.Signal.Ok}"
                                        Margin="0,0,8,0"
+                                       VerticalAlignment="Center"
                                        Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}" />
                         <TextBlock Text="{Binding LastApplySummaryText}"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
+                                   TextWrapping="Wrap"
                                    VerticalAlignment="Center"
                                    Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}" />
                         <TextBlock Text="{DynamicResource Str.Dock.PendingTaskHint}"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"
+                                   TextWrapping="Wrap"
                                    VerticalAlignment="Center"
                                    Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource InvBoolToVis}}" />
-                    </StackPanel>
+                    </DockPanel>
                 </DockPanel>
             </StackPanel>
         </ContentControl>

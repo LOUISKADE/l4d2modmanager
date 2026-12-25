@@ -202,6 +202,17 @@
     <sys:String x:Key="Str.Diag.AppearanceCardTitle">外观、语言、设计风格预设与自定义背景</sys:String>
     <sys:String x:Key="Str.Diag.LanguageTitle">界面语言 / Interface Language</sys:String>
     <sys:String x:Key="Str.Diag.LanguageDesc">实时热切换简体中文与 English，零闪烁生效并自动记忆。</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeTitle">自定义界面字体大小</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeDesc">全局实时缩放全站字体与列表行高（85%–140%，支持 Ctrl++ / Ctrl+- / Ctrl+0 快捷调整并自动记忆）。</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeCompact">紧凑 90%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeDefault">标准 100%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeComfort">舒适 110%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeLarge">偏大 120%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeXLarge">特大 135%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeReset">恢复默认</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSliderLabel">精细缩放（85% – 140%）</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSampleTitle">实时排版预览 · Safehouse Ops 标题效果</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSampleBody">正文与长描述会随窗口宽度自动换行，并联动放大列表行高与操作热区，拉伸或分屏窗口不裁切文字。</sys:String>
     <sys:String x:Key="Str.Diag.ThemeGalleryTitle">预设设计风格主题（VibeHub 设计图鉴）</sys:String>
     <sys:String x:Key="Str.Diag.ThemeGalleryHint">16 套结构级独立设计体系实时热切（几何圆角 / 边框投影 / 字体 / 底纹全联动，Ctrl+K 秒切）</sys:String>
     <sys:String x:Key="Str.Diag.BgTitle">自定义背景图片（跨全部主题通用）</sys:String>
@@ -260,9 +271,9 @@
     <sys:String x:Key="Str.Diag.ViewReportBtn">查看完整报告</sys:String>
     <sys:String x:Key="Str.Diag.ExportCrashZipBtn">导出诊断包 (.zip)</sys:String>
     <sys:String x:Key="Str.Diag.CopySummaryBtn">复制摘要</sys:String>
-    <sys:String x:Key="Str.Diag.CapabilitiesTitle">工坊与本地能力状态 (D / P / R)</sys:String>
+    <sys:String x:Key="Str.Diag.CapabilitiesTitle">运行环境就绪状态</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">实时诊断日志</sys:String>
-    <sys:String x:Key="Str.Diag.AttributionBadge">v3.4.0 正版免费</sys:String>
+    <sys:String x:Key="Str.Diag.AttributionBadge">v3.5.0 正版免费</sys:String>
     <sys:String x:Key="Str.Diag.ViewAttributionBtn">查看正版声明</sys:String>
 
 </ResourceDictionary>

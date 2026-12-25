@@ -24,7 +24,8 @@ public sealed record UiPreferences(
     double BackgroundPanelOpacity = 0.86,
     int BackgroundBlurRadius = 0,
     string BackgroundStretch = "UniformToFill",
-    string Language = "zh-CN");
+    string Language = "zh-CN",
+    int FontScalePercent = FontScaleService.DefaultPercent);
 
 /// <summary>
 /// 本地界面偏好读写服务（复用 <see cref="AppDataPaths.AtomicWriteWithBackup"/> 与 <see cref="AppDataPaths.LoadJsonWithBackupFallback{T}"/>）。
@@ -123,7 +124,8 @@ public sealed class UiPreferencesStore
                 BackgroundPanelOpacity: ReadFiniteDouble(root, "backgroundPanelOpacity", defaults.BackgroundPanelOpacity),
                 BackgroundBlurRadius: ReadInt(root, "backgroundBlurRadius", defaults.BackgroundBlurRadius),
                 BackgroundStretch: ReadString(root, "backgroundStretch", defaults.BackgroundStretch),
-                Language: ReadString(root, "language", defaults.Language));
+                Language: ReadString(root, "language", defaults.Language),
+                FontScalePercent: ReadInt(root, "fontScalePercent", defaults.FontScalePercent));
         }
     }
 
@@ -218,6 +220,7 @@ public sealed class UiPreferencesStore
         };
 
         var language = LocalizationService.NormalizeLanguage(prefs.Language);
+        var fontScalePercent = FontScaleService.NormalizePercent(prefs.FontScalePercent);
 
         return new UiPreferences(
             theme,
@@ -234,6 +237,7 @@ public sealed class UiPreferencesStore
             bgPanel,
             bgBlur,
             bgStretch,
-            language);
+            language,
+            fontScalePercent);
     }
 }

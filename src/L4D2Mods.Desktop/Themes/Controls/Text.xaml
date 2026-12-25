@@ -4,7 +4,7 @@
     <!-- ==================== BASE TYPOGRAPHY (THEME-DRIVEN DYNAMIC FONTS, INTEGER SIZES) ==================== -->
     <Style x:Key="Style.Text.Base" TargetType="{x:Type TextBlock}">
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         <Setter Property="TextOptions.TextRenderingMode" Value="ClearType" />
@@ -13,39 +13,39 @@
 
     <Style x:Key="Style.Text.Display" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Display}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Display}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Display}" />
         <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Display}" />
     </Style>
 
     <Style x:Key="Style.Text.Title" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Display}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Title}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Title}" />
         <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Display}" />
     </Style>
 
     <Style x:Key="Style.Text.TitleS" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Display}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.TitleS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.TitleS}" />
         <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Display}" />
     </Style>
 
     <Style x:Key="Style.Text.Body" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
         <Setter Property="FontWeight" Value="Normal" />
     </Style>
 
     <Style x:Key="Style.Text.BodyS" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="FontWeight" Value="Normal" />
     </Style>
 
     <Style x:Key="Style.Text.Muted" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
     </Style>
 
     <Style x:Key="Style.Text.Caption" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Tertiary}" />
     </Style>
 
@@ -57,7 +57,7 @@
 
     <Style x:Key="Style.Text.Mono" TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.Base}">
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Mono}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
     </Style>
 

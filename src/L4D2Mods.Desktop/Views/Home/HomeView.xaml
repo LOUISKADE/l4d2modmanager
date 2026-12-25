@@ -123,7 +123,7 @@
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="28,22,28,88" MaxWidth="1160" HorizontalAlignment="Stretch">
+        <StackPanel Margin="24,20,24,88" MaxWidth="1480" HorizontalAlignment="Stretch">
             <StackPanel.RenderTransform>
                 <TranslateTransform Y="0" />
             </StackPanel.RenderTransform>
@@ -212,9 +212,9 @@
                 <StackPanel Margin="26,22,26,18">
                         <!-- Hero Top Meta + Actions -->
                         <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                                 <Button Style="{StaticResource Style.Button.Ghost}"
-                                        Margin="0,0,6,0"
+                                        Margin="0,0,6,4"
                                         Command="{Binding QuickSnapshotCurrentProfileCommand}"
                                         ToolTip="把当前已启用 MOD 一键保存为新方案快照">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -223,16 +223,18 @@
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button}"
+                                        Margin="0,0,0,4"
                                         Command="{Binding OpenNewProfileEditorCommand}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:Icon Data="{StaticResource Icon.Nav.Loadouts}" Size="13" Margin="0,0,6,0" />
                                         <TextBlock Text="{DynamicResource Str.Home.NewProfileBtn}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                            </StackPanel>
+                            </WrapPanel>
 
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Ellipse Width="6"
+                            <DockPanel VerticalAlignment="Center">
+                                <Ellipse DockPanel.Dock="Left"
+                                         Width="6"
                                          Height="6"
                                          Margin="0,0,8,0"
                                          VerticalAlignment="Center">
@@ -249,22 +251,23 @@
                                 </Ellipse>
                                 <TextBlock Text="{Binding HeroStatusSubtitle}"
                                            Style="{StaticResource Style.Text.Muted}"
+                                           TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
-                            </StackPanel>
+                            </DockPanel>
                         </DockPanel>
 
-                        <!-- Display 28 Active Loadout Title -->
+                        <!-- Display Active Loadout Title (wraps cleanly on narrow windows and large font scales) -->
                         <TextBlock Text="{Binding HeroProfileTitle}"
                                    Style="{StaticResource Style.Text.Display}"
                                    FontWeight="Bold"
                                    Margin="0,8,0,18"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextWrapping="Wrap" />
 
-                        <!-- 4 Clickable Telemetry Metrics -->
+                        <!-- 4 Clickable Telemetry Metrics (4 columns wide, auto-collapses to 2x2 when compact) -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                 BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                 SnapsToDevicePixels="True">
-                            <UniformGrid Columns="4">
+                            <UniformGrid Columns="{Binding HomeMetricsColumns}">
                                 <!-- Metric 1: Enabled Mods -> Mods -->
                                 <Button Style="{StaticResource Style.Home.StatButton}"
                                         Padding="0,14,14,4"
@@ -273,7 +276,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding EnabledModCount}"
                                                    FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                   FontSize="{StaticResource FontSize.Title}"
+                                                   FontSize="{DynamicResource FontSize.Title}"
                                                    FontWeight="SemiBold"
                                                    Typography.NumeralAlignment="Tabular"
                                                    Foreground="{DynamicResource Brush.Text.Primary}" />
@@ -297,7 +300,7 @@
                                         <StackPanel>
                                             <TextBlock Text="{Binding ConflictPathCount}"
                                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                       FontSize="{StaticResource FontSize.Title}"
+                                                       FontSize="{DynamicResource FontSize.Title}"
                                                        FontWeight="SemiBold"
                                                        Typography.NumeralAlignment="Tabular">
                                                 <TextBlock.Style>
@@ -324,22 +327,34 @@
 
                                 <!-- Metric 3: Safehouse Plugins -> Diagnostics -->
                                 <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Left}"
                                         SnapsToDevicePixels="True">
+                                    <Border.Style>
+                                        <Style TargetType="{x:Type Border}">
+                                            <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Left}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                    <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Top}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <Button Style="{StaticResource Style.Home.StatButton}"
                                             Command="{Binding NavigateCommand}"
                                             CommandParameter="Diagnostics">
+                                        <Button.Padding>
+                                            <Thickness Left="14" Top="14" Right="14" Bottom="6" />
+                                        </Button.Padding>
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
                                                 <TextBlock Text="{Binding InstalledPluginCount}"
                                                            FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                           FontSize="{StaticResource FontSize.Title}"
+                                                           FontSize="{DynamicResource FontSize.Title}"
                                                            FontWeight="SemiBold"
                                                            Typography.NumeralAlignment="Tabular"
                                                            Foreground="{DynamicResource Brush.Text.Primary}" />
                                                 <TextBlock Text="/4"
                                                            FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                           FontSize="{StaticResource FontSize.TitleS}"
+                                                           FontSize="{DynamicResource FontSize.TitleS}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                            Margin="2,0,0,2"
                                                            VerticalAlignment="Bottom" />
@@ -362,15 +377,24 @@
 
                                 <!-- Metric 4: Lobby-All Mods -> Share (ActiveSection=Profiles) -->
                                 <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Left}"
                                         SnapsToDevicePixels="True">
+                                    <Border.Style>
+                                        <Style TargetType="{x:Type Border}">
+                                            <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Left}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                    <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Top}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <Button Style="{StaticResource Style.Home.StatButton}"
                                             Command="{Binding NavigateCommand}"
                                             CommandParameter="Profiles">
                                         <StackPanel>
                                             <TextBlock Text="{Binding LobbyAllModCount}"
                                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                       FontSize="{StaticResource FontSize.Title}"
+                                                       FontSize="{DynamicResource FontSize.Title}"
                                                        FontWeight="SemiBold"
                                                        Typography.NumeralAlignment="Tabular"
                                                        Foreground="{DynamicResource Brush.Text.Primary}" />
@@ -390,13 +414,13 @@
             </ContentControl>
 
             <!-- Loadouts Section Header -->
-            <StackPanel Orientation="Horizontal" Margin="0,26,0,12" VerticalAlignment="Bottom">
-                <TextBlock Text="{DynamicResource Str.Home.LoadoutsTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+            <WrapPanel Orientation="Horizontal" Margin="0,26,0,12" VerticalAlignment="Bottom">
+                <TextBlock Text="{DynamicResource Str.Home.LoadoutsTitle}" Style="{StaticResource Style.Text.TitleS}" Margin="0,0,12,2" VerticalAlignment="Center" />
                 <TextBlock Text="{DynamicResource Str.Home.LoadoutsHint}"
                            Style="{StaticResource Style.Text.Muted}"
-                           Margin="12,0,0,0"
+                           TextWrapping="Wrap"
                            VerticalAlignment="Center" />
-            </StackPanel>
+            </WrapPanel>
 
             <!-- Empty State when no saved profiles -->
             <Border Style="{StaticResource Style.Border.Card}"
@@ -426,7 +450,7 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:ProfileCardViewModel}">
-                        <ContentControl Width="346"
+                        <ContentControl Width="{Binding DataContext.ProfileCardWidth, RelativeSource={RelativeSource AncestorType=Window}}"
                                         Margin="0,0,14,14"
                                         Style="{StaticResource Style.Elevation1}">
                             <Grid>
@@ -463,7 +487,7 @@
                                                         VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Name}"
                                                    Style="{StaticResource Style.Text.TitleS}"
-                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="Wrap"
                                                    VerticalAlignment="Center" />
                                     </DockPanel>
 
@@ -471,20 +495,21 @@
                                     <TextBlock Text="{Binding Description}"
                                                Style="{StaticResource Style.Text.Muted}"
                                                Margin="0,4,0,0"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextWrapping="Wrap" />
 
                                     <!-- Counts + Disk Diff Badge -->
                                     <DockPanel Margin="0,10,0,12">
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                             <controls:Badge Tone="Patched"
                                                             Text="{DynamicResource Str.Home.DraftLoaded}"
                                                             ShowDot="True"
-                                                            Margin="0,0,6,0"
+                                                            Margin="0,0,6,2"
                                                             Visibility="{Binding IsPendingTarget, Converter={StaticResource BoolToVis}}" />
                                             <controls:Badge Tone="{Binding DiffTone}"
                                                             Text="{Binding DiffCompactText}"
-                                                            ShowDot="True" />
-                                        </StackPanel>
+                                                            ShowDot="True"
+                                                            Margin="0,0,0,2" />
+                                        </WrapPanel>
 
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding EnabledCount}"
@@ -537,14 +562,15 @@
                                             </Button.ContextMenu>
                                         </Button>
 
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Style="{StaticResource Style.Button}"
                                                     Content="{DynamicResource Str.Home.SwitchDraft}"
+                                                    Margin="0,0,6,4"
                                                     ToolTip="将此方案载入待应用草稿，在底部确认后生效"
                                                     Command="{Binding DataContext.SwitchProfileToDraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Profile}" />
                                             <Button Style="{StaticResource Style.Button.Ghost}"
-                                                    Margin="6,0,0,0"
+                                                    Margin="0,0,0,4"
                                                     ToolTip="应用此方案并直接通过 Steam 启动游戏"
                                                     Command="{Binding DataContext.PlayWithProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Profile}">
@@ -553,7 +579,7 @@
                                                     <TextBlock Text="{DynamicResource Str.Home.QuickLaunch}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
-                                        </StackPanel>
+                                        </WrapPanel>
                                     </DockPanel>
                                 </StackPanel>
                             </Grid>
@@ -563,13 +589,13 @@
             </ItemsControl>
 
             <!-- Recent Activity Timeline Section (§6.10) -->
-            <StackPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom">
-                <TextBlock Text="{DynamicResource Str.Home.ActivityTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+            <WrapPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom">
+                <TextBlock Text="{DynamicResource Str.Home.ActivityTitle}" Style="{StaticResource Style.Text.TitleS}" Margin="0,0,12,2" VerticalAlignment="Center" />
                 <TextBlock Text="{DynamicResource Str.Home.ActivityHint}"
                            Style="{StaticResource Style.Text.Muted}"
-                           Margin="12,0,0,0"
+                           TextWrapping="Wrap"
                            VerticalAlignment="Center" />
-            </StackPanel>
+            </WrapPanel>
 
             <!-- Empty Activity Placeholder -->
             <Border Style="{StaticResource Style.Border.Card}"
@@ -600,7 +626,7 @@
                                     <TextBlock Grid.Column="0"
                                                Text="{Binding TimestampUtc, Converter={StaticResource ActivityTimestamp}}"
                                                Style="{StaticResource Style.Text.Mono}"
-                                               FontSize="{StaticResource FontSize.Caption}"
+                                               FontSize="{DynamicResource FontSize.Caption}"
                                                Typography.NumeralAlignment="Tabular"
                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                VerticalAlignment="Center" />
@@ -651,16 +677,15 @@
                                         </controls:Icon.Style>
                                     </controls:Icon>
 
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
                                         <TextBlock Text="{Binding Title}"
                                                    Style="{StaticResource Style.Text.BodyS}"
                                                    Foreground="{DynamicResource Brush.Text.Primary}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Detail, StringFormat=' · {0}'}"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Detail}"
                                                    Style="{StaticResource Style.Text.Caption}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,1,0,0"
                                                    Visibility="{Binding Detail, Converter={StaticResource NullToVis}}" />
                                     </StackPanel>
 

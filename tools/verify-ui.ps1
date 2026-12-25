@@ -247,6 +247,12 @@ foreach ($xf in $lintedXamlFiles) {
         Add-Violation 'R2-DynamicFocusVisual' $xf.FullName "FocusVisualStyle must use DynamicResource instead of StaticResource ('$($m.Groups[1].Value)')"
     }
 
+    # Rule 2e: FontSize.* must always use DynamicResource so runtime custom font scaling updates every view seamlessly
+    $staticFontMatches = [System.Text.RegularExpressions.Regex]::Matches($clean, '\{StaticResource\s+(?:ResourceKey=)?(FontSize\.[A-Za-z0-9_.-]+)\s*\}')
+    foreach ($m in $staticFontMatches) {
+        Add-Violation 'R2-DynamicFontSize' $xf.FullName "Use DynamicResource instead of StaticResource for '$($m.Groups[1].Value)'"
+    }
+
     if ($isDraftLegacyView) {
         continue
     }

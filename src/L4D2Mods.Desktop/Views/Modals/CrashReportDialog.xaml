@@ -217,7 +217,7 @@
                                         Visibility="{Binding DataContext.IsCrashRawLogExpanded, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="{Binding DataContext.LatestCrashRawLogText, RelativeSource={RelativeSource AncestorType=Window}}"
                                                Style="{StaticResource Style.Text.Mono}"
-                                               FontSize="{StaticResource FontSize.BodyS}"
+                                               FontSize="{DynamicResource FontSize.BodyS}"
                                                Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                                TextWrapping="Wrap" />
                                 </Border>

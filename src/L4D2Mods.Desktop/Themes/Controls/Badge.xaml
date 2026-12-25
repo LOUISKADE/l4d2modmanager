@@ -12,7 +12,7 @@
         <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.S}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="Padding" Value="7,2" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="IconSize" Value="12" />
         <Setter Property="VerticalAlignment" Value="Center" />

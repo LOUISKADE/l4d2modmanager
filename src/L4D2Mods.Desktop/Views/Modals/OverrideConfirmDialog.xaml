@@ -61,7 +61,7 @@
                 <!-- Collapsible Affected Files List -->
                 <Expander Header="查看将打包进 _00_l4d2mods_override.vpk 的文件列表"
                           Foreground="{DynamicResource Brush.Text.Secondary}"
-                          FontSize="{StaticResource FontSize.BodyS}"
+                          FontSize="{DynamicResource FontSize.BodyS}"
                           Margin="0,12,0,0"
                           Visibility="{Binding Allowed, Converter={StaticResource BoolToVis}}">
                     <Border Style="{StaticResource Style.Border.Sunken}"
@@ -72,7 +72,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
                                                    Text="{Binding}"
                                                    Margin="0,1" />
                                     </DataTemplate>

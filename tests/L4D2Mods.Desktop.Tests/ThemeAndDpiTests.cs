@@ -1852,6 +1852,213 @@ public sealed class ThemeAndDpiTests
         }
     }
 
+    [Fact]
+    public void V35_WindowTitle_and_TitleBar_end_with_full_semantic_version_in_both_languages()
+    {
+        Assert.Equal("3.5.0", AppVersionInfo.NormalizeVersionString("3.5.0+abc123def", new Version(3, 5, 0, 0)));
+        Assert.Equal("3.5.1", AppVersionInfo.NormalizeVersionString("v3.5.1", new Version(3, 5, 0, 0)));
+        Assert.Equal("3.5.2", AppVersionInfo.NormalizeVersionString(null, new Version(3, 5, 2, 0)));
+        Assert.Matches(@"^\d+\.\d+\.\d+", AppVersionInfo.FullVersion);
+        Assert.Equal($"v{AppVersionInfo.FullVersion}", AppVersionInfo.DisplayTag);
+
+        StaTestRunner.Run(() =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(modCount: 20);
+            var window = new MainWindow(vm, enableAutoLoad: false, enableTrayIcon: false);
+            try
+            {
+                var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+                root.Measure(new Size(1380, 820));
+                root.Arrange(new Rect(0, 0, 1380, 820));
+                root.UpdateLayout();
+
+                // 中文模式下系统窗口标题与标题栏版本徽标末尾均带完整版本号
+                vm.SelectLanguageCommand.Execute(LocalizationService.ZhCn);
+                Assert.EndsWith(AppVersionInfo.DisplayTag, vm.WindowTitle, StringComparison.Ordinal);
+                Assert.Equal(vm.WindowTitle, window.Title);
+                Assert.StartsWith(AppVersionInfo.DisplayTag, vm.AttributionVersionBadgeText, StringComparison.Ordinal);
+
+                var titleBarHost = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("TitleBarHost"));
+                var versionText = Assert.IsType<TextBlock>(titleBarHost.FindName("TitleBarVersionText"));
+                Assert.Equal(AppVersionInfo.DisplayTag, versionText.Text);
+
+                // 切换英文后系统窗口标题实时更新且末尾仍保留完整版本号
+                vm.SelectLanguageCommand.Execute(LocalizationService.EnUs);
+                Assert.EndsWith(AppVersionInfo.DisplayTag, vm.WindowTitle, StringComparison.Ordinal);
+                Assert.Contains("Safehouse Mod Manager", vm.WindowTitle, StringComparison.Ordinal);
+                Assert.Equal(vm.WindowTitle, window.Title);
+                Assert.StartsWith(AppVersionInfo.DisplayTag, vm.AttributionVersionBadgeText, StringComparison.Ordinal);
+
+                // 运行环境就绪状态卡展示 4 项玩家友好的实时检测（L4D2 / NTFS / STEAM / ENGINE），不再暴露过时 D/P/R
+                Assert.Equal(new[] { "L4D2", "NTFS", "STEAM", "ENGINE" }, vm.Capabilities.Select(c => c.Code).ToArray());
+                Assert.All(vm.Capabilities, c => Assert.DoesNotContain("probe ", c.Note, StringComparison.OrdinalIgnoreCase));
+            }
+            finally
+            {
+                vm.LocalizationService.Apply(LocalizationService.ZhCn, persist: false);
+                window.Close();
+                vm.ShutdownOnExit();
+                scope.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void V35_FontScaleService_live_updates_metrics_slot_persists_clamps_and_preserves_slot_invariants()
+    {
+        Assert.Equal(85, FontScaleService.NormalizePercent(40));
+        Assert.Equal(140, FontScaleService.NormalizePercent(250));
+        Assert.Equal(100, FontScaleService.NormalizePercent(0));
+        Assert.Equal(115, FontScaleService.NormalizePercent(113));
+
+        StaTestRunner.Run(() =>
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-fontscale-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var prefsPath = Path.Combine(tempDir, UiPreferencesStore.FileName);
+            var store = new UiPreferencesStore(prefsPath);
+            var fontService = new FontScaleService(store);
+            var appResources = Application.Current!.Resources;
+
+            var probeText = new TextBlock { Text = "Scale Probe" };
+            probeText.SetResourceReference(TextBlock.FontSizeProperty, "FontSize.Body");
+            var probeWindow = new Window { Content = probeText };
+
+            try
+            {
+                foreach (var pct in new[] { 85, 90, 100, 110, 120, 135, 140 })
+                {
+                    fontService.Apply(pct, persist: true);
+                    Assert.Equal(pct, fontService.CurrentPercent);
+                    Assert.Equal(pct, store.Load().FontScalePercent);
+
+                    var caption = Assert.IsType<double>(appResources["FontSize.Caption"]);
+                    var bodyS = Assert.IsType<double>(appResources["FontSize.BodyS"]);
+                    var body = Assert.IsType<double>(appResources["FontSize.Body"]);
+                    var titleS = Assert.IsType<double>(appResources["FontSize.TitleS"]);
+                    var title = Assert.IsType<double>(appResources["FontSize.Title"]);
+                    var display = Assert.IsType<double>(appResources["FontSize.Display"]);
+                    var rowH = Assert.IsType<double>(appResources["Size.RowLibrary"]);
+                    var barH = Assert.IsType<double>(appResources["Size.TitleBar"]);
+
+                    // 严格单调递增 + 整数像素
+                    Assert.True(caption < bodyS && bodyS < body && body < titleS && titleS < title && title < display);
+                    Assert.Equal(body, probeText.FontSize);
+                    Assert.True(rowH >= 48.0);
+                    Assert.True(barH >= 40.0);
+
+                    // 7 槽位与 Slot 0 Metrics.xaml Source 不变量零破坏
+                    Assert.Equal(7, appResources.MergedDictionaries.Count);
+                    Assert.EndsWith(
+                        "Themes/Metrics.xaml",
+                        appResources.MergedDictionaries[App.MetricsSlot].Source?.OriginalString,
+                        StringComparison.OrdinalIgnoreCase);
+                }
+
+                // 步进 +5% / -5% 与重置
+                fontService.Apply(110, persist: true);
+                Assert.Equal(115, fontService.StepBy(5, persist: true));
+                Assert.Equal(110, fontService.StepBy(-5, persist: true));
+                fontService.Reset(persist: true);
+                Assert.Equal(100, fontService.CurrentPercent);
+                Assert.Equal(13.0, probeText.FontSize);
+                Assert.Equal(48.0, (double)appResources["Size.RowLibrary"]!);
+                Assert.Equal(40.0, (double)appResources["Size.TitleBar"]!);
+
+                // 畸形/超限 JSON 字段容错归一化
+                File.WriteAllText(prefsPath, """{"theme":"Safehouse","fontScalePercent":999}""");
+                Assert.Equal(140, store.Load().FontScalePercent);
+            }
+            finally
+            {
+                fontService.Reset(persist: false);
+                probeWindow.Content = null;
+                probeWindow.Close();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void V35_Responsive_layout_adapts_cleanly_across_compact_standard_ultrawide_viewports_and_font_scales()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var snapshotDir = Environment.GetEnvironmentVariable("L4D2MODS_V35_SNAPSHOT_DIR");
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(modCount: 36);
+            var window = new MainWindow(vm, enableAutoLoad: false, enableTrayIcon: false)
+            {
+                Width = 1380,
+                Height = 820,
+            };
+
+            try
+            {
+                var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+
+                // 1) 验证标准视口 (1380x820 @ 100%) 响应式状态
+                vm.FontScaleService.Apply(100, persist: false);
+                vm.UpdateViewportSize(1380, 820);
+                Assert.False(vm.IsCompactWindow);
+                Assert.False(vm.IsDiagnosticsSingleColumn);
+                Assert.False(vm.IsShareStacked);
+                Assert.Equal(4, vm.HomeMetricsColumns);
+                Assert.Equal(232.0, vm.NavRailWidth.Value);
+
+                // 2) 验证窄分屏视口 (820x580 @ 100%) 自动折叠双栏、2x2 指标与收紧侧栏
+                vm.UpdateViewportSize(820, 580);
+                Assert.True(vm.IsCompactWindow);
+                Assert.True(vm.IsUltraCompactWindow);
+                Assert.True(vm.IsDiagnosticsSingleColumn);
+                Assert.True(vm.IsShareStacked);
+                Assert.Equal(2, vm.HomeMetricsColumns);
+                Assert.True(vm.NavRailWidth.Value < 200.0);
+
+                // 3) 多视口 × 多字号 × 全 5 个主页面离屏布局与渲染压测
+                var matrix = new (string Tag, int W, int H, int FontPct)[]
+                {
+                    ("compact-860-100", 860, 640, 100),
+                    ("standard-1380-100", 1380, 820, 100),
+                    ("standard-1380-130", 1380, 820, 130),
+                    ("compact-920-120", 920, 680, 120),
+                    ("wide-1920-115", 1920, 1040, 115),
+                };
+                var sections = new[] { "Home", "Mods", "Conflicts", "Profiles", "Diagnostics" };
+
+                foreach (var (tag, w, h, fontPct) in matrix)
+                {
+                    vm.FontScaleService.Apply(fontPct, persist: false);
+                    vm.UpdateViewportSize(w, h);
+                    window.Width = w;
+                    window.Height = h;
+
+                    foreach (var section in sections)
+                    {
+                        vm.ActiveSection = section;
+                        var fileName = !string.IsNullOrWhiteSpace(snapshotDir)
+                            ? $"{tag}-{section.ToLowerInvariant()}.png"
+                            : null;
+                        var luma = RenderMeanLuma(root, w, h, snapshotDir, fileName);
+                        Assert.True(luma > 0 && luma < 255, $"Blank render at {tag}/{section}");
+                        Assert.Equal(w, root.ActualWidth);
+                        Assert.Equal(h, root.ActualHeight);
+                    }
+                }
+            }
+            finally
+            {
+                vm.FontScaleService.Reset(persist: false);
+                vm.UpdateViewportSize(1380, 820);
+                window.Close();
+                vm.ShutdownOnExit();
+                scope.Dispose();
+            }
+        });
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference CaptureFirstReplacedLanguageDictionary(
         LocalizationService locService,

@@ -28,6 +28,15 @@ public partial class App : System.Windows.Application
             // 主题偏好异常时安全保持默认 Safehouse 主题
         }
 
+        try
+        {
+            new FontScaleService().ApplySavedFontScale();
+        }
+        catch
+        {
+            // 字体缩放偏好异常时安全保持默认 100%
+        }
+
         DispatcherUnhandledException += (_, args) =>
         {
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);

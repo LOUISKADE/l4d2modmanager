@@ -93,7 +93,7 @@
 
     <Grid Margin="20,16,20,14">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="304" />
+            <ColumnDefinition Width="{Binding ConflictRailWidth}" />
             <ColumnDefinition Width="14" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
@@ -110,9 +110,10 @@
 
             <!-- Header -->
             <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" />
+                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" TextWrapping="Wrap" />
                 <TextBlock Style="{StaticResource Style.Text.Muted}"
                            Text="{DynamicResource Str.Conflicts.Subtitle}"
+                           TextWrapping="Wrap"
                            Margin="0,2,0,0" />
             </StackPanel>
 
@@ -129,7 +130,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource Str.Conflicts.TabOpen}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                       FontSize="{StaticResource FontSize.Caption}"
+                                       FontSize="{DynamicResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Text="{Binding OpenConflictSubjectCount, StringFormat=' {0}'}"
                                        VerticalAlignment="Center" />
@@ -141,7 +142,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource Str.Conflicts.TabResolved}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                       FontSize="{StaticResource FontSize.Caption}"
+                                       FontSize="{DynamicResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Text="{Binding ResolvedConflictSubjectCount, StringFormat=' {0}'}"
                                        VerticalAlignment="Center" />
@@ -153,7 +154,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="{DynamicResource Str.Conflicts.TabIgnored}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                       FontSize="{StaticResource FontSize.Caption}"
+                                       FontSize="{DynamicResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Text="{Binding IgnoredConflictSubjectCount, StringFormat=' {0}'}"
                                        VerticalAlignment="Center" />
@@ -313,18 +314,19 @@
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                             Padding="12,8"
                             Visibility="{Binding HasBenignConflicts, Converter={StaticResource BoolToVis}}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <ctrl:Icon Data="{StaticResource Icon.Patched}"
                                        Size="13"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Margin="0,0,6,0" />
                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                        Text="{Binding BenignCollapseText}"
-                                       TextTrimming="CharacterEllipsis" />
+                                       TextWrapping="Wrap" />
                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                        Text="{DynamicResource Str.Conflicts.BenignExamples}"
+                                       TextWrapping="Wrap"
                                        Margin="4,0,0,0" />
-                        </StackPanel>
+                        </WrapPanel>
                     </Border>
 
                     <Grid>
@@ -340,14 +342,14 @@
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right"
                                                        Style="{StaticResource Style.Text.Mono}"
-                                                       FontSize="{StaticResource FontSize.Caption}"
+                                                       FontSize="{DynamicResource FontSize.Caption}"
                                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                        Text="{Binding ColumnCount, StringFormat='{}{0} MOD'}"
                                                        VerticalAlignment="Center" />
                                             <TextBlock Style="{StaticResource Style.Text.Body}"
                                                        FontWeight="SemiBold"
                                                        Text="{Binding Title}"
-                                                       TextTrimming="CharacterEllipsis"
+                                                       TextWrapping="Wrap"
                                                        Margin="0,0,8,0" />
                                         </DockPanel>
 
@@ -517,27 +519,28 @@
                 </StackPanel>
             </Border>
 
-            <!-- Active Subject Mix Matrix Stage -->
+            <!-- Active Subject Mix Matrix Stage (Scrollable upper workspace keeps Mix Matrix spacious at any window height or font scale) -->
             <Grid Visibility="{Binding HasSelectedConflictSubject, Converter={StaticResource BoolToVis}}">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Row 0: Subject Header & Top Actions -->
-                <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <ScrollViewer Grid.Row="0"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                <!-- Subject Header & Top Actions -->
+                <DockPanel Margin="0,0,0,10">
+                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                         <Button Style="{StaticResource Style.Button.Danger}"
                                 Content="{Binding ClearOverridePatchButtonLabel}"
-                                Margin="0,0,6,0"
+                                Margin="0,0,6,4"
                                 Visibility="{Binding HasClearableOverridePatch, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ClearAllOverridePatchesCommand}" />
                         <Button Style="{StaticResource Style.Button}"
-                                Margin="0,0,6,0"
+                                Margin="0,0,6,4"
                                 Command="{Binding PreviewDraftConflictsCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="13" Margin="0,0,5,0" />
@@ -546,27 +549,28 @@
                         </Button>
                         <Button Style="{StaticResource Style.Button.Ghost}"
                                 Content="{Binding SelectedSubjectCampaignFamilyButtonText}"
-                                Margin="0,0,4,0"
+                                Margin="0,0,4,4"
                                 ToolTip="{DynamicResource Str.Conflicts.MarkCampaignPartsTip}"
                                 Command="{Binding MarkSelectedSubjectAsCampaignFamilyCommand}" />
                         <Button Style="{StaticResource Style.Button.Ghost}"
+                                Margin="0,0,0,4"
                                 Content="{Binding SelectedSubjectIgnoreButtonText}"
                                 Command="{Binding ToggleIgnoreSelectedSubjectCommand}" />
-                    </StackPanel>
+                    </WrapPanel>
 
                     <StackPanel DataContext="{Binding SelectedConflictSubject}" VerticalAlignment="Center">
                         <TextBlock Style="{StaticResource Style.Text.Title}"
                                    Text="{Binding Title}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextWrapping="Wrap" />
                         <TextBlock Style="{StaticResource Style.Text.Muted}"
                                    Text="{Binding SubtitleText}"
+                                   TextWrapping="Wrap"
                                    Margin="0,2,0,0" />
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Row 1: G5 Missing Override Source VPK Warning -->
-                <Border Grid.Row="1"
-                        Background="{DynamicResource Brush.Signal.Pending.Soft}"
+                <!-- G5 Missing Override Source VPK Warning -->
+                <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                         BorderThickness="{DynamicResource Dpi.Hairline}"
                         CornerRadius="{DynamicResource Theme.Radius.S}"
@@ -589,9 +593,8 @@
                     </Grid>
                 </Border>
 
-                <!-- Row 2: Final Effect Recipe Strip (WrapPanel prevents crushing on 5+ categories) -->
-                <ItemsControl Grid.Row="2"
-                              ItemsSource="{Binding SelectedConflictSubject.Rows}"
+                <!-- Final Effect Recipe Strip (WrapPanel prevents crushing on 5+ categories) -->
+                <ItemsControl ItemsSource="{Binding SelectedConflictSubject.Rows}"
                               Margin="0,0,0,10">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -700,24 +703,25 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <!-- Row 3: Mix Matrix Body (3 columns fit cleanly in 1360x820; >=4 columns scroll horizontally) + GameRunning Scrim -->
-                <Border Grid.Row="3"
+                <!-- Mix Matrix Body (Bounded adaptive column widths prevent infinite stretch; >=4 columns scroll horizontally cleanly) + GameRunning Scrim -->
+                <Border MinHeight="260"
                         Style="{StaticResource Style.Border.Card}"
                         ClipToBounds="True">
                     <Grid>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                        <ScrollViewer VerticalScrollBarVisibility="Disabled"
                                       HorizontalScrollBarVisibility="Auto">
                             <StackPanel DataContext="{Binding SelectedConflictSubject}">
                                 <!-- Matrix Header Row (Category Label + N Provider Columns) -->
                                 <Grid Background="{DynamicResource Brush.Surface.Sunken}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="124" />
+                                        <ColumnDefinition Width="{Binding DataContext.ConflictMatrixCategoryWidth, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
                                     <Border Grid.Column="0" Padding="10,8">
                                         <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
                                                    Text="{DynamicResource Str.Conflicts.MatrixHeader}"
+                                                   TextWrapping="Wrap"
                                                    VerticalAlignment="Bottom" />
                                     </Border>
 
@@ -729,7 +733,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate DataType="{x:Type vm:ConflictProviderColumnViewModel}">
-                                                <Border Width="204"
+                                                <Border Width="{Binding DataContext.ConflictMatrixColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                         BorderThickness="{DynamicResource Dpi.Hairline.Left}"
                                                         Padding="8,8">
@@ -744,21 +748,21 @@
                                                                    FontWeight="SemiBold"
                                                                    Text="{Binding DisplayName}"
                                                                    ToolTip="{Binding DisplayName}"
-                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="Wrap"
                                                                    Margin="0,6,0,1" />
                                                         <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                    Text="{Binding EffectSubtitle}"
                                                                    ToolTip="{Binding EffectSubtitle}"
-                                                                   TextTrimming="CharacterEllipsis"
+                                                                   TextWrapping="Wrap"
                                                                    Margin="0,0,0,6" />
 
                                                         <!-- Column Draft Switch + Keep Only Action -->
                                                         <DockPanel>
                                                             <Button DockPanel.Dock="Right"
                                                                     Style="{StaticResource Style.Button.Ghost}"
-                                                                    Height="24"
-                                                                    Padding="8,0"
-                                                                    FontSize="{StaticResource FontSize.Caption}"
+                                                                    MinHeight="24"
+                                                                    Padding="8,2"
+                                                                    FontSize="{DynamicResource FontSize.Caption}"
                                                                     Content="{DynamicResource Str.Conflicts.KeepOnly}"
                                                                     ToolTip="保留此 MOD 并将该对象其余竞争 MOD 标为待停用草稿"
                                                                     Command="{Binding KeepOnlyCommand}" />
@@ -792,7 +796,7 @@
                                                     <!-- Row Main Grid -->
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="124" />
+                                                            <ColumnDefinition Width="{Binding DataContext.ConflictMatrixCategoryWidth, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
 
@@ -801,20 +805,21 @@
                                                                 Background="{DynamicResource Brush.Surface.Sunken}"
                                                                 Padding="10,7">
                                                             <StackPanel VerticalAlignment="Center">
-                                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <ctrl:Icon Style="{StaticResource Style.Icon.Category}" Margin="0,0,5,0" />
+                                                                <DockPanel VerticalAlignment="Center">
+                                                                    <ctrl:Icon DockPanel.Dock="Left" Style="{StaticResource Style.Icon.Category}" Margin="0,1,5,0" VerticalAlignment="Top" />
                                                                     <TextBlock Style="{StaticResource Style.Text.BodyS}"
                                                                                FontWeight="SemiBold"
                                                                                Text="{Binding CategoryLabel}"
+                                                                               TextWrapping="Wrap"
                                                                                VerticalAlignment="Center" />
-                                                                </StackPanel>
+                                                                </DockPanel>
                                                                 <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                                                     <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                                               FontSize="{DynamicResource FontSize.Caption}"
                                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                                                Text="{Binding FileCount}" />
                                                                     <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                                               FontSize="{DynamicResource FontSize.Caption}"
                                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                                                Text="{DynamicResource Str.Conflicts.FilesUnit}"
                                                                                Margin="3,0,0,0" />
@@ -831,7 +836,7 @@
                                                             </ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate DataType="{x:Type vm:MixCellViewModel}">
-                                                                    <Border Width="204"
+                                                                    <Border Width="{Binding DataContext.ConflictMatrixColumnWidth, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                                             BorderThickness="{DynamicResource Dpi.Hairline.Left}"
                                                                             Padding="8,6">
@@ -849,7 +854,8 @@
                                                                                     BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                                                     BorderThickness="{DynamicResource Dpi.Hairline}"
                                                                                     CornerRadius="{DynamicResource Theme.Radius.S}"
-                                                                                    Height="34"
+                                                                                    MinHeight="34"
+                                                                                    Padding="8,4"
                                                                                     Opacity="0.65">
                                                                                 <Border.Style>
                                                                                     <Style TargetType="{x:Type Border}">
@@ -928,15 +934,18 @@
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Border.Style>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <ctrl:Icon Data="{StaticResource Icon.Warning}"
+                                                        <DockPanel>
+                                                            <ctrl:Icon DockPanel.Dock="Left"
+                                                                       Data="{StaticResource Icon.Warning}"
                                                                        Size="12"
                                                                        Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                                                       Margin="0,0,6,0" />
+                                                                       VerticalAlignment="Top"
+                                                                       Margin="0,2,6,0" />
                                                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                        Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                                                       Text="{DynamicResource Str.Conflicts.ModelCautionHint}" />
-                                                        </StackPanel>
+                                                                       Text="{DynamicResource Str.Conflicts.ModelCautionHint}"
+                                                                       TextWrapping="Wrap" />
+                                                        </DockPanel>
                                                     </Border>
 
                                                     <!-- Inline BlockedLogic Explanation Strip -->
@@ -945,15 +954,18 @@
                                                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                                             Padding="10,4"
                                                             Visibility="{Binding IsBlockedLogic, Converter={StaticResource BoolToVis}}">
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <ctrl:Icon Data="{StaticResource Icon.Lock}"
+                                                        <DockPanel>
+                                                            <ctrl:Icon DockPanel.Dock="Left"
+                                                                       Data="{StaticResource Icon.Lock}"
                                                                        Size="12"
                                                                        Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
-                                                                       Margin="0,0,6,0" />
+                                                                       VerticalAlignment="Top"
+                                                                       Margin="0,2,6,0" />
                                                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                        Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
-                                                                       Text="{Binding LocalizedBlockReasonText}" />
-                                                        </StackPanel>
+                                                                       Text="{Binding LocalizedBlockReasonText}"
+                                                                       TextWrapping="Wrap" />
+                                                        </DockPanel>
                                                     </Border>
                                                 </StackPanel>
                                             </Border>
@@ -967,24 +979,31 @@
                         <Grid Background="{DynamicResource Brush.Surface.Scrim}"
                               Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                             <ContentControl Style="{StaticResource Style.Elevation2}"
+                                            MaxWidth="480"
+                                            Margin="16"
                                             HorizontalAlignment="Center"
                                             VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Margin="18,12" VerticalAlignment="Center">
-                                    <ctrl:Icon Data="{StaticResource Icon.Lock}"
+                                <DockPanel Margin="18,12">
+                                    <ctrl:Icon DockPanel.Dock="Left"
+                                               Data="{StaticResource Icon.Lock}"
                                                Size="16"
                                                Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                               Margin="0,0,8,0" />
+                                               VerticalAlignment="Top"
+                                               Margin="0,2,8,0" />
                                     <TextBlock Style="{StaticResource Style.Text.Body}"
                                                FontWeight="SemiBold"
-                                               Text="{DynamicResource Str.Conflicts.GameRunningLock}" />
-                                </StackPanel>
+                                               Text="{DynamicResource Str.Conflicts.GameRunningLock}"
+                                               TextWrapping="Wrap" />
+                                </DockPanel>
                             </ContentControl>
                         </Grid>
                     </Grid>
                 </Border>
+                </StackPanel>
+                </ScrollViewer>
 
-                <!-- Row 4: In-Place Patch Receipt (Live G1 ConflictOverrideService.RemoveRules) -->
-                <Border Grid.Row="4"
+                <!-- Row 1: In-Place Patch Receipt (Live G1 ConflictOverrideService.RemoveRules) -->
+                <Border Grid.Row="1"
                         DataContext="{Binding LatestPatchReceipt}"
                         Background="{DynamicResource Brush.Signal.Patched.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Patched.Line}"
@@ -994,9 +1013,9 @@
                         Margin="0,10,0,0"
                         Visibility="{Binding DataContext.HasLatestPatchReceipt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                             <Button Style="{StaticResource Style.Button}"
-                                    Margin="0,0,6,0"
+                                    Margin="0,2,6,2"
                                     IsEnabled="{Binding CanUndoRule}"
                                     Command="{Binding UndoRuleCommand}"
                                     ToolTip="仅撤销本条覆盖规则并保留其余规则">
@@ -1007,31 +1026,36 @@
                             </Button>
                             <Button Style="{StaticResource Style.Button.Ghost}"
                                     Content="{DynamicResource Str.Conflicts.ClearAllPatches}"
-                                    Margin="0,0,4,0"
+                                    Margin="0,2,4,2"
                                     Command="{Binding ClearAllPatchesCommand}" />
                             <Button Style="{StaticResource Style.Button.Icon}"
                                     Width="26"
                                     Height="26"
+                                    Margin="0,2,0,2"
                                     ToolTip="关闭回执"
                                     Command="{Binding DataContext.DismissPatchReceiptCommand, RelativeSource={RelativeSource AncestorType=Window}}">
                                 <ctrl:Icon Data="{StaticResource Icon.Close}" Size="12" />
                             </Button>
-                        </StackPanel>
+                        </WrapPanel>
 
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <ctrl:Icon Data="{StaticResource Icon.Patched}"
+                        <DockPanel VerticalAlignment="Center">
+                            <ctrl:Icon DockPanel.Dock="Left"
+                                       Data="{StaticResource Icon.Patched}"
                                        Size="18"
                                        Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
-                                       Margin="0,0,10,0" />
+                                       VerticalAlignment="Top"
+                                       Margin="0,2,10,0" />
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Style.Text.Body}"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
-                                           Text="{Binding Headline}" />
+                                           Text="{Binding Headline}"
+                                           TextWrapping="Wrap" />
                                 <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                           FontSize="{StaticResource FontSize.Caption}"
+                                           FontSize="{DynamicResource FontSize.Caption}"
                                            Foreground="{DynamicResource Brush.Text.Secondary}"
                                            Text="{Binding FileSummaryText}"
+                                           TextWrapping="Wrap"
                                            Margin="0,2,0,0" />
                                 <TextBlock Style="{StaticResource Style.Text.Caption}"
                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
@@ -1040,30 +1064,35 @@
                                            Margin="0,2,0,0"
                                            Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
-                        </StackPanel>
+                        </DockPanel>
                     </DockPanel>
                 </Border>
 
-                <!-- Row 5: Subtle Legend Hint -->
-                <StackPanel Grid.Row="5"
-                            Orientation="Horizontal"
-                            Margin="2,8,0,0"
-                            VerticalAlignment="Center">
-                    <ctrl:Icon Data="{StaticResource Icon.Patched}"
-                               Size="12"
-                               Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
-                               Margin="0,0,5,0" />
-                    <TextBlock Style="{StaticResource Style.Text.Caption}"
-                               Text="{DynamicResource Str.Conflicts.LegendPatch}"
-                               Margin="0,0,16,0" />
-                    <Ellipse Width="6"
-                             Height="6"
-                             Fill="{DynamicResource Brush.Signal.Pending}"
-                             Margin="0,0,5,0"
-                             VerticalAlignment="Center" />
-                    <TextBlock Style="{StaticResource Style.Text.Caption}"
-                               Text="{DynamicResource Str.Conflicts.LegendDraft}" />
-                </StackPanel>
+                <!-- Row 2: Subtle Legend Hint -->
+                <WrapPanel Grid.Row="2"
+                           Orientation="Horizontal"
+                           Margin="2,8,0,0"
+                           VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,2" VerticalAlignment="Center">
+                        <ctrl:Icon Data="{StaticResource Icon.Patched}"
+                                   Size="12"
+                                   Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
+                                   Margin="0,0,5,0" />
+                        <TextBlock Style="{StaticResource Style.Text.Caption}"
+                                   Text="{DynamicResource Str.Conflicts.LegendPatch}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2" VerticalAlignment="Center">
+                        <Ellipse Width="6"
+                                 Height="6"
+                                 Fill="{DynamicResource Brush.Signal.Pending}"
+                                 Margin="0,0,5,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource Style.Text.Caption}"
+                                   Text="{DynamicResource Str.Conflicts.LegendDraft}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </WrapPanel>
             </Grid>
         </Grid>
     </Grid>

@@ -10,7 +10,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
         <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Padding" Value="8,5" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="UseLayoutRounding" Value="True" />
@@ -47,7 +47,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
         <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="Padding" Value="4" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="UseLayoutRounding" Value="True" />
@@ -81,7 +81,7 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="MinHeight" Value="28" />
         <Setter Property="Padding" Value="10,4" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -139,7 +139,7 @@
                                        Margin="20,0,0,0"
                                        VerticalAlignment="Center"
                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                       FontSize="{StaticResource FontSize.Caption}"
+                                       FontSize="{DynamicResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Text="{TemplateBinding InputGestureText}" />
 

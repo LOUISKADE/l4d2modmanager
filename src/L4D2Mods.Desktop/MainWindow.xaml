@@ -8,19 +8,19 @@
         xmlns:conflicts="clr-namespace:L4D2Mods.Desktop.Views.Conflicts"
         xmlns:share="clr-namespace:L4D2Mods.Desktop.Views.Share"
         xmlns:diagnostics="clr-namespace:L4D2Mods.Desktop.Views.Diagnostics"
-        Title="LEFT 4 DEAD 2 · 安全屋 MOD 管理器"
+        Title="{Binding WindowTitle}"
         Icon="pack://application:,,,/Assets/app.ico"
         Height="820"
         Width="1380"
-        MinHeight="600"
-        MinWidth="1000"
+        MinHeight="520"
+        MinWidth="780"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
         Background="{DynamicResource Brush.Surface.Base}"
         Foreground="{DynamicResource Brush.Text.Primary}"
         FontFamily="{DynamicResource Theme.Font.Ui}"
-        FontSize="{StaticResource FontSize.Body}"
+        FontSize="{DynamicResource FontSize.Body}"
         AllowDrop="True"
         DragEnter="OnWindowDragEnter"
         DragOver="OnWindowDragOver"
@@ -33,7 +33,7 @@
         TextOptions.TextFormattingMode="Display">
 
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="40"
+        <WindowChrome CaptionHeight="{Binding TitleBarHeight}"
                       ResizeBorderThickness="6"
                       GlassFrameThickness="0"
                       CornerRadius="0"
@@ -68,7 +68,7 @@
 
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="40" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
@@ -76,6 +76,7 @@
                 <!-- Custom Frameless Title Bar -->
                 <shell:TitleBar x:Name="TitleBarHost"
                                 Grid.Row="0"
+                                MinHeight="{DynamicResource Size.TitleBar}"
                                 MinimizeRequested="OnMinimizeClick"
                                 MaximizeRestoreRequested="OnMaximizeRestoreClick"
                                 CloseRequested="OnCloseClick" />
@@ -90,18 +91,18 @@
                         Visibility="Collapsed">
                     <TextBlock x:Name="TamperAlertMessage"
                                FontFamily="{DynamicResource Theme.Font.Ui}"
-                               FontSize="{StaticResource FontSize.BodyS}"
+                               FontSize="{DynamicResource FontSize.BodyS}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                TextWrapping="Wrap" />
                 </Border>
 
-                <!-- Main Body: Left Nav Rail (232) + Right Workspace Stage -->
+                <!-- Main Body: Responsive Left Nav Rail + Right Workspace Stage -->
                 <Grid Grid.Row="2"
                       x:Name="MainContent"
                       IsEnabled="{Binding IsAnyModalOpen, Converter={StaticResource InvBool}}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="232" />
+                        <ColumnDefinition Width="{Binding NavRailWidth}" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
@@ -159,7 +160,7 @@
                                    Margin="0,0,18,10"
                                    Text="{Binding WatermarkStampText}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
-                                   FontSize="{StaticResource FontSize.Caption}"
+                                   FontSize="{DynamicResource FontSize.Caption}"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                    Opacity="0.60"
                                    IsHitTestVisible="False" />

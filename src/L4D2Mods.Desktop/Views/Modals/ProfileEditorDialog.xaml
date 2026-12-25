@@ -152,7 +152,7 @@
 
                         <TextBlock VerticalAlignment="Center"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
-                                   FontSize="{StaticResource FontSize.BodyS}"
+                                   FontSize="{DynamicResource FontSize.BodyS}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Secondary}">
                             <Run Text="已挑选 " />

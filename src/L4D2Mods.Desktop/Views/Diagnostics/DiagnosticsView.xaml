@@ -64,12 +64,128 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="{DynamicResource Str.Diag.LanguageTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.LanguageTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{DynamicResource Str.Diag.LanguageDesc}"
                                                Style="{StaticResource Style.Text.Muted}"
+                                               TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
+                        </Border>
+
+                        <!-- Row 0.5: Live Custom Font Size Scale (v3.5, 85%-140% + Presets + Live Typography Preview) -->
+                        <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                Padding="16,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ctrl:Badge Tone="Patched"
+                                                    Text="{Binding FontScaleSummaryText}"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,8,0" />
+                                        <Button Style="{StaticResource Style.Button.Ghost}"
+                                                Content="{DynamicResource Str.Diag.FontSizeReset}"
+                                                Padding="10,2"
+                                                Visibility="{Binding IsCustomFontScale, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding ResetFontScaleCommand}" />
+                                    </WrapPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="{DynamicResource Str.Diag.FontSizeTitle}"
+                                                   Style="{StaticResource Style.Text.Body}"
+                                                   FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.FontSizeDesc}"
+                                                   Style="{StaticResource Style.Text.Muted}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <WrapPanel Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+                                    <Border Background="{DynamicResource Brush.Surface.Sunken}"
+                                            BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                                            CornerRadius="{DynamicResource Theme.Radius.S}"
+                                            Padding="2"
+                                            Margin="0,0,14,6">
+                                        <WrapPanel Orientation="Horizontal">
+                                            <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                         GroupName="DiagFontScale"
+                                                         Content="{DynamicResource Str.Diag.FontSizeCompact}"
+                                                         Padding="10,4"
+                                                         IsChecked="{Binding FontScalePresetKey, Converter={StaticResource EqToBool}, ConverterParameter=90, Mode=OneWay}"
+                                                         Command="{Binding SelectFontScaleCommand}"
+                                                         CommandParameter="90" />
+                                            <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                         GroupName="DiagFontScale"
+                                                         Content="{DynamicResource Str.Diag.FontSizeDefault}"
+                                                         Padding="10,4"
+                                                         Margin="2,0,0,0"
+                                                         IsChecked="{Binding FontScalePresetKey, Converter={StaticResource EqToBool}, ConverterParameter=100, Mode=OneWay}"
+                                                         Command="{Binding SelectFontScaleCommand}"
+                                                         CommandParameter="100" />
+                                            <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                         GroupName="DiagFontScale"
+                                                         Content="{DynamicResource Str.Diag.FontSizeComfort}"
+                                                         Padding="10,4"
+                                                         Margin="2,0,0,0"
+                                                         IsChecked="{Binding FontScalePresetKey, Converter={StaticResource EqToBool}, ConverterParameter=110, Mode=OneWay}"
+                                                         Command="{Binding SelectFontScaleCommand}"
+                                                         CommandParameter="110" />
+                                            <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                         GroupName="DiagFontScale"
+                                                         Content="{DynamicResource Str.Diag.FontSizeLarge}"
+                                                         Padding="10,4"
+                                                         Margin="2,0,0,0"
+                                                         IsChecked="{Binding FontScalePresetKey, Converter={StaticResource EqToBool}, ConverterParameter=120, Mode=OneWay}"
+                                                         Command="{Binding SelectFontScaleCommand}"
+                                                         CommandParameter="120" />
+                                            <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                         GroupName="DiagFontScale"
+                                                         Content="{DynamicResource Str.Diag.FontSizeXLarge}"
+                                                         Padding="10,4"
+                                                         Margin="2,0,0,0"
+                                                         IsChecked="{Binding FontScalePresetKey, Converter={StaticResource EqToBool}, ConverterParameter=135, Mode=OneWay}"
+                                                         Command="{Binding SelectFontScaleCommand}"
+                                                         CommandParameter="135" />
+                                        </WrapPanel>
+                                    </Border>
+
+                                    <StackPanel Width="240" VerticalAlignment="Center" Margin="0,0,0,6">
+                                        <DockPanel Margin="0,0,0,2">
+                                            <TextBlock DockPanel.Dock="Right"
+                                                       Text="{Binding FontScaleText}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       FontSize="{DynamicResource FontSize.Caption}" />
+                                            <TextBlock Text="{DynamicResource Str.Diag.FontSizeSliderLabel}"
+                                                       Style="{StaticResource Style.Text.Caption}" />
+                                        </DockPanel>
+                                        <Slider Minimum="85"
+                                                Maximum="140"
+                                                IsSnapToTickEnabled="True"
+                                                TickFrequency="5"
+                                                SmallChange="5"
+                                                LargeChange="10"
+                                                Value="{Binding FontScalePercent, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </WrapPanel>
+
+                                <!-- Live Typography & Wrapping Sample Strip -->
+                                <Border Style="{StaticResource Style.Border.Sunken}"
+                                        Padding="12,9"
+                                        Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Str.Diag.FontSizeSampleTitle}"
+                                                   Style="{StaticResource Style.Text.TitleS}"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.FontSizeSampleBody}"
+                                                   Style="{StaticResource Style.Text.Muted}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Border>
 
                         <!-- Row 1: 16 VibeHub Design Style Preset Theme Gallery -->
@@ -77,16 +193,18 @@
                                 BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                 Padding="16,12">
                             <StackPanel>
-                                <DockPanel Margin="0,0,0,10">
-                                    <TextBlock DockPanel.Dock="Right"
-                                               Text="{DynamicResource Str.Diag.ThemeGalleryHint}"
-                                               Style="{StaticResource Style.Text.Caption}"
-                                               VerticalAlignment="Center" />
+                                <WrapPanel Margin="0,0,0,10" Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="{DynamicResource Str.Diag.ThemeGalleryTitle}"
                                                Style="{StaticResource Style.Text.Body}"
                                                FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,12,2"
                                                VerticalAlignment="Center" />
-                                </DockPanel>
+                                    <TextBlock Text="{DynamicResource Str.Diag.ThemeGalleryHint}"
+                                               Style="{StaticResource Style.Text.Caption}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </WrapPanel>
 
                                 <ItemsControl ItemsSource="{Binding ThemePresets}">
                                     <ItemsControl.ItemsPanel>
@@ -96,7 +214,8 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="{x:Type vm:ThemePresetItemViewModel}">
-                                            <Button Command="{Binding DataContext.SelectThemeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            <Button Width="{Binding DataContext.ThemeCardWidth, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Command="{Binding DataContext.SelectThemeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Id}"
                                                     ToolTip="{Binding Description}">
                                                 <Button.Style>
@@ -211,7 +330,7 @@
 
                                                     <TextBlock Text="{Binding EnglishTag}"
                                                                Style="{StaticResource Style.Text.Mono}"
-                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                               FontSize="{DynamicResource FontSize.Caption}"
                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                                Margin="0,1,0,0"
                                                                TextTrimming="CharacterEllipsis" />
@@ -260,20 +379,58 @@
                                     </StackPanel>
                                 </DockPanel>
 
-                                <!-- Live Wallpaper Fine-Tuning Panel (shown when wallpaper is active) -->
+                                <!-- Live Wallpaper Fine-Tuning Panel (responsive 2-col wide / stacked compact) -->
                                 <Border Margin="0,12,0,0"
                                         Padding="14,12"
                                         Style="{StaticResource Style.Border.Sunken}"
                                         Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="200" />
-                                            <ColumnDefinition Width="16" />
-                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="{x:Type ColumnDefinition}">
+                                                        <Setter Property="Width" Value="200" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsBackgroundPanelStacked}" Value="True">
+                                                                <Setter Property="Width" Value="*" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="{x:Type ColumnDefinition}">
+                                                        <Setter Property="Width" Value="16" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsBackgroundPanelStacked}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="{x:Type ColumnDefinition}">
+                                                        <Setter Property="Width" Value="*" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsBackgroundPanelStacked}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
                                         </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
 
-                                        <!-- Left: Live Miniature Preview with Theme Veil -->
-                                        <Border Grid.Column="0"
+                                        <!-- Left / Top: Live Miniature Preview with Theme Veil -->
+                                        <Border Grid.Row="0"
+                                                Grid.Column="0"
                                                 Height="118"
                                                 CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Background="{DynamicResource Brush.Surface.Base}"
@@ -297,13 +454,29 @@
                                                         BorderThickness="{DynamicResource Dpi.Hairline}">
                                                     <TextBlock Text="{DynamicResource Str.Diag.LivePreviewLabel}"
                                                                Style="{StaticResource Style.Text.Caption}"
-                                                               Foreground="{DynamicResource Brush.Text.Primary}" />
+                                                               Foreground="{DynamicResource Brush.Text.Primary}"
+                                                               TextWrapping="Wrap" />
                                                 </Border>
                                             </Grid>
                                         </Border>
 
-                                        <!-- Right: Stretch + 4 Sliders -->
-                                        <StackPanel Grid.Column="2">
+                                        <!-- Right / Bottom: Stretch + 4 Sliders -->
+                                        <StackPanel>
+                                            <StackPanel.Style>
+                                                <Style TargetType="{x:Type StackPanel}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="2" />
+                                                    <Setter Property="Margin" Value="0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsBackgroundPanelStacked}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="1" />
+                                                            <Setter Property="Grid.Column" Value="0" />
+                                                            <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                            <Setter Property="Margin" Value="0,12,0,0" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
                                             <DockPanel Margin="0,0,0,10">
                                                 <Border DockPanel.Dock="Right"
                                                         Background="{DynamicResource Brush.Surface.Base}"
@@ -358,7 +531,7 @@
                                                 <!-- Slider 1: Image Opacity -->
                                                 <StackPanel Grid.Row="0" Grid.Column="0">
                                                     <DockPanel Margin="0,0,0,2">
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgOpacityLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.10" Maximum="1.00" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
@@ -368,7 +541,7 @@
                                                 <!-- Slider 2: Theme Veil Scrim -->
                                                 <StackPanel Grid.Row="0" Grid.Column="2">
                                                     <DockPanel Margin="0,0,0,2">
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundScrimOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundScrimOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgScrimLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.00" Maximum="0.85" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
@@ -378,7 +551,7 @@
                                                 <!-- Slider 3: Panel Translucency -->
                                                 <StackPanel Grid.Row="2" Grid.Column="0">
                                                     <DockPanel Margin="0,0,0,2">
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgPanelLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.65" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
@@ -388,7 +561,7 @@
                                                 <!-- Slider 4: Zero-Effect CPU Soft Blur -->
                                                 <StackPanel Grid.Row="2" Grid.Column="2">
                                                     <DockPanel Margin="0,0,0,2">
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgBlurLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="2" SmallChange="2" LargeChange="4"
@@ -440,9 +613,10 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="{DynamicResource Str.Diag.PreviewModeTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.PreviewModeTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{DynamicResource Str.Diag.PreviewModeDesc}"
                                                Style="{StaticResource Style.Text.Muted}"
+                                               TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
@@ -457,9 +631,10 @@
                                             Tone="Neutral"
                                             Text="{Binding ReducedMotionStatusText}" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="{DynamicResource Str.Diag.ReducedMotionTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.ReducedMotionTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="{DynamicResource Str.Diag.ReducedMotionDesc}"
                                                Style="{StaticResource Style.Text.Muted}"
+                                               TextWrapping="Wrap"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
@@ -467,16 +642,42 @@
                 </StackPanel>
             </ContentControl>
 
-            <!-- ==================== 2. 主双栏：左（插件舱+数据与健康） / 右（崩溃诊断+能力表+日志） ==================== -->
+            <!-- ==================== 2. 主双栏（窄屏/大字号自动折叠为单栏纵向堆叠） ==================== -->
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="16" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition>
+                        <ColumnDefinition.Style>
+                            <Style TargetType="{x:Type ColumnDefinition}">
+                                <Setter Property="Width" Value="16" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDiagnosticsSingleColumn}" Value="True">
+                                        <Setter Property="Width" Value="0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ColumnDefinition.Style>
+                    </ColumnDefinition>
+                    <ColumnDefinition>
+                        <ColumnDefinition.Style>
+                            <Style TargetType="{x:Type ColumnDefinition}">
+                                <Setter Property="Width" Value="*" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDiagnosticsSingleColumn}" Value="True">
+                                        <Setter Property="Width" Value="0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ColumnDefinition.Style>
+                    </ColumnDefinition>
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- LEFT COLUMN -->
-                <StackPanel Grid.Column="0">
+                <StackPanel Grid.Row="0" Grid.Column="0">
                     <!-- Plugin Bay Card -->
                     <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
@@ -522,10 +723,11 @@
                                             </StackPanel>
                                         </DockPanel>
 
-                                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
                                             <Button Style="{StaticResource Style.Button.Ghost}"
                                                     MinHeight="24"
-                                                    Padding="4,0"
+                                                    Padding="4,2"
+                                                    Margin="0,0,8,4"
                                                     Command="{Binding ToggleVmtFixFilesCommand}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding VmtFixFilesToggleText}" VerticalAlignment="Center" />
@@ -535,19 +737,19 @@
                                             <Button Style="{StaticResource Style.Button.Ghost}"
                                                     Content="{DynamicResource Str.Diag.RescanUpdate}"
                                                     MinHeight="24"
-                                                    Padding="8,0"
-                                                    Margin="8,0,0,0"
+                                                    Padding="8,2"
+                                                    Margin="0,0,8,4"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding InstallVmtFixPluginCommand}" />
                                             <Button Style="{StaticResource Style.Button.Danger}"
                                                     Content="{DynamicResource Str.Diag.RemovePlugin}"
                                                     MinHeight="24"
-                                                    Padding="8,0"
-                                                    Margin="8,0,0,0"
+                                                    Padding="8,2"
+                                                    Margin="0,0,0,4"
                                                     Visibility="{Binding IsVmtFixInstalled, Converter={StaticResource BoolToVis}}"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding RemoveVmtFixPluginCommand}" />
-                                        </StackPanel>
+                                        </WrapPanel>
 
                                         <Border Margin="0,8,0,0"
                                                 Padding="10,8"
@@ -555,7 +757,7 @@
                                                 Visibility="{Binding IsVmtFixFilesExpanded, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding VmtFixWrittenFilesText}"
                                                        Style="{StaticResource Style.Text.Mono}"
-                                                       FontSize="{StaticResource FontSize.BodyS}"
+                                                       FontSize="{DynamicResource FontSize.BodyS}"
                                                        TextWrapping="Wrap" />
                                         </Border>
                                     </StackPanel>
@@ -632,7 +834,7 @@
                                                 Visibility="{Binding IsCoopFastJoinFilesExpanded, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding CoopFastJoinWrittenFilesText}"
                                                        Style="{StaticResource Style.Text.Mono}"
-                                                       FontSize="{StaticResource FontSize.BodyS}"
+                                                       FontSize="{DynamicResource FontSize.BodyS}"
                                                        TextWrapping="Wrap" />
                                         </Border>
                                     </StackPanel>
@@ -786,7 +988,7 @@
                                                  ToolTip="附加自定义启动参数（例如 -windowed -noborder）"
                                                  Margin="0,0,0,6" />
                                         <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
                                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                    Text="{Binding EffectiveLaunchArgsPreview, StringFormat='当前生效参数：{0}'}"
                                                    TextWrapping="Wrap" />
@@ -829,28 +1031,29 @@
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.CheckRecoveryBtn}"
-                                                Padding="10,0"
+                                                Padding="10,2"
+                                                Margin="0,0,6,4"
                                                 Command="{Binding InspectStartupRecoveryNowCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.TestWriteBtn}"
-                                                Padding="10,0"
-                                                Margin="6,0,0,0"
+                                                Padding="10,2"
+                                                Margin="0,0,6,4"
                                                 Command="{Binding RunWriteCheckCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.ChangeFolderBtn}"
-                                                Padding="10,0"
-                                                Margin="6,0,0,0"
+                                                Padding="10,2"
+                                                Margin="0,0,0,4"
                                                 Command="{Binding ChooseGameFolderCommand}" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    </WrapPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                                         <ctrl:Icon Data="{StaticResource Icon.Folder}"
                                                    Size="16"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="{DynamicResource Str.Diag.HealthTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.HealthTitle}" Style="{StaticResource Style.Text.TitleS}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
 
@@ -971,8 +1174,23 @@
                     </Border>
                 </StackPanel>
 
-                <!-- RIGHT COLUMN -->
-                <StackPanel Grid.Column="2">
+                <!-- RIGHT COLUMN (stacks cleanly below Left Column when IsDiagnosticsSingleColumn=True) -->
+                <StackPanel>
+                    <StackPanel.Style>
+                        <Style TargetType="{x:Type StackPanel}">
+                            <Setter Property="Grid.Row" Value="0" />
+                            <Setter Property="Grid.Column" Value="2" />
+                            <Setter Property="Margin" Value="0" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDiagnosticsSingleColumn}" Value="True">
+                                    <Setter Property="Grid.Row" Value="1" />
+                                    <Setter Property="Grid.Column" Value="0" />
+                                    <Setter Property="Grid.ColumnSpan" Value="3" />
+                                    <Setter Property="Margin" Value="0,16,0,0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
                     <!-- Crash Diagnostics Deck -->
                     <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
@@ -985,7 +1203,7 @@
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding LatestCrashCapturedTimeText}"
                                                    Style="{StaticResource Style.Text.Mono}"
-                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
                                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                    VerticalAlignment="Center"
                                                    Margin="0,0,8,0" />
@@ -1101,7 +1319,7 @@
                                             <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
                                                 <TextBlock Text="{Binding LatestCrashRawLogText}"
                                                            Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{StaticResource FontSize.BodyS}"
+                                                           FontSize="{DynamicResource FontSize.BodyS}"
                                                            TextWrapping="Wrap" />
                                             </ScrollViewer>
                                         </Border>
@@ -1141,13 +1359,10 @@
                                                                 ShowDot="True"
                                                                 VerticalAlignment="Center" />
                                                     <StackPanel Margin="0,0,12,0">
-                                                        <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold">
+                                                        <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap">
                                                             <Run Text="{Binding Code, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                                             <Run Text=" · " Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                                             <Run Text="{Binding Name, Mode=OneWay}" />
-                                                            <Run Text=" (" Foreground="{DynamicResource Brush.Text.Tertiary}" />
-                                                            <Run Text="{Binding Status, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" Foreground="{DynamicResource Brush.Text.Secondary}" />
-                                                            <Run Text=")" Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                                         </TextBlock>
                                                         <TextBlock Text="{Binding Note}"
                                                                    Style="{StaticResource Style.Text.Muted}"
@@ -1185,7 +1400,7 @@
                                                 <DataTemplate>
                                                     <TextBlock Text="{Binding}"
                                                                Style="{StaticResource Style.Text.Mono}"
-                                                               FontSize="{StaticResource FontSize.BodyS}"
+                                                               FontSize="{DynamicResource FontSize.BodyS}"
                                                                TextWrapping="Wrap"
                                                                Margin="0,1" />
                                                 </DataTemplate>
@@ -1209,19 +1424,21 @@
                             Content="{DynamicResource Str.Diag.ViewAttributionBtn}"
                             Command="{Binding ShowAttributionNoticeCommand}" />
                     <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <ctrl:Icon Data="{StaticResource Icon.Lock}"
                                        Size="14"
                                        Foreground="{DynamicResource Brush.Brand}"
-                                       Margin="0,0,8,0" />
+                                       Margin="0,0,8,2" />
                             <TextBlock Text="{Binding WatermarkStampText}"
                                        Style="{StaticResource Style.Text.TitleS}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,10,2"
                                        VerticalAlignment="Center" />
                             <ctrl:Badge Tone="Ok"
-                                        Text="{DynamicResource Str.Diag.AttributionBadge}"
-                                        Margin="10,0,0,0"
+                                        Text="{Binding AttributionVersionBadgeText}"
+                                        Margin="0,0,0,2"
                                         VerticalAlignment="Center" />
-                        </StackPanel>
+                        </WrapPanel>
                         <TextBlock Text="{Binding AntiResaleNoticeText}"
                                    Style="{StaticResource Style.Text.Muted}"
                                    TextWrapping="Wrap"

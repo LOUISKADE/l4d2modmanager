@@ -82,7 +82,7 @@
                                                Text="{Binding Title}"
                                                VerticalAlignment="Center" />
                                     <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                               FontSize="{StaticResource FontSize.Caption}"
+                                               FontSize="{DynamicResource FontSize.Caption}"
                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                Text="{Binding SizeText, StringFormat='  {0}'}"
                                                VerticalAlignment="Center" />
@@ -96,7 +96,7 @@
                 <StackPanel Margin="0,8,0,0"
                             Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}">
                     <TextBlock Style="{StaticResource Style.Text.Mono}"
-                               FontSize="{StaticResource FontSize.Caption}"
+                               FontSize="{DynamicResource FontSize.Caption}"
                                Foreground="{DynamicResource Brush.Text.Primary}"
                                Text="{Binding PrefetchProgressText}"
                                TextTrimming="CharacterEllipsis"

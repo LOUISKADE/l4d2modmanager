@@ -202,6 +202,17 @@
     <sys:String x:Key="Str.Diag.AppearanceCardTitle">Appearance, Language, Style Presets &amp; Custom Wallpaper</sys:String>
     <sys:String x:Key="Str.Diag.LanguageTitle">Interface Language / 界面语言</sys:String>
     <sys:String x:Key="Str.Diag.LanguageDesc">Live-switch between Simplified Chinese and English with zero flicker.</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeTitle">Custom Interface Font Size</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeDesc">Live-scales typography and row heights globally (85%–140%; shortcuts Ctrl++ / Ctrl+- / Ctrl+0, saved automatically).</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeCompact">Compact 90%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeDefault">Default 100%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeComfort">Comfort 110%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeLarge">Large 120%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeXLarge">XL 135%</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeReset">Reset</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSliderLabel">Fine Scale (85% – 140%)</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSampleTitle">Live Typography Preview · Safehouse Ops Heading</sys:String>
+    <sys:String x:Key="Str.Diag.FontSizeSampleBody">Body text and descriptions wrap smoothly as you resize or snap the window, while row heights adapt cleanly without clipping.</sys:String>
     <sys:String x:Key="Str.Diag.ThemeGalleryTitle">Design Style Theme Presets (VibeHub Gallery)</sys:String>
     <sys:String x:Key="Str.Diag.ThemeGalleryHint">16 structural design systems with live hot-swap (geometry, borders, shadows, typography &amp; patterns)</sys:String>
     <sys:String x:Key="Str.Diag.BgTitle">Custom Background Wallpaper (Works Across All Themes)</sys:String>
@@ -260,9 +271,9 @@
     <sys:String x:Key="Str.Diag.ViewReportBtn">Full Report</sys:String>
     <sys:String x:Key="Str.Diag.ExportCrashZipBtn">Export Report (.zip)</sys:String>
     <sys:String x:Key="Str.Diag.CopySummaryBtn">Copy Summary</sys:String>
-    <sys:String x:Key="Str.Diag.CapabilitiesTitle">Workshop &amp; Local Capability Matrix (D / P / R)</sys:String>
+    <sys:String x:Key="Str.Diag.CapabilitiesTitle">Runtime Environment Readiness</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">Live Diagnostic Logs</sys:String>
-    <sys:String x:Key="Str.Diag.AttributionBadge">v3.4.0 Free &amp; Open Source</sys:String>
+    <sys:String x:Key="Str.Diag.AttributionBadge">v3.5.0 Free &amp; Open Source</sys:String>
     <sys:String x:Key="Str.Diag.ViewAttributionBtn">View Notice</sys:String>
 
 </ResourceDictionary>

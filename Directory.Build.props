@@ -14,9 +14,9 @@
     <Company>L4D2ModManager · B站：Louizs</Company>
     <Authors>B站：Louizs</Authors>
     <Copyright>Free &amp; Open Source · B站：Louizs</Copyright>
-    <Version>3.4.0</Version>
-    <FileVersion>3.4.0.0</FileVersion>
-    <AssemblyVersion>3.4.0.0</AssemblyVersion>
+    <Version>3.5.0</Version>
+    <FileVersion>3.5.0.0</FileVersion>
+    <AssemblyVersion>3.5.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup>

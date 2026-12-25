@@ -38,7 +38,7 @@
             </Border>
 
             <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
-                       FontSize="{StaticResource FontSize.TitleS}"
+                       FontSize="{DynamicResource FontSize.TitleS}"
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource Brush.Text.Primary}"
                        TextAlignment="Center"
@@ -60,7 +60,7 @@
 
             <TextBlock Margin="0,6,0,0"
                        Text="{Binding Description, RelativeSource={RelativeSource AncestorType={x:Type ctrl:EmptyState}}}"
-                       FontSize="{StaticResource FontSize.BodyS}"
+                       FontSize="{DynamicResource FontSize.BodyS}"
                        Foreground="{DynamicResource Brush.Text.Secondary}"
                        TextAlignment="Center"
                        TextWrapping="Wrap">
@@ -88,7 +88,7 @@
                     Background="{DynamicResource Brush.Surface.Raised}"
                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                    FontSize="{StaticResource FontSize.BodyS}"
+                    FontSize="{DynamicResource FontSize.BodyS}"
                     FontWeight="SemiBold"
                     Padding="12,5"
                     Cursor="Hand">

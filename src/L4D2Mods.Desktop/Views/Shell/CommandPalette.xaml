@@ -70,7 +70,7 @@
 
                             <Grid Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="输入 MOD 名称、工坊 ID、页面或操作…"
-                                           FontSize="{StaticResource FontSize.TitleS}"
+                                           FontSize="{DynamicResource FontSize.TitleS}"
                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False"
@@ -79,7 +79,7 @@
                                          Background="Transparent"
                                          BorderThickness="0"
                                          FontFamily="{DynamicResource Theme.Font.Ui}"
-                                         FontSize="{StaticResource FontSize.TitleS}"
+                                         FontSize="{DynamicResource FontSize.TitleS}"
                                          Foreground="{DynamicResource Brush.Text.Primary}"
                                          CaretBrush="{DynamicResource Brush.Text.Primary}"
                                          SelectionBrush="{DynamicResource Brush.Text.Selection}"
@@ -98,7 +98,7 @@
                                     VerticalAlignment="Center">
                                 <TextBlock Text="Esc"
                                            FontFamily="{DynamicResource Theme.Font.Mono}"
-                                           FontSize="{StaticResource FontSize.Caption}"
+                                           FontSize="{DynamicResource FontSize.Caption}"
                                            Foreground="{DynamicResource Brush.Text.Tertiary}" />
                             </Border>
                         </Grid>
@@ -169,7 +169,7 @@
                                                 Visibility="{Binding HasShortcutHint, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding ShortcutHint}"
                                                        FontFamily="{DynamicResource Theme.Font.Mono}"
-                                                       FontSize="{StaticResource FontSize.Caption}"
+                                                       FontSize="{DynamicResource FontSize.Caption}"
                                                        Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                         </Border>
                                     </Grid>

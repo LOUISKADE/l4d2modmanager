@@ -4,7 +4,7 @@
     <!-- ==================== COMPACT LIBRARY LIST ROW (48 DIP, 0 EFFECT) ==================== -->
     <Style x:Key="Style.ListBoxItem.Row" TargetType="{x:Type ListBoxItem}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
-        <Setter Property="MinHeight" Value="{StaticResource Size.RowLibrary}" />
+        <Setter Property="MinHeight" Value="{DynamicResource Size.RowLibrary}" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="0" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />

@@ -7,10 +7,10 @@
     <Style x:Key="Style.Button" TargetType="{x:Type Button}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
         <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Button}" />
         <Setter Property="MinHeight" Value="28" />
-        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Padding" Value="12,4" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
@@ -196,7 +196,7 @@
     <Style x:Key="Style.Button.Launch" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button}">
         <Setter Property="MinHeight" Value="44" />
         <Setter Property="Padding" Value="12,0" />
-        <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+        <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
         <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
@@ -434,7 +434,7 @@
     <!-- ==================== WINDOW CHROME CAPTION BUTTONS ==================== -->
     <Style x:Key="Style.Button.WindowCaption" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button.Ghost}">
         <Setter Property="Width" Value="46" />
-        <Setter Property="Height" Value="{StaticResource Size.TitleBar}" />
+        <Setter Property="Height" Value="{DynamicResource Size.TitleBar}" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.TitleBarMuted}" />
         <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
@@ -495,7 +495,7 @@
 
     <!-- ==================== THEME PRESET SWATCH CARD BUTTON ==================== -->
     <Style x:Key="Style.Button.ThemeCard" TargetType="{x:Type Button}">
-        <Setter Property="Width" Value="214" />
+        <Setter Property="MinWidth" Value="214" />
         <Setter Property="Margin" Value="0,0,12,12" />
         <Setter Property="Padding" Value="10,9" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />

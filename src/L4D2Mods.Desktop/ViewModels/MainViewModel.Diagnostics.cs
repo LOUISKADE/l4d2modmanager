@@ -76,6 +76,78 @@ public sealed partial class MainViewModel
         ? Loc.Pick("跟随系统（已开启动效）", "System Default (Animations On)")
         : Loc.Pick("跟随系统（已减弱动效）", "System Default (Reduced Motion)");
 
+    // ==================== CUSTOM FONT SCALE (v3.5) ====================
+    public int FontScalePercent
+    {
+        get => FontScaleService.CurrentPercent;
+        set
+        {
+            var normalized = FontScaleService.NormalizePercent(value);
+            if (normalized != FontScaleService.CurrentPercent)
+            {
+                FontScaleService.Apply(normalized, persist: true);
+            }
+        }
+    }
+
+    public string FontScaleText => $"{FontScalePercent}%";
+
+    public string FontScalePresetKey => FontScalePercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public bool IsCustomFontScale => FontScalePercent != FontScaleService.DefaultPercent;
+
+    public string FontScaleSummaryText
+    {
+        get
+        {
+            var m = FontScaleService.ComputeMetrics(FontScalePercent);
+            return Loc.Pick(
+                $"{m.Percent}%（正文 {(int)m.Body}px · 标题 {(int)m.Title}px）",
+                $"{m.Percent}% (Body {(int)m.Body}px · Title {(int)m.Title}px)");
+        }
+    }
+
+    [RelayCommand]
+    private void SelectFontScale(string? percentText)
+    {
+        if (string.IsNullOrWhiteSpace(percentText)
+            || !int.TryParse(percentText.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var percent))
+        {
+            return;
+        }
+
+        FontScaleService.Apply(percent, persist: true);
+    }
+
+    [RelayCommand]
+    private void IncreaseFontScale()
+    {
+        var prev = FontScaleService.CurrentPercent;
+        var next = FontScaleService.StepBy(FontScaleService.StepPercent, persist: true);
+        if (next != prev)
+        {
+            ShowToast(Loc.Pick($"界面字体已调整至 {next}%", $"Font scale set to {next}%"), "info");
+        }
+    }
+
+    [RelayCommand]
+    private void DecreaseFontScale()
+    {
+        var prev = FontScaleService.CurrentPercent;
+        var next = FontScaleService.StepBy(-FontScaleService.StepPercent, persist: true);
+        if (next != prev)
+        {
+            ShowToast(Loc.Pick($"界面字体已调整至 {next}%", $"Font scale set to {next}%"), "info");
+        }
+    }
+
+    [RelayCommand]
+    private void ResetFontScale()
+    {
+        FontScaleService.Reset(persist: true);
+        ShowToast(Loc.Pick("界面字体大小已重置为 100% 标准比例。", "Font scale reset to 100% default."), "info");
+    }
+
     // 自定义背景图片（跨全主题通用）
     public System.Windows.Media.ImageSource? CustomBackgroundImageSource
     {
@@ -967,24 +1039,171 @@ public sealed partial class MainViewModel
         }
     }
 
-    // ==================== CAPABILITIES & HELPERS ====================
+    // ==================== RUNTIME ENVIRONMENT READINESS (v3.5) ====================
     private void LoadCapabilities()
     {
         EnsureAppearanceSubscriptions();
         Capabilities.Clear();
+
+        // 1. 游戏目录与 addonlist.txt 状态
+        if (_installation is null)
+        {
+            Capabilities.Add(new CapabilityRowViewModel
+            {
+                Code = "L4D2",
+                Name = Loc.Pick("游戏目录与配置", "Game Directory & Config"),
+                Status = Loc.Pick("未定位", "Not Found"),
+                Usable = false,
+                Evidence = "installation",
+                CustomBadgeText = Loc.Pick("未定位目录", "Not Detected"),
+                CustomBadgeTone = Tone.Pending,
+                Note = Loc.Pick(
+                    "尚未检测到 Left 4 Dead 2 安装目录；点击上方「更改目录…」手动指定即可使用全部功能。",
+                    "Left 4 Dead 2 folder not detected yet; click 'Change Folder…' above to select it manually."),
+            });
+        }
+        else if (IsGameDirectoryReadOnly)
+        {
+            Capabilities.Add(new CapabilityRowViewModel
+            {
+                Code = "L4D2",
+                Name = Loc.Pick("游戏目录与配置", "Game Directory & Config"),
+                Status = Loc.Pick("只读", "Read-Only"),
+                Usable = false,
+                Evidence = _installation.InstallRoot,
+                CustomBadgeText = Loc.Pick("目录只读", "Read-Only"),
+                CustomBadgeTone = Tone.Pending,
+                Note = Loc.Pick(
+                    "游戏目录当前无写入权限，仅支持只读查看；检查文件夹权限或关闭占用后点击「测写权限」。",
+                    "Game folder is currently read-only; check folder permissions and click 'Test Write'."),
+            });
+        }
+        else
+        {
+            var buildSuffix = string.IsNullOrWhiteSpace(BuildIdText) || BuildIdText == "—"
+                ? string.Empty
+                : $" · Build {BuildIdText}";
+            Capabilities.Add(new CapabilityRowViewModel
+            {
+                Code = "L4D2",
+                Name = Loc.Pick("游戏目录与配置", "Game Directory & Config"),
+                Status = Loc.Pick("正常", "OK"),
+                Usable = true,
+                Evidence = _installation.InstallRoot,
+                CustomBadgeText = Loc.Pick("已就绪", "Ready"),
+                CustomBadgeTone = Tone.Ok,
+                Note = Loc.Pick(
+                    $"已定位游戏目录{buildSuffix}，支持安全快照写入与 UTF-8/BOM 严格防乱码保护。",
+                    $"Game folder detected{buildSuffix} with atomic snapshot writes and strict UTF-8/BOM protection."),
+            });
+        }
+
+        // 2. 分区文件系统与 NTFS 硬链接支持（本地化免热加载插件前置条件）
+        var fsFormat = TryGetDriveFormat(_installation?.InstallRoot);
+        var isNtfs = string.Equals(fsFormat, "NTFS", StringComparison.OrdinalIgnoreCase);
+        Capabilities.Add(new CapabilityRowViewModel
+        {
+            Code = "NTFS",
+            Name = Loc.Pick("硬链接免热加载支持", "NTFS Hardlink Support"),
+            Status = string.IsNullOrWhiteSpace(fsFormat) ? "—" : fsFormat,
+            Usable = isNtfs,
+            Evidence = fsFormat ?? "unknown",
+            CustomBadgeText = isNtfs
+                ? Loc.Pick("支持 (NTFS)", "NTFS Ready")
+                : (string.IsNullOrWhiteSpace(fsFormat)
+                    ? Loc.Pick("待定位目录", "Pending")
+                    : Loc.Pick($"不支持 ({fsFormat})", $"Unsupported ({fsFormat})")),
+            CustomBadgeTone = isNtfs ? Tone.Ok : (string.IsNullOrWhiteSpace(fsFormat) ? Tone.Neutral : Tone.Pending),
+            Note = isNtfs
+                ? Loc.Pick(
+                    "游戏所在分区为 NTFS，可 0 额外磁盘空间启用「本地化免热加载代理」，进游戏秒载工坊 MOD。",
+                    "Game drive uses NTFS — enables zero-copy local hardlink staging to eliminate main-menu hot-loading.")
+                : (string.IsNullOrWhiteSpace(fsFormat)
+                    ? Loc.Pick("定位游戏目录后自动检测分区是否支持 NTFS 硬链接。", "Automatically checked once the game folder is located.")
+                    : Loc.Pick(
+                        $"当前分区格式为 {fsFormat}，不支持 NTFS 硬链接；仍可正常使用 VPK 合包加速与冲突混搭。",
+                        $"Drive format is {fsFormat} (hardlinks unavailable); VPK bundling and conflict mixing still work normally.")),
+        });
+
+        // 3. Steamworks 官方接口运行库与 Steam 客户端状态
+        var hasSteamApiDll = File.Exists(Path.Combine(AppContext.BaseDirectory, "steam_api64.dll"))
+                             || File.Exists(Path.Combine(AppContext.BaseDirectory, "Native", "win-x64", "steam_api64.dll"));
+        var isSteamRunning = false;
         try
         {
-            var baseDir = AppContext.BaseDirectory;
-            var candidateDir = Path.Combine(baseDir, "docs", "verification");
-            var report = new StatusReporter().Build(candidateDir);
-            foreach (var c in report.Capabilities)
-            {
-                Capabilities.Add(CapabilityRowViewModel.From(c));
-            }
+            isSteamRunning = System.Diagnostics.Process.GetProcessesByName("steam").Length > 0;
         }
         catch
         {
-            // 降级兜底
+            // 忽略受限环境进程枚举异常
+        }
+
+        Capabilities.Add(new CapabilityRowViewModel
+        {
+            Code = "STEAM",
+            Name = Loc.Pick("Steamworks 工坊接口", "Steamworks Workshop Bridge"),
+            Status = hasSteamApiDll
+                ? (isSteamRunning ? "online" : "standby")
+                : "offline",
+            Usable = hasSteamApiDll && isSteamRunning,
+            Evidence = hasSteamApiDll ? "steam_api64.dll" : "missing",
+            CustomBadgeText = hasSteamApiDll
+                ? (isSteamRunning ? Loc.Pick("在线就绪", "Online") : Loc.Pick("待启动 Steam", "Start Steam"))
+                : Loc.Pick("仅离线模式", "Offline Only"),
+            CustomBadgeTone = hasSteamApiDll ? (isSteamRunning ? Tone.Ok : Tone.Patched) : Tone.Neutral,
+            Note = hasSteamApiDll
+                ? (isSteamRunning
+                    ? Loc.Pick(
+                        "已载入 steam_api64.dll 且检测到 Steam 运行中，支持联机缺失项一键订阅与云端三阶段退订。",
+                        "steam_api64.dll loaded and Steam is running — one-click Workshop subscribe & unsubscribe ready.")
+                    : Loc.Pick(
+                        "已内置 steam_api64.dll；本地管理随时可用，需要工坊订阅或云端退订时启动 Steam 即可。",
+                        "steam_api64.dll bundled; start Steam whenever you need Workshop subscribe or cloud unsubscribe."))
+                : Loc.Pick(
+                    "当前源码构建未附带 steam_api64.dll；本地扫描、冲突混搭、硬链接/合包与离线分享均不受影响。",
+                    "Source build without steam_api64.dll; local scanning, conflict mixing, staging/bundling, and offline sharing work fully."),
+        });
+
+        // 4. 索引库与安全运行引擎
+        Capabilities.Add(new CapabilityRowViewModel
+        {
+            Code = "ENGINE",
+            Name = Loc.Pick("索引缓存与零 VAC 防护", "Index Cache & Zero-VAC Guard"),
+            Status = IsReadOnlyMode ? "read-only" : "active",
+            Usable = !IsReadOnlyMode,
+            Evidence = "SQLite v4",
+            CustomBadgeText = IsReadOnlyMode ? Loc.Pick("只读降级", "Read-Only") : Loc.Pick("运行正常", "Active"),
+            CustomBadgeTone = IsReadOnlyMode ? Tone.Pending : Tone.Ok,
+            Note = IsReadOnlyMode
+                ? Loc.Pick(
+                    "当前索引库处于只读降级模式，请检查上方数据目录写入权限。",
+                    "Index database is in read-only fallback mode; check data directory write permissions above.")
+                : Loc.Pick(
+                    $"SQLite v4 热缓存已启用（当前已索引 {TotalModCount} 项 MOD），全程只读探查游戏进程（僵尸 PID 自动免疫）、零注入零 VAC 风险。",
+                    $"SQLite v4 warm cache active ({TotalModCount} indexed mods), zombie-safe read-only process checks, zero VAC risk."),
+        });
+    }
+
+    private static string? TryGetDriveFormat(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return null;
+            }
+
+            return new DriveInfo(root).DriveFormat;
+        }
+        catch
+        {
+            return null;
         }
     }
 

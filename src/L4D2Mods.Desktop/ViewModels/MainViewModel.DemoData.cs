@@ -150,6 +150,8 @@ public sealed partial class MainViewModel
         var demoThemeService = new ThemeService(uiPrefsStore);
         var demoPreviewModeService = new PreviewModeService(uiPrefsStore);
         var demoBackgroundService = new CustomBackgroundService(uiPrefsStore, Path.Combine(dataDir, "backgrounds"));
+        var demoLocalizationService = new LocalizationService(uiPrefsStore);
+        var demoFontScaleService = new FontScaleService(uiPrefsStore);
 
         var vm = new MainViewModel(
             conflictAnalyzer: null,
@@ -179,7 +181,9 @@ public sealed partial class MainViewModel
             themeService: demoThemeService,
             previewModeService: demoPreviewModeService,
             workDirectory: dataDir,
-            backgroundService: demoBackgroundService);
+            backgroundService: demoBackgroundService,
+            localizationService: demoLocalizationService,
+            fontScaleService: demoFontScaleService);
 
         vm.PopulateDemoState(installation, baselineDoc, previewPaths, modCount);
 
@@ -471,6 +475,7 @@ public sealed partial class MainViewModel
             ApplyConflictFilter();
             ApplyProfilePickerFilter();
             RebuildProfileCards();
+            LoadCapabilities();
             SelectedMod = FilteredMods.FirstOrDefault();
             SelectedConflict = FilteredConflicts.FirstOrDefault();
             StatusLine = $"演示库 {_allMods.Count} 项（隔离模式）";

@@ -8,7 +8,7 @@
         <Style x:Key="Style.ToggleButton.FilterTrigger" TargetType="{x:Type ToggleButton}">
             <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
-            <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.BodyS}" />
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
@@ -65,18 +65,19 @@
 
         <!-- Page Header -->
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Button Style="{StaticResource Style.Button.Ghost}"
                         ToolTip="将当前筛选结果全部标为启用（进入草稿）"
                         Command="{Binding EnableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.EnableFiltered}"
-                        Margin="0,0,4,0" />
+                        Margin="0,0,4,4" />
                 <Button Style="{StaticResource Style.Button.Ghost}"
                         ToolTip="将当前筛选结果全部标为停用（进入草稿）"
                         Command="{Binding DisableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.DisableFiltered}"
-                        Margin="0,0,6,0" />
+                        Margin="0,0,6,4" />
                 <Button Style="{StaticResource Style.Button.Icon}"
+                        Margin="0,0,0,4"
                         ToolTip="展开或收起右侧详情抽屉"
                         AutomationProperties.Name="切换详情抽屉"
                         Command="{Binding ToggleLibraryDrawerCommand}">
@@ -93,40 +94,39 @@
                         </ctrl:Icon.Style>
                     </ctrl:Icon>
                 </Button>
-            </StackPanel>
+            </WrapPanel>
 
             <StackPanel VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Lib.Title}" />
-                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Lib.Title}" TextWrapping="Wrap" />
+                <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalModCount}" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.ItemsDot}" Margin="4,0,4,0" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalSizeText}" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Margin="6,0,0,0" TextWrapping="Wrap" />
+                </WrapPanel>
             </StackPanel>
         </DockPanel>
 
         <!-- Pre-Sync Queue Banner -->
         <ctrl:PendingSyncBanner Grid.Row="1" Margin="0,0,0,12" />
 
-        <!-- Single-Row Compact Toolbar -->
+        <!-- Responsive Toolbar (Search stretches; Status/Filter/Refresh wrap cleanly below on compact windows) -->
         <Grid Grid.Row="2" Margin="0,0,0,12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="220" />
-                <ColumnDefinition Width="10" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" MinWidth="180" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <!-- Search Input (Preserves SearchBox contract for Ctrl+F and Space) -->
-            <Grid Grid.Column="0">
+            <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,10,6">
                 <TextBox x:Name="SearchBox"
                          Style="{StaticResource Style.TextBox.Search}"
                          AutomationProperties.Name="搜索 MOD"
-                         Padding="28,0,54,0"
+                         Padding="28,4,54,4"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
                 <ctrl:Icon Data="{StaticResource Icon.Search}"
                            Size="14"
@@ -159,33 +159,49 @@
                 </Border>
             </Grid>
 
-            <!-- Status Segmented Control -->
-            <Border Grid.Column="2"
-                    Style="{StaticResource Style.Border.Sunken}"
-                    CornerRadius="{DynamicResource Theme.Radius.S}"
-                    Padding="2">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                 GroupName="LibStatusSeg"
-                                 Content="{DynamicResource Str.Lib.FilterAll}"
-                                 IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=All, Mode=TwoWay}" />
-                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                 GroupName="LibStatusSeg"
-                                 Content="{DynamicResource Str.Lib.FilterEnabled}"
-                                 IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Enabled, Mode=TwoWay}" />
-                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                 GroupName="LibStatusSeg"
-                                 Content="{DynamicResource Str.Lib.FilterDisabled}"
-                                 IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Disabled, Mode=TwoWay}" />
-                    <RadioButton Style="{StaticResource Style.Radio.Segment}"
-                                 GroupName="LibStatusSeg"
-                                 Content="{DynamicResource Str.Lib.FilterBroken}"
-                                 IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Broken, Mode=TwoWay}" />
-                </StackPanel>
-            </Border>
+            <!-- Controls cluster: sits right of Search when wide, wraps cleanly to Row 1 when compact -->
+            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <WrapPanel.Style>
+                    <Style TargetType="{x:Type WrapPanel}">
+                        <Setter Property="Grid.Row" Value="0" />
+                        <Setter Property="Grid.Column" Value="1" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                <Setter Property="Grid.Row" Value="1" />
+                                <Setter Property="Grid.Column" Value="0" />
+                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </WrapPanel.Style>
 
-            <!-- Secondary Filter Dropdown Popup -->
-            <Grid Grid.Column="4">
+                <!-- Status Segmented Control -->
+                <Border Style="{StaticResource Style.Border.Sunken}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                        Padding="2"
+                        Margin="0,0,8,6">
+                    <WrapPanel Orientation="Horizontal">
+                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                     GroupName="LibStatusSeg"
+                                     Content="{DynamicResource Str.Lib.FilterAll}"
+                                     IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=All, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                     GroupName="LibStatusSeg"
+                                     Content="{DynamicResource Str.Lib.FilterEnabled}"
+                                     IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Enabled, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                     GroupName="LibStatusSeg"
+                                     Content="{DynamicResource Str.Lib.FilterDisabled}"
+                                     IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Disabled, Mode=TwoWay}" />
+                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                     GroupName="LibStatusSeg"
+                                     Content="{DynamicResource Str.Lib.FilterBroken}"
+                                     IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Broken, Mode=TwoWay}" />
+                    </WrapPanel>
+                </Border>
+
+                <!-- Secondary Filter Dropdown Popup -->
+                <Grid Margin="0,0,6,6">
                 <ToggleButton x:Name="FilterPopupToggle"
                               Style="{StaticResource Style.ToggleButton.FilterTrigger}"
                               AutomationProperties.Name="更多筛选条件">
@@ -265,15 +281,16 @@
                 </Popup>
             </Grid>
 
-            <!-- Refresh Button -->
-            <Button Grid.Column="6"
-                    Style="{StaticResource Style.Button.Icon}"
-                    ToolTip="重新扫描本地目录与索引 (F5)"
-                    AutomationProperties.Name="刷新列表"
-                    IsEnabled="{Binding IsNotBusy}"
-                    Command="{Binding RefreshAllCommand}">
-                <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="15" />
-            </Button>
+                <!-- Refresh Button -->
+                <Button Style="{StaticResource Style.Button.Icon}"
+                        Margin="0,0,0,6"
+                        ToolTip="重新扫描本地目录与索引 (F5)"
+                        AutomationProperties.Name="刷新列表"
+                        IsEnabled="{Binding IsNotBusy}"
+                        Command="{Binding RefreshAllCommand}">
+                    <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="15" />
+                </Button>
+            </WrapPanel>
         </Grid>
 
         <!-- Main Workspace: Compact Virtualized List + Collapsible 340px Inspector Drawer -->
@@ -289,23 +306,24 @@
                     ClipToBounds="True">
                 <Grid>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="30" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <!-- Table Column Header -->
                     <Border Grid.Row="0"
+                            MinHeight="30"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
-                            Padding="12,0">
+                            Padding="12,5">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="48" />
                                 <ColumnDefinition Width="52" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="Auto" MinWidth="72" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColEnable}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="2" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColNameEffect}" VerticalAlignment="Center" />
@@ -314,7 +332,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- Virtualized Compact Mod Rows (Height 48 DIP) -->
+                    <!-- Virtualized Compact Mod Rows (Adaptive MinHeight + Clean Text Wrapping) -->
                     <ListBox x:Name="ModListBox"
                              Grid.Row="1"
                              Style="{StaticResource Style.ListBox.Flat}"
@@ -324,13 +342,13 @@
                              Visibility="{Binding HasFilteredMods, Converter={StaticResource BoolToVis}}">
                         <ListBox.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ModItemViewModel}">
-                                <Grid Height="{StaticResource Size.RowLibrary}" Margin="12,0">
+                                <Grid MinHeight="{DynamicResource Size.RowLibrary}" Margin="12,5">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="48" />
                                         <ColumnDefinition Width="52" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="Auto" MinWidth="72" />
                                     </Grid.ColumnDefinitions>
 
                                     <!-- Switch + Pending Draft Dot -->
@@ -386,12 +404,12 @@
                                                        FontWeight="Medium"
                                                        Text="{Binding DisplayName}"
                                                        ToolTip="{Binding DisplayName}"
-                                                       TextTrimming="CharacterEllipsis"
+                                                       TextWrapping="Wrap"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
                                         <TextBlock Style="{StaticResource Style.Text.Muted}"
                                                    Text="{Binding EffectSubtitle}"
-                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="Wrap"
                                                    Margin="0,1,0,0" />
                                     </StackPanel>
 
@@ -449,25 +467,26 @@
                 </Grid>
             </Border>
 
-            <!-- Right Collapsible 340px Inspector Drawer -->
+            <!-- Right Collapsible Adaptive Inspector Drawer -->
             <Border Grid.Column="1"
-                    Width="{StaticResource Size.Drawer}"
+                    Width="{Binding LibraryDrawerWidth}"
                     Margin="12,0,0,0"
                     Style="{StaticResource Style.Border.Card}"
                     ClipToBounds="True"
                     Visibility="{Binding IsLibraryDrawerOpen, Converter={StaticResource BoolToVis}}">
                 <Grid>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="36" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <!-- Drawer Header -->
                     <Border Grid.Row="0"
+                            MinHeight="36"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
-                            Padding="14,0,8,0">
+                            Padding="14,5,8,5">
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource Style.Button.Icon}"
@@ -689,7 +708,7 @@
                                     Padding="0,12,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52" />
+                                        <ColumnDefinition Width="Auto" MinWidth="54" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
@@ -709,7 +728,7 @@
                                     </StackPanel>
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="{DynamicResource Str.Lib.MetaSource}" Margin="0,0,0,8" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Style.Text.BodyS}" Margin="0,0,0,8" TextTrimming="CharacterEllipsis">
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Style.Text.BodyS}" Margin="0,0,0,8" TextWrapping="Wrap">
                                         <Run Text="{Binding SourceText, Mode=OneWay}" />
                                         <Run Text=" · " Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                         <Run Text="{Binding ShapeText, Mode=OneWay}" />
@@ -733,25 +752,26 @@
                                     <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
                                                Text="{DynamicResource Str.Lib.LoadOrderTitle}"
                                                Margin="0,0,0,6" />
-                                    <StackPanel Orientation="Horizontal">
+                                    <WrapPanel Orientation="Horizontal">
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Lib.MoveTop}"
                                                 MinHeight="26"
-                                                Padding="10,0"
-                                                Margin="0,0,6,0"
+                                                Padding="10,2"
+                                                Margin="0,0,6,6"
                                                 Command="{Binding DataContext.MoveSelectedModToTopCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Lib.MoveUp}"
                                                 MinHeight="26"
-                                                Padding="10,0"
-                                                Margin="0,0,6,0"
+                                                Padding="10,2"
+                                                Margin="0,0,6,6"
                                                 Command="{Binding DataContext.MoveSelectedModUpCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Lib.MoveDown}"
                                                 MinHeight="26"
-                                                Padding="10,0"
+                                                Padding="10,2"
+                                                Margin="0,0,0,6"
                                                 Command="{Binding DataContext.MoveSelectedModDownCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                    </StackPanel>
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
 
@@ -772,7 +792,7 @@
                                                     <DockPanel>
                                                         <TextBlock DockPanel.Dock="Right"
                                                                    Style="{StaticResource Style.Text.Mono}"
-                                                                   FontSize="{StaticResource FontSize.Caption}"
+                                                                   FontSize="{DynamicResource FontSize.Caption}"
                                                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                                    Text="{Binding DisplayFileCount}" />
                                                         <TextBlock Style="{StaticResource Style.Text.BodyS}"
@@ -810,16 +830,16 @@
 
                                 <Expander Header="{DynamicResource Str.Lib.ViewConflictPaths}"
                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                          FontSize="{StaticResource FontSize.BodyS}"
+                                          FontSize="{DynamicResource FontSize.BodyS}"
                                           Margin="0,8,0,0">
                                     <ItemsControl ItemsSource="{Binding ConflictPaths}" Margin="0,6,0,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{StaticResource FontSize.Caption}"
+                                                           FontSize="{DynamicResource FontSize.Caption}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                            Text="{Binding}"
-                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="Wrap"
                                                            Margin="0,1" />
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>

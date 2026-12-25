@@ -36,17 +36,20 @@ public partial class MainWindow : Window
         _vm.PreviewModeService.AttachWindow(this);
 
         FitToWorkArea();
+        _vm.UpdateViewportSize(ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height);
         if (enableTrayIcon)
         {
             SetupTrayIcon();
         }
 
+        SizeChanged += (_, _) => _vm.UpdateViewportSize(ActualWidth, ActualHeight);
         StateChanged += OnWindowStateChanged;
         DpiChanged += (_, _) => UpdateMaximizeStateVisual();
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.CrashPopupRequested += () => Dispatcher.Invoke(RestoreWindow);
         Loaded += async (_, _) =>
         {
+            _vm.UpdateViewportSize(ActualWidth, ActualHeight);
             UpdateMaximizeStateVisual();
             VerifyAttributionAndWatermarks();
             if (enableAutoLoad)
@@ -293,7 +296,7 @@ public partial class MainWindow : Window
 
             _trayIcon = new System.Windows.Forms.NotifyIcon
             {
-                Text = "L4D2 安全屋 MOD 管理器",
+                Text = $"L4D2 安全屋 MOD 管理器 {AppVersionInfo.DisplayTag}",
                 Icon = LoadCustomAppIcon(),
                 ContextMenuStrip = menu,
                 Visible = true,
@@ -472,6 +475,27 @@ public partial class MainWindow : Window
         if (e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
         {
             _vm.ToggleCommandPaletteCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.OemPlus or Key.Add)
+        {
+            _vm.IncreaseFontScaleCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.OemMinus or Key.Subtract)
+        {
+            _vm.DecreaseFontScaleCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.D0 or Key.NumPad0)
+        {
+            _vm.ResetFontScaleCommand.Execute(null);
             e.Handled = true;
             return;
         }

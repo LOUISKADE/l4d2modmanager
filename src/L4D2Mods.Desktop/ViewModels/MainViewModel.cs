@@ -101,6 +101,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>v3.4 运行时中英双语热切换服务。</summary>
     internal LocalizationService LocalizationService { get; }
 
+    /// <summary>v3.5 运行时全局字体缩放引擎（固定槽位 0 原位更新，零闪烁零泄漏）。</summary>
+    internal FontScaleService FontScaleService { get; }
+
     public MainViewModel() : this(
         conflictAnalyzer: null,
         workspaceStateStore: null,
@@ -121,7 +124,8 @@ public sealed partial class MainViewModel : ObservableObject
         previewModeService: null,
         workDirectory: null,
         backgroundService: null,
-        localizationService: null)
+        localizationService: null,
+        fontScaleService: null)
     {
     }
 
@@ -145,7 +149,8 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewModeService? previewModeService = null,
         string? workDirectory = null,
         CustomBackgroundService? backgroundService = null,
-        LocalizationService? localizationService = null)
+        LocalizationService? localizationService = null,
+        FontScaleService? fontScaleService = null)
     {
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
@@ -161,6 +166,7 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewModeService = previewModeService ?? new PreviewModeService();
         BackgroundService = backgroundService ?? new CustomBackgroundService();
         LocalizationService = localizationService ?? new LocalizationService();
+        FontScaleService = fontScaleService ?? new FontScaleService();
         BackgroundService.AttachThemeService(ThemeService);
         var currentApp = System.Windows.Application.Current;
         if (backgroundService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
@@ -175,7 +181,12 @@ public sealed partial class MainViewModel : ObservableObject
         {
             Loc.CurrentLanguage = LocalizationService.CurrentLanguage;
         }
+        if (fontScaleService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
+        {
+            FontScaleService.ApplySavedFontScale();
+        }
         LocalizationService.LanguageChanged += OnLanguageChanged;
+        FontScaleService.FontScaleChanged += OnFontScaleChanged;
         _gameRunStatusText = Loc.Get("Status.GameNotRunning");
         _dialogService = dialogService ?? new ModalDialogService(Confirm, DispatchToUi);
         _shellService = shellService ?? new ShellService();
@@ -866,6 +877,7 @@ public sealed partial class MainViewModel : ObservableObject
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
         LocalizationService.LanguageChanged -= OnLanguageChanged;
+        FontScaleService.FontScaleChanged -= OnFontScaleChanged;
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();
@@ -895,6 +907,7 @@ public sealed partial class MainViewModel : ObservableObject
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
         LocalizationService.LanguageChanged -= OnLanguageChanged;
+        FontScaleService.FontScaleChanged -= OnFontScaleChanged;
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();
