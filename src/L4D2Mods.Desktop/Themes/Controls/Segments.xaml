@@ -4,7 +4,7 @@
     <!-- ==================== SEGMENTED CONTROL RADIO ITEM ==================== -->
     <Style x:Key="Style.Radio.Segment" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="MinHeight" Value="24" />
@@ -17,13 +17,13 @@
                     <Border x:Name="Bd"
                             Background="Transparent"
                             BorderBrush="Transparent"
-                            BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="2"
+                            BorderThickness="{DynamicResource Theme.Border.Button}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="{DynamicResource Brush.Surface.Hover}"
-                                    CornerRadius="2"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -61,9 +61,9 @@
                             </MultiTrigger.ExitActions>
                         </MultiTrigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Chrome.NavActiveBg}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.NavActiveBorder}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.NavActiveFg}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
@@ -77,7 +77,7 @@
     <!-- ==================== FILTER CHIP RADIO ==================== -->
     <Style x:Key="Style.Radio.Chip" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="MinHeight" Value="26" />
@@ -90,13 +90,13 @@
                     <Border x:Name="Bd"
                             Background="Transparent"
                             BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                            BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="{StaticResource Radius.Full}"
+                            BorderThickness="{DynamicResource Theme.Border.Button}"
+                            CornerRadius="{DynamicResource Theme.Radius.Chip}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="{DynamicResource Brush.Surface.Hover}"
-                                    CornerRadius="{StaticResource Radius.Full}"
+                                    CornerRadius="{DynamicResource Theme.Radius.Chip}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -130,9 +130,9 @@
                             </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
-                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Chrome.NavActiveBg}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.NavActiveBorder}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.NavActiveFg}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
@@ -143,13 +143,13 @@
         </Setter>
     </Style>
 
-    <!-- ==================== NAVIGATION RAIL RADIO (LEFT 2PX BRAND INDICATOR) ==================== -->
+    <!-- ==================== NAVIGATION RAIL RADIO (THEME-SPECIFIC ACTIVE ARCHITECTURE) ==================== -->
     <Style x:Key="Style.Radio.Nav" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
-        <Setter Property="Height" Value="34" />
+        <Setter Property="Height" Value="36" />
         <Setter Property="Padding" Value="10,0" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -159,14 +159,36 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type RadioButton}">
                     <Grid>
+                        <!-- Active state hard-offset / cushion shadow plate (Brutalism / Riso / Cyberpunk / Clay) -->
+                        <Border x:Name="ActiveShadow"
+                                Margin="{DynamicResource Theme.Button.ShadowOffset}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                Background="{DynamicResource Brush.Chrome.ButtonShadow}"
+                                Opacity="0"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
                         <Border x:Name="Bd"
                                 Background="Transparent"
-                                CornerRadius="{StaticResource Radius.S}"
+                                BorderBrush="Transparent"
+                                BorderThickness="{DynamicResource Theme.Border.NavActive}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 SnapsToDevicePixels="True">
                             <Grid>
+                                <Border x:Name="ActiveBevelLight"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="ActiveBevelDark"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
                                 <Border x:Name="HoverLayer"
                                         Background="{DynamicResource Brush.Surface.Hover}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Opacity="0"
                                         IsHitTestVisible="False" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -174,13 +196,13 @@
                                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                             </Grid>
                         </Border>
-                        <!-- Left 2px Brand selection bar -->
+                        <!-- Theme-driven left indicator rail (variable width: 6px Brutalism, 4px Swiss/Cyber/Editorial, 2px Minimal/Safehouse, 0px Notion/Retro/Clay) -->
                         <Border x:Name="BrandRail"
-                                Width="2"
-                                Margin="-8,8,0,8"
+                                Width="{DynamicResource Theme.NavIndicator.Width}"
+                                Margin="{DynamicResource Theme.NavIndicator.Margin}"
                                 HorizontalAlignment="Left"
-                                CornerRadius="0,2,2,0"
-                                Background="{DynamicResource Brush.Brand}"
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
+                                Background="{DynamicResource Brush.Chrome.NavIndicator}"
                                 Opacity="0"
                                 SnapsToDevicePixels="True"
                                 IsHitTestVisible="False" />
@@ -215,9 +237,14 @@
                             </MultiTrigger.ExitActions>
                         </MultiTrigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
-                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Chrome.NavActiveBg}" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.NavActiveBorder}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.NavActiveFg}" />
+                            <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Button}" />
                             <Setter TargetName="BrandRail" Property="Opacity" Value="1" />
+                            <Setter TargetName="ActiveShadow" Property="Opacity" Value="1" />
+                            <Setter TargetName="ActiveBevelLight" Property="Opacity" Value="1" />
+                            <Setter TargetName="ActiveBevelDark" Property="Opacity" Value="1" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -228,7 +255,7 @@
     <!-- ==================== CONFLICT MIX MATRIX CELL RADIO ==================== -->
     <Style x:Key="Style.Radio.MixCell" TargetType="{x:Type RadioButton}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="Height" Value="36" />
@@ -243,13 +270,13 @@
                     <Border x:Name="Bd"
                             Background="Transparent"
                             BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                            BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            BorderThickness="{DynamicResource Theme.Border.Button}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="{DynamicResource Brush.Surface.Hover}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                             <StackPanel Orientation="Horizontal"

@@ -15,11 +15,11 @@
                     <Grid x:Name="TemplateRoot" SnapsToDevicePixels="True">
                         <Border x:Name="PART_Track"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="2" />
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}" />
                         <Border x:Name="PART_Indicator"
                                 HorizontalAlignment="Left"
                                 Background="{TemplateBinding Foreground}"
-                                CornerRadius="2" />
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsIndeterminate" Value="True">

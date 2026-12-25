@@ -8,8 +8,8 @@
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Padding" Value="8,5" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -20,12 +20,12 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     IsHitTestVisible="False"
                                     SnapsToDevicePixels="True" />
                             <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -45,8 +45,8 @@
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Padding" Value="4" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -57,12 +57,12 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.M}"
+                            CornerRadius="{DynamicResource Theme.Radius.M}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False"
                                     SnapsToDevicePixels="True" />
                             <StackPanel Margin="{TemplateBinding Padding}"
@@ -80,7 +80,7 @@
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="MinHeight" Value="28" />
         <Setter Property="Padding" Value="10,4" />
@@ -92,7 +92,7 @@
                     <Grid SnapsToDevicePixels="True">
                         <Border x:Name="HoverLayer"
                                 Background="{DynamicResource Brush.Surface.Hover}"
-                                CornerRadius="{StaticResource Radius.S}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 Opacity="0"
                                 IsHitTestVisible="False" />
                         <Grid Margin="{TemplateBinding Padding}">
@@ -138,7 +138,7 @@
                                        Grid.Column="2"
                                        Margin="20,0,0,0"
                                        VerticalAlignment="Center"
-                                       FontFamily="{StaticResource Font.Mono}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                        FontSize="{StaticResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
                                        Text="{TemplateBinding InputGestureText}" />
@@ -168,8 +168,8 @@
                                PopupAnimation="Fade">
                             <Border Background="{DynamicResource Brush.Surface.Overlay}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Strong}"
-                                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    BorderThickness="{DynamicResource Theme.Border.Card}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     Padding="4"
                                     SnapsToDevicePixels="True">
                                 <StackPanel IsItemsHost="True"

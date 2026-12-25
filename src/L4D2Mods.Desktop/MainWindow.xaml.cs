@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             UpdateMaximizeStateVisual();
+            VerifyAttributionAndWatermarks();
             if (enableAutoLoad)
             {
                 _vm.StartGameMonitor();
@@ -60,6 +61,19 @@ public partial class MainWindow : Window
             _vm.ShutdownOnExit();
             DisposeTrayIcon();
         };
+    }
+
+    private void VerifyAttributionAndWatermarks()
+    {
+        var navMark = NavRailHost?.FindName("NavWatermarkText") as System.Windows.Controls.TextBlock;
+        var stageMark = WorkspaceWatermarkText;
+        var intact = AppAttributionGuard.VerifyRuntimeIntegrity()
+                     && AppAttributionGuard.VerifyVisualWatermarks(navMark, stageMark);
+        if (!intact && TamperAlertBanner is not null && TamperAlertMessage is not null)
+        {
+            TamperAlertMessage.Text = AppAttributionGuard.TamperAlertText;
+            TamperAlertBanner.Visibility = Visibility.Visible;
+        }
     }
 
     private void FitToWorkArea()

@@ -18,7 +18,7 @@
                     Background="{DynamicResource Brush.Surface.Sunken}"
                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                    CornerRadius="{StaticResource Radius.S}"
+                    CornerRadius="{DynamicResource Theme.Radius.S}"
                     Padding="2"
                     SnapsToDevicePixels="True">
                 <StackPanel Orientation="Horizontal">
@@ -67,7 +67,7 @@
                 <Grid>
                     <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                            CornerRadius="{StaticResource Radius.M}"
+                            CornerRadius="{DynamicResource Theme.Radius.M}"
                             IsHitTestVisible="False" />
                     <DockPanel Margin="16,14,16,14" LastChildFill="True">
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
@@ -254,7 +254,7 @@
                 <Grid>
                     <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                            CornerRadius="{StaticResource Radius.M}"
+                            CornerRadius="{DynamicResource Theme.Radius.M}"
                             IsHitTestVisible="False" />
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="18,16,18,18">
@@ -285,11 +285,11 @@
                                         <StackPanel Grid.Column="0">
                                             <TextBlock Text="已选条目" Style="{StaticResource Style.Text.Muted}" Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                             <TextBlock Style="{StaticResource Style.Text.Title}"
-                                                       FontFamily="{StaticResource Font.Mono}"
+                                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                                        Typography.NumeralAlignment="Tabular"
                                                        Margin="0,2,0,0">
                                                 <Run Text="{Binding PickedModCount, Mode=OneWay}" />
-                                                <Run Text=" 项" FontSize="{StaticResource FontSize.BodyS}" FontFamily="{StaticResource Font.Ui}" Foreground="{DynamicResource Brush.Text.Secondary}" />
+                                                <Run Text=" 项" FontSize="{StaticResource FontSize.BodyS}" FontFamily="{DynamicResource Theme.Font.Ui}" Foreground="{DynamicResource Brush.Text.Secondary}" />
                                             </TextBlock>
                                         </StackPanel>
                                         <Border Grid.Column="1"
@@ -300,7 +300,7 @@
                                                 <TextBlock Text="预计总体积" Style="{StaticResource Style.Text.Muted}" Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                                 <TextBlock Text="{Binding PickedTotalSizeText}"
                                                            Style="{StaticResource Style.Text.Title}"
-                                                           FontFamily="{StaticResource Font.Mono}"
+                                                           FontFamily="{DynamicResource Theme.Font.Mono}"
                                                            Typography.NumeralAlignment="Tabular"
                                                            Margin="0,2,0,0" />
                                             </StackPanel>
@@ -371,7 +371,7 @@
                                                 Background="{DynamicResource Brush.Surface.Sunken}"
                                                 BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.M}"
+                                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                                 Padding="12,10"
                                                 SnapsToDevicePixels="True">
                                             <Grid>
@@ -421,7 +421,7 @@
                                                 Background="{DynamicResource Brush.Surface.Sunken}"
                                                 BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.M}"
+                                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                                 Padding="12,10"
                                                 SnapsToDevicePixels="True">
                                             <Grid>
@@ -504,7 +504,7 @@
                                     Background="{DynamicResource Brush.Signal.Ok.Soft}"
                                     BorderBrush="{DynamicResource Brush.Signal.Ok.Line}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     Visibility="{Binding HasLastExport, Converter={StaticResource BoolToVis}}">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -569,13 +569,13 @@
             <Grid>
                 <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                         BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                        CornerRadius="{StaticResource Radius.M}"
+                        CornerRadius="{DynamicResource Theme.Radius.M}"
                         IsHitTestVisible="False" />
 
                 <!-- Idle Dropzone State -->
                 <Grid Margin="20" Visibility="{Binding HasLoadedPack, Converter={StaticResource InvBoolToVis}}">
                     <Border Background="{DynamicResource Brush.Surface.Sunken}"
-                            CornerRadius="{StaticResource Radius.L}" />
+                            CornerRadius="{DynamicResource Theme.Radius.L}" />
                     <Rectangle Stroke="{DynamicResource Brush.Stroke.Strong}"
                                StrokeThickness="1.5"
                                StrokeDashArray="6 5"
@@ -588,7 +588,7 @@
                                 Background="{DynamicResource Brush.Surface.Raised}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 Margin="0,0,0,14">
                             <ctrl:Icon Data="{StaticResource Icon.Package}"
                                        Size="22"
@@ -689,7 +689,7 @@
                         <!-- Batch D Multi-Volume Disk Space Estimate -->
                         <Border Margin="0,8,0,0"
                                 Padding="10,7"
-                                CornerRadius="{StaticResource Radius.S}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
                                 Visibility="{Binding HasLoadedPackSpaceSummary, Converter={StaticResource BoolToVis}}">
                             <Border.Style>
@@ -724,14 +724,14 @@
                                 Background="{DynamicResource Brush.Surface.Sunken}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 ClipToBounds="True">
                             <UniformGrid Columns="4">
                                 <Border Padding="12,10">
                                     <StackPanel>
                                         <TextBlock Text="{Binding ImportReuseCount}"
                                                    Style="{StaticResource Style.Text.Title}"
-                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Ok}" Margin="0,0,6,0" />
@@ -745,7 +745,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding ImportCopyCount}"
                                                    Style="{StaticResource Style.Text.Title}"
-                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Patched}" Margin="0,0,6,0" />
@@ -759,7 +759,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding ImportNeedDownloadCount}"
                                                    Style="{StaticResource Style.Text.Title}"
-                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Pending}" Margin="0,0,6,0" />
@@ -773,7 +773,7 @@
                                     <StackPanel>
                                         <TextBlock Text="{Binding ImportBlockedOrDiffCount}"
                                                    Style="{StaticResource Style.Text.Title}"
-                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Danger}" Margin="0,0,6,0" />

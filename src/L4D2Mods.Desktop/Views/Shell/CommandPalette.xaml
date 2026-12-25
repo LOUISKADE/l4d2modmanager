@@ -78,7 +78,7 @@
                                 <TextBox x:Name="PaletteQueryBox"
                                          Background="Transparent"
                                          BorderThickness="0"
-                                         FontFamily="{StaticResource Font.Ui}"
+                                         FontFamily="{DynamicResource Theme.Font.Ui}"
                                          FontSize="{StaticResource FontSize.TitleS}"
                                          Foreground="{DynamicResource Brush.Text.Primary}"
                                          CaretBrush="{DynamicResource Brush.Text.Primary}"
@@ -92,12 +92,12 @@
                                     Background="{DynamicResource Brush.Surface.Sunken}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="6,2"
                                     Margin="8,0,0,0"
                                     VerticalAlignment="Center">
                                 <TextBlock Text="Esc"
-                                           FontFamily="{StaticResource Font.Mono}"
+                                           FontFamily="{DynamicResource Theme.Font.Mono}"
                                            FontSize="{StaticResource FontSize.Caption}"
                                            Foreground="{DynamicResource Brush.Text.Tertiary}" />
                             </Border>
@@ -163,12 +163,12 @@
                                                 Background="{DynamicResource Brush.Surface.Sunken}"
                                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.S}"
+                                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Padding="6,1"
                                                 VerticalAlignment="Center"
                                                 Visibility="{Binding HasShortcutHint, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding ShortcutHint}"
-                                                       FontFamily="{StaticResource Font.Mono}"
+                                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                                        FontSize="{StaticResource FontSize.Caption}"
                                                        Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                         </Border>

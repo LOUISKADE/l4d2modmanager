@@ -7,7 +7,7 @@
     <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
             BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
             BorderThickness="{DynamicResource Dpi.Hairline}"
-            CornerRadius="{StaticResource Radius.M}"
+            CornerRadius="{DynamicResource Theme.Radius.M}"
             ClipToBounds="True"
             SnapsToDevicePixels="True">
         <Grid>
@@ -69,7 +69,7 @@
                             <Border Background="{DynamicResource Brush.Surface.Sunken}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="8,3"
                                     Margin="0,0,6,4">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

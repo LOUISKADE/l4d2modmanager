@@ -92,7 +92,7 @@
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             Visibility="{Binding HasDetailText, Converter={StaticResource BoolToVis}}">
                         <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
                             <TextBlock Text="{Binding DetailText}"

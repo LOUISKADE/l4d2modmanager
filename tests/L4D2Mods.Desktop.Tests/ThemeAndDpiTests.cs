@@ -1201,6 +1201,118 @@ public sealed class ThemeAndDpiTests
         }
     }
 
+    [Fact]
+    public void V33_All16Themes_have_distinct_structural_architecture_and_pass_chrome_WCAG_contrast()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var radiiM = new HashSet<string>(StringComparer.Ordinal);
+            var cardBorders = new HashSet<string>(StringComparer.Ordinal);
+            var shadowOffsets = new HashSet<string>(StringComparer.Ordinal);
+            var displayFonts = new HashSet<string>(StringComparer.Ordinal);
+            var titleBarColors = new HashSet<Color>();
+
+            static Color Blend(Color fg, Color bg)
+            {
+                var a = fg.A / 255.0;
+                return Color.FromRgb(
+                    (byte)Math.Round(fg.R * a + bg.R * (1 - a)),
+                    (byte)Math.Round(fg.G * a + bg.G * (1 - a)),
+                    (byte)Math.Round(fg.B * a + bg.B * (1 - a)));
+            }
+
+            static double Linear(byte channel)
+            {
+                var s = channel / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            }
+
+            static double Contrast(Color fg, Color bg)
+            {
+                var eff = fg.A < 255 ? Blend(fg, bg) : fg;
+                var l1 = 0.2126 * Linear(eff.R) + 0.7152 * Linear(eff.G) + 0.0722 * Linear(eff.B);
+                var l2 = 0.2126 * Linear(bg.R) + 0.7152 * Linear(bg.G) + 0.0722 * Linear(bg.B);
+                if (l1 < l2) (l1, l2) = (l2, l1);
+                return (l1 + 0.05) / (l2 + 0.05);
+            }
+
+            foreach (var preset in ThemeService.AllPresets)
+            {
+                var dict = new ResourceDictionary
+                {
+                    Source = ThemeService.BuildTokenDictionaryUri(preset.Id),
+                };
+
+                var radiusM = Assert.IsType<CornerRadius>(dict["Theme.Radius.M"]);
+                var borderCard = Assert.IsType<Thickness>(dict["Theme.Border.Card"]);
+                var shadowOffset = Assert.IsType<Thickness>(dict["Theme.Card.ShadowOffset"]);
+                var displayFont = Assert.IsType<FontFamily>(dict["Theme.Font.Display"]);
+                var cardSheen = Assert.IsType<LinearGradientBrush>(dict["Brush.Chrome.CardSheen"]);
+                var backdropPattern = Assert.IsType<DrawingBrush>(dict["Brush.Chrome.BackdropPattern"]);
+                Assert.True(cardSheen.IsFrozen, $"{preset.Id} Brush.Chrome.CardSheen must be frozen.");
+                Assert.True(backdropPattern.IsFrozen, $"{preset.Id} Brush.Chrome.BackdropPattern must be frozen.");
+
+                radiiM.Add(radiusM.ToString());
+                cardBorders.Add(borderCard.ToString());
+                shadowOffsets.Add(shadowOffset.ToString());
+                displayFonts.Add(displayFont.Source);
+
+                Color GetColor(string key) => Assert.IsType<Color>(dict[key]);
+                var baseBg = GetColor("Color.Surface.Base");
+                var sunkenBg = Blend(GetColor("Color.Surface.Sunken"), baseBg);
+                var raisedBg = Blend(GetColor("Color.Surface.Raised"), baseBg);
+                var inputBg = Blend(GetColor("Color.Chrome.InputBg"), raisedBg);
+                var titleBarBg = Blend(GetColor("Color.Chrome.TitleBar"), baseBg);
+                var navActiveBg = Blend(GetColor("Color.Chrome.NavActiveBg"), sunkenBg);
+                titleBarColors.Add(titleBarBg);
+
+                Assert.True(Contrast(GetColor("Color.Text.Primary"), baseBg) >= 7.0, $"{preset.Id} Text.Primary on Base < 7.0");
+                Assert.True(Contrast(GetColor("Color.Text.Primary"), sunkenBg) >= 7.0, $"{preset.Id} Text.Primary on Sunken < 7.0");
+                Assert.True(Contrast(GetColor("Color.Text.Primary"), inputBg) >= 7.0, $"{preset.Id} Text.Primary on InputBg < 7.0");
+                Assert.True(Contrast(GetColor("Color.Text.Secondary"), baseBg) >= 4.5, $"{preset.Id} Text.Secondary on Base < 4.5");
+                Assert.True(Contrast(GetColor("Color.Text.Tertiary"), baseBg) >= 4.5, $"{preset.Id} Text.Tertiary on Base < 4.5");
+                Assert.True(Contrast(GetColor("Color.Chrome.TitleBarFg"), titleBarBg) >= 7.0, $"{preset.Id} TitleBarFg < 7.0");
+                Assert.True(Contrast(GetColor("Color.Chrome.TitleBarMuted"), titleBarBg) >= 4.5, $"{preset.Id} TitleBarMuted < 4.5");
+                Assert.True(Contrast(GetColor("Color.Chrome.NavActiveFg"), navActiveBg) >= 4.5, $"{preset.Id} NavActiveFg < 4.5");
+            }
+
+            Assert.True(radiiM.Count >= 6, $"Expected >= 6 distinct card corner radii across 16 themes, got {radiiM.Count}");
+            Assert.True(cardBorders.Count >= 4, $"Expected >= 4 distinct card border thicknesses, got {cardBorders.Count}");
+            Assert.True(shadowOffsets.Count >= 5, $"Expected >= 5 distinct card shadow offsets, got {shadowOffsets.Count}");
+            Assert.True(displayFonts.Count >= 6, $"Expected >= 6 distinct display font families, got {displayFonts.Count}");
+            Assert.True(titleBarColors.Count >= 12, $"Expected >= 12 distinct titlebar colors, got {titleBarColors.Count}");
+        });
+    }
+
+    [Fact]
+    public void V33_AppAttributionGuard_integrity_passes_and_visual_watermark_tampering_is_detected()
+    {
+        StaTestRunner.Run(() =>
+        {
+            Assert.Equal("B站：Louizs", AppAttributionGuard.BrandShort);
+            Assert.Contains("永久免费开源", AppAttributionGuard.WatermarkStamp, StringComparison.Ordinal);
+            Assert.Contains("B站：Louizs", AppAttributionGuard.WatermarkStamp, StringComparison.Ordinal);
+            Assert.Contains("B站：Louizs", AppAttributionGuard.AntiResaleNotice, StringComparison.Ordinal);
+            Assert.True(AppAttributionGuard.VerifyRuntimeIntegrity(), "Intact assembly must pass runtime attribution integrity check.");
+
+            var intactNav = new TextBlock { Text = AppAttributionGuard.WatermarkStamp, Visibility = Visibility.Visible, Opacity = 0.86 };
+            var intactCanvas = new TextBlock { Text = AppAttributionGuard.WatermarkStamp, Visibility = Visibility.Visible, Opacity = 0.46 };
+            Assert.True(AppAttributionGuard.VerifyVisualWatermarks(intactNav, intactCanvas));
+
+            // 篡改文案、隐藏控件、拉低透明度或移除元素均必须触发防篡改警报
+            var editedText = new TextBlock { Text = "某宝专供付费版", Visibility = Visibility.Visible, Opacity = 0.9 };
+            Assert.False(AppAttributionGuard.VerifyVisualWatermarks(editedText, intactCanvas));
+
+            var hidden = new TextBlock { Text = AppAttributionGuard.WatermarkStamp, Visibility = Visibility.Collapsed, Opacity = 0.9 };
+            Assert.False(AppAttributionGuard.VerifyVisualWatermarks(intactNav, hidden));
+
+            var fadedOut = new TextBlock { Text = AppAttributionGuard.WatermarkStamp, Visibility = Visibility.Visible, Opacity = 0.05 };
+            Assert.False(AppAttributionGuard.VerifyVisualWatermarks(intactNav, fadedOut));
+
+            Assert.False(AppAttributionGuard.VerifyVisualWatermarks(intactNav, null));
+        });
+    }
+
     private static void WriteSolidIndexedPng(string path, int width, int height)
     {
         // 生成 1bpp 索引色纯色 PNG（6000x5000 压缩后仅约 30 KB，用于高速构造超像素测试样本）

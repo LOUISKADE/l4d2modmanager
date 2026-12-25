@@ -67,7 +67,7 @@
                             <Border Background="{DynamicResource Brush.Surface.Sunken}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="2"
                                     Margin="0,0,16,0">
                                 <StackPanel Orientation="Horizontal">
@@ -93,7 +93,7 @@
                             <Border Background="{DynamicResource Brush.Surface.Sunken}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="2">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
@@ -151,7 +151,7 @@
                         </StackPanel>
 
                         <TextBlock VerticalAlignment="Center"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.BodyS}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Secondary}">
@@ -168,7 +168,7 @@
                     <Border Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="{StaticResource Radius.M}"
+                            CornerRadius="{DynamicResource Theme.Radius.M}"
                             ClipToBounds="True">
                         <ListBox Style="{StaticResource Style.ListBox.Flat}"
                                  ItemsSource="{Binding ProfilePickerMods}">

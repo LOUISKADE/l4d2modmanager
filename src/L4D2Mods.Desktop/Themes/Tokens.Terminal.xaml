@@ -1,77 +1,129 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib"
                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                     xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                     mc:Ignorable="po">
 
-    <!-- ==================== TERMINAL AESTHETIC THEME TOKENS (VibeHub #21 Terminal Aesthetic) ==================== -->
-    <!-- Strictly isomorphic with Tokens.Safehouse.xaml (same keys & types, frozen brushes, literals only). -->
+    <!-- ==================== TERMINAL CRT THEME TOKENS (VibeHub #25 CRT Phosphor Console - All Mono & Scanlines) ==================== -->
+    <!-- Strictly isomorphic across all 16 themes (same keys & types, frozen brushes, literals only). -->
 
     <!-- Surface Colors -->
-    <Color x:Key="Color.Surface.Base">#FF060A07</Color>
-    <Color x:Key="Color.Surface.Sunken">#FF040705</Color>
-    <Color x:Key="Color.Surface.Raised">#FF0B140E</Color>
-    <Color x:Key="Color.Surface.Overlay">#FF101D14</Color>
-    <Color x:Key="Color.Surface.Hover">#144ADE80</Color>
-    <Color x:Key="Color.Surface.Selected">#244ADE80</Color>
-    <Color x:Key="Color.Surface.Scrim">#CC020503</Color>
-    <Color x:Key="Color.Surface.ImageDim">#7A000802</Color>
-    <Color x:Key="Color.Surface.PrimaryOverlay">#1A000000</Color>
+    <Color x:Key="Color.Surface.Base">#FF030A05</Color>
+    <Color x:Key="Color.Surface.Sunken">#FF010603</Color>
+    <Color x:Key="Color.Surface.Raised">#FF06150B</Color>
+    <Color x:Key="Color.Surface.Overlay">#FF0A2012</Color>
+    <Color x:Key="Color.Surface.Hover">#1A39FF88</Color>
+    <Color x:Key="Color.Surface.Selected">#2939FF88</Color>
+    <Color x:Key="Color.Surface.Scrim">#CC010502</Color>
+    <Color x:Key="Color.Surface.ImageDim">#73000802</Color>
+    <Color x:Key="Color.Surface.PrimaryOverlay">#1F000000</Color>
 
     <!-- Stroke & Focus Colors -->
-    <Color x:Key="Color.Stroke.Subtle">#244ADE80</Color>
-    <Color x:Key="Color.Stroke.Default">#424ADE80</Color>
-    <Color x:Key="Color.Stroke.Strong">#7A4ADE80</Color>
-    <Color x:Key="Color.Stroke.Highlight">#2486EFAC</Color>
-    <Color x:Key="Color.Focus.Ring">#FF4ADE80</Color>
+    <Color x:Key="Color.Stroke.Subtle">#3839FF88</Color>
+    <Color x:Key="Color.Stroke.Default">#7839FF88</Color>
+    <Color x:Key="Color.Stroke.Strong">#FF39FF88</Color>
+    <Color x:Key="Color.Stroke.Highlight">#448DFFAE</Color>
+    <Color x:Key="Color.Focus.Ring">#FFD7FF5A</Color>
 
     <!-- Text Colors -->
-    <Color x:Key="Color.Text.Primary">#FF86EFAC</Color>
-    <Color x:Key="Color.Text.Secondary">#FF4ADE80</Color>
-    <Color x:Key="Color.Text.Tertiary">#FF289652</Color>
-    <Color x:Key="Color.Text.OnAccent">#FF040A06</Color>
-    <Color x:Key="Color.Text.OnBrand">#FF040A06</Color>
-    <Color x:Key="Color.Text.Selection">#3D4ADE80</Color>
+    <Color x:Key="Color.Text.Primary">#FFC8FFD2</Color>
+    <Color x:Key="Color.Text.Secondary">#FF8AE3A1</Color>
+    <Color x:Key="Color.Text.Tertiary">#FF6EC987</Color>
+    <Color x:Key="Color.Text.OnAccent">#FF021006</Color>
+    <Color x:Key="Color.Text.OnBrand">#FF021006</Color>
+    <Color x:Key="Color.Text.Selection">#3D39FF88</Color>
 
     <!-- Accent & Brand Colors -->
-    <Color x:Key="Color.Accent.Primary">#FF4ADE80</Color>
-    <Color x:Key="Color.Accent.Primary.Hover">#FF86EFAC</Color>
-    <Color x:Key="Color.Accent.Primary.Pressed">#FF22C55E</Color>
-    <Color x:Key="Color.Brand">#FF22C55E</Color>
-    <Color x:Key="Color.Brand.Pressed">#FF16A34A</Color>
-    <Color x:Key="Color.Accent.CloseHover">#FFC42B1C</Color>
+    <Color x:Key="Color.Accent.Primary">#FF39FF88</Color>
+    <Color x:Key="Color.Accent.Primary.Hover">#FF75FFA9</Color>
+    <Color x:Key="Color.Accent.Primary.Pressed">#FF1ED96B</Color>
+    <Color x:Key="Color.Brand">#FF39FF88</Color>
+    <Color x:Key="Color.Brand.Pressed">#FF1ED96B</Color>
+    <Color x:Key="Color.Accent.CloseHover">#FFFF4D5A</Color>
 
     <!-- Signal Colors (5 Tones x 4 Variants) -->
-    <Color x:Key="Color.Signal.Neutral">#FF4D8A65</Color>
-    <Color x:Key="Color.Signal.Neutral.Fg">#FF62A87E</Color>
-    <Color x:Key="Color.Signal.Neutral.Soft">#1F4D8A65</Color>
-    <Color x:Key="Color.Signal.Neutral.Line">#594D8A65</Color>
-
-    <Color x:Key="Color.Signal.Pending">#FFF59E0B</Color>
-    <Color x:Key="Color.Signal.Pending.Fg">#FFFBBF24</Color>
-    <Color x:Key="Color.Signal.Pending.Soft">#1FF59E0B</Color>
-    <Color x:Key="Color.Signal.Pending.Line">#61F59E0B</Color>
-
-    <Color x:Key="Color.Signal.Patched">#FF38BDF8</Color>
-    <Color x:Key="Color.Signal.Patched.Fg">#FF7DD3FC</Color>
-    <Color x:Key="Color.Signal.Patched.Soft">#2138BDF8</Color>
-    <Color x:Key="Color.Signal.Patched.Line">#7338BDF8</Color>
-
-    <Color x:Key="Color.Signal.Ok">#FF4ADE80</Color>
-    <Color x:Key="Color.Signal.Ok.Fg">#FF86EFAC</Color>
-    <Color x:Key="Color.Signal.Ok.Soft">#214ADE80</Color>
-    <Color x:Key="Color.Signal.Ok.Line">#6B4ADE80</Color>
-
-    <Color x:Key="Color.Signal.Danger">#FFF43F5E</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FFFB7185</Color>
-    <Color x:Key="Color.Signal.Danger.Soft">#1FF43F5E</Color>
-    <Color x:Key="Color.Signal.Danger.Line">#6BF43F5E</Color>
+    <Color x:Key="Color.Signal.Neutral">#FF6EC987</Color>
+    <Color x:Key="Color.Signal.Neutral.Fg">#FF8AE3A1</Color>
+    <Color x:Key="Color.Signal.Neutral.Soft">#1F6EC987</Color>
+    <Color x:Key="Color.Signal.Neutral.Line">#596EC987</Color>
+    <Color x:Key="Color.Signal.Pending">#FFFFD84D</Color>
+    <Color x:Key="Color.Signal.Pending.Fg">#FFFFD84D</Color>
+    <Color x:Key="Color.Signal.Pending.Soft">#1FFFD84D</Color>
+    <Color x:Key="Color.Signal.Pending.Line">#61FFD84D</Color>
+    <Color x:Key="Color.Signal.Patched">#FF52F2FF</Color>
+    <Color x:Key="Color.Signal.Patched.Fg">#FF52F2FF</Color>
+    <Color x:Key="Color.Signal.Patched.Soft">#2152F2FF</Color>
+    <Color x:Key="Color.Signal.Patched.Line">#7352F2FF</Color>
+    <Color x:Key="Color.Signal.Ok">#FF39FF88</Color>
+    <Color x:Key="Color.Signal.Ok.Fg">#FF39FF88</Color>
+    <Color x:Key="Color.Signal.Ok.Soft">#1F39FF88</Color>
+    <Color x:Key="Color.Signal.Ok.Line">#6639FF88</Color>
+    <Color x:Key="Color.Signal.Danger">#FFFF5E6B</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FFFF7A85</Color>
+    <Color x:Key="Color.Signal.Danger.Soft">#1FFF5E6B</Color>
+    <Color x:Key="Color.Signal.Danger.Line">#6BFF5E6B</Color>
 
     <!-- Elevation & Scrollbar Colors -->
-    <Color x:Key="Color.Shadow.Ambient">#42000000</Color>
-    <Color x:Key="Color.Shadow.Key">#AD000000</Color>
-    <Color x:Key="Color.Scroll.Thumb">#334ADE80</Color>
-    <Color x:Key="Color.Scroll.Thumb.Hover">#614ADE80</Color>
+    <Color x:Key="Color.Shadow.Ambient">#66000000</Color>
+    <Color x:Key="Color.Shadow.Key">#B0000000</Color>
+    <Color x:Key="Color.Scroll.Thumb">#4D39FF88</Color>
+    <Color x:Key="Color.Scroll.Thumb.Hover">#8C39FF88</Color>
+
+    <!-- Structural Chrome Colors -->
+    <Color x:Key="Color.Chrome.TitleBar">#FF031107</Color>
+    <Color x:Key="Color.Chrome.TitleBarFg">#FFA6FFB8</Color>
+    <Color x:Key="Color.Chrome.TitleBarMuted">#FF6EC987</Color>
+    <Color x:Key="Color.Chrome.TitleBarBorder">#FF2DA856</Color>
+    <Color x:Key="Color.Chrome.ShadowPlate">#00000000</Color>
+    <Color x:Key="Color.Chrome.ButtonShadow">#00000000</Color>
+    <Color x:Key="Color.Chrome.BevelLight">#2A8DFFAE</Color>
+    <Color x:Key="Color.Chrome.BevelDark">#44021006</Color>
+    <Color x:Key="Color.Chrome.InnerFrame">#2439FF88</Color>
+    <Color x:Key="Color.Chrome.CardAccent">#FF39FF88</Color>
+    <Color x:Key="Color.Chrome.NavActiveBg">#2439FF88</Color>
+    <Color x:Key="Color.Chrome.NavActiveFg">#FFD9FFE0</Color>
+    <Color x:Key="Color.Chrome.NavActiveBorder">#FF39FF88</Color>
+    <Color x:Key="Color.Chrome.NavIndicator">#FF39FF88</Color>
+    <Color x:Key="Color.Chrome.PrimaryBtnBorder">#FFD7FF5A</Color>
+    <Color x:Key="Color.Chrome.InputBg">#FF020804</Color>
+
+    <!-- ==================== STRUCTURAL GEOMETRY & TYPOGRAPHY TOKENS ==================== -->
+
+    <!-- Corner Radii -->
+    <CornerRadius x:Key="Theme.Radius.S">0</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.M">1</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.L">2</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.Chip">0</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.Switch">0</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.SwitchThumb">0</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.SliderThumb">0</CornerRadius>
+    <CornerRadius x:Key="Theme.Radius.InnerFrame">0</CornerRadius>
+
+    <!-- Structural Thicknesses (Borders, Shadows, 3D Bevels, Double-Frames, Accent Bars) -->
+    <Thickness x:Key="Theme.Border.Card">1</Thickness>
+    <Thickness x:Key="Theme.Border.Button">1</Thickness>
+    <Thickness x:Key="Theme.Border.PrimaryButton">1</Thickness>
+    <Thickness x:Key="Theme.Border.Input">1</Thickness>
+    <Thickness x:Key="Theme.Border.TitleBar">0,0,0,1</Thickness>
+    <Thickness x:Key="Theme.Border.NavRail">0,0,1,0</Thickness>
+    <Thickness x:Key="Theme.Border.NavActive">1</Thickness>
+    <Thickness x:Key="Theme.Card.ShadowOffset">0</Thickness>
+    <Thickness x:Key="Theme.Button.ShadowOffset">0</Thickness>
+    <Thickness x:Key="Theme.Bevel.LightThickness">0,1,0,0</Thickness>
+    <Thickness x:Key="Theme.Bevel.DarkThickness">0</Thickness>
+    <Thickness x:Key="Theme.InnerFrame.Margin">3</Thickness>
+    <Thickness x:Key="Theme.InnerFrame.Thickness">1</Thickness>
+    <Thickness x:Key="Theme.Card.AccentBar">0,2,0,0</Thickness>
+    <Thickness x:Key="Theme.NavIndicator.Margin">0</Thickness>
+
+    <!-- Theme Typography & Metrics -->
+    <FontFamily x:Key="Theme.Font.Display">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="Theme.Font.Ui">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="Theme.Font.Mono">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
+    <FontWeight x:Key="Theme.FontWeight.Display">Bold</FontWeight>
+    <FontWeight x:Key="Theme.FontWeight.Button">Bold</FontWeight>
+    <sys:Double x:Key="Theme.NavIndicator.Width">4</sys:Double>
 
     <!-- ==================== FROZEN BRUSHES ==================== -->
 
@@ -86,8 +138,8 @@
     <SolidColorBrush x:Key="Brush.Surface.ImageDim" Color="{StaticResource Color.Surface.ImageDim}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Surface.PrimaryOverlay" Color="{StaticResource Color.Surface.PrimaryOverlay}" po:Freeze="True" />
     <RadialGradientBrush x:Key="Brush.Surface.Vignette" Center="0.85,-0.1" GradientOrigin="0.85,-0.1" RadiusX="0.85" RadiusY="0.7" po:Freeze="True">
-        <GradientStop Color="#1722C55E" Offset="0" />
-        <GradientStop Color="#0022C55E" Offset="0.6" />
+        <GradientStop Color="#1C39FF88" Offset="0" />
+        <GradientStop Color="#0039FF88" Offset="0.6" />
     </RadialGradientBrush>
 
     <!-- Stroke & Focus Brushes -->
@@ -113,27 +165,23 @@
     <SolidColorBrush x:Key="Brush.Brand.Pressed" Color="{StaticResource Color.Brand.Pressed}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Accent.CloseHover" Color="{StaticResource Color.Accent.CloseHover}" po:Freeze="True" />
 
-    <!-- Signal Brushes -->
+    <!-- Signal Brushes (5 Tones x 4 Variants) -->
     <SolidColorBrush x:Key="Brush.Signal.Neutral" Color="{StaticResource Color.Signal.Neutral}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Neutral.Fg" Color="{StaticResource Color.Signal.Neutral.Fg}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Neutral.Soft" Color="{StaticResource Color.Signal.Neutral.Soft}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Neutral.Line" Color="{StaticResource Color.Signal.Neutral.Line}" po:Freeze="True" />
-
     <SolidColorBrush x:Key="Brush.Signal.Pending" Color="{StaticResource Color.Signal.Pending}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Pending.Fg" Color="{StaticResource Color.Signal.Pending.Fg}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Pending.Soft" Color="{StaticResource Color.Signal.Pending.Soft}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Pending.Line" Color="{StaticResource Color.Signal.Pending.Line}" po:Freeze="True" />
-
     <SolidColorBrush x:Key="Brush.Signal.Patched" Color="{StaticResource Color.Signal.Patched}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Patched.Fg" Color="{StaticResource Color.Signal.Patched.Fg}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Patched.Soft" Color="{StaticResource Color.Signal.Patched.Soft}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Patched.Line" Color="{StaticResource Color.Signal.Patched.Line}" po:Freeze="True" />
-
     <SolidColorBrush x:Key="Brush.Signal.Ok" Color="{StaticResource Color.Signal.Ok}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Ok.Fg" Color="{StaticResource Color.Signal.Ok.Fg}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Ok.Soft" Color="{StaticResource Color.Signal.Ok.Soft}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Ok.Line" Color="{StaticResource Color.Signal.Ok.Line}" po:Freeze="True" />
-
     <SolidColorBrush x:Key="Brush.Signal.Danger" Color="{StaticResource Color.Signal.Danger}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Danger.Fg" Color="{StaticResource Color.Signal.Danger.Fg}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Signal.Danger.Soft" Color="{StaticResource Color.Signal.Danger.Soft}" po:Freeze="True" />
@@ -144,5 +192,42 @@
     <SolidColorBrush x:Key="Brush.Shadow.Key" Color="{StaticResource Color.Shadow.Key}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Scroll.Thumb" Color="{StaticResource Color.Scroll.Thumb}" po:Freeze="True" />
     <SolidColorBrush x:Key="Brush.Scroll.Thumb.Hover" Color="{StaticResource Color.Scroll.Thumb.Hover}" po:Freeze="True" />
+
+    <!-- Structural Chrome Brushes -->
+    <SolidColorBrush x:Key="Brush.Chrome.TitleBar" Color="{StaticResource Color.Chrome.TitleBar}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.TitleBarFg" Color="{StaticResource Color.Chrome.TitleBarFg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.TitleBarMuted" Color="{StaticResource Color.Chrome.TitleBarMuted}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.TitleBarBorder" Color="{StaticResource Color.Chrome.TitleBarBorder}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.ShadowPlate" Color="{StaticResource Color.Chrome.ShadowPlate}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.ButtonShadow" Color="{StaticResource Color.Chrome.ButtonShadow}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.BevelLight" Color="{StaticResource Color.Chrome.BevelLight}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.BevelDark" Color="{StaticResource Color.Chrome.BevelDark}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.InnerFrame" Color="{StaticResource Color.Chrome.InnerFrame}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.CardAccent" Color="{StaticResource Color.Chrome.CardAccent}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.NavActiveBg" Color="{StaticResource Color.Chrome.NavActiveBg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.NavActiveFg" Color="{StaticResource Color.Chrome.NavActiveFg}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.NavActiveBorder" Color="{StaticResource Color.Chrome.NavActiveBorder}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.NavIndicator" Color="{StaticResource Color.Chrome.NavIndicator}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.PrimaryBtnBorder" Color="{StaticResource Color.Chrome.PrimaryBtnBorder}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Brush.Chrome.InputBg" Color="{StaticResource Color.Chrome.InputBg}" po:Freeze="True" />
+
+    <!-- Structural Material Sheen & Canvas Vector Micro-Texture (0 Effect) -->
+    <LinearGradientBrush x:Key="Brush.Chrome.CardSheen" StartPoint="0,0" EndPoint="0,1" po:Freeze="True">
+        <GradientStop Color="#1039FF88" Offset="0" />
+        <GradientStop Color="#0006150B" Offset="0.48" />
+        <GradientStop Color="#08000000" Offset="1" />
+    </LinearGradientBrush>
+    <DrawingBrush x:Key="Brush.Chrome.BackdropPattern" TileMode="Tile" Viewport="0,0,4,4" ViewportUnits="Absolute" Viewbox="0,0,4,4" ViewboxUnits="Absolute" po:Freeze="True">
+        <DrawingBrush.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Geometry="M 0,0 L 4,0 L 4,4 L 0,4 Z" Brush="#00000000" />
+                <GeometryDrawing Geometry="M 0,2 L 4,2">
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="#0B39FF88" Thickness="1" />
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingBrush.Drawing>
+    </DrawingBrush>
 
 </ResourceDictionary>

@@ -11,10 +11,12 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
     <Product>L4D2ModManager</Product>
-    <Company>L4D2ModManager</Company>
-    <Version>3.2.1</Version>
-    <FileVersion>3.2.1.0</FileVersion>
-    <AssemblyVersion>3.2.1.0</AssemblyVersion>
+    <Company>L4D2ModManager · B站：Louizs</Company>
+    <Authors>B站：Louizs</Authors>
+    <Copyright>Free &amp; Open Source · B站：Louizs</Copyright>
+    <Version>3.3.0</Version>
+    <FileVersion>3.3.0.0</FileVersion>
+    <AssemblyVersion>3.3.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup>

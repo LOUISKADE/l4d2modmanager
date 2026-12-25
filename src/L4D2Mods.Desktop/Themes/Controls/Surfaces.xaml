@@ -5,16 +5,16 @@
     <Style x:Key="Style.Border.Card" TargetType="{x:Type Border}">
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
-        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.M}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>
 
     <Style x:Key="Style.Border.Sunken" TargetType="{x:Type Border}">
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Subtle}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
-        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Input}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.M}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>
 
@@ -27,16 +27,75 @@
     <Style x:Key="Style.Border.Elevation2" TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-        <Setter Property="CornerRadius" Value="{StaticResource Radius.M}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.M}" />
     </Style>
 
     <Style x:Key="Style.Border.Elevation3" TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Overlay}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
-        <Setter Property="CornerRadius" Value="{StaticResource Radius.L}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.L}" />
     </Style>
 
-    <!-- ==================== MULTI-RING ELEVATION CONTAINERS (ADR D5 / SECTION 4.8: 0 EFFECT) ==================== -->
+    <!-- ==================== STRUCTURAL HERO CARD (6-LAYER THEME-DRIVEN, 0 EFFECT) ==================== -->
+    <Style x:Key="Style.Surface.HeroCard" TargetType="{x:Type ContentControl}">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ContentControl}">
+                    <Grid>
+                        <!-- Layer 0: Theme shadow / hard-offset / clay cushion plate -->
+                        <Border Margin="{DynamicResource Theme.Card.ShadowOffset}"
+                                CornerRadius="{DynamicResource Theme.Radius.L}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+                        <!-- Layer 1: Primary raised surface (respects CustomBackgroundService slot 5) -->
+                        <Border Background="{DynamicResource Brush.Surface.Raised}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Theme.Border.Card}"
+                                CornerRadius="{DynamicResource Theme.Radius.L}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <!-- Layer 2: Material sheen (Glass frosted gleam, Clay pillow falloff, Braun aluminum, ArtDeco gilt) -->
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <!-- Layer 3: 3D Bevel top-left light rim + bottom-right dark rim -->
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <!-- Layer 4: Architectural accent bar (Swiss red left, Editorial top rule, Cyberpunk cyan laser, Terminal green) -->
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.CardAccent}"
+                                        BorderThickness="{DynamicResource Theme.Card.AccentBar}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <!-- Layer 5: Inset double-line inner frame (ArtDeco gold double-frame, Wabisabi washi inset, Clay rim) -->
+                                <Border Margin="{DynamicResource Theme.InnerFrame.Margin}"
+                                        BorderBrush="{DynamicResource Brush.Chrome.InnerFrame}"
+                                        BorderThickness="{DynamicResource Theme.InnerFrame.Thickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.InnerFrame}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <ContentPresenter />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ==================== MULTI-LAYER ELEVATION CONTAINERS (0 EFFECT, THEME-DRIVEN GEOMETRY) ==================== -->
     <Style x:Key="Style.Elevation1" TargetType="{x:Type ContentControl}">
         <Setter Property="Focusable" Value="False" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -44,20 +103,40 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ContentControl}">
                     <Grid>
-                        <!-- Outer key shadow ring (1px expansion, 0 blur, 0 Effect) -->
-                        <Border Margin="-1,-1,-1,-2"
-                                CornerRadius="7"
-                                Background="{DynamicResource Brush.Shadow.Ambient}"
-                                IsHitTestVisible="False" />
+                        <Border Margin="{DynamicResource Theme.Card.ShadowOffset}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
                         <Border Background="{DynamicResource Brush.Surface.Raised}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
+                                BorderThickness="{DynamicResource Theme.Border.Card}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 SnapsToDevicePixels="True">
                             <Grid>
-                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                        CornerRadius="{StaticResource Radius.M}"
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.CardAccent}"
+                                        BorderThickness="{DynamicResource Theme.Card.AccentBar}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border Margin="{DynamicResource Theme.InnerFrame.Margin}"
+                                        BorderBrush="{DynamicResource Brush.Chrome.InnerFrame}"
+                                        BorderThickness="{DynamicResource Theme.InnerFrame.Thickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.InnerFrame}"
                                         IsHitTestVisible="False"
                                         SnapsToDevicePixels="True" />
                                 <ContentPresenter />
@@ -76,29 +155,39 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ContentControl}">
                     <Grid>
-                        <!-- Multi-layer zero-blur shadow rings matching consensus .elev2 -->
                         <Border Margin="-2,5,-2,-9"
-                                CornerRadius="8"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 Background="{DynamicResource Brush.Shadow.Ambient}"
                                 Opacity="0.65"
                                 IsHitTestVisible="False" />
-                        <Border Margin="-1,2,-1,-4"
-                                CornerRadius="7"
-                                Background="{DynamicResource Brush.Shadow.Ambient}"
-                                IsHitTestVisible="False" />
-                        <Border Margin="-1"
-                                CornerRadius="7"
-                                Background="{DynamicResource Brush.Shadow.Key}"
+                        <Border Margin="{DynamicResource Theme.Card.ShadowOffset}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
                                 IsHitTestVisible="False" />
                         <Border Background="{DynamicResource Brush.Surface.Overlay}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
+                                BorderThickness="{DynamicResource Theme.Border.Card}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 SnapsToDevicePixels="True">
                             <Grid>
-                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                        CornerRadius="{StaticResource Radius.M}"
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border Margin="{DynamicResource Theme.InnerFrame.Margin}"
+                                        BorderBrush="{DynamicResource Brush.Chrome.InnerFrame}"
+                                        BorderThickness="{DynamicResource Theme.InnerFrame.Thickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.InnerFrame}"
                                         IsHitTestVisible="False"
                                         SnapsToDevicePixels="True" />
                                 <ContentPresenter />
@@ -117,29 +206,39 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ContentControl}">
                     <Grid>
-                        <!-- Multi-layer zero-blur shadow rings matching consensus .elev3 (Dock / Modal / Palette) -->
                         <Border Margin="-4,6,-4,-14"
-                                CornerRadius="14"
+                                CornerRadius="{DynamicResource Theme.Radius.L}"
                                 Background="{DynamicResource Brush.Shadow.Ambient}"
                                 Opacity="0.55"
                                 IsHitTestVisible="False" />
-                        <Border Margin="-2,2,-2,-6"
-                                CornerRadius="12"
-                                Background="{DynamicResource Brush.Shadow.Ambient}"
-                                IsHitTestVisible="False" />
-                        <Border Margin="-1"
-                                CornerRadius="11"
-                                Background="{DynamicResource Brush.Shadow.Key}"
+                        <Border Margin="{DynamicResource Theme.Card.ShadowOffset}"
+                                CornerRadius="{DynamicResource Theme.Radius.L}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
                                 IsHitTestVisible="False" />
                         <Border Background="{DynamicResource Brush.Surface.Overlay}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Strong}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.L}"
+                                BorderThickness="{DynamicResource Theme.Border.Card}"
+                                CornerRadius="{DynamicResource Theme.Radius.L}"
                                 SnapsToDevicePixels="True">
                             <Grid>
-                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                        CornerRadius="{StaticResource Radius.L}"
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.L}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border Margin="{DynamicResource Theme.InnerFrame.Margin}"
+                                        BorderBrush="{DynamicResource Brush.Chrome.InnerFrame}"
+                                        BorderThickness="{DynamicResource Theme.InnerFrame.Thickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.InnerFrame}"
                                         IsHitTestVisible="False"
                                         SnapsToDevicePixels="True" />
                                 <ContentPresenter />

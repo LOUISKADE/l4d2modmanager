@@ -8,8 +8,9 @@
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Neutral.Line}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Neutral.Fg}" />
         <Setter Property="DotBrush" Value="{DynamicResource Brush.Signal.Neutral}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
-        <Setter Property="CornerRadius" Value="{StaticResource Radius.S}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Input}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Theme.Radius.S}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="Padding" Value="7,2" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="FontWeight" Value="Medium" />

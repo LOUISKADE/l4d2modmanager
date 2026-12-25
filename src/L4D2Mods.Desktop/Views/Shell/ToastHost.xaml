@@ -11,7 +11,7 @@
                 Background="{DynamicResource Brush.Surface.Overlay}"
                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                CornerRadius="{StaticResource Radius.M}"
+                CornerRadius="{DynamicResource Theme.Radius.M}"
                 ClipToBounds="True"
                 SnapsToDevicePixels="True"
                 Visibility="{Binding HasExternalFileChanges, Converter={StaticResource BoolToVis}}">
@@ -79,7 +79,7 @@
 
         <!-- Semantic Toast Banner (Tone-driven) -->
         <Border Margin="24,10,24,0"
-                CornerRadius="{StaticResource Radius.M}"
+                CornerRadius="{DynamicResource Theme.Radius.M}"
                 BorderThickness="{DynamicResource Dpi.Hairline}"
                 ClipToBounds="True"
                 SnapsToDevicePixels="True"

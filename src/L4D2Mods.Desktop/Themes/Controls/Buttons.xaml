@@ -7,7 +7,7 @@
             <Setter.Value>
                 <ControlTemplate>
                     <Border Margin="-2"
-                            CornerRadius="{StaticResource Radius.S}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             BorderBrush="{DynamicResource Brush.Focus.Ring}"
                             BorderThickness="2"
                             SnapsToDevicePixels="True"
@@ -17,18 +17,18 @@
         </Setter>
     </Style>
 
-    <!-- ==================== SECONDARY BUTTON (DEFAULT) ==================== -->
+    <!-- ==================== SECONDARY BUTTON (THEME-DRIVEN GEOMETRY, BEVEL & HARD SHADOW) ==================== -->
     <Style x:Key="Style.Button" TargetType="{x:Type Button}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Button}" />
         <Setter Property="MinHeight" Value="28" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Button}" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -38,21 +38,43 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
                     <Grid>
+                        <!-- Hard-offset / clay cushion shadow plate -->
+                        <Border x:Name="ShadowPlate"
+                                Margin="{DynamicResource Theme.Button.ShadowOffset}"
+                                Background="{DynamicResource Brush.Chrome.ButtonShadow}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{StaticResource Radius.S}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 SnapsToDevicePixels="True">
                             <Grid>
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="BevelLight"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border x:Name="BevelDark"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
                                 <Border x:Name="HoverLayer"
                                         Background="{DynamicResource Brush.Surface.Hover}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Opacity="0"
                                         IsHitTestVisible="False" />
                                 <Border x:Name="PressedLayer"
                                         Background="{DynamicResource Brush.Surface.Selected}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Opacity="0"
                                         IsHitTestVisible="False" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -90,9 +112,13 @@
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="PressedLayer" Property="Opacity" Value="1" />
+                            <Setter TargetName="ShadowPlate" Property="Opacity" Value="0" />
+                            <Setter TargetName="BevelLight" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.BevelDark}" />
+                            <Setter TargetName="BevelDark" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.BevelLight}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            <Setter TargetName="ShadowPlate" Property="Opacity" Value="0.25" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -100,31 +126,47 @@
         </Setter>
     </Style>
 
-    <!-- ==================== PRIMARY ACTION BUTTON (BONE-WHITE SOLID, MAX 1 PER SCREEN) ==================== -->
+    <!-- ==================== PRIMARY ACTION BUTTON ==================== -->
     <Style x:Key="Style.Button.Primary" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button}">
         <Setter Property="Background" Value="{DynamicResource Brush.Accent.Primary}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.OnAccent}" />
-        <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Chrome.PrimaryBtnBorder}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.PrimaryButton}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="{StaticResource Radius.S}"
-                            SnapsToDevicePixels="True">
-                        <Grid>
-                            <Border x:Name="HoverLayer"
-                                    Background="{DynamicResource Brush.Surface.PrimaryOverlay}"
-                                    CornerRadius="{StaticResource Radius.S}"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              RecognizesAccessKey="True" />
-                        </Grid>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="ShadowPlate"
+                                Margin="{DynamicResource Theme.Button.ShadowOffset}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border x:Name="BevelLight"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        IsHitTestVisible="False"
+                                        SnapsToDevicePixels="True" />
+                                <Border x:Name="HoverLayer"
+                                        Background="{DynamicResource Brush.Surface.PrimaryOverlay}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  RecognizesAccessKey="True" />
+                            </Grid>
+                        </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Trigger.EnterActions>
@@ -152,9 +194,11 @@
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Accent.Primary.Pressed}" />
+                            <Setter TargetName="ShadowPlate" Property="Opacity" Value="0" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            <Setter TargetName="ShadowPlate" Property="Opacity" Value="0.25" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -162,45 +206,63 @@
         </Setter>
     </Style>
 
-    <!-- ==================== LAUNCH GAME BUTTON (RAIL BOTTOM, LEFT 3PX OK BAR) ==================== -->
+    <!-- ==================== LAUNCH GAME BUTTON (RAIL BOTTOM, LEFT 3PX OK BAR + THEME CHROME) ==================== -->
     <Style x:Key="Style.Button.Launch" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button}">
         <Setter Property="MinHeight" Value="44" />
         <Setter Property="Padding" Value="12,0" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Card}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.M}"
-                            ClipToBounds="True"
-                            SnapsToDevicePixels="True">
-                        <Grid>
-                            <Border x:Name="HoverLayer"
-                                    Background="{DynamicResource Brush.Surface.Hover}"
-                                    Opacity="0"
-                                    IsHitTestVisible="False" />
-                            <Border x:Name="AccentStrip"
-                                    Width="3"
-                                    HorizontalAlignment="Left"
-                                    Background="{DynamicResource Brush.Signal.Ok}"
-                                    SnapsToDevicePixels="True"
-                                    IsHitTestVisible="False" />
-                            <Border Height="{DynamicResource Dpi.HairlineValue}"
-                                    VerticalAlignment="Top"
-                                    Background="{DynamicResource Brush.Stroke.Highlight}"
-                                    SnapsToDevicePixels="True"
-                                    IsHitTestVisible="False" />
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                        </Grid>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="ShadowPlate"
+                                Margin="{DynamicResource Theme.Button.ShadowOffset}"
+                                Background="{DynamicResource Brush.Chrome.ShadowPlate}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                ClipToBounds="True"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border Background="{DynamicResource Brush.Chrome.CardSheen}"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="HoverLayer"
+                                        Background="{DynamicResource Brush.Surface.Hover}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="AccentStrip"
+                                        Width="3"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Brush.Signal.Ok}"
+                                        SnapsToDevicePixels="True"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="BevelLight"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        SnapsToDevicePixels="True"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="BevelDark"
+                                        BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                        BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                        CornerRadius="{DynamicResource Theme.Radius.M}"
+                                        SnapsToDevicePixels="True"
+                                        IsHitTestVisible="False" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
@@ -230,6 +292,9 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="AccentStrip" Property="Background" Value="{DynamicResource Brush.Brand.Pressed}" />
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
+                            <Setter TargetName="ShadowPlate" Property="Opacity" Value="0" />
+                            <Setter TargetName="BevelLight" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.BevelDark}" />
+                            <Setter TargetName="BevelDark" Property="BorderBrush" Value="{DynamicResource Brush.Chrome.BevelLight}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
@@ -242,6 +307,7 @@
 
     <!-- ==================== DANGER ACTION BUTTON ==================== -->
     <Style x:Key="Style.Button.Danger" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button}">
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Danger.Fg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Danger.Line}" />
         <Setter Property="Template">
@@ -251,12 +317,12 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             SnapsToDevicePixels="True">
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="{DynamicResource Brush.Signal.Danger.Soft}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -305,14 +371,70 @@
 
     <!-- ==================== GHOST BUTTON ==================== -->
     <Style x:Key="Style.Button.Ghost" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button}">
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Style.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
-            </Trigger>
-        </Style.Triggers>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
+                            SnapsToDevicePixels="True">
+                        <Grid>
+                            <Border x:Name="HoverLayer"
+                                    Background="{DynamicResource Brush.Surface.Hover}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <Border x:Name="PressedLayer"
+                                    Background="{DynamicResource Brush.Surface.Selected}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <ContentPresenter Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="1"
+                                                         Duration="{StaticResource Motion.Fast}"
+                                                         EasingFunction="{StaticResource Ease.Out}" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                         Storyboard.TargetProperty="Opacity"
+                                                         To="0"
+                                                         Duration="{StaticResource Motion.Fast}"
+                                                         EasingFunction="{StaticResource Ease.Out}" />
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="PressedLayer" Property="Opacity" Value="1" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- ==================== SQUARE ICON BUTTON (28x28) ==================== -->
@@ -328,7 +450,13 @@
         <Setter Property="Width" Value="46" />
         <Setter Property="Height" Value="{StaticResource Size.TitleBar}" />
         <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.TitleBarMuted}" />
         <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource Brush.Chrome.TitleBarFg}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="Style.Button.WindowClose" TargetType="{x:Type Button}" BasedOn="{StaticResource Style.Button.WindowCaption}">
@@ -345,7 +473,7 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Text.OnBrand}" />
                             <Trigger.EnterActions>
                                 <BeginStoryboard>
                                     <Storyboard>
@@ -381,14 +509,14 @@
 
     <!-- ==================== THEME PRESET SWATCH CARD BUTTON ==================== -->
     <Style x:Key="Style.Button.ThemeCard" TargetType="{x:Type Button}">
-        <Setter Property="Width" Value="212" />
-        <Setter Property="Margin" Value="0,0,8,8" />
-        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Width" Value="214" />
+        <Setter Property="Margin" Value="0,0,12,12" />
+        <Setter Property="Padding" Value="10,9" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="VerticalContentAlignment" Value="Stretch" />
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Button}" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="UseLayoutRounding" Value="True" />
@@ -396,24 +524,53 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Button}">
-                    <Border x:Name="CardBd"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.M}"
-                            Padding="{TemplateBinding Padding}"
-                            SnapsToDevicePixels="True">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </Border>
+                    <Grid>
+                        <Border x:Name="CardShadow"
+                                Margin="{DynamicResource Theme.Button.ShadowOffset}"
+                                Background="{DynamicResource Brush.Chrome.ButtonShadow}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+                        <Border x:Name="CardBd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
+                                ClipToBounds="True"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Border x:Name="HoverOverlay"
+                                        Background="{DynamicResource Brush.Surface.Hover}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="SelectedOverlay"
+                                        Background="{DynamicResource Brush.Surface.Selected}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="SelectedAccentBar"
+                                        Width="3"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Brush.Brand}"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
-                            <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource Brush.Surface.Hover}" />
+                            <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
+                            <Setter TargetName="HoverOverlay" Property="Opacity" Value="0.6" />
                         </Trigger>
                         <Trigger Property="Tag" Value="Selected">
                             <Setter TargetName="CardBd" Property="BorderBrush" Value="{DynamicResource Brush.Brand}" />
-                            <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource Brush.Surface.Selected}" />
+                            <Setter TargetName="CardBd" Property="BorderThickness" Value="2" />
+                            <Setter TargetName="CardBd" Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
+                            <Setter TargetName="SelectedOverlay" Property="Opacity" Value="0.28" />
+                            <Setter TargetName="SelectedAccentBar" Property="Opacity" Value="1" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

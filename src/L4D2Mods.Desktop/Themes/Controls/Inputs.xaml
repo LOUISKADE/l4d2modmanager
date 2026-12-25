@@ -1,14 +1,14 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- ==================== BASE TEXTBOX ==================== -->
+    <!-- ==================== BASE TEXTBOX (THEME-DRIVEN SUNKEN WELL & INVERTED BEVEL) ==================== -->
     <Style x:Key="Style.TextBox" TargetType="{x:Type TextBox}">
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
-        <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
+        <Setter Property="Background" Value="{DynamicResource Brush.Chrome.InputBg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline}" />
+        <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Input}" />
         <Setter Property="CaretBrush" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="SelectionBrush" Value="{DynamicResource Brush.Text.Selection}" />
         <Setter Property="Padding" Value="10,5" />
@@ -23,14 +23,29 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             SnapsToDevicePixels="True">
-                        <ScrollViewer x:Name="PART_ContentHost"
-                                      Margin="{TemplateBinding Padding}"
-                                      Focusable="False"
-                                      HorizontalScrollBarVisibility="Hidden"
-                                      VerticalScrollBarVisibility="Hidden"
-                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        <Grid>
+                            <!-- Inverted sunken bevel for RetroOS / Clay / Braun recessed input wells -->
+                            <Border BorderBrush="{DynamicResource Brush.Chrome.BevelDark}"
+                                    BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Opacity="0.55"
+                                    IsHitTestVisible="False"
+                                    SnapsToDevicePixels="True" />
+                            <Border BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                    BorderThickness="{DynamicResource Theme.Bevel.DarkThickness}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Opacity="0.45"
+                                    IsHitTestVisible="False"
+                                    SnapsToDevicePixels="True" />
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          Focusable="False"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Hidden"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -57,7 +72,7 @@
     <!-- ==================== SQUARE CHECKBOX ==================== -->
     <Style x:Key="Style.CheckBox.Box" TargetType="{x:Type CheckBox}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -70,10 +85,10 @@
                         <Border x:Name="Box"
                                 Width="16"
                                 Height="16"
-                                Background="{DynamicResource Brush.Surface.Sunken}"
+                                Background="{DynamicResource Brush.Chrome.InputBg}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Strong}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.S}"
+                                BorderThickness="{DynamicResource Theme.Border.Button}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 SnapsToDevicePixels="True">
                             <Path x:Name="CheckMark"
                                   Data="{StaticResource Icon.Check}"
@@ -109,10 +124,10 @@
         </Setter>
     </Style>
 
-    <!-- ==================== TOGGLE SWITCH (TRANSLATETRANSFORM THUMB + OPACITY TRACK) ==================== -->
+    <!-- ==================== TOGGLE SWITCH (THEME-DRIVEN GEOMETRY: PILL / ROCKER / MECHANICAL) ==================== -->
     <Style x:Key="Style.CheckBox.Switch" TargetType="{x:Type CheckBox}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-        <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+        <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -122,29 +137,30 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type CheckBox}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
-                        <Grid Width="28" Height="16">
-                            <!-- Off track border -->
+                        <Grid Width="30" Height="17">
                             <Border x:Name="OffTrack"
-                                    Background="Transparent"
+                                    Background="{DynamicResource Brush.Chrome.InputBg}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Strong}"
-                                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="8"
+                                    BorderThickness="{DynamicResource Theme.Border.Button}"
+                                    CornerRadius="{DynamicResource Theme.Radius.Switch}"
                                     SnapsToDevicePixels="True" />
-                            <!-- On track overlay animated via Opacity -->
                             <Border x:Name="OnTrack"
                                     Background="{DynamicResource Brush.Accent.Primary}"
-                                    CornerRadius="8"
+                                    BorderBrush="{DynamicResource Brush.Chrome.PrimaryBtnBorder}"
+                                    BorderThickness="{DynamicResource Theme.Border.PrimaryButton}"
+                                    CornerRadius="{DynamicResource Theme.Radius.Switch}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
-                            <!-- Sliding thumb animated via TranslateTransform.X -->
                             <Border x:Name="Thumb"
-                                    Width="10"
-                                    Height="10"
+                                    Width="11"
+                                    Height="11"
                                     Margin="3,0,0,0"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Center"
-                                    CornerRadius="5"
+                                    CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
                                     Background="{DynamicResource Brush.Text.Secondary}"
+                                    BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
+                                    BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
                                     IsHitTestVisible="False">
                                 <Border.RenderTransform>
                                     <TranslateTransform X="0" />
@@ -171,7 +187,7 @@
                                                          EasingFunction="{StaticResource Ease.Out}" />
                                         <DoubleAnimation Storyboard.TargetName="Thumb"
                                                          Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                                                         To="12"
+                                                         To="13"
                                                          Duration="{StaticResource Motion.Base}"
                                                          EasingFunction="{StaticResource Ease.Out}" />
                                     </Storyboard>
@@ -203,7 +219,7 @@
         </Setter>
     </Style>
 
-    <!-- ==================== THEMED HORIZONTAL SLIDER (0 EFFECT) ==================== -->
+    <!-- ==================== THEMED HORIZONTAL SLIDER (0 EFFECT, THEME-DRIVEN KNOB) ==================== -->
     <Style x:Key="Style.Slider" TargetType="{x:Type Slider}">
         <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
         <Setter Property="IsSnapToTickEnabled" Value="False" />
@@ -216,19 +232,19 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Slider}">
                     <Grid VerticalAlignment="Center">
-                        <Border Height="4"
-                                CornerRadius="2"
-                                Background="{DynamicResource Brush.Surface.Sunken}"
+                        <Border Height="5"
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
+                                Background="{DynamicResource Brush.Chrome.InputBg}"
                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                BorderThickness="{DynamicResource Theme.Border.Input}"
                                 VerticalAlignment="Center" />
                         <Track x:Name="PART_Track" VerticalAlignment="Center">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="{x:Type RepeatButton}">
-                                            <Border Height="4"
-                                                    CornerRadius="2,0,0,2"
+                                            <Border Height="5"
+                                                    CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
                                                     Background="{DynamicResource Brush.Brand}"
                                                     VerticalAlignment="Center" />
                                         </ControlTemplate>
@@ -245,16 +261,16 @@
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb Width="14" Height="14" Focusable="False">
+                                <Thumb Width="15" Height="15" Focusable="False">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="{x:Type Thumb}">
                                             <Border x:Name="ThumbCircle"
-                                                    Width="14"
-                                                    Height="14"
-                                                    CornerRadius="7"
+                                                    Width="15"
+                                                    Height="15"
+                                                    CornerRadius="{DynamicResource Theme.Radius.SliderThumb}"
                                                     Background="{DynamicResource Brush.Accent.Primary}"
-                                                    BorderBrush="{DynamicResource Brush.Surface.Base}"
-                                                    BorderThickness="2" />
+                                                    BorderBrush="{DynamicResource Brush.Stroke.Strong}"
+                                                    BorderThickness="{DynamicResource Theme.Border.Button}" />
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
                                                     <Setter TargetName="ThumbCircle" Property="Background" Value="{DynamicResource Brush.Brand}" />

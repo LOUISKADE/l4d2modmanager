@@ -27,11 +27,11 @@
                     <Grid>
                         <Border x:Name="BaseThumb"
                                 Background="{DynamicResource Brush.Scroll.Thumb}"
-                                CornerRadius="3"
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
                                 SnapsToDevicePixels="True" />
                         <Border x:Name="HoverThumb"
                                 Background="{DynamicResource Brush.Scroll.Thumb.Hover}"
-                                CornerRadius="3"
+                                CornerRadius="{DynamicResource Theme.Radius.SwitchThumb}"
                                 Opacity="0"
                                 IsHitTestVisible="False"
                                 SnapsToDevicePixels="True" />

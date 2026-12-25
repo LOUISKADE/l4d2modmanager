@@ -119,7 +119,7 @@
             <!-- Subject Status Segment (Open / Resolved / Ignored) -->
             <Border Grid.Row="1"
                     Style="{StaticResource Style.Border.Sunken}"
-                    CornerRadius="{StaticResource Radius.S}"
+                    CornerRadius="{DynamicResource Theme.Radius.S}"
                     Padding="2"
                     Margin="0,0,0,8">
                 <UniformGrid Columns="3">
@@ -232,7 +232,7 @@
 
             <!-- Honest Report Source / Draft Stale / Unchecked Broken Banner -->
             <Border Grid.Row="3"
-                    CornerRadius="{StaticResource Radius.S}"
+                    CornerRadius="{DynamicResource Theme.Radius.S}"
                     BorderThickness="{DynamicResource Dpi.Hairline}"
                     Padding="10,8"
                     Margin="0,0,0,8"
@@ -556,7 +556,7 @@
                         Background="{DynamicResource Brush.Signal.Pending.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{StaticResource Radius.S}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
                         Margin="0,0,0,10"
                         ClipToBounds="True"
                         Visibility="{Binding HasMissingOverrideSourceWarning, Converter={StaticResource BoolToVis}}">
@@ -720,7 +720,7 @@
                                                         <!-- 16:9 Privacy-Aware Provider Thumbnail -->
                                                         <ctrl:Thumbnail Height="68"
                                                                         BucketWidth="256"
-                                                                        CornerRadius="{StaticResource Radius.S}"
+                                                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                                                         Source="{Binding PreviewPath}" />
 
                                                         <TextBlock Style="{StaticResource Style.Text.BodyS}"
@@ -825,7 +825,7 @@
                                                                             <Border Background="{DynamicResource Brush.Surface.Sunken}"
                                                                                     BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                                                    CornerRadius="{StaticResource Radius.S}"
+                                                                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                                                                     Height="34"
                                                                                     Opacity="0.65">
                                                                                 <Border.Style>
@@ -966,7 +966,7 @@
                         Background="{DynamicResource Brush.Signal.Patched.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Patched.Line}"
                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{StaticResource Radius.M}"
+                        CornerRadius="{DynamicResource Theme.Radius.M}"
                         Padding="14,10"
                         Margin="0,10,0,0"
                         Visibility="{Binding DataContext.HasLatestPatchReceipt, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">

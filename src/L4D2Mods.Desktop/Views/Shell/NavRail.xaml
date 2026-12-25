@@ -6,21 +6,15 @@
              UseLayoutRounding="True">
     <Border Background="{DynamicResource Brush.Surface.Sunken}"
             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-            BorderThickness="{DynamicResource Dpi.Hairline.Right}"
+            BorderThickness="{DynamicResource Theme.Border.NavRail}"
             SnapsToDevicePixels="True">
         <DockPanel LastChildFill="True" Margin="8,12,8,12">
 
             <!-- Bottom: Current Loadout Summary + Sole Launch Game Button (F9) -->
             <StackPanel DockPanel.Dock="Bottom">
                 <!-- Current Loadout Compact Deck -->
-                <Border Background="{DynamicResource Brush.Surface.Base}"
-                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                        BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{StaticResource Radius.M}"
-                        Padding="10,9"
-                        Margin="2,0,2,8"
-                        SnapsToDevicePixels="True">
-                    <StackPanel>
+                <ContentControl Style="{StaticResource Style.Elevation1}" Margin="2,0,2,10">
+                    <StackPanel Margin="10,9">
                         <TextBlock Text="当前方案"
                                    Style="{StaticResource Style.Text.Caption}" />
                         <TextBlock Text="{Binding HeroProfileTitle}"
@@ -30,12 +24,13 @@
                                    TextTrimming="CharacterEllipsis" />
                         <StackPanel Orientation="Horizontal" Margin="0,5,0,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding EnabledModCount}"
-                                       FontFamily="{StaticResource Font.Mono}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                        FontSize="{StaticResource FontSize.BodyS}"
                                        Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource Brush.Text.Primary}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text=" 启用"
+                                       FontFamily="{DynamicResource Theme.Font.Ui}"
                                        FontSize="{StaticResource FontSize.BodyS}"
                                        Foreground="{DynamicResource Brush.Text.Secondary}"
                                        VerticalAlignment="Center" />
@@ -54,6 +49,7 @@
                                          Margin="0,0,5,0"
                                          VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding ConflictPathCount, StringFormat='{}{0} 待处理'}"
+                                           FontFamily="{DynamicResource Theme.Font.Ui}"
                                            FontSize="{StaticResource FontSize.BodyS}"
                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                            VerticalAlignment="Center" />
@@ -69,13 +65,14 @@
                                          Margin="0,0,5,0"
                                          VerticalAlignment="Center" />
                                 <TextBlock Text="无冲突"
+                                           FontFamily="{DynamicResource Theme.Font.Ui}"
                                            FontSize="{StaticResource FontSize.BodyS}"
                                            Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
-                </Border>
+                </ContentControl>
 
                 <!-- Sole Launch Game Button in Entire App -->
                 <Button Style="{StaticResource Style.Button.Launch}"
@@ -123,12 +120,31 @@
                         </TextBlock>
                         <TextBlock Grid.Column="2"
                                    Text="F9"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    FontWeight="Normal"
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                    VerticalAlignment="Center" />
                     </Grid>
+                </Button>
+
+                <!-- Permanent Free-Software Anti-Resale Attribution Stamp -->
+                <Button Style="{StaticResource Style.Button.Ghost}"
+                        Margin="2,6,2,0"
+                        Height="24"
+                        MinHeight="24"
+                        Padding="6,0"
+                        HorizontalContentAlignment="Center"
+                        ToolTip="{Binding AntiResaleNoticeText}"
+                        Command="{Binding ShowAttributionNoticeCommand}">
+                    <TextBlock x:Name="NavWatermarkText"
+                               Text="{Binding WatermarkStampText}"
+                               FontFamily="{DynamicResource Theme.Font.Mono}"
+                               FontSize="{StaticResource FontSize.Caption}"
+                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                               Opacity="0.86"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
                 </Button>
             </StackPanel>
 
@@ -157,10 +173,10 @@
                         <TextBlock Grid.Column="1" Text="方案" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding Profiles.Count}"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   Opacity="0.72"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </RadioButton>
@@ -184,10 +200,10 @@
                         <TextBlock Grid.Column="1" Text="附加内容" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding TotalModCount}"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                   Opacity="0.72"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </RadioButton>
@@ -217,10 +233,10 @@
                                      VerticalAlignment="Center"
                                      Visibility="{Binding ConflictPathCount, Converter={StaticResource PosIntToVis}}" />
                             <TextBlock Text="{Binding ConflictPathCount}"
-                                       FontFamily="{StaticResource Font.Mono}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                        FontSize="{StaticResource FontSize.Caption}"
                                        Typography.NumeralAlignment="Tabular"
-                                       Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                       Opacity="0.72"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>

@@ -6,7 +6,7 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="24,20,24,16">
+        <StackPanel Margin="24,20,24,88">
             <!-- Page Header -->
             <StackPanel Margin="0,0,0,16">
                 <TextBlock Text="插件与诊断" Style="{StaticResource Style.Text.Title}" />
@@ -17,13 +17,8 @@
             </StackPanel>
 
             <!-- ==================== 1. 外观与隐私设置（置顶醒目） ==================== -->
-            <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
-                <Grid>
-                    <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                            BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                            CornerRadius="{StaticResource Radius.M}"
-                            IsHitTestVisible="False" />
-                    <StackPanel>
+            <ContentControl Style="{StaticResource Style.Elevation1}" Margin="0,0,0,16">
+                <StackPanel>
                         <DockPanel Margin="16,12,16,12">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Eye}"
@@ -45,7 +40,7 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
                                     <TextBlock DockPanel.Dock="Right"
-                                               Text="16 套同构主题实时热切换零闪烁（含深色 / 浅色 / 玻璃 / 赛博 / 复古等，亦支持 Ctrl+K 秒切）"
+                                               Text="16 套结构级独立设计体系实时热切（几何圆角 / 边框投影 / 字体 / 底纹全联动，Ctrl+K 秒切）"
                                                Style="{StaticResource Style.Text.Caption}"
                                                VerticalAlignment="Center" />
                                     <TextBlock Text="预设设计风格主题（VibeHub 设计图鉴）"
@@ -75,53 +70,81 @@
                                                     </Style>
                                                 </Button.Style>
                                                 <StackPanel>
-                                                    <!-- Live 4-color mini UI preview swatch -->
-                                                    <Border Height="28"
-                                                            Background="{Binding SwatchBase}"
-                                                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                                                            BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                            CornerRadius="{StaticResource Radius.S}"
-                                                            Padding="5,4"
-                                                            Margin="0,0,0,7">
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Border Grid.Column="0"
-                                                                    Width="18"
-                                                                    CornerRadius="2"
-                                                                    Background="{Binding SwatchSurface}"
-                                                                    Margin="0,0,5,0" />
-                                                            <Border Grid.Column="1"
-                                                                    CornerRadius="2"
-                                                                    Background="{Binding SwatchSurface}"
-                                                                    Padding="4,3">
-                                                                <StackPanel VerticalAlignment="Center">
-                                                                    <Border Height="3"
-                                                                            Width="46"
-                                                                            HorizontalAlignment="Left"
+                                                    <!-- Structural mini-window preview (TitleBar + Sidebar + Card + Shadow + Radius + Border) -->
+                                                    <Grid Height="44" Margin="0,0,3,8">
+                                                        <Border Margin="{Binding SwatchShadowOffset}"
+                                                                CornerRadius="{Binding SwatchRadius}"
+                                                                Background="{Binding SwatchShadow}"
+                                                                IsHitTestVisible="False" />
+                                                        <Border Background="{Binding SwatchBase}"
+                                                                BorderBrush="{Binding SwatchStroke}"
+                                                                BorderThickness="{Binding SwatchBorderThickness}"
+                                                                CornerRadius="{Binding SwatchRadius}"
+                                                                ClipToBounds="True">
+                                                            <Grid>
+                                                                <Grid.RowDefinitions>
+                                                                    <RowDefinition Height="10" />
+                                                                    <RowDefinition Height="*" />
+                                                                </Grid.RowDefinitions>
+                                                                <!-- Mini TitleBar -->
+                                                                <Border Grid.Row="0"
+                                                                        Background="{Binding SwatchTitleBar}"
+                                                                        Padding="4,0">
+                                                                    <DockPanel VerticalAlignment="Center">
+                                                                        <Border DockPanel.Dock="Left"
+                                                                                Width="5"
+                                                                                Height="5"
+                                                                                Background="{Binding SwatchBrand}"
+                                                                                Margin="0,0,4,0" />
+                                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                                            <Border Width="4" Height="2" Background="{Binding SwatchText}" Opacity="0.45" Margin="0,0,2,0" />
+                                                                            <Border Width="4" Height="2" Background="{Binding SwatchBrand}" Opacity="0.85" />
+                                                                        </StackPanel>
+                                                                        <Border Height="2" Width="34" HorizontalAlignment="Left" Background="{Binding SwatchText}" Opacity="0.55" />
+                                                                    </DockPanel>
+                                                                </Border>
+                                                                <!-- Mini Sidebar + Card Body -->
+                                                                <Grid Grid.Row="1" Margin="4,3,4,4">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="26" />
+                                                                        <ColumnDefinition Width="4" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Border Grid.Column="0"
+                                                                            Background="{Binding SwatchSurface}"
+                                                                            BorderBrush="{Binding SwatchStroke}"
+                                                                            BorderThickness="0.75"
                                                                             CornerRadius="1"
-                                                                            Background="{Binding SwatchText}"
-                                                                            Opacity="0.85" />
-                                                                    <Border Height="2"
-                                                                            Width="30"
-                                                                            HorizontalAlignment="Left"
-                                                                            Margin="0,3,0,0"
+                                                                            Padding="2">
+                                                                        <StackPanel VerticalAlignment="Center">
+                                                                            <Border Height="3" Background="{Binding SwatchBrand}" Margin="0,0,0,2" />
+                                                                            <Border Height="2" Width="14" HorizontalAlignment="Left" Background="{Binding SwatchText}" Opacity="0.45" Margin="0,0,0,2" />
+                                                                            <Border Height="2" Width="10" HorizontalAlignment="Left" Background="{Binding SwatchText}" Opacity="0.3" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <Border Grid.Column="2"
+                                                                            Background="{Binding SwatchSurface}"
+                                                                            BorderBrush="{Binding SwatchStroke}"
+                                                                            BorderThickness="0.75"
                                                                             CornerRadius="1"
-                                                                            Background="{Binding SwatchAccent}" />
-                                                                </StackPanel>
-                                                            </Border>
-                                                            <Border Grid.Column="2"
-                                                                    Width="12"
-                                                                    Height="12"
-                                                                    CornerRadius="6"
-                                                                    Margin="5,0,0,0"
-                                                                    VerticalAlignment="Center"
-                                                                    Background="{Binding SwatchBrand}" />
-                                                        </Grid>
-                                                    </Border>
+                                                                            Padding="4,3">
+                                                                        <DockPanel>
+                                                                            <Border DockPanel.Dock="Right"
+                                                                                    Width="18"
+                                                                                    Height="8"
+                                                                                    VerticalAlignment="Center"
+                                                                                    Background="{Binding SwatchAccent}"
+                                                                                    CornerRadius="1" />
+                                                                            <StackPanel VerticalAlignment="Center" Margin="0,0,4,0">
+                                                                                <Border Height="3" Width="54" HorizontalAlignment="Left" Background="{Binding SwatchText}" Opacity="0.88" />
+                                                                                <Border Height="2" Width="36" HorizontalAlignment="Left" Margin="0,3,0,0" Background="{Binding SwatchBrand}" Opacity="0.85" />
+                                                                            </StackPanel>
+                                                                        </DockPanel>
+                                                                    </Border>
+                                                                </Grid>
+                                                            </Grid>
+                                                        </Border>
+                                                    </Grid>
 
                                                     <DockPanel>
                                                         <TextBlock DockPanel.Dock="Right"
@@ -141,11 +164,17 @@
                                                         </StackPanel>
                                                     </DockPanel>
 
+                                                    <TextBlock Text="{Binding StyleCue}"
+                                                               Style="{StaticResource Style.Text.Caption}"
+                                                               Foreground="{DynamicResource Brush.Text.Secondary}"
+                                                               Margin="0,2,0,0"
+                                                               TextTrimming="CharacterEllipsis" />
+
                                                     <TextBlock Text="{Binding EnglishTag}"
                                                                Style="{StaticResource Style.Text.Mono}"
                                                                FontSize="{StaticResource FontSize.Caption}"
                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                               Margin="0,2,0,0"
+                                                               Margin="0,1,0,0"
                                                                TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </Button>
@@ -207,7 +236,7 @@
                                         <!-- Left: Live Miniature Preview with Theme Veil -->
                                         <Border Grid.Column="0"
                                                 Height="118"
-                                                CornerRadius="{StaticResource Radius.S}"
+                                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Background="{DynamicResource Brush.Surface.Base}"
                                                 BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
@@ -223,7 +252,7 @@
                                                 <Border Margin="10"
                                                         Padding="8,6"
                                                         VerticalAlignment="Bottom"
-                                                        CornerRadius="{StaticResource Radius.S}"
+                                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                                         Background="{DynamicResource Brush.Surface.Raised}"
                                                         BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                                         BorderThickness="{DynamicResource Dpi.Hairline}">
@@ -241,7 +270,7 @@
                                                         Background="{DynamicResource Brush.Surface.Base}"
                                                         BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                        CornerRadius="{StaticResource Radius.S}"
+                                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                                         Padding="2">
                                                     <StackPanel Orientation="Horizontal">
                                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
@@ -343,7 +372,7 @@
                                         Background="{DynamicResource Brush.Surface.Sunken}"
                                         BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Padding="2">
                                     <StackPanel Orientation="Horizontal">
                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
@@ -396,9 +425,8 @@
                                 </StackPanel>
                             </DockPanel>
                         </Border>
-                    </StackPanel>
-                </Grid>
-            </Border>
+                </StackPanel>
+            </ContentControl>
 
             <!-- ==================== 2. 主双栏：左（插件舱+数据与健康） / 右（崩溃诊断+能力表+日志） ==================== -->
             <Grid>
@@ -415,7 +443,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
@@ -524,7 +552,7 @@
                                                 Background="{DynamicResource Brush.Signal.Pending.Soft}"
                                                 BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.S}"
+                                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Visibility="{Binding IsCoopFastJoinPartial, Converter={StaticResource BoolToVis}}">
                                             <DockPanel>
                                                 <ctrl:Icon DockPanel.Dock="Left"
@@ -669,7 +697,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
@@ -758,7 +786,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
@@ -819,7 +847,7 @@
                                                 Background="{DynamicResource Brush.Signal.Pending.Soft}"
                                                 BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.S}"
+                                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Visibility="{Binding HasDataRootWarning, Converter={StaticResource BoolToVis}}">
                                             <TextBlock Text="{Binding DataRootWarningText}"
                                                        Style="{StaticResource Style.Text.BodyS}"
@@ -847,9 +875,9 @@
                                                        Margin="0,2,0,0" />
                                             <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
                                                 <Run Text="Build " />
-                                                <Run Text="{Binding BuildIdText, Mode=OneWay}" FontFamily="{StaticResource Font.Mono}" />
+                                                <Run Text="{Binding BuildIdText, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                                 <Run Text="  ·  账号 " />
-                                                <Run Text="{Binding AccountText, Mode=OneWay}" FontFamily="{StaticResource Font.Mono}" />
+                                                <Run Text="{Binding AccountText, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                                 <Run Text="  ·  " />
                                                 <Run Text="{Binding WriteCapabilityText, Mode=OneWay}" />
                                             </TextBlock>
@@ -886,7 +914,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
@@ -1024,7 +1052,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,10">
@@ -1050,11 +1078,11 @@
                                                                 VerticalAlignment="Center" />
                                                     <StackPanel Margin="0,0,12,0">
                                                         <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold">
-                                                            <Run Text="{Binding Code, Mode=OneWay}" FontFamily="{StaticResource Font.Mono}" />
+                                                            <Run Text="{Binding Code, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                                             <Run Text=" · " Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                                             <Run Text="{Binding Name, Mode=OneWay}" />
                                                             <Run Text=" (" Foreground="{DynamicResource Brush.Text.Tertiary}" />
-                                                            <Run Text="{Binding Status, Mode=OneWay}" FontFamily="{StaticResource Font.Mono}" Foreground="{DynamicResource Brush.Text.Secondary}" />
+                                                            <Run Text="{Binding Status, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" Foreground="{DynamicResource Brush.Text.Secondary}" />
                                                             <Run Text=")" Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                                         </TextBlock>
                                                         <TextBlock Text="{Binding Note}"
@@ -1076,7 +1104,7 @@
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                    CornerRadius="{StaticResource Radius.M}"
+                                    CornerRadius="{DynamicResource Theme.Radius.M}"
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,12,16,10">
@@ -1106,6 +1134,37 @@
                     </Border>
                 </StackPanel>
             </Grid>
+
+            <!-- ==================== 3. 永久免费开源与防倒卖声明 ==================== -->
+            <ContentControl Style="{StaticResource Style.Elevation1}" Margin="0,16,0,0">
+                <DockPanel Margin="16,13">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource Style.Button}"
+                            VerticalAlignment="Center"
+                            Margin="16,0,0,0"
+                            Content="查看正版声明"
+                            Command="{Binding ShowAttributionNoticeCommand}" />
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ctrl:Icon Data="{StaticResource Icon.Lock}"
+                                       Size="14"
+                                       Foreground="{DynamicResource Brush.Brand}"
+                                       Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding WatermarkStampText}"
+                                       Style="{StaticResource Style.Text.TitleS}"
+                                       VerticalAlignment="Center" />
+                            <ctrl:Badge Tone="Ok"
+                                        Text="v3.3.0 正版免费"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding AntiResaleNoticeText}"
+                                   Style="{StaticResource Style.Text.Muted}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </ContentControl>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

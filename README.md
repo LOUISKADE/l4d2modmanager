@@ -2,26 +2,32 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.2「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.3「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的高密度、零 VAC 风险、纯本地桌面 MOD 管理器。<br />
-  集 16 套 VibeHub 设计风格预设主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
+  <strong>由 B站：Louizs 永久免费开源发布</strong>——集 16 套结构级独立设计风格主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.2.1-C8372D?style=flat-square" alt="v3.2.1" />
+  <img src="https://img.shields.io/badge/Version-v3.3.0-C8372D?style=flat-square" alt="v3.3.0" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
-  <img src="https://img.shields.io/badge/Tests-454%20Passed-4FA36B?style=flat-square" alt="454 Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-456%20Passed-4FA36B?style=flat-square" alt="456 Tests Passed" />
   <img src="https://img.shields.io/badge/VAC%20Safety-Zero%20Injection-5E9ED6?style=flat-square" alt="Zero VAC Risk" />
-  <img src="https://img.shields.io/badge/License-MIT-ECE9E3?style=flat-square" alt="MIT License" />
+  <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-B%E7%AB%99%EF%BC%9ALouizs-ECE9E3?style=flat-square" alt="Free and Open Source" />
 </p>
+
+> **防倒卖声明**：本软件由 **B站：Louizs** 永久免费开源发布，绝无付费版、VIP 或卡密。如果你是在闲鱼、淘宝、拼多多或第三方群聊付费购得本程序，请立即申请退款并举报倒卖！
 
 ---
 
 ## 界面实机预览
 
-> 以下均为 v3.0.0 真实 WPF 离屏渲染画面（1360×820），涵盖 Safehouse（暖炭）与 CEDA（冷石板）双同构主题、隐私模糊模式、3 方冲突混搭矩阵与全局命令面板。
+> **v3.3.0 全部 16 套结构级独立设计风格主题总览**（真实 WPF 离屏渲染，涵盖圆角、边框、3D 斜面、硬偏移投影、双线内框、排印字体、顶栏与画布微纹理全维度重构）：
+>
+> ![16 套结构级设计风格主题总览](docs/screenshots/16-themes-v3.3-showcase.png)
+
+> 核心工作台实机画面（1360×820），涵盖 Safehouse（暖炭）与 CEDA（冷石板）双同构主题、隐私模糊模式、3 方冲突混搭矩阵与全局命令面板。
 
 | 首页 · 排版式 Hero 与配装方案 | 附加内容库 · 48px 紧凑行与悬浮 Pending Dock |
 | :---: | :---: |
@@ -39,8 +45,9 @@
 
 ## 核心特性
 
-### 1. 「Safehouse Ops」16 套同构设计风格主题、跨主题自定义背景与高 DPI 工艺（v3.2.0 升级）
-- **16 套同构设计风格预设主题（全项 WCAG AA+）**：保留 **Safehouse（暖炭暗色）** 与 **CEDA（冷石板高对比）**，新增取自 [VibeHub 设计风格图鉴](https://vibe-hub.org/topics/design) 的 **14 套深/浅色设计风格主题**（现代简约、Notion 暖纸、玻璃拟态、新粗野、瑞士排版、杂志编辑、终端极客、日式侘寂、装饰艺术、赛博朋克、复古桌面、博朗功能、孔版印刷、黏土拟态）；全部 16 套 107 项令牌 100% 同构、通过严格 WCAG AA+（144/144 项 ≥ 4.5:1）自动化校验，支持诊断页 4×4 缩略色卡画廊与 `Ctrl+K` 瞬切零闪烁、50 轮热切换零字典泄漏。
+### 1. 「Safehouse Ops」16 套结构级独立设计风格主题、防倒卖署名守护与跨主题自定义背景（v3.3.0 全面重构）
+- **16 套结构级独立设计体系（彻底告别换色感，全项 WCAG AA+）**：保留 **Safehouse（暖炭暗色）** 与 **CEDA（0px 冷石板青标蓝图）**，携手 [VibeHub 设计风格图鉴](https://vibe-hub.org/topics/design) 全面重构 **14 套深/浅色设计风格主题**（现代简约 0px 纯白发丝线、Notion 暖米文档工作区、玻璃拟态深海极光冰透卡、新粗野 2px 纯黑粗框与实心硬偏移投影、瑞士排版 4px 瑞士红结构条与建筑网格、杂志编辑全站衬线报刊双栏线、终端极客全等宽磷光绿与扫描线、日式侘寂和纸叠层双框、装饰艺术午夜蓝金双线菱格、赛博朋克青框品红霓虹错位底板、复古桌面 Win95 深蓝顶栏与真实 2px 3D 灰斜面、博朗功能炭黑仪表与亮橙 LED 扬声器微孔、孔版印刷钴蓝油墨框与珊瑚红错版套印硬影、黏土拟态 22–26px 膨润软垫与四层枕边）；每套主题均独立驱动几何圆角、边框、3D 斜面、硬偏移投影、双线内框、标题栏、侧栏激活态、字体体系与零 `Effect` 矢量画布微纹理，通过 **304/304 项严格 WCAG 对比度自动化校验**，支持诊断页 4×4 迷你窗口架构画廊与 `Ctrl+K` 瞬切零闪烁。
+- **永久免费开源防倒卖守护（`AppAttributionGuard`）**：采用位置轮转 XOR 掩码字节表（IL/BAML 零明文）+ 运行时 SHA-256 摘要自检 + 程序集版权元数据核验 + 启动视觉树双水印（左侧栏底部与工作区右下角「永久免费开源 · B站：Louizs」）校验 + `.NET 10 ReadyToRun` 本地化原生编译；零杀毒软件误报，如遇二改篡改或隐藏水印将自动拉起不可关闭的正版防骗警告横幅。
 - **跨全主题通用自定义背景图片**：支持导入本地 `PNG / JPG / WEBP / BMP`（前置帧元数据安全校验：32 MB / 24 MP / 10:1 宽高比上限、只缩不放防内存放大），自动托管至 `backgrounds/` 并采用相对路径持久化（便携模式跨盘符迁移无缝保留）；切换任意深浅主题时自动联动融合遮罩与卡片/侧栏半透明通透度（`0.65–1.00`，`100%` 真正不透明含玻璃拟态），内置零 WPF `Effect` 的后台异步 CPU 两趟盒式柔化模糊、3 种铺放模式、防抖落盘与写盘失败原子回滚。
 - **全项目 0 `Effect` 与 DPI 发丝线补偿**：摒弃模糊阴影与背景纹理，采用多层零模糊 Elevation 描边与 `1.0 / dpiScale` 动态物理 1px 发丝线（100% / 125% / 150% / 200% DPI 粗细一致），并自动响应 Windows「关闭动画」辅助设置。
 
@@ -72,13 +79,13 @@
 
 ## 下载、安装与首次运行（SmartScreen 指引）
 
-前往 GitHub Releases 页面下载对应版本（推荐 `v3.2.1` 四件套之一）：
+前往 GitHub Releases 页面下载对应版本（推荐 `v3.3.0` 发布套件）：
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.2.1-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.2.1-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
-| `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10`，无需额外安装运行时） |
+| `L4D2ModManager-Setup-v3.3.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.3.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10` ReadyToRun，无需额外安装运行时） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
 ### Windows SmartScreen 首次运行说明
@@ -86,7 +93,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.2.1-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.3.0-win-x64.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 
@@ -116,7 +123,7 @@ dotnet restore L4D2Mods.sln --locked-mode
 # 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全部 454 项隔离自动化测试（不触碰真实游戏库与用户数据）
+# 3. Release 构建与全部 456 项隔离自动化测试（不触碰真实游戏库与用户数据）
 dotnet build L4D2Mods.sln -c Release --no-restore
 dotnet test L4D2Mods.sln -c Release --no-build
 ```
@@ -139,7 +146,7 @@ dotnet test L4D2Mods.sln -c Release --no-build
 src/
   L4D2Mods.Core            纯领域模型、效果/对象识别与边界接口（net10.0）
   L4D2Mods.Infrastructure  Steam 定位、VPK/KV 读取、SQLite 索引、冲突分析、覆盖补丁、联机包与事务恢复
-  L4D2Mods.Desktop         WPF v3.2「Safehouse Ops」桌面端（16 套主题、自定义背景、异步缩略图、混搭矩阵、命令面板）
+  L4D2Mods.Desktop         WPF v3.3「Safehouse Ops」桌面端（16 套结构级主题、防篡改署名守护、自定义背景、异步缩略图、混搭矩阵、命令面板）
   L4D2Mods.Uninstaller     独立白名单安全卸载器（Uninstall.exe）
 tools/
   L4D2Mods.Probe           命令行只读诊断与运维探针
@@ -147,7 +154,7 @@ tools/
 installer/                 Inno Setup 6 安装包脚本
 tests/
   L4D2Mods.Tests           Core + Infrastructure + 协调器测试（384 项）
-  L4D2Mods.Desktop.Tests   WPF STA、16 主题 WCAG/零泄漏、自定义背景、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（70 项）
+  L4D2Mods.Desktop.Tests   WPF STA、16 主题结构差异/WCAG/零泄漏、防篡改水印、自定义背景、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（72 项）
 ```
 
 ---

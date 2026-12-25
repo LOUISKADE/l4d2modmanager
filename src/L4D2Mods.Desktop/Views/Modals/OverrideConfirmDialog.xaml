@@ -43,7 +43,7 @@
                 <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{StaticResource Radius.S}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
                         Margin="0,12,0,0"
                         ClipToBounds="True">
                     <Grid>

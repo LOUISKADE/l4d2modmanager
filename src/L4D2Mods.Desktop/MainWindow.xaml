@@ -19,7 +19,7 @@
         ResizeMode="CanResize"
         Background="{DynamicResource Brush.Surface.Base}"
         Foreground="{DynamicResource Brush.Text.Primary}"
-        FontFamily="{StaticResource Font.Ui}"
+        FontFamily="{DynamicResource Theme.Font.Ui}"
         FontSize="{StaticResource FontSize.Body}"
         AllowDrop="True"
         DragEnter="OnWindowDragEnter"
@@ -58,12 +58,18 @@
                            Opacity="{Binding BackgroundScrimOpacity}" />
             </Grid>
 
+            <!-- Theme Pure-Vector Architectural Backdrop Pattern (0 Effect, yields when custom wallpaper is active) -->
+            <Rectangle Fill="{DynamicResource Brush.Chrome.BackdropPattern}"
+                       IsHitTestVisible="False"
+                       Visibility="{Binding HasCustomBackground, Converter={StaticResource InvBoolToVis}}" />
+
             <!-- Single Static Ambient Vignette (0 textures, 0 watermarks, 0 Effect) -->
             <Rectangle Fill="{DynamicResource Brush.Surface.Vignette}" IsHitTestVisible="False" />
 
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -74,8 +80,24 @@
                                 MaximizeRestoreRequested="OnMaximizeRestoreClick"
                                 CloseRequested="OnCloseClick" />
 
+                <!-- Un-dismissible Anti-Tamper Warning Strip (visible ONLY if binary attribution/watermark tampered) -->
+                <Border x:Name="TamperAlertBanner"
+                        Grid.Row="1"
+                        Background="{DynamicResource Brush.Signal.Danger.Soft}"
+                        BorderBrush="{DynamicResource Brush.Signal.Danger}"
+                        BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
+                        Padding="14,7"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="TamperAlertMessage"
+                               FontFamily="{DynamicResource Theme.Font.Ui}"
+                               FontSize="{StaticResource FontSize.BodyS}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
+                               TextWrapping="Wrap" />
+                </Border>
+
                 <!-- Main Body: Left Nav Rail (232) + Right Workspace Stage -->
-                <Grid Grid.Row="1"
+                <Grid Grid.Row="2"
                       x:Name="MainContent"
                       IsEnabled="{Binding IsAnyModalOpen, Converter={StaticResource InvBool}}">
                     <Grid.ColumnDefinitions>
@@ -83,7 +105,7 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <shell:NavRail Grid.Column="0" />
+                    <shell:NavRail x:Name="NavRailHost" Grid.Column="0" />
 
                     <Grid Grid.Column="1" ClipToBounds="True">
                         <!-- Top Workspace Slim Busy Strip -->
@@ -128,6 +150,19 @@
                         <shell:PendingDock Panel.ZIndex="20"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Bottom" />
+
+                        <!-- Subtle Non-Intrusive Workspace Attribution Watermark -->
+                        <TextBlock x:Name="WorkspaceWatermarkText"
+                                   Panel.ZIndex="18"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Bottom"
+                                   Margin="0,0,18,10"
+                                   Text="{Binding WatermarkStampText}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
+                                   FontSize="{StaticResource FontSize.Caption}"
+                                   Foreground="{DynamicResource Brush.Text.Secondary}"
+                                   Opacity="0.60"
+                                   IsHitTestVisible="False" />
 
                         <!-- Non-Modal B4 Background Sync Failure Popover (in-tree overlay, zero Win32 Popup) -->
                         <Grid Panel.ZIndex="25"
@@ -189,13 +224,13 @@
                 <!-- Full-Window Drag & Drop Overlay (only active when no modal is open) -->
                 <shell:DropOverlay x:Name="DropOverlayView"
                                    Grid.Row="0"
-                                   Grid.RowSpan="2"
+                                   Grid.RowSpan="3"
                                    Panel.ZIndex="45" />
 
                 <!-- Unified Modal Overlay Host (all 6 modals in Esc priority z-order) -->
                 <shell:ModalHost x:Name="ModalHostView"
                                  Grid.Row="0"
-                                 Grid.RowSpan="2"
+                                 Grid.RowSpan="3"
                                  Panel.ZIndex="50" />
             </Grid>
         </Grid>

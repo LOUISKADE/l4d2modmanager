@@ -7,7 +7,7 @@
         <!-- Compact Filter Dropdown Toggle Button (matches Style.Button.Ghost with active state) -->
         <Style x:Key="Style.ToggleButton.FilterTrigger" TargetType="{x:Type ToggleButton}">
             <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
-            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+            <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
             <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
             <Setter Property="Background" Value="Transparent" />
@@ -24,12 +24,12 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{StaticResource Radius.S}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                 SnapsToDevicePixels="True">
                             <Grid>
                                 <Border x:Name="HoverLayer"
                                         Background="{DynamicResource Brush.Surface.Hover}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Opacity="0"
                                         IsHitTestVisible="False" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -150,11 +150,11 @@
                         Background="{DynamicResource Brush.Surface.Raised}"
                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{StaticResource Radius.S}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
                         IsHitTestVisible="False"
                         Visibility="{Binding SearchText, Converter={StaticResource InvNullToVis}}">
                     <TextBlock Style="{StaticResource Style.Text.Caption}"
-                               FontFamily="{StaticResource Font.Mono}"
+                               FontFamily="{DynamicResource Theme.Font.Mono}"
                                Text="Ctrl+F" />
                 </Border>
             </Grid>
@@ -162,7 +162,7 @@
             <!-- Status Segmented Control -->
             <Border Grid.Column="2"
                     Style="{StaticResource Style.Border.Sunken}"
-                    CornerRadius="{StaticResource Radius.S}"
+                    CornerRadius="{DynamicResource Theme.Radius.S}"
                     Padding="2">
                 <StackPanel Orientation="Horizontal">
                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
@@ -353,7 +353,7 @@
                                                     Width="{StaticResource Size.ThumbList}"
                                                     Height="{StaticResource Size.ThumbList}"
                                                     BucketWidth="128"
-                                                    CornerRadius="{StaticResource Radius.S}"
+                                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                                     HorizontalAlignment="Left"
                                                     VerticalAlignment="Center"
                                                     Source="{Binding PreviewPath}"
@@ -496,7 +496,7 @@
                                             BucketWidth="512"
                                             AlwaysFull="True"
                                             ShowPrivacyHint="True"
-                                            CornerRadius="{StaticResource Radius.M}"
+                                            CornerRadius="{DynamicResource Theme.Radius.M}"
                                             Source="{Binding PreviewPath}" />
 
                             <!-- Plugin Badge -->
@@ -551,7 +551,7 @@
                             <Border Background="{DynamicResource Brush.Signal.Danger.Soft}"
                                     BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="10,8"
                                     Margin="0,6,0,0"
                                     Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
@@ -573,7 +573,7 @@
                             <Border Background="{DynamicResource Brush.Signal.Patched.Soft}"
                                     BorderBrush="{DynamicResource Brush.Signal.Patched.Line}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="10,8"
                                     Margin="0,6,0,0"
                                     Visibility="{Binding HasRemoteUpdate, Converter={StaticResource BoolToVis}}">

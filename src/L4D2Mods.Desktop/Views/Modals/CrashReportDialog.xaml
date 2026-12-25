@@ -39,14 +39,14 @@
                             </StackPanel>
                             <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
                                 <Run Text="编号 " />
-                                <Run Text="{Binding ReportId, Mode=OneWay}" FontFamily="{StaticResource Font.Mono}" />
+                                <Run Text="{Binding ReportId, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text="  ·  物理内存峰值 " />
-                                <Run Text="{Binding PeakWorkingSetMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{StaticResource Font.Mono}" />
+                                <Run Text="{Binding PeakWorkingSetMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text=" / 虚拟 " />
-                                <Run Text="{Binding PeakVirtualMemoryMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{StaticResource Font.Mono}" />
+                                <Run Text="{Binding PeakVirtualMemoryMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text="  ·  故障模块 " />
                                 <Run Text="{Binding FaultingModule, Mode=OneWay, TargetNullValue='未捕获'}"
-                                     FontFamily="{StaticResource Font.Mono}"
+                                     FontFamily="{DynamicResource Theme.Font.Mono}"
                                      Foreground="{DynamicResource Brush.Signal.Pending.Fg}" />
                             </TextBlock>
                         </StackPanel>
@@ -102,7 +102,7 @@
                         <Border Background="{DynamicResource Brush.Signal.Danger.Soft}"
                                 BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
+                                CornerRadius="{DynamicResource Theme.Radius.M}"
                                 Margin="0,0,0,12"
                                 ClipToBounds="True">
                             <Grid>
@@ -151,7 +151,7 @@
                                             <Border Background="{DynamicResource Brush.Surface.Raised}"
                                                     BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                    CornerRadius="{StaticResource Radius.S}"
+                                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                                     Padding="12,8"
                                                     Margin="0,0,0,6">
                                                 <DockPanel>
@@ -213,7 +213,7 @@
                                         Background="{DynamicResource Brush.Surface.Base}"
                                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                         BorderThickness="{DynamicResource Dpi.Hairline}"
-                                        CornerRadius="{StaticResource Radius.S}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         Visibility="{Binding DataContext.IsCrashRawLogExpanded, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="{Binding DataContext.LatestCrashRawLogText, RelativeSource={RelativeSource AncestorType=Window}}"
                                                Style="{StaticResource Style.Text.Mono}"

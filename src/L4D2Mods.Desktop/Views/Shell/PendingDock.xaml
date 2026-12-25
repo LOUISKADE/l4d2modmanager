@@ -245,7 +245,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="应用到游戏" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <TextBlock Text="Ctrl+S"
-                                           FontFamily="{StaticResource Font.Mono}"
+                                           FontFamily="{DynamicResource Theme.Font.Mono}"
                                            FontSize="{StaticResource FontSize.Caption}"
                                            FontWeight="Normal"
                                            Opacity="0.65"
@@ -272,7 +272,7 @@
                                         Visibility="{Binding HasPendingProfile, Converter={StaticResource BoolToVis}}" />
 
                         <TextBlock Margin="10,0,0,0"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.BodyS}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"

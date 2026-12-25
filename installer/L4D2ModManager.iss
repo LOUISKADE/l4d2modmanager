@@ -2,7 +2,7 @@
 ; 版本号单一来源：直接从 publish-clean\L4D2Mods.Desktop.exe 读取（由 Directory.Build.props 统一控制）
 #define MyAppName "L4D2 MOD 管理器"
 #define MyAppDisplayName "LEFT 4 DEAD 2 · 安全屋 MOD 管理器"
-#define MyAppPublisher "L4D2 Safehouse Tools"
+#define MyAppPublisher "B站：Louizs（永久免费开源）"
 #define MyAppExeName "L4D2Mods.Desktop.exe"
 #define SourceDir "..\artifacts\publish-clean"
 #define ExeFile SourceDir + "\" + MyAppExeName
@@ -43,7 +43,7 @@ RestartApplications=no
 Name: "chinesesimp"; MessagesFile: "Languages\ChineseSimplified.isl"
 
 [Messages]
-WelcomeLabel2=本向导将在你的电脑上安装 {#MyAppDisplayName} v{#MyAppVersion}。%n%n· 零 VAC 风险，纯本地管理 Steam 创意工坊与本地 VPK%n· 支持配装海报墙一键切方案启动、冲突聚焦对比与无损覆盖补丁%n· 支持游戏外新订阅预下载与 PCL2 风格崩溃诊断导出
+WelcomeLabel2=本向导将在你的电脑上安装 {#MyAppDisplayName} v{#MyAppVersion}。%n%n· 本软件由 B站：Louizs 永久免费开源发布，绝无付费版或卡密，如系付费购买请立即退款！%n· 零 VAC 风险，纯本地管理 Steam 创意工坊与本地 VPK%n· 内置 16 套结构级独立设计风格主题与跨主题自定义背景%n· 支持配装方案一键切换、3 方冲突混搭无损补丁与联机分享包
 
 [CustomMessages]
 CreateDesktopIcon=创建桌面快捷方式（推荐）

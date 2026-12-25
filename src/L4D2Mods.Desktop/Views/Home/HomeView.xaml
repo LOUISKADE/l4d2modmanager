@@ -26,7 +26,7 @@
                         <Grid>
                             <Border x:Name="HoverLayer"
                                     Background="{DynamicResource Brush.Surface.Hover}"
-                                    CornerRadius="{StaticResource Radius.S}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -123,7 +123,7 @@
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="28,22,28,28" MaxWidth="1160" HorizontalAlignment="Stretch">
+        <StackPanel Margin="28,22,28,88" MaxWidth="1160" HorizontalAlignment="Stretch">
             <StackPanel.RenderTransform>
                 <TranslateTransform Y="0" />
             </StackPanel.RenderTransform>
@@ -157,7 +157,7 @@
                     Background="{DynamicResource Brush.Surface.Raised}"
                     BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
                     BorderThickness="{DynamicResource Dpi.Hairline}"
-                    CornerRadius="{StaticResource Radius.M}"
+                    CornerRadius="{DynamicResource Theme.Radius.M}"
                     ClipToBounds="True"
                     Visibility="{Binding HasPendingSync, Converter={StaticResource BoolToVis}}">
                 <Grid>
@@ -207,20 +207,9 @@
                 </Grid>
             </Border>
 
-            <!-- Typographic Hero Card (Zero user MOD images; Display 28 + 4 clickable telemetry numbers) -->
-            <Border Background="{DynamicResource Brush.Surface.Raised}"
-                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                    CornerRadius="{StaticResource Radius.L}"
-                    SnapsToDevicePixels="True">
-                <Grid>
-                    <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                            BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                            CornerRadius="{StaticResource Radius.L}"
-                            IsHitTestVisible="False"
-                            SnapsToDevicePixels="True" />
-
-                    <StackPanel Margin="26,22,26,18">
+            <!-- Typographic Hero Card (6-layer theme-driven architectural surface, 0 Effect) -->
+            <ContentControl Style="{StaticResource Style.Surface.HeroCard}">
+                <StackPanel Margin="26,22,26,18">
                         <!-- Hero Top Meta + Actions -->
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -283,7 +272,7 @@
                                         CommandParameter="Mods">
                                     <StackPanel>
                                         <TextBlock Text="{Binding EnabledModCount}"
-                                                   FontFamily="{StaticResource Font.Mono}"
+                                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    FontSize="{StaticResource FontSize.Title}"
                                                    FontWeight="SemiBold"
                                                    Typography.NumeralAlignment="Tabular"
@@ -307,7 +296,7 @@
                                             CommandParameter="Conflicts">
                                         <StackPanel>
                                             <TextBlock Text="{Binding ConflictPathCount}"
-                                                       FontFamily="{StaticResource Font.Mono}"
+                                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                                        FontSize="{StaticResource FontSize.Title}"
                                                        FontWeight="SemiBold"
                                                        Typography.NumeralAlignment="Tabular">
@@ -343,13 +332,13 @@
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
                                                 <TextBlock Text="{Binding InstalledPluginCount}"
-                                                           FontFamily="{StaticResource Font.Mono}"
+                                                           FontFamily="{DynamicResource Theme.Font.Mono}"
                                                            FontSize="{StaticResource FontSize.Title}"
                                                            FontWeight="SemiBold"
                                                            Typography.NumeralAlignment="Tabular"
                                                            Foreground="{DynamicResource Brush.Text.Primary}" />
                                                 <TextBlock Text="/2"
-                                                           FontFamily="{StaticResource Font.Mono}"
+                                                           FontFamily="{DynamicResource Theme.Font.Mono}"
                                                            FontSize="{StaticResource FontSize.TitleS}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                            Margin="2,0,0,2"
@@ -380,7 +369,7 @@
                                             CommandParameter="Profiles">
                                         <StackPanel>
                                             <TextBlock Text="{Binding LobbyAllModCount}"
-                                                       FontFamily="{StaticResource Font.Mono}"
+                                                       FontFamily="{DynamicResource Theme.Font.Mono}"
                                                        FontSize="{StaticResource FontSize.Title}"
                                                        FontWeight="SemiBold"
                                                        Typography.NumeralAlignment="Tabular"
@@ -398,8 +387,7 @@
                             </UniformGrid>
                         </Border>
                     </StackPanel>
-                </Grid>
-            </Border>
+            </ContentControl>
 
             <!-- Loadouts Section Header -->
             <StackPanel Orientation="Horizontal" Margin="0,26,0,12" VerticalAlignment="Bottom">
@@ -438,25 +426,14 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:ProfileCardViewModel}">
-                        <Border Width="346"
-                                Margin="0,0,12,12"
-                                Background="{DynamicResource Brush.Surface.Raised}"
-                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                BorderThickness="{DynamicResource Dpi.Hairline}"
-                                CornerRadius="{StaticResource Radius.M}"
-                                ClipToBounds="True"
-                                SnapsToDevicePixels="True">
+                        <ContentControl Width="346"
+                                        Margin="0,0,14,14"
+                                        Style="{StaticResource Style.Elevation1}">
                             <Grid>
-                                <!-- Top 1px inner highlight -->
-                                <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
-                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                                        CornerRadius="{StaticResource Radius.M}"
-                                        IsHitTestVisible="False"
-                                        SnapsToDevicePixels="True" />
-
-                                <!-- Left 2px Loadout Accent Bar -->
-                                <Border Width="2"
+                                <!-- Left 3px Loadout Accent Bar -->
+                                <Border Width="3"
                                         HorizontalAlignment="Left"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
                                         SnapsToDevicePixels="True">
                                     <Border.Style>
                                         <Style TargetType="{x:Type Border}">
@@ -572,7 +549,7 @@
                                     </DockPanel>
                                 </StackPanel>
                             </Grid>
-                        </Border>
+                        </ContentControl>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -587,10 +564,7 @@
             </StackPanel>
 
             <!-- Empty Activity Placeholder -->
-            <Border Background="{DynamicResource Brush.Surface.Raised}"
-                    BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                    CornerRadius="{StaticResource Radius.M}"
+            <Border Style="{StaticResource Style.Border.Card}"
                     Padding="16,13"
                     Visibility="{Binding HasActivityItems, Converter={StaticResource InvBoolToVis}}">
                 <TextBlock Text="暂无最近活动；应用草稿、切换方案、写入补丁、导入导出联机包或插拔插件后会自动记录在这里。"
@@ -599,12 +573,8 @@
             </Border>
 
             <!-- Activity Timeline List -->
-            <Border Background="{DynamicResource Brush.Surface.Raised}"
-                    BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                    CornerRadius="{StaticResource Radius.M}"
-                    ClipToBounds="True"
-                    Visibility="{Binding HasActivityItems, Converter={StaticResource BoolToVis}}">
+            <ContentControl Style="{StaticResource Style.Elevation1}"
+                            Visibility="{Binding HasActivityItems, Converter={StaticResource BoolToVis}}">
                 <ItemsControl ItemsSource="{Binding Activity.Items}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type svc:ActivityEntry}">
@@ -696,7 +666,7 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </Border>
+            </ContentControl>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

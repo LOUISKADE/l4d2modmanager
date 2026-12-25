@@ -133,7 +133,7 @@
                                                 Background="{DynamicResource Brush.Signal.Patched.Soft}"
                                                 BorderBrush="{DynamicResource Brush.Signal.Patched.Line}"
                                                 BorderThickness="{DynamicResource Dpi.Hairline}"
-                                                CornerRadius="{StaticResource Radius.S}"
+                                                CornerRadius="{DynamicResource Theme.Radius.S}"
                                                 Visibility="{Binding HasMergedChildConfig, Converter={StaticResource BoolToVis}}">
                                             <DockPanel>
                                                 <ctrl:Icon DockPanel.Dock="Left"

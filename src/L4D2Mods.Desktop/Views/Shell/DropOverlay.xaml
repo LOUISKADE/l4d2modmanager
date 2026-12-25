@@ -12,7 +12,7 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Background="{DynamicResource Brush.Surface.Overlay}"
-                CornerRadius="{StaticResource Radius.L}"
+                CornerRadius="{DynamicResource Theme.Radius.L}"
                 SnapsToDevicePixels="True">
             <Grid>
                 <Rectangle Stroke="{DynamicResource Brush.Stroke.Strong}"

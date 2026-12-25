@@ -4,9 +4,9 @@
              xmlns:controls="clr-namespace:L4D2Mods.Desktop.Controls"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
-    <Border Background="{DynamicResource Brush.Surface.Sunken}"
-            BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-            BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
+    <Border Background="{DynamicResource Brush.Chrome.TitleBar}"
+            BorderBrush="{DynamicResource Brush.Chrome.TitleBarBorder}"
+            BorderThickness="{DynamicResource Theme.Border.TitleBar}"
             SnapsToDevicePixels="True">
         <Grid>
             <Grid.ColumnDefinitions>
@@ -15,7 +15,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left: Minimal Brand Mark (Brand Crimson / CEDA Amber) -->
+            <!-- Left: Theme-Harmonized Brand Mark -->
             <StackPanel Grid.Column="0"
                         Orientation="Horizontal"
                         VerticalAlignment="Center"
@@ -23,12 +23,14 @@
                         IsHitTestVisible="False">
                 <Border Width="20"
                         Height="20"
-                        CornerRadius="{StaticResource Radius.S}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
                         Background="{DynamicResource Brush.Brand}"
+                        BorderBrush="{DynamicResource Brush.Chrome.PrimaryBtnBorder}"
+                        BorderThickness="{DynamicResource Theme.Border.PrimaryButton}"
                         Margin="0,0,8,0"
                         SnapsToDevicePixels="True">
                     <TextBlock Text="4"
-                               FontFamily="{StaticResource Font.Ui}"
+                               FontFamily="{DynamicResource Theme.Font.Display}"
                                FontSize="{StaticResource FontSize.Body}"
                                FontWeight="Bold"
                                Foreground="{DynamicResource Brush.Text.OnBrand}"
@@ -36,34 +38,50 @@
                                VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="LEFT 4 DEAD 2"
-                           FontFamily="{StaticResource Font.Ui}"
+                           FontFamily="{DynamicResource Theme.Font.Display}"
                            FontSize="{StaticResource FontSize.Body}"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource Brush.Text.Primary}"
+                           FontWeight="{DynamicResource Theme.FontWeight.Display}"
+                           Foreground="{DynamicResource Brush.Chrome.TitleBarFg}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="安全屋"
-                           FontFamily="{StaticResource Font.Ui}"
+                           FontFamily="{DynamicResource Theme.Font.Ui}"
                            FontSize="{StaticResource FontSize.BodyS}"
-                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                           Foreground="{DynamicResource Brush.Chrome.TitleBarMuted}"
                            Margin="8,0,0,0"
                            VerticalAlignment="Center" />
             </StackPanel>
 
-            <!-- Center: Command Palette Trigger (Ctrl+K) -->
+            <!-- Center: Command Palette Trigger (Ctrl+K, clean titlebar capsule without shadow bleed) -->
             <Button Grid.Column="1"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Width="356"
-                    Height="26"
+                    Height="24"
                     Padding="10,0"
-                    Style="{StaticResource Style.Button}"
-                    Background="{DynamicResource Brush.Surface.Base}"
-                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                    HorizontalContentAlignment="Stretch"
+                    Cursor="Hand"
+                    FocusVisualStyle="{StaticResource Style.FocusVisual.Ring}"
                     WindowChrome.IsHitTestVisibleInChrome="True"
                     AutomationProperties.Name="打开命令面板（Ctrl+K）"
                     ToolTip="搜索 MOD、跳转页面或执行操作（Ctrl+K）"
                     Command="{Binding ToggleCommandPaletteCommand}">
+                <Button.Template>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="SearchBd"
+                                Background="{DynamicResource Brush.Chrome.InputBg}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                BorderThickness="{DynamicResource Theme.Border.Input}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SearchBd" Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Strong}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -77,6 +95,7 @@
                                    Margin="0,0,8,0" />
                     <TextBlock Grid.Column="1"
                                Text="搜索 MOD、跳转页面或执行操作…"
+                               FontFamily="{DynamicResource Theme.Font.Ui}"
                                FontSize="{StaticResource FontSize.BodyS}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -85,12 +104,12 @@
                     <Border Grid.Column="2"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                            BorderThickness="{DynamicResource Dpi.Hairline}"
-                            CornerRadius="{StaticResource Radius.S}"
+                            BorderThickness="{DynamicResource Theme.Border.Input}"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
                             Padding="5,1"
                             VerticalAlignment="Center">
                         <TextBlock Text="Ctrl K"
-                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    FontWeight="Normal"
                                    Foreground="{DynamicResource Brush.Text.Tertiary}" />
@@ -103,7 +122,7 @@
                         Orientation="Horizontal"
                         VerticalAlignment="Stretch">
 
-                <!-- B4 Background Sync Failure Pill (clickable non-modal popover trigger) -->
+                <!-- B4 Background Sync Failure Pill -->
                 <Button VerticalAlignment="Center"
                         Height="26"
                         Margin="0,0,8,0"
@@ -122,6 +141,7 @@
                                        Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                        Margin="0,0,6,0" />
                         <TextBlock Text="工坊同步失败 · 点此查看"
+                                   FontFamily="{DynamicResource Theme.Font.Ui}"
                                    FontSize="{StaticResource FontSize.BodyS}"
                                    Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                    VerticalAlignment="Center" />
@@ -133,10 +153,10 @@
                         Height="26"
                         Margin="0,0,8,0"
                         Padding="10,0"
-                        CornerRadius="{StaticResource Radius.S}"
+                        CornerRadius="{DynamicResource Theme.Radius.S}"
                         Background="{DynamicResource Brush.Surface.Base}"
-                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
-                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                        BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                        BorderThickness="{DynamicResource Theme.Border.Input}"
                         IsHitTestVisible="False"
                         Visibility="{Binding HasBackgroundIssue, Converter={StaticResource InvBoolToVis}}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -156,6 +176,7 @@
                             </Ellipse.Style>
                         </Ellipse>
                         <TextBlock Text="{Binding GameRunStatusText}"
+                                   FontFamily="{DynamicResource Theme.Font.Ui}"
                                    FontSize="{StaticResource FontSize.BodyS}"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                    VerticalAlignment="Center" />
@@ -164,19 +185,19 @@
                                 Background="{DynamicResource Brush.Stroke.Default}"
                                 Margin="8,0"
                                 VerticalAlignment="Center" />
-                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                        <TextBlock FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    VerticalAlignment="Center"
                                    Text="{Binding EnabledModCount}" />
-                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                        <TextBlock FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                    VerticalAlignment="Center"
                                    Text="{Binding TotalModCount, StringFormat='/{0}'}" />
-                        <TextBlock FontFamily="{StaticResource Font.Mono}"
+                        <TextBlock FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{StaticResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"

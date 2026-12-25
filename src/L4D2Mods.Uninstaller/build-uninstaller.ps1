@@ -26,7 +26,8 @@ $asmInfoPath = Join-Path $env:TEMP ("l4d2-uninst-asminfo-" + [Guid]::NewGuid().T
 using System.Reflection;
 [assembly: AssemblyTitle("L4D2 安全屋 MOD 管理器 卸载程序")]
 [assembly: AssemblyProduct("L4D2ModManager")]
-[assembly: AssemblyCompany("L4D2 Safehouse Tools")]
+[assembly: AssemblyCompany("L4D2ModManager · B站：Louizs")]
+[assembly: AssemblyCopyright("Free & Open Source · B站：Louizs")]
 [assembly: AssemblyVersion("$FileVersion")]
 [assembly: AssemblyFileVersion("$FileVersion")]
 [assembly: AssemblyInformationalVersion("$InformationalVersion")]

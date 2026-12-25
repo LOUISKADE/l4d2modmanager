@@ -93,6 +93,17 @@ public sealed partial class MainViewModel
         };
     }
 
+    // ==================== ATTRIBUTION & ANTI-RESALE NOTICE ====================
+    public string BrandShortText => AppAttributionGuard.BrandShort;
+    public string WatermarkStampText => AppAttributionGuard.WatermarkStamp;
+    public string AntiResaleNoticeText => AppAttributionGuard.AntiResaleNotice;
+
+    [RelayCommand]
+    private void ShowAttributionNotice()
+    {
+        ShowToast(AntiResaleNoticeText, "info");
+    }
+
     // ==================== BACKGROUND STATUS PILL (v3.0 B4) ====================
     [ObservableProperty] private string _backgroundStatusText = string.Empty;
     [ObservableProperty] private Tone _backgroundStatusTone = Tone.Neutral;
