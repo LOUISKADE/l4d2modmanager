@@ -122,6 +122,57 @@ if ($Stage -eq 'Strict') {
 }
 
 # ==============================================================================
+# Rule 1b: Language parity across Themes/Strings.*.xaml (baseline: Strings.zh-CN.xaml)
+# ==============================================================================
+$zhLangPath = Join-Path $desktopRoot 'Themes\Strings.zh-CN.xaml'
+$enLangPath = Join-Path $desktopRoot 'Themes\Strings.en-US.xaml'
+if (-not (Test-Path $zhLangPath)) {
+    Add-Violation 'R1-LangParity' $zhLangPath 'Missing Themes/Strings.zh-CN.xaml'
+}
+if (-not (Test-Path $enLangPath)) {
+    Add-Violation 'R1-LangParity' $enLangPath 'Missing Themes/Strings.en-US.xaml'
+}
+
+$allLangFiles = Get-ChildItem -Path (Join-Path $desktopRoot 'Themes') -Filter 'Strings.*.xaml' -File -ErrorAction SilentlyContinue | Sort-Object Name
+if (Test-Path $zhLangPath) {
+    $zhKeys = @{}
+    try {
+        $zhKeys = Get-XamlKeysAndTypes $zhLangPath
+    } catch {
+        Add-Violation 'R1-LangParity' $zhLangPath "Failed to parse language XAML: $($_.Exception.Message)"
+    }
+
+    foreach ($lf in $allLangFiles) {
+        $langText = Get-Content -LiteralPath $lf.FullName -Raw -Encoding UTF8
+        if ($langText -match '\{DynamicResource\b') {
+            Add-Violation 'R1-LangLiteralOnly' $lf.FullName 'DynamicResource is forbidden inside Strings.*.xaml'
+        }
+
+        if ($lf.FullName -ieq $zhLangPath) {
+            continue
+        }
+
+        try {
+            $langKeys = Get-XamlKeysAndTypes $lf.FullName
+            foreach ($k in $zhKeys.Keys) {
+                if (-not $langKeys.ContainsKey($k)) {
+                    Add-Violation 'R1-LangParity' $lf.FullName "Key '$k' exists in Strings.zh-CN.xaml but missing in $($lf.Name)"
+                } elseif ($langKeys[$k] -ne $zhKeys[$k]) {
+                    Add-Violation 'R1-LangParity' $lf.FullName "Key '$k' type mismatch: zh-CN=$($zhKeys[$k]), $($lf.Name)=$($langKeys[$k])"
+                }
+            }
+            foreach ($k in $langKeys.Keys) {
+                if (-not $zhKeys.ContainsKey($k)) {
+                    Add-Violation 'R1-LangParity' $lf.FullName "Extra key '$k' exists in $($lf.Name) but missing in Strings.zh-CN.xaml"
+                }
+            }
+        } catch {
+            Add-Violation 'R1-LangParity' $lf.FullName "Failed to parse language XAML: $($_.Exception.Message)"
+        }
+    }
+}
+
+# ==============================================================================
 # Collect all defined resource keys across App.xaml and Themes/**/*.xaml
 # ==============================================================================
 $definedKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
@@ -188,6 +239,14 @@ foreach ($xf in $lintedXamlFiles) {
         }
     }
 
+    # Rule 2c: FocusVisualStyle must always use DynamicResource (prevents WPF UnsetValue crash on runtime MergedDictionaries swaps)
+    $staticFocusMatches = [System.Text.RegularExpressions.Regex]::Matches(
+        $clean,
+        '(?:FocusVisualStyle\s*=\s*"|Property\s*=\s*"FocusVisualStyle"\s+Value\s*=\s*")\{StaticResource\s+([^}]+)\}"')
+    foreach ($m in $staticFocusMatches) {
+        Add-Violation 'R2-DynamicFocusVisual' $xf.FullName "FocusVisualStyle must use DynamicResource instead of StaticResource ('$($m.Groups[1].Value)')"
+    }
+
     if ($isDraftLegacyView) {
         continue
     }
@@ -239,6 +298,37 @@ if ($Stage -eq 'Strict') {
             $hexCs = [System.Text.RegularExpressions.Regex]::Matches($text, '"#[0-9A-Fa-f]{6,8}"')
             if ($hexCs.Count -gt 0) {
                 Add-Violation 'R3-HexInVm' $cf.FullName "Found $($hexCs.Count) hex color literal(s) in ViewModel; use Tone enum"
+            }
+        }
+    }
+}
+
+# ==============================================================================
+# Rule 2d: No cross-sibling StaticResource references inside Themes/Controls/*.xaml
+# ==============================================================================
+$controlDir = Join-Path $desktopRoot 'Themes\Controls'
+if (Test-Path $controlDir) {
+    $siblingControlFiles = Get-ChildItem -Path $controlDir -Filter '*.xaml' -File | Where-Object { $_.Name -ine '_All.xaml' }
+    $controlKeyOwners = @{}
+    foreach ($cf in $siblingControlFiles) {
+        try {
+            $keys = Get-XamlKeysAndTypes $cf.FullName
+            foreach ($k in $keys.Keys) {
+                $controlKeyOwners[$k] = $cf.Name
+            }
+        } catch {
+            # XML errors already reported by R2-XamlParse
+        }
+    }
+
+    foreach ($cf in $siblingControlFiles) {
+        $rawText = Get-Content -LiteralPath $cf.FullName -Raw -Encoding UTF8
+        $cleanText = [System.Text.RegularExpressions.Regex]::Replace($rawText, '<!--[\s\S]*?-->', '')
+        $staticRefs = [System.Text.RegularExpressions.Regex]::Matches($cleanText, '\{StaticResource\s+(?:ResourceKey=)?([A-Za-z0-9_.-]+)\s*\}')
+        foreach ($sr in $staticRefs) {
+            $refKey = $sr.Groups[1].Value
+            if ($controlKeyOwners.ContainsKey($refKey) -and $controlKeyOwners[$refKey] -ine $cf.Name) {
+                Add-Violation 'R2-NoCrossSiblingStatic' $cf.FullName "Cross-sibling StaticResource '$refKey' is defined in sibling '$($controlKeyOwners[$refKey])'; promote to Metrics.xaml or use DynamicResource"
             }
         }
     }

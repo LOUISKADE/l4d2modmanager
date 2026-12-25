@@ -71,7 +71,7 @@ public partial class MainWindow : Window
                      && AppAttributionGuard.VerifyVisualWatermarks(navMark, stageMark);
         if (!intact && TamperAlertBanner is not null && TamperAlertMessage is not null)
         {
-            TamperAlertMessage.Text = AppAttributionGuard.TamperAlertText;
+            TamperAlertMessage.Text = AppAttributionGuard.CurrentTamperAlertText;
             TamperAlertBanner.Visibility = Visibility.Visible;
         }
     }

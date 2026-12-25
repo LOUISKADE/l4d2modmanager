@@ -24,6 +24,7 @@ public sealed record ConflictRebuildRequest
     public required Func<IReadOnlyList<OverrideRuleRecord>> LoadOverrideRules { get; init; }
     public required IReadOnlySet<string> IgnoredConflictKeys { get; init; }
     public required IReadOnlyDictionary<string, string> DisplayNameByKey { get; init; }
+    public CampaignPartFamilyMap? CampaignFamilies { get; init; }
 }
 
 public sealed record ConflictRebuildResult
@@ -32,7 +33,9 @@ public sealed record ConflictRebuildResult
     public required long Generation { get; init; }
     public ActiveConflictReportState? ActiveReport { get; init; }
     public IReadOnlyList<ConflictGroupData> Groups { get; init; } = Array.Empty<ConflictGroupData>();
+    public IReadOnlyDictionary<string, List<string>> ActionablePathsByMod { get; init; } = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     public int ActionableConflictCount { get; init; }
+    public int CampaignPartOverlapCount { get; init; }
     public int ConflictModCount { get; init; }
     public double GroupElapsedMs { get; init; }
 }
@@ -46,7 +49,7 @@ public sealed record ConflictRebuildResult
 /// </summary>
 public sealed class ConflictRebuildCoordinator : IDisposable
 {
-    private readonly ConflictGroupingAsyncDelegate _groupConflictsAsync;
+    private readonly ConflictGroupingAsyncDelegate? _customGroupConflictsAsync;
     private readonly object _gate = new();
 
     private CancellationTokenSource? _activeCts;
@@ -55,7 +58,7 @@ public sealed class ConflictRebuildCoordinator : IDisposable
 
     public ConflictRebuildCoordinator(ConflictGroupingAsyncDelegate? groupConflictsAsync = null)
     {
-        _groupConflictsAsync = groupConflictsAsync ?? ConflictGrouping.GroupConflictsAsync;
+        _customGroupConflictsAsync = groupConflictsAsync;
     }
 
     public long CurrentGeneration
@@ -124,41 +127,42 @@ public sealed class ConflictRebuildCoordinator : IDisposable
                 return ConflictGrouping.BuildActiveOverrideMap(rules, request.ActiveReport.PatchModEnabledInReport);
             }, token).ConfigureAwait(false);
 
-            var groups = await _groupConflictsAsync(
-                request.ActiveReport.Report,
-                overrideMap,
-                request.IgnoredConflictKeys,
-                request.DisplayNameByKey,
-                token).ConfigureAwait(false);
+            var groups = _customGroupConflictsAsync is not null
+                ? await _customGroupConflictsAsync(
+                    request.ActiveReport.Report,
+                    overrideMap,
+                    request.IgnoredConflictKeys,
+                    request.DisplayNameByKey,
+                    token).ConfigureAwait(false)
+                : await ConflictGrouping.GroupConflictsAsync(
+                    request.ActiveReport.Report,
+                    overrideMap,
+                    request.IgnoredConflictKeys,
+                    request.DisplayNameByKey,
+                    token,
+                    request.CampaignFamilies).ConfigureAwait(false);
 
-            var (actionableCount, conflictModCount) = await Task.Run(() =>
+            var (actionableCount, campaignOverlapCount, actionablePathsByMod) = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
                 var actionable = 0;
+                var campaignOverlaps = 0;
                 for (var i = 0; i < groups.Count; i++)
                 {
                     var g = groups[i];
+                    if (g.IsCampaignPartOverlap)
+                    {
+                        campaignOverlaps++;
+                    }
+
                     if (g.Providers.Count >= 2 && !g.IsBenign && !g.IsOverridden && !g.IsIgnored)
                     {
                         actionable++;
                     }
                 }
 
-                var mods = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var c in request.ActiveReport.Report.Conflicts)
-                {
-                    if (c.IsMetadata)
-                    {
-                        continue;
-                    }
-
-                    foreach (var p in c.Providers)
-                    {
-                        mods.Add(p.StableKey);
-                    }
-                }
-
-                return (actionable, mods.Count);
+                var pathsByMod = ConflictGrouping.BuildActionablePathsByMod(groups);
+                return (actionable, campaignOverlaps, pathsByMod);
             }, token).ConfigureAwait(false);
 
             sw.Stop();
@@ -192,8 +196,10 @@ public sealed class ConflictRebuildCoordinator : IDisposable
                 Generation = myGeneration,
                 ActiveReport = request.ActiveReport,
                 Groups = groups,
+                ActionablePathsByMod = actionablePathsByMod,
                 ActionableConflictCount = actionableCount,
-                ConflictModCount = conflictModCount,
+                CampaignPartOverlapCount = campaignOverlapCount,
+                ConflictModCount = actionablePathsByMod.Count,
                 GroupElapsedMs = sw.Elapsed.TotalMilliseconds,
             };
         }

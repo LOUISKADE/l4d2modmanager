@@ -63,7 +63,9 @@ public sealed partial class MainViewModel
                 return diskActive.Name;
             }
 
-            return HasInstallation ? "当前自定义配置" : "等待定位游戏目录";
+            return HasInstallation
+                ? Loc.Pick("当前自定义配置", "Custom Active Setup")
+                : Loc.Pick("等待定位游戏目录", "Locating L4D2 Installation");
         }
     }
 
@@ -73,20 +75,20 @@ public sealed partial class MainViewModel
         {
             if (!HasInstallation)
             {
-                return "请先在「插件与诊断」中选择 Left 4 Dead 2 游戏目录";
+                return Loc.Pick("请先在「插件与诊断」中选择 Left 4 Dead 2 游戏目录", "Select your Left 4 Dead 2 folder in Diagnostics");
             }
 
             if (IsReadOnlyMode)
             {
-                return $"只读扫描模式 · 共 {TotalModCount} 项 MOD";
+                return Loc.Pick($"只读扫描模式 · 共 {TotalModCount} 项 MOD", $"Read-only index · {TotalModCount} mods");
             }
 
             if (LastAppliedUtc is { } applied)
             {
-                return $"当前生效 · 上次应用 {applied.ToLocalTime():HH:mm}";
+                return Loc.Pick($"当前生效 · 上次应用 {applied.ToLocalTime():HH:mm}", $"Active · Last applied {applied.ToLocalTime():HH:mm}");
             }
 
-            return $"当前生效 · 共 {TotalModCount} 项本地与工坊 MOD";
+            return Loc.Pick($"当前生效 · 共 {TotalModCount} 项本地与工坊 MOD", $"Active · {TotalModCount} local & Workshop mods");
         }
     }
 

@@ -9,8 +9,8 @@
         <StackPanel Margin="24,20,24,88">
             <!-- Page Header -->
             <StackPanel Margin="0,0,0,16">
-                <TextBlock Text="插件与诊断" Style="{StaticResource Style.Text.Title}" />
-                <TextBlock Text="外观主题与预览图隐私设置、安全屋可插拔插件、数据目录健康、扫描性能遥测与崩溃诊断。"
+                <TextBlock Text="{DynamicResource Str.Diag.Title}" Style="{StaticResource Style.Text.Title}" />
+                <TextBlock Text="{DynamicResource Str.Diag.Subtitle}"
                            Style="{StaticResource Style.Text.Muted}"
                            Margin="0,3,0,0"
                            TextWrapping="Wrap" />
@@ -25,13 +25,52 @@
                                            Size="16"
                                            Foreground="{DynamicResource Brush.Text.Secondary}"
                                            Margin="0,0,8,0" />
-                                <TextBlock Text="外观、设计风格预设与自定义背景" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Diag.AppearanceCardTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                             </StackPanel>
                             <ctrl:Badge DockPanel.Dock="Right"
                                         Tone="Patched"
                                         Text="{Binding CurrentThemeSummary}"
                                         Margin="12,0,0,0" />
                         </DockPanel>
+
+                        <!-- Row 0: Live Bilingual Interface Language Switcher (zh-CN / en-US) -->
+                        <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                Padding="16,12">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource Brush.Surface.Sunken}"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}"
+                                        Padding="2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                     GroupName="DiagLanguage"
+                                                     Content="简体中文"
+                                                     Padding="12,4"
+                                                     IsChecked="{Binding CurrentLanguage, Converter={StaticResource EqToBool}, ConverterParameter=zh-CN, Mode=OneWay}"
+                                                     Command="{Binding SelectLanguageCommand}"
+                                                     CommandParameter="zh-CN" />
+                                        <RadioButton Style="{StaticResource Style.Radio.Segment}"
+                                                     GroupName="DiagLanguage"
+                                                     Content="English"
+                                                     Padding="12,4"
+                                                     Margin="2,0,0,0"
+                                                     IsChecked="{Binding CurrentLanguage, Converter={StaticResource EqToBool}, ConverterParameter=en-US, Mode=OneWay}"
+                                                     Command="{Binding SelectLanguageCommand}"
+                                                     CommandParameter="en-US" />
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="{DynamicResource Str.Diag.LanguageTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.LanguageDesc}"
+                                               Style="{StaticResource Style.Text.Muted}"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
 
                         <!-- Row 1: 16 VibeHub Design Style Preset Theme Gallery -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
@@ -40,10 +79,10 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
                                     <TextBlock DockPanel.Dock="Right"
-                                               Text="16 套结构级独立设计体系实时热切（几何圆角 / 边框投影 / 字体 / 底纹全联动，Ctrl+K 秒切）"
+                                               Text="{DynamicResource Str.Diag.ThemeGalleryHint}"
                                                Style="{StaticResource Style.Text.Caption}"
                                                VerticalAlignment="Center" />
-                                    <TextBlock Text="预设设计风格主题（VibeHub 设计图鉴）"
+                                    <TextBlock Text="{DynamicResource Str.Diag.ThemeGalleryTitle}"
                                                Style="{StaticResource Style.Text.Body}"
                                                FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
@@ -196,24 +235,24 @@
                                                 Command="{Binding ChooseBackgroundImageCommand}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <ctrl:Icon Data="{StaticResource Icon.Cat.Texture}" Size="13" Margin="0,0,6,0" />
-                                                <TextBlock Text="选择背景图片…" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Diag.BgChoose}" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="重置参数"
+                                                Content="{DynamicResource Str.Diag.BgReset}"
                                                 Padding="10,0"
                                                 Margin="8,0,0,0"
                                                 Visibility="{Binding HasCustomBackground, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding ResetBackgroundSettingsCommand}" />
                                         <Button Style="{StaticResource Style.Button.Danger}"
-                                                Content="清除背景"
+                                                Content="{DynamicResource Str.Diag.BgClear}"
                                                 Padding="10,0"
                                                 Margin="8,0,0,0"
                                                 Visibility="{Binding CanClearBackground, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding ClearBackgroundImageCommand}" />
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="自定义背景图片（跨全部主题通用）" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.BgTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                         <TextBlock Text="{Binding CustomBackgroundFileName}"
                                                    Style="{StaticResource Style.Text.Muted}"
                                                    TextWrapping="Wrap"
@@ -256,7 +295,7 @@
                                                         Background="{DynamicResource Brush.Surface.Raised}"
                                                         BorderBrush="{DynamicResource Brush.Stroke.Default}"
                                                         BorderThickness="{DynamicResource Dpi.Hairline}">
-                                                    <TextBlock Text="实时主题融合预览"
+                                                    <TextBlock Text="{DynamicResource Str.Diag.LivePreviewLabel}"
                                                                Style="{StaticResource Style.Text.Caption}"
                                                                Foreground="{DynamicResource Brush.Text.Primary}" />
                                                 </Border>
@@ -275,14 +314,14 @@
                                                     <StackPanel Orientation="Horizontal">
                                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                                      GroupName="BgStretch"
-                                                                     Content="铺满裁切"
+                                                                     Content="{DynamicResource Str.Diag.StretchFillCrop}"
                                                                      Padding="10,3"
                                                                      IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=UniformToFill, Mode=OneWay}"
                                                                      Command="{Binding SelectBackgroundStretchCommand}"
                                                                      CommandParameter="UniformToFill" />
                                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                                      GroupName="BgStretch"
-                                                                     Content="完整适应"
+                                                                     Content="{DynamicResource Str.Diag.StretchFit}"
                                                                      Padding="10,3"
                                                                      Margin="2,0,0,0"
                                                                      IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=Uniform, Mode=OneWay}"
@@ -290,7 +329,7 @@
                                                                      CommandParameter="Uniform" />
                                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                                      GroupName="BgStretch"
-                                                                     Content="拉伸填充"
+                                                                     Content="{DynamicResource Str.Diag.StretchStretch}"
                                                                      Padding="10,3"
                                                                      Margin="2,0,0,0"
                                                                      IsChecked="{Binding BackgroundStretchKey, Converter={StaticResource EqToBool}, ConverterParameter=Fill, Mode=OneWay}"
@@ -298,7 +337,7 @@
                                                                      CommandParameter="Fill" />
                                                     </StackPanel>
                                                 </Border>
-                                                <TextBlock Text="铺放模式"
+                                                <TextBlock Text="{DynamicResource Str.Diag.BgStretchLabel}"
                                                            Style="{StaticResource Style.Text.BodyS}"
                                                            FontWeight="SemiBold"
                                                            VerticalAlignment="Center" />
@@ -320,7 +359,7 @@
                                                 <StackPanel Grid.Row="0" Grid.Column="0">
                                                     <DockPanel Margin="0,0,0,2">
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
-                                                        <TextBlock Text="背景图片可见度" Style="{StaticResource Style.Text.Caption}" />
+                                                        <TextBlock Text="{DynamicResource Str.Diag.BgOpacityLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.10" Maximum="1.00" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
                                                             Value="{Binding BackgroundOpacity, Mode=TwoWay}" />
@@ -330,7 +369,7 @@
                                                 <StackPanel Grid.Row="0" Grid.Column="2">
                                                     <DockPanel Margin="0,0,0,2">
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundScrimOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
-                                                        <TextBlock Text="主题底色融合遮罩" Style="{StaticResource Style.Text.Caption}" />
+                                                        <TextBlock Text="{DynamicResource Str.Diag.BgScrimLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.00" Maximum="0.85" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
                                                             Value="{Binding BackgroundScrimOpacity, Mode=TwoWay}" />
@@ -340,7 +379,7 @@
                                                 <StackPanel Grid.Row="2" Grid.Column="0">
                                                     <DockPanel Margin="0,0,0,2">
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
-                                                        <TextBlock Text="卡片与侧栏不透明度" Style="{StaticResource Style.Text.Caption}" />
+                                                        <TextBlock Text="{DynamicResource Str.Diag.BgPanelLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0.65" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
                                                             Value="{Binding BackgroundPanelOpacity, Mode=TwoWay}" />
@@ -350,7 +389,7 @@
                                                 <StackPanel Grid.Row="2" Grid.Column="2">
                                                     <DockPanel Margin="0,0,0,2">
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurText}" Style="{StaticResource Style.Text.Mono}" FontSize="{StaticResource FontSize.Caption}" />
-                                                        <TextBlock Text="背景柔化模糊（零 Effect）" Style="{StaticResource Style.Text.Caption}" />
+                                                        <TextBlock Text="{DynamicResource Str.Diag.BgBlurLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
                                                     <Slider Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="2" SmallChange="2" LargeChange="4"
                                                             Value="{Binding BackgroundBlurRadius, Mode=TwoWay}" />
@@ -377,14 +416,14 @@
                                     <StackPanel Orientation="Horizontal">
                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                      GroupName="DiagPreviewMode"
-                                                     Content="彩色"
+                                                     Content="{DynamicResource Str.Diag.PreviewColor}"
                                                      Padding="12,4"
                                                      IsChecked="{Binding CurrentPreviewMode, Converter={StaticResource EqToBool}, ConverterParameter=Color, Mode=OneWay}"
                                                      Command="{Binding SelectPreviewModeCommand}"
                                                      CommandParameter="Color" />
                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                      GroupName="DiagPreviewMode"
-                                                     Content="柔和（默认）"
+                                                     Content="{DynamicResource Str.Diag.PreviewSoft}"
                                                      Padding="12,4"
                                                      Margin="2,0,0,0"
                                                      IsChecked="{Binding CurrentPreviewMode, Converter={StaticResource EqToBool}, ConverterParameter=Soft, Mode=OneWay}"
@@ -392,7 +431,7 @@
                                                      CommandParameter="Soft" />
                                         <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                      GroupName="DiagPreviewMode"
-                                                     Content="隐私"
+                                                     Content="{DynamicResource Str.Diag.PreviewPrivacy}"
                                                      Padding="12,4"
                                                      Margin="2,0,0,0"
                                                      IsChecked="{Binding CurrentPreviewMode, Converter={StaticResource EqToBool}, ConverterParameter=Privacy, Mode=OneWay}"
@@ -401,8 +440,8 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="MOD 预览图模式" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
-                                    <TextBlock Text="柔和模式默认压暗高饱和预览图，悬停/选中淡出；隐私模式强制 8px 原生糊化，按住 Alt 可临时看清。"
+                                    <TextBlock Text="{DynamicResource Str.Diag.PreviewModeTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.PreviewModeDesc}"
                                                Style="{StaticResource Style.Text.Muted}"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
@@ -418,8 +457,8 @@
                                             Tone="Neutral"
                                             Text="{Binding ReducedMotionStatusText}" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="减少动效" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
-                                    <TextBlock Text="跟随 Windows 系统「显示动画」辅助功能设置；关闭系统动画时所有界面过渡时长自动归零。"
+                                    <TextBlock Text="{DynamicResource Str.Diag.ReducedMotionTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.ReducedMotionDesc}"
                                                Style="{StaticResource Style.Text.Muted}"
                                                Margin="0,2,0,0" />
                                 </StackPanel>
@@ -447,13 +486,13 @@
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
-                                    <ctrl:Badge DockPanel.Dock="Right" Tone="Neutral" Text="零 VAC 风险" />
+                                    <ctrl:Badge DockPanel.Dock="Right" Tone="Neutral" Text="{DynamicResource Str.Diag.ZeroVacBadge}" />
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ctrl:Icon Data="{StaticResource Icon.Plug}"
                                                    Size="16"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="安全屋插件舱" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.PluginBayTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
 
@@ -475,7 +514,7 @@
                                                           Command="{Binding ToggleVmtFixPluginCommand}" />
                                             </StackPanel>
                                             <StackPanel Margin="0,0,12,0">
-                                                <TextBlock Text="VMT 材质着色器修复 MOD" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{DynamicResource Str.Diag.VmtFixTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                                 <TextBlock Text="{Binding VmtFixStatusSummary}"
                                                            Style="{StaticResource Style.Text.Muted}"
                                                            TextWrapping="Wrap"
@@ -494,14 +533,14 @@
                                                 </StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource Style.Button.Ghost}"
-                                                    Content="重新扫描更新"
+                                                    Content="{DynamicResource Str.Diag.RescanUpdate}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding InstallVmtFixPluginCommand}" />
                                             <Button Style="{StaticResource Style.Button.Danger}"
-                                                    Content="拔除"
+                                                    Content="{DynamicResource Str.Diag.RemovePlugin}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
@@ -539,8 +578,8 @@
                                                           Command="{Binding ToggleCoopFastJoinPluginCommand}" />
                                             </StackPanel>
                                             <StackPanel Margin="0,0,12,0">
-                                                <TextBlock Text="联机秒进防卡顿配置 (CFG)" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
-                                                <TextBlock Text="向 autoexec.cfg / listenserver.cfg 安全写入带起止标记块的连接参数，拔除即完整还原。注：游戏内提速效果未实测。"
+                                                <TextBlock Text="{DynamicResource Str.Diag.CoopCfgTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{DynamicResource Str.Diag.CoopCfgDesc}"
                                                            Style="{StaticResource Style.Text.Muted}"
                                                            TextWrapping="Wrap"
                                                            Margin="0,2,0,0" />
@@ -579,7 +618,7 @@
                                                 </StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource Style.Button.Danger}"
-                                                    Content="拔除还原"
+                                                    Content="{DynamicResource Str.Diag.CoopCfgRemove}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
@@ -617,7 +656,7 @@
                                                           Command="{Binding ToggleLocalStagingPluginCommand}" />
                                             </StackPanel>
                                             <StackPanel Margin="0,0,12,0">
-                                                <TextBlock Text="本地化免热加载代理 (NTFS 硬链接)" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{DynamicResource Str.Diag.LocalStagingTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                                 <TextBlock Text="{Binding LocalStagingStatusSummary}"
                                                            Style="{StaticResource Style.Text.Muted}"
                                                            TextWrapping="Wrap"
@@ -627,13 +666,13 @@
 
                                         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                             <Button Style="{StaticResource Style.Button.Ghost}"
-                                                    Content="同步最新工坊硬链接"
+                                                    Content="{DynamicResource Str.Diag.LocalStagingSync}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding SyncLocalStagingPluginCommand}" />
                                             <Button Style="{StaticResource Style.Button.Danger}"
-                                                    Content="一键还原标准工坊模式"
+                                                    Content="{DynamicResource Str.Diag.LocalStagingRestore}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
@@ -662,7 +701,7 @@
                                                           Command="{Binding ToggleVpkBundlePluginCommand}" />
                                             </StackPanel>
                                             <StackPanel Margin="0,0,12,0">
-                                                <TextBlock Text="外观 / 音效 VPK 合包加速引擎" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{DynamicResource Str.Diag.VpkBundleTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                                 <TextBlock Text="{Binding VpkBundleStatusSummary}"
                                                            Style="{StaticResource Style.Text.Muted}"
                                                            TextWrapping="Wrap"
@@ -672,13 +711,13 @@
 
                                         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                             <Button Style="{StaticResource Style.Button.Ghost}"
-                                                    Content="重新合包"
+                                                    Content="{DynamicResource Str.Diag.VpkBundleRebuild}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding BuildVpkBundlesCommand}" />
                                             <Button Style="{StaticResource Style.Button.Danger}"
-                                                    Content="一键拆包还原"
+                                                    Content="{DynamicResource Str.Diag.VpkBundleUnpack}"
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
@@ -710,7 +749,7 @@
                                                    Size="15"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="启动提速参数与 32 位内存健康度" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.LaunchMemoryTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
 
@@ -721,23 +760,23 @@
                                     <StackPanel>
                                         <WrapPanel Margin="0,0,0,8">
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                      Content="跳过开场动画 (-novid，省 12~14 秒)"
+                                                      Content="{DynamicResource Str.Diag.LaunchNovid}"
                                                       IsChecked="{Binding LaunchSkipIntro, Mode=TwoWay}"
                                                       Margin="0,0,16,6" />
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                      Content="开启控制台 (-console)"
+                                                      Content="{DynamicResource Str.Diag.LaunchConsole}"
                                                       IsChecked="{Binding LaunchEnableConsole, Mode=TwoWay}"
                                                       Margin="0,0,16,6" />
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                      Content="高优先级 (-high)"
+                                                      Content="{DynamicResource Str.Diag.LaunchHigh}"
                                                       IsChecked="{Binding LaunchHighPriority, Mode=TwoWay}"
                                                       Margin="0,0,16,6" />
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                      Content="低血腥省内存 (-lv)"
+                                                      Content="{DynamicResource Str.Diag.LaunchLv}"
                                                       IsChecked="{Binding LaunchLowViolence, Mode=TwoWay}"
                                                       Margin="0,0,16,6" />
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                      Content="排错日志模式 (-condebug)"
+                                                      Content="{DynamicResource Str.Diag.LaunchCondebug}"
                                                       ToolTip="仅在排查闪退时开启，平时保持关闭可避免 console.log 膨胀"
                                                       IsChecked="{Binding LaunchInDebugMode, Mode=TwoWay}"
                                                       Margin="0,0,0,6" />
@@ -771,7 +810,7 @@
                                                 HorizontalAlignment="Left"
                                                 Margin="0,8,0,0"
                                                 Padding="10,0"
-                                                Content="一键停用损坏与无效占位包"
+                                                Content="{DynamicResource Str.Diag.CleanupBrokenBtn}"
                                                 IsEnabled="{Binding IsNotBusy}"
                                                 Visibility="{Binding HasBrokenOrPlaceholderMods, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding CleanupBrokenPlaceholdersCommand}" />
@@ -792,16 +831,16 @@
                                 <DockPanel Margin="16,12,16,12">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="检查未完成操作"
+                                                Content="{DynamicResource Str.Diag.CheckRecoveryBtn}"
                                                 Padding="10,0"
                                                 Command="{Binding InspectStartupRecoveryNowCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="测写权限"
+                                                Content="{DynamicResource Str.Diag.TestWriteBtn}"
                                                 Padding="10,0"
                                                 Margin="6,0,0,0"
                                                 Command="{Binding RunWriteCheckCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="更改目录…"
+                                                Content="{DynamicResource Str.Diag.ChangeFolderBtn}"
                                                 Padding="10,0"
                                                 Margin="6,0,0,0"
                                                 Command="{Binding ChooseGameFolderCommand}" />
@@ -811,9 +850,34 @@
                                                    Size="16"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="数据与环境健康" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.HealthTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
+
+                                <!-- v3.4 Ignored Zombie Game Process Notice Banner (only visible when zombie PID(s) ignored) -->
+                                <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                        Padding="16,10"
+                                        Visibility="{Binding HasIgnoredZombieProcesses, Converter={StaticResource BoolToVis}}">
+                                    <Border Padding="10,8"
+                                            Background="{DynamicResource Brush.Signal.Patched.Soft}"
+                                            BorderBrush="{DynamicResource Brush.Signal.Patched.Line}"
+                                            BorderThickness="{DynamicResource Dpi.Hairline}"
+                                            CornerRadius="{DynamicResource Theme.Radius.S}">
+                                        <DockPanel>
+                                            <ctrl:Icon DockPanel.Dock="Left"
+                                                       Data="{StaticResource Icon.Info}"
+                                                       Size="14"
+                                                       Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
+                                                       VerticalAlignment="Top"
+                                                       Margin="0,2,8,0" />
+                                            <TextBlock Text="{Binding ZombieProcessStatusText}"
+                                                       Style="{StaticResource Style.Text.BodyS}"
+                                                       Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
+                                                       TextWrapping="Wrap" />
+                                        </DockPanel>
+                                    </Border>
+                                </Border>
 
                                 <!-- Data Root Row -->
                                 <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
@@ -827,15 +891,15 @@
                                                             ShowDot="True"
                                                             Margin="0,0,8,0" />
                                                 <Button Style="{StaticResource Style.Button}"
-                                                        Content="打开"
+                                                        Content="{DynamicResource Str.Diag.OpenBtn}"
                                                         Padding="10,0"
                                                         Command="{Binding OpenDataDirectoryCommand}" />
                                             </StackPanel>
                                             <StackPanel Margin="0,0,10,0">
-                                                <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold">
-                                                    <Run Text="数据目录 · " />
-                                                    <Run Text="{Binding DataRootModeText, Mode=OneWay}" />
-                                                </TextBlock>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{DynamicResource Str.Diag.DataDirPrefix}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding DataRootModeText}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                                </StackPanel>
                                                 <TextBlock Text="{Binding DataRootPathText}"
                                                            Style="{StaticResource Style.Text.Mono}"
                                                            TextWrapping="Wrap"
@@ -868,7 +932,7 @@
                                                     ShowDot="True"
                                                     VerticalAlignment="Top" />
                                         <StackPanel Margin="0,0,10,0">
-                                            <TextBlock Text="游戏目录与写入权限" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{DynamicResource Str.Diag.GameDirTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                             <TextBlock Text="{Binding InstallRootText}"
                                                        Style="{StaticResource Style.Text.Mono}"
                                                        TextWrapping="Wrap"
@@ -876,7 +940,7 @@
                                             <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,4,0,0" TextWrapping="Wrap">
                                                 <Run Text="Build " />
                                                 <Run Text="{Binding BuildIdText, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
-                                                <Run Text="  ·  账号 " />
+                                                <Run Text="  ·  ID " />
                                                 <Run Text="{Binding AccountText, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                                 <Run Text="  ·  " />
                                                 <Run Text="{Binding WriteCapabilityText, Mode=OneWay}" />
@@ -890,7 +954,7 @@
                                         BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                         Padding="16,11">
                                     <StackPanel>
-                                        <TextBlock Text="SQLite 索引库与扫描遥测 ([perf])" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.IndexTelemetryTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
                                         <TextBlock Text="{Binding DatabasePathText}"
                                                    Style="{StaticResource Style.Text.Mono}"
                                                    TextWrapping="Wrap"
@@ -934,7 +998,7 @@
                                                    Size="16"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="崩溃与运行诊断" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.CrashTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
 
@@ -978,7 +1042,7 @@
                                         </Border>
 
                                         <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                                  Content="启动游戏时自动开启官方诊断日志 (-condebug -conclearlog +developer 1)"
+                                                  Content="{DynamicResource Str.Diag.DebugLaunchCheckbox}"
                                                   IsChecked="{Binding LaunchInDebugMode}"
                                                   Margin="0,0,0,12" />
 
@@ -989,11 +1053,11 @@
                                                     Command="{Binding RunManualCrashDiagnosisCommand}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <ctrl:Icon Data="{StaticResource Icon.Search}" Size="13" Margin="0,0,5,0" />
-                                                    <TextBlock Text="扫描当前日志" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{DynamicResource Str.Diag.ScanLogsBtn}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource Style.Button}"
-                                                    Content="查看完整报告"
+                                                    Content="{DynamicResource Str.Diag.ViewReportBtn}"
                                                     Padding="10,0"
                                                     Margin="0,0,6,6"
                                                     IsEnabled="{Binding HasLatestCrashReport}"
@@ -1004,7 +1068,7 @@
                                                     Command="{Binding ExportLatestCrashReportCommand}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <ctrl:Icon Data="{StaticResource Icon.Package}" Size="13" Margin="0,0,5,0" />
-                                                    <TextBlock Text="导出诊断包 (.zip)" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{DynamicResource Str.Diag.ExportCrashZipBtn}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource Style.Button.Ghost}"
@@ -1014,7 +1078,7 @@
                                                     Command="{Binding CopyCrashSummaryCommand}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <ctrl:Icon Data="{StaticResource Icon.Copy}" Size="13" Margin="0,0,5,0" />
-                                                    <TextBlock Text="复制摘要" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{DynamicResource Str.Diag.CopySummaryBtn}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
                                             <Button Style="{StaticResource Style.Button.Ghost}"
@@ -1061,7 +1125,7 @@
                                                    Size="16"
                                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                                    Margin="0,0,8,0" />
-                                        <TextBlock Text="工坊与本地能力状态 (D / P / R)" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Diag.CapabilitiesTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </DockPanel>
                                 <ItemsControl ItemsSource="{Binding Capabilities}">
@@ -1112,7 +1176,7 @@
                                                Size="16"
                                                Foreground="{DynamicResource Brush.Text.Secondary}"
                                                Margin="0,0,8,0" />
-                                    <TextBlock Text="实时诊断日志" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str.Diag.LogsTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                                 </StackPanel>
                                 <Border Margin="16,0,16,14" Padding="10,8" Style="{StaticResource Style.Border.Sunken}">
                                     <ScrollViewer MaxHeight="200" VerticalScrollBarVisibility="Auto">
@@ -1142,7 +1206,7 @@
                             Style="{StaticResource Style.Button}"
                             VerticalAlignment="Center"
                             Margin="16,0,0,0"
-                            Content="查看正版声明"
+                            Content="{DynamicResource Str.Diag.ViewAttributionBtn}"
                             Command="{Binding ShowAttributionNoticeCommand}" />
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -1154,7 +1218,7 @@
                                        Style="{StaticResource Style.Text.TitleS}"
                                        VerticalAlignment="Center" />
                             <ctrl:Badge Tone="Ok"
-                                        Text="v3.3.0 正版免费"
+                                        Text="{DynamicResource Str.Diag.AttributionBadge}"
                                         Margin="10,0,0,0"
                                         VerticalAlignment="Center" />
                         </StackPanel>

@@ -38,6 +38,9 @@ public sealed record LibraryScanRequest
 
     /// <summary>单轮作用域 VPK 目录缓存条目预算（默认 250,000，离开扫描作用域立即释放）。</summary>
     public long MaxCachedEntriesBudget { get; init; } = CachingVpkReader.DefaultMaxCachedEntriesBudget;
+
+    /// <summary>v3.4：用户已加入白名单的非标准 VPK 工坊分发包键集合（在冲突分析中安全跳过且不计入未检查坏包）。</summary>
+    public IReadOnlySet<string>? WhitelistedNonVpkKeys { get; init; }
 }
 
 /// <summary>单轮模组库扫描完整结果（纯数据契约，供桌面端薄委托与单元测试直接断言）。</summary>
@@ -426,7 +429,8 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                     titleByKey: preConflict.TitleByKey,
                     cancellationToken: cancellationToken,
                     preDiscovered: preConflict.Discovery,
-                    preReadAddonList: preConflict.Baseline);
+                    preReadAddonList: preConflict.Baseline,
+                    whitelistedNonVpkKeys: request.WhitelistedNonVpkKeys);
                 return (rep, rep.BuildResourcePathsByMod());
             }, cancellationToken).ConfigureAwait(false);
         }

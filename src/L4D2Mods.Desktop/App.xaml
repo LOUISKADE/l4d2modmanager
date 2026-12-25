@@ -18,6 +18,8 @@
                 <ResourceDictionary Source="Themes/Controls/_All.xaml" />
                 <!-- [5] BackgroundSurfaceSlot = 5 (empty when no wallpaper; translucent surface brushes when custom background is active) -->
                 <ResourceDictionary />
+                <!-- [6] LanguageSlot = 6 (runtime live i18n swap slot: Strings.zh-CN.xaml / Strings.en-US.xaml) -->
+                <ResourceDictionary Source="Themes/Strings.zh-CN.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <conv:BoolToVisibilityConverter x:Key="BoolToVis" />

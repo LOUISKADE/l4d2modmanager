@@ -63,6 +63,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly List<ModItemViewModel> _allMods = new();
     private readonly List<ConflictItemViewModel> _allConflicts = new();
     private readonly HashSet<string> _ignoredConflictKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _whitelistedNonVpkKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _manualCampaignFamilyGroups = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _overrideApplyGate = new(1, 1);
 
     private ProfileLoadOutcome? _lastProfileLoadOutcome;
@@ -96,6 +98,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>跨全主题通用的自定义背景图片服务。</summary>
     internal CustomBackgroundService BackgroundService { get; }
 
+    /// <summary>v3.4 运行时中英双语热切换服务。</summary>
+    internal LocalizationService LocalizationService { get; }
+
     public MainViewModel() : this(
         conflictAnalyzer: null,
         workspaceStateStore: null,
@@ -115,7 +120,8 @@ public sealed partial class MainViewModel : ObservableObject
         themeService: null,
         previewModeService: null,
         workDirectory: null,
-        backgroundService: null)
+        backgroundService: null,
+        localizationService: null)
     {
     }
 
@@ -138,7 +144,8 @@ public sealed partial class MainViewModel : ObservableObject
         ThemeService? themeService = null,
         PreviewModeService? previewModeService = null,
         string? workDirectory = null,
-        CustomBackgroundService? backgroundService = null)
+        CustomBackgroundService? backgroundService = null,
+        LocalizationService? localizationService = null)
     {
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
@@ -153,12 +160,23 @@ public sealed partial class MainViewModel : ObservableObject
         ThemeService = themeService ?? new ThemeService();
         PreviewModeService = previewModeService ?? new PreviewModeService();
         BackgroundService = backgroundService ?? new CustomBackgroundService();
+        LocalizationService = localizationService ?? new LocalizationService();
         BackgroundService.AttachThemeService(ThemeService);
         var currentApp = System.Windows.Application.Current;
         if (backgroundService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
         {
             BackgroundService.ApplySavedSettings();
         }
+        if (localizationService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
+        {
+            LocalizationService.ApplySavedLanguage();
+        }
+        else
+        {
+            Loc.CurrentLanguage = LocalizationService.CurrentLanguage;
+        }
+        LocalizationService.LanguageChanged += OnLanguageChanged;
+        _gameRunStatusText = Loc.Get("Status.GameNotRunning");
         _dialogService = dialogService ?? new ModalDialogService(Confirm, DispatchToUi);
         _shellService = shellService ?? new ShellService();
         _fileDialogService = fileDialogService ?? new FileDialogService();
@@ -258,11 +276,8 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIsGameRunningChanged(bool value)
     {
         OnPropertyChanged(nameof(PendingSummaryText));
-        // 游戏运行状态变化时实时同步冲突混搭矩阵的锁定态（§6.7）
-        if (_allConflicts.Count > 0)
-        {
-            RebuildConflictSubjects(allowReorder: false);
-        }
+        // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态
+        RebuildConflictSubjectsIfNonEmpty(allowReorder: false);
     }
 
     // ==================== STATS ====================
@@ -302,6 +317,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         _previewCoordinator.CancelActivePreview();
+        CancelActiveWhitelistRefresh();
         _conflictRebuildCoordinator.CancelActive();
         var lease = BeginBusy("load-index", "正在定位 Left 4 Dead 2 安装与索引库…");
         StatusLine = "正在扫描…";
@@ -318,9 +334,9 @@ public sealed partial class MainViewModel : ObservableObject
             var probeMs = swProbe.Elapsed.TotalMilliseconds;
             _lastDetection = detection;
 
-            SteamRootText = detection.SteamRoot ?? "未检测到 Steam";
+            SteamRootText = detection.SteamRoot ?? Loc.Pick("未检测到 Steam", "Steam not detected");
             IsGameRunning = detection.GameRunState == GameRunState.Running;
-            GameRunStatusText = IsGameRunning ? "L4D2 运行中" : "游戏未运行";
+            GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
             AccountText = detection.Account.IsKnown
                 ? $"{detection.Account.SteamId64} ({detection.Account.Confidence})"
                 : "账号未知";
@@ -385,6 +401,19 @@ public sealed partial class MainViewModel : ObservableObject
             UpdateBusy(lease, "正在执行单轮目录发现、SQLite 增量索引与 VPK 冲突分析…");
 
             var cachedWorkshopMeta = _workshopClient.LoadCache();
+            // 预读该安装目录的白名单非 VPK 集合，使本轮冲突分析直接安全跳过白名单工坊包（不报未检查坏包警告）
+            var preloadedWhitelist = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var preWs = _workspaceStateStore.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy: false);
+                if (preWs.Snapshot?.WhitelistedNonVpkKeys is { Count: > 0 } wl)
+                {
+                    foreach (var k in wl) preloadedWhitelist.Add(k);
+                }
+            }
+            catch
+            {
+            }
 
             // D2 薄委托：热刷新走 SQLite VPK 条目缓存 + 多核并行，大幅缩短 100+ MOD 库刷新延迟。
             var scanOutcome = await _scanCoordinator.ScanAsync(new LibraryScanRequest
@@ -395,6 +424,7 @@ public sealed partial class MainViewModel : ObservableObject
                 ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
                 VerifyDigests = false,
                 MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4),
+                WhitelistedNonVpkKeys = preloadedWhitelist.Count > 0 ? preloadedWhitelist : null,
             });
 
             var indexResult = scanOutcome.IndexResult;
@@ -496,6 +526,46 @@ public sealed partial class MainViewModel : ObservableObject
                 foreach (var k in savedWorkspace.IgnoredConflictKeys)
                 {
                     _ignoredConflictKeys.Add(k);
+                }
+
+                _whitelistedNonVpkKeys.Clear();
+                foreach (var k in savedWorkspace.WhitelistedNonVpkKeys)
+                {
+                    _whitelistedNonVpkKeys.Add(k);
+                }
+
+                _manualCampaignFamilyGroups.Clear();
+                foreach (var g in savedWorkspace.ManualCampaignFamilyGroups)
+                {
+                    _manualCampaignFamilyGroups.Add(g);
+                }
+
+                var prunedStaleWhitelistCount = 0;
+                foreach (var m in _allMods)
+                {
+                    if (_whitelistedNonVpkKeys.Contains(m.StableKey))
+                    {
+                        if (m.IsNonVpkArchive)
+                        {
+                            m.IsPersistedInNonVpkWhitelist = true;
+                        }
+                        else
+                        {
+                            // R-02：该条目已变为正常可读 VPK 或标准坏包，自动清理过期白名单键，防止静默漏检与隐藏退订入口
+                            _whitelistedNonVpkKeys.Remove(m.StableKey);
+                            m.IsPersistedInNonVpkWhitelist = false;
+                            prunedStaleWhitelistCount++;
+                        }
+                    }
+                    else
+                    {
+                        m.IsPersistedInNonVpkWhitelist = false;
+                    }
+                }
+
+                if (prunedStaleWhitelistCount > 0)
+                {
+                    DiagnosticLogs.Add($"[whitelist] 已自动清理 {prunedStaleWhitelistCount} 项不再为非 VPK 容器的过期白名单记录。");
                 }
 
                 if (savedWorkspace.DraftOverrides.Count > 0)
@@ -666,6 +736,7 @@ public sealed partial class MainViewModel : ObservableObject
         _lastConflictReport = null;
         _targetGuard.MarkNoTrustedSnapshot(nextInstallation, isIndexReadOnly, indexReadOnlyReason);
         _previewCoordinator.ClearReport(nextInstallation?.InstallRoot);
+        CancelActiveWhitelistRefresh();
         _conflictRebuildCoordinator.CancelActive();
         _modSearchDebouncer.CancelPending();
         _conflictSearchDebouncer.CancelPending();
@@ -690,6 +761,8 @@ public sealed partial class MainViewModel : ObservableObject
             _allMods.Clear();
             _allConflicts.Clear();
             _ignoredConflictKeys.Clear();
+            _whitelistedNonVpkKeys.Clear();
+            _manualCampaignFamilyGroups.Clear();
             FilteredMods.Clear();
             FilteredConflicts.Clear();
             ConflictSubjects.Clear();
@@ -771,7 +844,7 @@ public sealed partial class MainViewModel : ObservableObject
         EnabledModCount = _allMods.Count(m => m.DraftEnabled);
         WorkshopModCount = _allMods.Count(m => m.Source == ModSource.Workshop);
         LocalModCount = _allMods.Count(m => m.Source == ModSource.Local);
-        BrokenModCount = _allMods.Count(m => m.HasProblem);
+        BrokenModCount = _allMods.Count(m => m.HasEffectiveProblem);
         RemoteUpdateCount = _allMods.Count(m => m.HasRemoteUpdate);
 
         var bytes = _allMods.Sum(m => m.Mod.TotalBytes);
@@ -789,8 +862,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        CancelActiveWhitelistRefresh();
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
+        LocalizationService.LanguageChanged -= OnLanguageChanged;
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();
@@ -816,8 +891,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        CancelActiveWhitelistRefresh();
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
+        LocalizationService.LanguageChanged -= OnLanguageChanged;
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();

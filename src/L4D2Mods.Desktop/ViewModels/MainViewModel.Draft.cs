@@ -39,9 +39,11 @@ public sealed partial class MainViewModel
 
     public string PendingSummaryText =>
         (HasPendingProfile ? $"{PendingProfileBannerText}  ·  " : string.Empty) +
-        $"待应用更改：{PendingChangeCount} 项（启用 +{PendingEnableCount} / 停用 -{PendingDisableCount}）" +
+        Loc.Pick(
+            $"待应用更改：{PendingChangeCount} 项（启用 +{PendingEnableCount} / 停用 -{PendingDisableCount}）",
+            $"Pending changes: {PendingChangeCount} (Enable +{PendingEnableCount} / Disable -{PendingDisableCount})") +
         (string.IsNullOrWhiteSpace(WorkspacePersistenceStatusText) ? string.Empty : $"  ·  {WorkspacePersistenceStatusText}") +
-        (IsGameRunning ? "  ·  游戏运行中，退出后可应用" : string.Empty);
+        (IsGameRunning ? Loc.Pick("  ·  游戏运行中，退出后可应用", "  ·  Game running, exit to apply") : string.Empty);
 
     partial void OnPendingChangeCountChanged(int value)
     {
@@ -158,6 +160,8 @@ public sealed partial class MainViewModel
             InstallRoot = _installation is null ? null : GameInstallation.NormalizeInstallRoot(_installation.InstallRoot),
             DraftOverrides = drafts,
             IgnoredConflictKeys = _ignoredConflictKeys.OrderBy(k => k, StringComparer.Ordinal).ToList(),
+            WhitelistedNonVpkKeys = _whitelistedNonVpkKeys.OrderBy(k => k, StringComparer.Ordinal).ToList(),
+            ManualCampaignFamilyGroups = _manualCampaignFamilyGroups.OrderBy(k => k, StringComparer.Ordinal).ToList(),
         };
     }
 
@@ -347,11 +351,13 @@ public sealed partial class MainViewModel
             return;
         }
 
-        // 允许新的草稿预检取消并取代在途旧预检，但绝不与其他扫描/写入操作并行。
+        // 允许新的草稿预检取消并取代在途旧预检及白名单磁盘刷新，但绝不与其他扫描/写入操作并行。
         if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
         {
             return;
         }
+
+        CancelActiveWhitelistRefresh();
 
         var installation = guard.Installation;
         var overrides = _allMods.ToDictionary(m => m.StableKey, m => m.DraftEnabled, StringComparer.Ordinal);
@@ -359,12 +365,16 @@ public sealed partial class MainViewModel
         var patchModDraftEnabled = _allMods.FirstOrDefault(m =>
             string.Equals(m.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase))?.DraftEnabled == true;
 
+        IConflictAnalyzer analyzerToUse = _usesDefaultConflictAnalyzer && _whitelistedNonVpkKeys.Count > 0
+            ? new WhitelistedConflictAnalyzerAdapter(new HashSet<string>(_whitelistedNonVpkKeys, StringComparer.Ordinal))
+            : _conflictAnalyzer;
+
         var runResult = await _previewCoordinator.RunPreviewAsync(
             installation,
             overrides,
             titles,
             patchModDraftEnabled,
-            _conflictAnalyzer,
+            analyzerToUse,
             _busyCoordinator);
 
         if (runResult.Outcome == DraftPreviewOutcome.Applied && runResult.AppliedState is { } applied)
@@ -509,5 +519,30 @@ public sealed partial class MainViewModel
         {
             EndBusy(ref lease);
         }
+    }
+
+    private sealed class WhitelistedConflictAnalyzerAdapter : IConflictAnalyzer
+    {
+        private readonly IReadOnlySet<string> _whitelist;
+        private readonly ConflictAnalyzer _inner = new();
+
+        public WhitelistedConflictAnalyzerAdapter(IReadOnlySet<string> whitelist)
+        {
+            _whitelist = whitelist;
+        }
+
+        public ConflictReport Analyze(
+            GameInstallation installation,
+            IReadOnlyDictionary<string, bool>? enabledOverrides = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            CancellationToken cancellationToken = default) =>
+            _inner.Analyze(
+                installation,
+                enabledOverrides,
+                titleByKey,
+                preDiscovered: null,
+                preReadAddonList: null,
+                cancellationToken: cancellationToken,
+                whitelistedNonVpkKeys: _whitelist);
     }
 }

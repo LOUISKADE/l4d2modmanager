@@ -87,6 +87,23 @@ public static class AppAttributionGuard
     public static string AntiResaleNotice { get; } = Decode(AntiResaleNoticeMasked, 0x3D);
     public static string TamperAlertText { get; } = Decode(TamperAlertTextMasked, 0xC7);
 
+    // 英文态同步派生自已校验的核心品牌标识（不弱化主 SHA-256 自检；紧凑排版避免 212px 侧栏截断）
+    public static string WatermarkStampEn => $"Free & Open · Bilibili: {ExtractCreatorHandle()}";
+    public static string AntiResaleNoticeEn =>
+        $"Published free & open source by Bilibili: {ExtractCreatorHandle()}. There is NO paid version or license key. If you paid for this app, request a refund and report the reseller!";
+    public static string TamperAlertTextEn =>
+        $"Attribution or watermark tampering detected! Official releases are 100% free & open source from Bilibili: {ExtractCreatorHandle()} and GitHub.";
+
+    public static string CurrentWatermarkStamp => Loc.IsEnglish ? WatermarkStampEn : WatermarkStamp;
+    public static string CurrentAntiResaleNotice => Loc.IsEnglish ? AntiResaleNoticeEn : AntiResaleNotice;
+    public static string CurrentTamperAlertText => Loc.IsEnglish ? TamperAlertTextEn : TamperAlertText;
+
+    private static string ExtractCreatorHandle()
+    {
+        var idx = BrandShort.IndexOf('：');
+        return idx >= 0 && idx + 1 < BrandShort.Length ? BrandShort[(idx + 1)..] : BrandShort;
+    }
+
     /// <summary>校验分片署名荷载的 SHA-256 完整性以及当前程序集版权元数据是否保持一致。</summary>
     public static bool VerifyRuntimeIntegrity(Assembly? targetAssembly = null)
     {
@@ -116,7 +133,7 @@ public static class AppAttributionGuard
         }
     }
 
-    /// <summary>校验可视化水印元素是否被篡改、隐藏或拉低透明度。</summary>
+    /// <summary>校验可视化水印元素是否被篡改、隐藏或拉低透明度（同时支持中/英双语正版水印）。</summary>
     public static bool VerifyVisualWatermarks(params TextBlock?[] watermarkElements)
     {
         if (watermarkElements is null || watermarkElements.Length == 0)
@@ -136,7 +153,9 @@ public static class AppAttributionGuard
                 return false;
             }
 
-            if (!string.Equals(tb.Text, WatermarkStamp, StringComparison.Ordinal))
+            var matchesZh = string.Equals(tb.Text, WatermarkStamp, StringComparison.Ordinal);
+            var matchesEn = string.Equals(tb.Text, WatermarkStampEn, StringComparison.Ordinal);
+            if (!matchesZh && !matchesEn)
             {
                 return false;
             }

@@ -29,6 +29,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private int _ignoredConflictSubjectCount;
     [ObservableProperty] private PatchReceiptViewModel? _latestPatchReceipt;
     [ObservableProperty] private int _benignConflictCount;
+    [ObservableProperty] private int _campaignPartOverlapCount;
+    [ObservableProperty] private bool _showCampaignPartOverlaps;
     [ObservableProperty] private bool _isPatchApplyInProgress;
     [ObservableProperty] private bool _hasMissingOverrideSourceWarning;
     [ObservableProperty] private string _missingOverrideSourceSummary = string.Empty;
@@ -56,15 +58,36 @@ public sealed partial class MainViewModel
     public bool HasFilteredConflictSubjects => FilteredConflictSubjects.Count > 0;
     public bool IsSelectedSubjectAllIgnored =>
         SelectedConflictSubject is { Rows.Count: > 0 } subject && subject.Rows.All(r => r.IsIgnored);
-    public string SelectedSubjectIgnoreButtonText => IsSelectedSubjectAllIgnored ? "取消忽略此对象" : "忽略此对象";
+    public string SelectedSubjectIgnoreButtonText => IsSelectedSubjectAllIgnored
+        ? Loc.Pick("取消忽略此对象", "Unignore Target")
+        : Loc.Pick("忽略此对象", "Ignore Target");
+    public bool IsSelectedSubjectManualCampaignFamily
+    {
+        get
+        {
+            var subject = SelectedConflictSubject;
+            if (subject is null || subject.Columns.Count < 2) return false;
+            var key = CampaignPartFamilyDetector.NormalizeManualGroupKey(subject.Columns.Select(c => c.StableKey));
+            return !string.IsNullOrEmpty(key) && _manualCampaignFamilyGroups.Contains(key);
+        }
+    }
+    public string SelectedSubjectCampaignFamilyButtonText => IsSelectedSubjectManualCampaignFamily
+        ? Loc.Pick("取消同地图分P", "Unmark Parts")
+        : Loc.Pick("同地图分P", "Campaign Parts");
     public bool HasLatestPatchReceipt => LatestPatchReceipt is not null;
-    public bool HasBenignConflicts => BenignConflictCount > 0;
-    public string BenignCollapseText => $"另有 {BenignConflictCount} 项无害重叠已折叠";
+    public bool HasBenignConflicts => BenignConflictCount > 0 || CampaignPartOverlapCount > 0;
+    public string BenignCollapseText => CampaignPartOverlapCount > 0
+        ? Loc.Pick(
+            $"已自动折叠 {BenignConflictCount} 项无害重叠（含 {CampaignPartOverlapCount} 项同地图分 P 共用资源）",
+            $"Folded {BenignConflictCount} benign overlap(s) (incl. {CampaignPartOverlapCount} campaign-part shares)")
+        : Loc.Pick(
+            $"另有 {BenignConflictCount} 项无害重叠已折叠",
+            $"{BenignConflictCount} benign overlap(s) folded");
     public bool HasActiveOverrideRules => ActiveOverrideRuleCount > 0;
     public bool HasClearableOverridePatch => ActiveOverrideRuleCount > 0 || HasOrphanOverridePatchFile;
     public string ClearOverridePatchButtonLabel => ActiveOverrideRuleCount > 0
-        ? $"清除 {ActiveOverrideRuleCount} 条覆盖补丁"
-        : "清除残留覆盖补丁";
+        ? Loc.Pick($"清除 {ActiveOverrideRuleCount} 条覆盖补丁", $"Clear {ActiveOverrideRuleCount} Patch Rule(s)")
+        : Loc.Pick("清除残留覆盖补丁", "Clear Orphan Patch");
 
     /// <summary>v3.0 补丁风险档位语义色调。</summary>
     public Tone OverrideRiskTone => PendingOverridePreview?.Tier switch
@@ -80,6 +103,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasSelectedConflictSubject));
         OnPropertyChanged(nameof(IsSelectedSubjectAllIgnored));
         OnPropertyChanged(nameof(SelectedSubjectIgnoreButtonText));
+        OnPropertyChanged(nameof(IsSelectedSubjectManualCampaignFamily));
+        OnPropertyChanged(nameof(SelectedSubjectCampaignFamilyButtonText));
         if (value is not null && value.Rows.Count > 0)
         {
             SelectedConflict = value.Rows[0].Conflict;
@@ -104,6 +129,19 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(HasBenignConflicts));
         OnPropertyChanged(nameof(BenignCollapseText));
+    }
+
+    partial void OnCampaignPartOverlapCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasBenignConflicts));
+        OnPropertyChanged(nameof(BenignCollapseText));
+    }
+
+    partial void OnShowCampaignPartOverlapsChanged(bool value)
+    {
+        if (_suppressFilterRefresh) return;
+        _conflictSearchDebouncer.CancelPending();
+        ApplyConflictFilter();
     }
 
     partial void OnShowSameContentConflictsChanged(bool value)
@@ -209,10 +247,16 @@ public sealed partial class MainViewModel
             return 0;
         }
 
-        // C3：在 UI 线程捕获不可变输入快照，规则读取、冲突分组、文案摘要、补丁判定与排序全部在后台线程执行。
+        // C3：在 UI 线程捕获不可变输入快照，规则读取、冲突分组、同战役分 P 折叠、文案摘要、补丁判定与排序全部在后台线程执行。
         // 严格分离磁盘报告与草稿报告的覆盖补丁判定（active.PatchModEnabledInReport）。
         var displayNameByKey = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
         var ignoredSnapshot = new HashSet<string>(_ignoredConflictKeys, StringComparer.Ordinal);
+        // R-01：使用单一共享生产映射入口 CampaignPartDescriptor.FromMod，彻底消除魔法字符串漂移
+        var campaignDescriptors = _allMods
+            .Select(m => CampaignPartDescriptor.FromMod(m.StableKey, m.DisplayName, m.Mod.HasMissions, m.EffectAnalysis))
+            .ToList();
+        var manualFamiliesSnapshot = _manualCampaignFamilyGroups.ToList();
+        var campaignFamilies = CampaignPartFamilyDetector.Build(campaignDescriptors, manualFamiliesSnapshot);
 
         var result = await _conflictRebuildCoordinator.RebuildAsync(new ConflictRebuildRequest
         {
@@ -220,6 +264,7 @@ public sealed partial class MainViewModel
             LoadOverrideRules = () => _overrideService.LoadRules(),
             IgnoredConflictKeys = ignoredSnapshot,
             DisplayNameByKey = displayNameByKey,
+            CampaignFamilies = campaignFamilies,
         });
 
         if (result.Outcome != ConflictRebuildOutcome.Applied
@@ -252,7 +297,17 @@ public sealed partial class MainViewModel
             }
 
             ConflictPathCount = result.ActionableConflictCount;
+            CampaignPartOverlapCount = result.CampaignPartOverlapCount;
             ConflictModCount = result.ConflictModCount;
+
+            // 同步更新各 MOD 列表徽标为「实质异源冲突」路径（剔除同内容、sound.cache 与同地图分 P 共用资源噪音）
+            foreach (var mod in _allMods)
+            {
+                var paths = result.ActionablePathsByMod.TryGetValue(mod.StableKey, out var list)
+                    ? (IReadOnlyList<string>)list
+                    : Array.Empty<string>();
+                mod.UpdateConflicts(paths);
+            }
 
             RefreshConflictBannerPresentation();
             _conflictSearchDebouncer.CancelPending();
@@ -275,6 +330,7 @@ public sealed partial class MainViewModel
             foreach (var c in _allConflicts)
             {
                 if (!ShowSameContentConflicts && c.SameContent) continue;
+                if (!ShowCampaignPartOverlaps && c.IsCampaignPartOverlap) continue;
 
                 if (!string.IsNullOrEmpty(q))
                 {
@@ -308,6 +364,18 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>R-07 线程安全辅助：在 <c>_conflictUiSyncGate</c> 锁内原子判定非空并重建矩阵，防止与后台重载竞态。</summary>
+    internal void RebuildConflictSubjectsIfNonEmpty(bool allowReorder)
+    {
+        lock (_conflictUiSyncGate)
+        {
+            if (_allConflicts.Count > 0)
+            {
+                RebuildConflictSubjectsCore(allowReorder);
+            }
+        }
+    }
+
     private void RebuildConflictSubjectsCore(bool allowReorder)
     {
         var prevSubjectKey = SelectedConflictSubject?.Key;
@@ -333,7 +401,9 @@ public sealed partial class MainViewModel
 
         foreach (var item in FilteredConflicts)
         {
-            if (item.IsBenign)
+            // 当用户显式勾选「含同地图分 P 重叠」时允许把同地图分 P 冲突展开审阅；否则按无害折叠
+            var foldAsBenign = item.IsBenign && !(ShowCampaignPartOverlaps && item.IsCampaignPartOverlap);
+            if (foldAsBenign)
             {
                 benignCount++;
                 continue;
@@ -646,6 +716,69 @@ public sealed partial class MainViewModel
         var (msg, sev) = markIgnored
             ? _workspaceAutoSave.FormatActionOutcome($"已忽略对象「{subject.Title}」的全部冲突", "info", "可切换至「已忽略」随时恢复")
             : _workspaceAutoSave.FormatActionOutcome($"已恢复对象「{subject.Title}」的冲突提醒", "info");
+        ShowToast(msg, sev);
+    }
+
+    /// <summary>v3.4：将当前冲突对象的参与 MOD 手动标记为「同地图分 P 配套包」，自动折叠它们之间的内部资源重叠。</summary>
+    [RelayCommand]
+    private async Task MarkSelectedSubjectAsCampaignFamilyAsync()
+    {
+        var subject = SelectedConflictSubject;
+        if (subject is null || subject.Columns.Count < 2)
+        {
+            return;
+        }
+
+        var groupKey = CampaignPartFamilyDetector.NormalizeManualGroupKey(subject.Columns.Select(c => c.StableKey));
+        if (string.IsNullOrEmpty(groupKey))
+        {
+            return;
+        }
+
+        var added = _manualCampaignFamilyGroups.Add(groupKey);
+        if (!added)
+        {
+            _manualCampaignFamilyGroups.Remove(groupKey);
+        }
+
+        OnPropertyChanged(nameof(IsSelectedSubjectManualCampaignFamily));
+        OnPropertyChanged(nameof(SelectedSubjectCampaignFamilyButtonText));
+
+        _lastObservedDraftDigest = WorkspaceStateStore.ComputeContentDigest(BuildCurrentWorkspaceSnapshot());
+        PersistWorkspaceState(explicitUserAction: true);
+
+        var stillAutoGrouped = false;
+        if (!added)
+        {
+            var descriptors = _allMods
+                .Select(m => CampaignPartDescriptor.FromMod(m.StableKey, m.DisplayName, m.Mod.HasMissions, m.EffectAnalysis))
+                .ToList();
+            var familyAfter = CampaignPartFamilyDetector.Build(descriptors, _manualCampaignFamilyGroups);
+            stillAutoGrouped = familyAfter.AreAllAutoGrouped(subject.Columns.Select(c => c.StableKey));
+        }
+
+        if (_previewCoordinator.ActiveReport is not null)
+        {
+            await RebuildConflictsFromActiveReportAsync();
+        }
+
+        var (msg, sev) = added
+            ? _workspaceAutoSave.FormatActionOutcome(
+                Loc.Pick(
+                    $"已将这 {subject.Columns.Count} 个 MOD 标记为「同地图分 P 配套包」，内部重叠已自动折叠",
+                    $"Marked these {subject.Columns.Count} mods as companion campaign parts (overlaps folded)"),
+                "success")
+            : stillAutoGrouped
+                ? _workspaceAutoSave.FormatActionOutcome(
+                    Loc.Pick(
+                        "已移除手动分P标记（这些分包仍命中同战役自动归组规则，纯资源共享继续保持折叠）",
+                        "Removed manual tag (auto campaign-part detection still folds shared assets)"),
+                    "info")
+                : _workspaceAutoSave.FormatActionOutcome(
+                    Loc.Pick(
+                        $"已取消这 {subject.Columns.Count} 个 MOD 的「同地图分 P」标记",
+                        $"Removed companion campaign-part tag from these {subject.Columns.Count} mods"),
+                    "info");
         ShowToast(msg, sev);
     }
 

@@ -221,22 +221,11 @@ public sealed class SteamLocator
         }
     }
 
-    /// <summary>检查某进程是否在运行（按镜像名，不按绝对路径）。</summary>
-    public static bool IsProcessRunning(string processNameWithoutExtension)
-    {
-        var processes = System.Diagnostics.Process.GetProcessesByName(processNameWithoutExtension);
-        try
-        {
-            return processes.Length > 0;
-        }
-        finally
-        {
-            foreach (var p in processes)
-            {
-                p.Dispose();
-            }
-        }
-    }
+    /// <summary>
+    /// 检查指定进程是否真正存活（自动过滤 Windows 已退出但因外部内核句柄泄漏而未回收的僵尸 PID）。
+    /// </summary>
+    public static bool IsProcessRunning(string processNameWithoutExtension) =>
+        L4D2Mods.Infrastructure.Environment.GameProcessDetector.IsProcessAlive(processNameWithoutExtension);
 }
 
 /// <summary>appmanifest_550.acf 的读取结果。</summary>

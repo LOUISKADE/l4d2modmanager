@@ -3,11 +3,32 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Diagnostics;
+using L4D2Mods.Infrastructure.Environment;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private IReadOnlyList<int> _lastZombiePids = Array.Empty<int>();
+    [ObservableProperty] private int _ignoredZombiePidCount;
+    [ObservableProperty] private string _zombieProcessStatusText = string.Empty;
+    public bool HasIgnoredZombieProcesses => IgnoredZombiePidCount > 0;
+
+    partial void OnIgnoredZombiePidCountChanged(int value) =>
+        OnPropertyChanged(nameof(HasIgnoredZombieProcesses));
+
+    private void RefreshZombieProcessStatusText()
+    {
+        if (_lastZombiePids.Count > 0)
+        {
+            var pidList = string.Join(", ", _lastZombiePids);
+            ZombieProcessStatusText = Loc.Format("Status.ZombiePidsIgnored", _lastZombiePids.Count, pidList);
+        }
+        else
+        {
+            ZombieProcessStatusText = string.Empty;
+        }
+    }
     // ==================== LAUNCH OPTIONS MANAGER ====================
     [ObservableProperty] private bool _launchSkipIntro = true;
     [ObservableProperty] private bool _launchEnableConsole;
@@ -20,7 +41,9 @@ public sealed partial class MainViewModel
         get
         {
             var args = BuildGameLaunchArguments();
-            return string.IsNullOrWhiteSpace(args) ? "纯净启动（无额外参数）" : args;
+            return string.IsNullOrWhiteSpace(args)
+                ? Loc.Pick("纯净启动（无额外参数）", "Clean launch (no extra args)")
+                : args;
         }
     }
 
@@ -184,6 +207,7 @@ public sealed partial class MainViewModel
         DateTimeOffset sessionStart = DateTimeOffset.UtcNow;
         double peakWsMb = 0;
         double peakVirtMb = 0;
+        string lastZombieKey = string.Empty;
 
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1500));
         while (!ct.IsCancellationRequested)
@@ -202,24 +226,40 @@ public sealed partial class MainViewModel
                 if (trackedProc is null)
                 {
                     var gameDataRoot = _installation?.GameDataRoot;
-                    var (foundProc, procStartUtc, capturedCheckpoint) = await Task.Run(() =>
+                    var installRoot = _installation?.InstallRoot;
+                    var (foundProc, procStartUtc, capturedCheckpoint, zombiePids) = await Task.Run(() =>
                     {
-                        var procs = Process.GetProcessesByName("left4dead2");
-                        if (procs.Length > 0)
+                        var live = GameProcessDetector.TryAcquireLiveProcess(GameProbe.GameProcessName, installRoot, out var zombies);
+                        if (live is not null)
                         {
-                            var first = procs[0];
-                            for (var i = 1; i < procs.Length; i++) procs[i].Dispose();
                             DateTimeOffset startUtc;
-                            try { startUtc = first.StartTime.ToUniversalTime(); }
+                            try { startUtc = live.StartTime.ToUniversalTime(); }
                             catch { startUtc = DateTimeOffset.UtcNow; }
-                            return (first, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null);
+                            return (live, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null, zombies);
                         }
 
                         var cp = !string.IsNullOrWhiteSpace(gameDataRoot)
                             ? CrashAnalyzer.CaptureConsole(gameDataRoot)
                             : null;
-                        return ((Process?)null, DateTimeOffset.UtcNow, cp);
+                        return ((Process?)null, DateTimeOffset.UtcNow, cp, zombies);
                     }, ct);
+
+                    var zombieKey = zombiePids.Count > 0
+                        ? string.Join(",", zombiePids.OrderBy(p => p))
+                        : string.Empty;
+                    if (!string.Equals(zombieKey, lastZombieKey, StringComparison.Ordinal))
+                    {
+                        lastZombieKey = zombieKey;
+                        var sortedZombies = zombiePids.OrderBy(p => p).ToArray();
+                        _lastZombiePids = sortedZombies;
+                        IgnoredZombiePidCount = sortedZombies.Length;
+                        RefreshZombieProcessStatusText();
+                        if (sortedZombies.Length > 0)
+                        {
+                            var pidList = string.Join(", ", sortedZombies);
+                            DiagnosticLogs.Add($"[process] 检测到 {sortedZombies.Length} 个已退出但内核句柄未回收的残留 left4dead2.exe (PID: {pidList})，已自动忽略，不阻塞排错与写入。");
+                        }
+                    }
 
                     if (foundProc is not null)
                     {
@@ -228,11 +268,20 @@ public sealed partial class MainViewModel
                         peakWsMb = 0;
                         peakVirtMb = 0;
                         IsGameRunning = true;
-                        GameRunStatusText = "L4D2 运行中 · 监控中";
+                        GameRunStatusText = Loc.Get("Status.GameRunningMonitoring");
                     }
-                    else if (capturedCheckpoint is not null)
+                    else
                     {
-                        consoleCheckpoint = capturedCheckpoint;
+                        if (IsGameRunning)
+                        {
+                            IsGameRunning = false;
+                            GameRunStatusText = Loc.Get("Status.GameNotRunning");
+                        }
+
+                        if (capturedCheckpoint is not null)
+                        {
+                            consoleCheckpoint = capturedCheckpoint;
+                        }
                     }
                 }
                 else
@@ -240,14 +289,20 @@ public sealed partial class MainViewModel
                     var procRef = trackedProc;
                     var sample = await Task.Run(() =>
                     {
-                        procRef.Refresh();
-                        if (!procRef.HasExited)
+                        if (GameProcessDetector.IsTrackedProcessAlive(procRef, out var code))
                         {
-                            return (Exited: false, ExitCode: (int?)null, WsMb: procRef.WorkingSet64 / 1024.0 / 1024.0, VirtMb: procRef.VirtualMemorySize64 / 1024.0 / 1024.0);
+                            double wsMb = 0;
+                            double virtMb = 0;
+                            try
+                            {
+                                wsMb = procRef.WorkingSet64 / 1024.0 / 1024.0;
+                                virtMb = procRef.VirtualMemorySize64 / 1024.0 / 1024.0;
+                            }
+                            catch { }
+
+                            return (Exited: false, ExitCode: (int?)null, WsMb: wsMb, VirtMb: virtMb);
                         }
 
-                        int? code = null;
-                        try { code = procRef.ExitCode; } catch { }
                         return (Exited: true, ExitCode: code, WsMb: 0.0, VirtMb: 0.0);
                     }, ct);
 
@@ -258,8 +313,8 @@ public sealed partial class MainViewModel
 
                         IsGameRunning = true;
                         GameRunStatusText = sample.VirtMb >= 2600
-                            ? $"L4D2 运行中 · 内存偏高 {sample.WsMb / 1024.0:F2} GB（接近 32 位上限）"
-                            : $"L4D2 运行中 · 内存 {sample.WsMb / 1024.0:F2} GB";
+                            ? Loc.Format("Status.GameRunningHighMem", sample.WsMb / 1024.0)
+                            : Loc.Format("Status.GameRunningMem", sample.WsMb / 1024.0);
                     }
                     else
                     {
@@ -269,7 +324,7 @@ public sealed partial class MainViewModel
                         trackedProc = null;
 
                         IsGameRunning = false;
-                        GameRunStatusText = "游戏未运行";
+                        GameRunStatusText = Loc.Get("Status.GameNotRunning");
 
                         if (_installation is not null)
                         {

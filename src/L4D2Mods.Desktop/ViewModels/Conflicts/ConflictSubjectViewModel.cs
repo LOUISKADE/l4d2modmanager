@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
+using L4D2Mods.Desktop.Services;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -18,7 +19,7 @@ public sealed partial class ConflictProviderColumnViewModel : ObservableObject
     public ICommand? ToggleDraftCommand { get; init; }
     public ICommand? KeepOnlyCommand { get; init; }
 
-    public string DraftStateText => IsDraftEnabled ? "启用中" : "待停用";
+    public string DraftStateText => IsDraftEnabled ? Loc.Pick("启用中", "Active") : Loc.Pick("待停用", "Disable");
     public Tone DraftStateTone => IsDraftEnabled ? Tone.Ok : Tone.Pending;
 
     partial void OnIsDraftEnabledChanged(bool value)
@@ -37,6 +38,9 @@ public sealed class ConflictCategoryRowViewModel
     public required IReadOnlyList<MixCellViewModel> Cells { get; init; }
     public required bool IsGameRunning { get; init; }
     public string? BlockReasonText { get; init; }
+    public string LocalizedBlockReasonText => Loc.IsEnglish
+        ? "Logic/script files cannot be mixed — keep only one mod."
+        : (string.IsNullOrWhiteSpace(BlockReasonText) ? "脚本/地图逻辑文件禁止强行混盖，请保留其一。" : BlockReasonText!);
     public bool HasDisabledWinnerWarning { get; init; }
     public bool HasMissingSourceWarning { get; init; }
     public ICommand? UndoRuleCommand { get; init; }
@@ -66,12 +70,14 @@ public sealed class ConflictCategoryRowViewModel
     {
         get
         {
-            if (IsIgnored) return "已忽略";
-            if (IsBlockedLogic) return string.IsNullOrWhiteSpace(BlockReasonText) ? "逻辑/脚本文件禁止混盖，请保留其一" : BlockReasonText!;
-            if (IsOverridden && HasMissingSourceWarning) return $"已补丁（{OverrideWinnerDisplayName}）· 源 VPK 已缺失（副本仍生效）";
-            if (IsOverridden && HasDisabledWinnerWarning) return $"已补丁（{OverrideWinnerDisplayName}）· 来源 MOD 待停用（副本仍生效）";
-            if (IsOverridden) return $"已补丁 · 采用「{OverrideWinnerDisplayName}」";
-            return UndecidedGuidanceText;
+            if (IsIgnored) return Loc.Pick("已忽略", "Ignored");
+            if (IsBlockedLogic) return string.IsNullOrWhiteSpace(BlockReasonText)
+                ? Loc.Pick("逻辑/脚本文件禁止混盖，请保留其一", "Logic/script files cannot be mixed — keep one mod")
+                : (Loc.IsEnglish ? "Logic/script files cannot be mixed — keep one mod." : BlockReasonText!);
+            if (IsOverridden && HasMissingSourceWarning) return Loc.Pick($"已补丁（{OverrideWinnerDisplayName}）· 源 VPK 已缺失（副本仍生效）", $"Patched ({OverrideWinnerDisplayName}) · Source VPK missing");
+            if (IsOverridden && HasDisabledWinnerWarning) return Loc.Pick($"已补丁（{OverrideWinnerDisplayName}）· 来源 MOD 待停用（副本仍生效）", $"Patched ({OverrideWinnerDisplayName}) · Source pending disable");
+            if (IsOverridden) return Loc.Pick($"已补丁 · 采用「{OverrideWinnerDisplayName}」", $"Patched · Winner: {OverrideWinnerDisplayName}");
+            return Loc.Pick(UndecidedGuidanceText, "Undecided · Game picks load-order winner");
         }
     }
 
@@ -94,7 +100,9 @@ public sealed class ConflictSubjectViewModel
     public required IReadOnlyList<ConflictCategoryRowViewModel> Rows { get; init; }
 
     public string Key => SubjectKey.Key;
-    public string Title => SubjectKey.DisplayName;
+    public string Title => Loc.IsEnglish
+        ? L4D2Mods.Core.Mods.ModEffectAnalyzer.TranslateTargetToEnglish(SubjectKey.DisplayName)
+        : SubjectKey.DisplayName;
     public int ColumnCount => Columns.Count;
     public bool NeedsHorizontalScroll => Columns.Count > 4;
     public int TotalRowCount => Rows.Count;
@@ -111,9 +119,11 @@ public sealed class ConflictSubjectViewModel
             : Tone.Neutral)
         : (HasBlockedLogicRow ? Tone.Danger : Tone.Pending);
 
-    public string SubtitleText =>
+    public string SubtitleText => Loc.Pick(
         $"{Columns.Count} 个 MOD · {Rows.Count} 类资源" +
-        (ActionableRowCount > 0 ? $" · {ActionableRowCount} 项待决定" : (PatchedRowCount > 0 ? $" · {PatchedRowCount} 项已混搭" : " · 已处理"));
+        (ActionableRowCount > 0 ? $" · {ActionableRowCount} 项待决定" : (PatchedRowCount > 0 ? $" · {PatchedRowCount} 项已混搭" : " · 已处理")),
+        $"{Columns.Count} mods · {Rows.Count} asset types" +
+        (ActionableRowCount > 0 ? $" · {ActionableRowCount} undecided" : (PatchedRowCount > 0 ? $" · {PatchedRowCount} patched" : " · resolved")));
 
     /// <summary>底部「最终效果配方条」摘要文案。</summary>
     public string RecipeSummaryText

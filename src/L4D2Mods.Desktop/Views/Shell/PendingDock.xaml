@@ -126,7 +126,7 @@
                                                         Style="{StaticResource Style.Button.Ghost}"
                                                         Height="24"
                                                         Padding="8,0"
-                                                        Content="撤销此项"
+                                                        Content="{DynamicResource Str.Dock.RevertItem}"
                                                         Command="{Binding RevertCommand}" />
                                             </Grid>
                                         </Border>
@@ -180,18 +180,18 @@
                                     Command="{Binding OpenStartupRecoveryDialogCommand}" />
                             <Button Style="{StaticResource Style.Button}"
                                     Height="24"
-                                    Content="重新加载工作区"
+                                    Content="{DynamicResource Str.Dock.ReloadWorkspace}"
                                     Margin="0,0,6,0"
                                     Visibility="{Binding HasWorkspaceConcurrencyConflict, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding ReloadWorkspaceFromDiskCommand}" />
                             <Button Style="{StaticResource Style.Button}"
                                     Height="24"
-                                    Content="导入旧版草稿"
+                                    Content="{DynamicResource Str.Dock.ImportLegacy}"
                                     ToolTip="{Binding UnassignedLegacySummaryText}"
                                     Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding ImportLegacyWorkspaceCommand}" />
                         </StackPanel>
-                        <TextBlock Text="工作区或恢复提示"
+                        <TextBlock Text="{DynamicResource Str.Dock.WorkspaceHint}"
                                    Style="{StaticResource Style.Text.Caption}"
                                    Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                    VerticalAlignment="Center" />
@@ -215,7 +215,7 @@
                                            Size="13"
                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                            Margin="0,0,5,0" />
-                            <TextBlock Text="游戏运行中，退出后再应用"
+                            <TextBlock Text="{DynamicResource Str.Dock.GameRunningLock}"
                                        Style="{StaticResource Style.Text.BodyS}"
                                        Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                        VerticalAlignment="Center" />
@@ -225,13 +225,13 @@
                                 Margin="0,0,4,0"
                                 Command="{Binding PendingChanges.ToggleExpandedCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="查看" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock Text="{DynamicResource Str.Dock.Review}" VerticalAlignment="Center" Margin="0,0,4,0" />
                                 <controls:Icon Data="{StaticResource Icon.Chevron.Down}" Size="12" />
                             </StackPanel>
                         </Button>
 
                         <Button Style="{StaticResource Style.Button.Danger}"
-                                Content="放弃"
+                                Content="{DynamicResource Str.Dock.Discard}"
                                 Margin="0,0,6,0"
                                 Command="{Binding DiscardDraftCommand}" />
 
@@ -243,7 +243,7 @@
                                 Command="{Binding ApplyDraftCommand}"
                                 AutomationProperties.Name="应用更改到游戏（Ctrl+S）">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="应用到游戏" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Dock.Apply}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <TextBlock Text="Ctrl+S"
                                            FontFamily="{DynamicResource Theme.Font.Mono}"
                                            FontSize="{StaticResource FontSize.Caption}"
@@ -261,7 +261,7 @@
                                  Fill="{DynamicResource Brush.Signal.Pending}"
                                  Margin="0,0,8,0"
                                  VerticalAlignment="Center" />
-                        <TextBlock Text="未应用"
+                        <TextBlock Text="{DynamicResource Str.Dock.Pending}"
                                    Style="{StaticResource Style.Text.Body}"
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
@@ -271,17 +271,30 @@
                                         Text="{Binding PendingProfileBannerText}"
                                         Visibility="{Binding HasPendingProfile, Converter={StaticResource BoolToVis}}" />
 
-                        <TextBlock Margin="10,0,0,0"
-                                   FontFamily="{DynamicResource Theme.Font.Mono}"
-                                   FontSize="{StaticResource FontSize.BodyS}"
-                                   Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource Brush.Text.Secondary}"
-                                   VerticalAlignment="Center">
-                            <Run Text="启用 +" />
-                            <Run Text="{Binding PendingEnableCount, Mode=OneWay}" Foreground="{DynamicResource Brush.Text.Primary}" />
-                            <Run Text=" · 停用 −" />
-                            <Run Text="{Binding PendingDisableCount, Mode=OneWay}" Foreground="{DynamicResource Brush.Text.Primary}" />
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{DynamicResource Str.Dock.EnablePrefix}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
+                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       Foreground="{DynamicResource Brush.Text.Secondary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding PendingEnableCount}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
+                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{DynamicResource Brush.Text.Primary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str.Dock.DisablePrefix}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
+                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       Foreground="{DynamicResource Brush.Text.Secondary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding PendingDisableCount}"
+                                       FontFamily="{DynamicResource Theme.Font.Mono}"
+                                       FontSize="{StaticResource FontSize.BodyS}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{DynamicResource Brush.Text.Primary}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </StackPanel>
                 </DockPanel>
 
@@ -296,18 +309,18 @@
                                 Visibility="{Binding HasPendingStartupRecovery, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding OpenStartupRecoveryDialogCommand}" />
                         <Button Style="{StaticResource Style.Button}"
-                                Content="重新加载工作区"
+                                Content="{DynamicResource Str.Dock.ReloadWorkspace}"
                                 Margin="0,0,6,0"
                                 Visibility="{Binding HasWorkspaceConcurrencyConflict, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ReloadWorkspaceFromDiskCommand}" />
                         <Button Style="{StaticResource Style.Button}"
-                                Content="导入旧版草稿"
+                                Content="{DynamicResource Str.Dock.ImportLegacy}"
                                 ToolTip="{Binding UnassignedLegacySummaryText}"
                                 Margin="0,0,6,0"
                                 Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ImportLegacyWorkspaceCommand}" />
                         <Button Style="{StaticResource Style.Button.Ghost}"
-                                Content="忽略旧稿"
+                                Content="{DynamicResource Str.Dock.DismissLegacy}"
                                 Margin="0,0,6,0"
                                 Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding DismissLegacyWorkspaceCommand}" />
@@ -317,7 +330,7 @@
                                 Command="{Binding RevertLastApplyCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <controls:Icon Data="{StaticResource Icon.Undo}" Size="13" Margin="0,0,6,0" />
-                                <TextBlock Text="撤销上次写入" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Dock.UndoLastWrite}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Style.Button.Icon}"
@@ -340,7 +353,7 @@
                                    Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
                                    VerticalAlignment="Center"
                                    Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock Text="发现待处理的工作区或恢复任务"
+                        <TextBlock Text="{DynamicResource Str.Dock.PendingTaskHint}"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"
                                    VerticalAlignment="Center"

@@ -1,4 +1,5 @@
 using L4D2Mods.Core.Mods;
+using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Conflicts;
 
 namespace L4D2Mods.Desktop.ViewModels;
@@ -17,6 +18,8 @@ public sealed class ConflictItemViewModel
         EntryPath = groupData.EntryPath;
         TopLevel = groupData.TopLevel;
         SameContent = groupData.SameContent;
+        IsCampaignPartOverlap = groupData.IsCampaignPartOverlap;
+        CampaignFamilyLabel = groupData.CampaignFamilyLabel;
         IsBlockedLogic = groupData.IsBlockedLogic;
         IsMetadata = groupData.Items.Count > 0 && groupData.Items[0].IsMetadata;
         PlainSummary = !string.IsNullOrWhiteSpace(groupData.PlainSummary)
@@ -177,6 +180,8 @@ public sealed class ConflictItemViewModel
     public string AllPathsJoined => string.Join("，", EntryPaths.Select(System.IO.Path.GetFileName));
     public string TopLevel { get; }
     public bool SameContent { get; }
+    public bool IsCampaignPartOverlap { get; }
+    public string? CampaignFamilyLabel { get; }
     public bool IsBlockedLogic { get; }
     public bool IsMetadata { get; }
 
@@ -188,8 +193,8 @@ public sealed class ConflictItemViewModel
     /// <summary>是否全部为 L4D2 原生链式多插件脚本钩子（*_addon.nut）。</summary>
     public bool IsCoexistentScriptHook => EntryPaths.Count > 0 && EntryPaths.All(ConflictGrouping.IsCoexistentVScriptHook);
 
-    /// <summary>通常无害、可安全忽略的冲突（如 sound.cache 音频缓存、缩略图缓存、*_addon.nut 链式钩子或同内容重叠）。</summary>
-    public bool IsBenign => !IsOverridden && (SameContent || EntryPaths.All(IsBenignPath));
+    /// <summary>通常无害、可安全折叠的冲突（sound.cache 缓存、*_addon.nut 链式钩子、同内容重叠或同战役地图分 P 内部共用资源）。</summary>
+    public bool IsBenign => !IsOverridden && (SameContent || IsCampaignPartOverlap || EntryPaths.All(IsBenignPath));
 
     /// <summary>排序优先级：0 = 待处理实质冲突，1 = 已补丁兼容，2 = 通常无害，3 = 用户已忽略。</summary>
     public int SortBucket => IsIgnored ? 3 : (IsOverridden ? 1 : (IsBenign ? 2 : 0));
@@ -212,6 +217,8 @@ public sealed class ConflictItemViewModel
             : "已手动忽略此冲突（草稿待保存或保存未成功，当前仅本次运行有效）。如需重新处理，可点击右侧「取消忽略」或直接操作下方卡片。")
         : IsOverridden
             ? $"已通过无损补丁兼容：当前「{CategoryLabel}」采用「{OverrideWinnerDisplayName}」的版本，其余 MOD 的其他内容不受影响。如需换边，点击另一列即可无损切换。"
+            : IsCampaignPartOverlap
+                ? $"同战役地图分 P 共用资源（{CampaignFamilyLabel ?? "配套分包"}）：同一张第三方地图的多个分 P 引用相同材质/模型属正常打包结构，通常无需手动打覆盖补丁，保持分 P 共同启用即可。"
             : IsCoexistentScriptHook
                 ? "L4D2 原生多插件链式脚本钩子（*_addon.nut）：引擎会依次执行所有已启用 MOD 的该脚本，通常可安全共存，无需停用任何一方（仅在两者修改同一导演变量时才可能互相影响）。"
                 : IsBenign
@@ -221,19 +228,23 @@ public sealed class ConflictItemViewModel
                     : $"提示：以下 {Providers.Count} 个 MOD 修改了同一组「{CategoryLabel}」，只能生效其一。可在矩阵中选择胜出项，或在列头选择「只留这个」。";
 
     public string ProviderSummary => IsIgnored
-        ? $"已忽略 · 共 {Providers.Count} 个 MOD（不计入冲突提醒）"
+        ? Loc.Pick($"已忽略 · 共 {Providers.Count} 个 MOD（不计入冲突提醒）", $"Ignored · {Providers.Count} mods")
         : IsOverridden
-            ? $"已补丁兼容 · 优先「{OverrideWinnerDisplayName}」（其余 MOD 保留）"
+            ? Loc.Pick($"已补丁兼容 · 优先「{OverrideWinnerDisplayName}」（其余 MOD 保留）", $"Patched · Winner: {OverrideWinnerDisplayName}")
+            : IsCampaignPartOverlap
+                ? Loc.Pick($"同地图分 P 共用资源 · {Providers.Count} 个配套分包（已自动折叠）", $"Campaign part overlap · {Providers.Count} companion parts (folded)")
             : IsCoexistentScriptHook
-                ? $"多插件链式脚本钩子 · {Providers.Count} 个 MOD 可顺序共存"
+                ? Loc.Pick($"多插件链式脚本钩子 · {Providers.Count} 个 MOD 可顺序共存", $"Coexistent VScript hook · {Providers.Count} mods")
                 : IsBenign
-                    ? $"通常无害 · {Providers.Count} 个 MOD 均含此缓存文件（可直接忽略）"
+                    ? Loc.Pick($"通常无害 · {Providers.Count} 个 MOD 均含此缓存文件（可直接忽略）", $"Benign cache overlap · {Providers.Count} mods")
                 : FileCount > 1
-                    ? $"{Providers.Count} 个 MOD 竞争 {FileCount} 个同类文件（已自动合并）"
-                    : $"{Providers.Count} 个 MOD 竞争同一资源";
+                    ? Loc.Pick($"{Providers.Count} 个 MOD 竞争 {FileCount} 个同类文件（已自动合并）", $"{Providers.Count} mods compete on {FileCount} files")
+                    : Loc.Pick($"{Providers.Count} 个 MOD 竞争同一资源", $"{Providers.Count} mods compete on the same asset");
 
     internal static bool IsBenignPath(string path) => ConflictGrouping.IsBenignPath(path);
-    public string SeverityLabel => SameContent ? "内容可能相同（可折叠）" : "内容不同 · 仅会生效其一";
+    public string SeverityLabel => SameContent
+        ? Loc.Pick("内容可能相同（可折叠）", "Identical content (foldable)")
+        : Loc.Pick("内容不同 · 仅会生效其一", "Different content · one winner");
 
     public string CategoryLabel
     {
@@ -246,7 +257,7 @@ public sealed class ConflictItemViewModel
                                         || p.Contains("_fire", StringComparison.OrdinalIgnoreCase)
                                         || p.Contains("shoot", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return "开火音效";
+                    return Loc.Pick("开火音效", "Gunfire SFX");
                 }
 
                 if (EntryPaths.All(p => p.Contains("/gunother/", StringComparison.OrdinalIgnoreCase)
@@ -254,40 +265,42 @@ public sealed class ConflictItemViewModel
                                         || p.Contains("deploy", StringComparison.OrdinalIgnoreCase)
                                         || p.Contains("clip", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return "换弹 / 机械音效";
+                    return Loc.Pick("换弹 / 机械音效", "Reload / Foley SFX");
                 }
 
                 if (EntryPaths.All(p => p.StartsWith("sound/music/", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return "背景音乐";
+                    return Loc.Pick("背景音乐", "Music / BGM");
                 }
 
                 if (EntryPaths.All(p => p.Contains("/voice/", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return "角色语音";
+                    return Loc.Pick("角色语音", "Voice Lines");
                 }
 
-                return "音效 / 语音";
+                return Loc.Pick("音效 / 语音", "Audio / Voice");
             }
 
             if (top == "materials")
             {
                 if (EntryPaths.All(p => p.StartsWith("materials/vgui/", StringComparison.OrdinalIgnoreCase)))
                 {
-                    return "图标 / 界面贴图";
+                    return Loc.Pick("图标 / 界面贴图", "UI / Icons");
                 }
 
-                return "贴图 / 材质";
+                return Loc.Pick("贴图 / 材质", "Textures");
             }
 
             return top switch
             {
-                "models" => "3D 模型",
-                "scripts" => IsCoexistentScriptHook ? "链式脚本钩子" : "脚本 / 数值",
-                "maps" => "地图",
-                "missions" => "战役任务",
-                "particles" => "粒子特效",
-                "resource" => "界面 / HUD",
+                "models" => Loc.Pick("3D 模型", "3D Model"),
+                "scripts" => IsCoexistentScriptHook
+                    ? Loc.Pick("链式脚本钩子", "VScript Hook")
+                    : Loc.Pick("脚本 / 数值", "Scripts / Logic"),
+                "maps" => Loc.Pick("地图", "Maps"),
+                "missions" => Loc.Pick("战役任务", "Campaign Missions"),
+                "particles" => Loc.Pick("粒子特效", "Particles"),
+                "resource" => Loc.Pick("界面 / HUD", "UI / HUD"),
                 _ => TopLevel,
             };
         }

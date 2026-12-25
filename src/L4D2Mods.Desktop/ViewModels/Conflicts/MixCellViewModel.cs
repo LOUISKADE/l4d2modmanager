@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
+using L4D2Mods.Desktop.Services;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -49,14 +50,14 @@ public sealed partial class MixCellViewModel : ObservableObject
         get
         {
             if (IsPlaceholder) return "—";
-            if (IsApplying) return "写入补丁…";
-            if (IsQueued) return "排队稍候…";
-            if (IsBlockedLogic) return "逻辑禁止混盖";
-            if (IsWinner && IsMissingSourceVpk) return "已采用 · 源 VPK 已缺失（补丁副本仍生效）";
-            if (IsWinner && IsSourceDisabledDraft) return "已采用 · 来源 MOD 待停用（补丁副本仍生效）";
-            if (IsWinner) return "已采用";
-            if (IsProviderDisabledDraft) return "来源 MOD 待停用";
-            return "选用此项";
+            if (IsApplying) return Loc.Pick("写入补丁…", "Patching…");
+            if (IsQueued) return Loc.Pick("排队稍候…", "Queued…");
+            if (IsBlockedLogic) return Loc.Pick("逻辑禁止混盖", "Cannot mix logic");
+            if (IsWinner && IsMissingSourceVpk) return Loc.Pick("已采用 · 源 VPK 已缺失（补丁副本仍生效）", "Winner · Source missing (patch active)");
+            if (IsWinner && IsSourceDisabledDraft) return Loc.Pick("已采用 · 来源 MOD 待停用（补丁副本仍生效）", "Winner · Source disabled (patch active)");
+            if (IsWinner) return Loc.Pick("已采用", "Selected Winner");
+            if (IsProviderDisabledDraft) return Loc.Pick("来源 MOD 待停用", "Mod pending disable");
+            return Loc.Pick("选用此项", "Pick Winner");
         }
     }
 

@@ -1,3 +1,5 @@
+using L4D2Mods.Desktop.Services;
+
 namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed class ProfileCardViewModel
@@ -13,7 +15,7 @@ public sealed class ProfileCardViewModel
     public string Id => Profile.Id;
     public string Name => Profile.Name;
     public string Description => string.IsNullOrWhiteSpace(Profile.Description)
-        ? (string.IsNullOrWhiteSpace(TopHighlights) ? "已保存的本地 MOD 配装方案" : TopHighlights)
+        ? (string.IsNullOrWhiteSpace(TopHighlights) ? Loc.Pick("已保存的本地 MOD 配装方案", "Saved local mod loadout") : TopHighlights)
         : Profile.Description!;
 
     public int EnabledCount => Profile.EnabledCount;
@@ -21,9 +23,9 @@ public sealed class ProfileCardViewModel
 
     public string RoleLabel => Profile.Role switch
     {
-        "coop" => "好友开黑",
-        "host" => "房主配置",
-        _ => "个人游玩",
+        "coop" => Loc.Pick("好友开黑", "Co-op"),
+        "host" => Loc.Pick("房主配置", "Host"),
+        _ => Loc.Pick("个人游玩", "Solo"),
     };
 
     /// <summary>v3.0 方案角色语义色调。</summary>
@@ -46,7 +48,7 @@ public sealed class ProfileCardViewModel
         {
             if (DiffCountFromDisk == 0)
             {
-                return "当前生效";
+                return Loc.Pick("当前生效", "Active");
             }
 
             if (EnableDiffCount > 0 && DisableDiffCount > 0)
@@ -64,11 +66,15 @@ public sealed class ProfileCardViewModel
                 return $"−{DisableDiffCount}";
             }
 
-            return $"差异 {DiffCountFromDisk}";
+            return Loc.Pick($"差异 {DiffCountFromDisk}", $"Diff {DiffCountFromDisk}");
         }
     }
 
-    public string DiffBadgeText => DiffCountFromDisk == 0 ? "当前正在使用" : $"需切换 {DiffCountFromDisk} 项";
+    public string DiffBadgeText => DiffCountFromDisk == 0
+        ? Loc.Pick("当前正在使用", "Active on disk")
+        : Loc.Pick($"需切换 {DiffCountFromDisk} 项", $"{DiffCountFromDisk} changes");
 
-    public string UpdatedText => $"更新于 {Profile.UpdatedUtc.ToLocalTime():MM-dd HH:mm}";
+    public string UpdatedText => Loc.Pick(
+        $"更新于 {Profile.UpdatedUtc.ToLocalTime():MM-dd HH:mm}",
+        $"Updated {Profile.UpdatedUtc.ToLocalTime():MM-dd HH:mm}");
 }

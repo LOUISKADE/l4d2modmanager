@@ -60,11 +60,11 @@ public sealed partial class MainViewModel
     public bool CanExportCurrent => PickedModCount > 0;
     public bool CanExportNow => IsNotBusy && CanExportCurrent && HasTrustedSnapshot;
     public string ExportButtonLabel => ExportWithFiles
-        ? "生成完整离线包 (.l4d2pack)"
-        : "生成轻量联机清单 (.l4d2mods.json)";
+        ? Loc.Pick("生成完整离线包 (.l4d2pack)", "Build Offline Bundle (.l4d2pack)")
+        : Loc.Pick("生成轻量联机清单 (.l4d2mods.json)", "Export Manifest (.l4d2mods.json)");
 
     public int PickedLocalModCount => _allMods.Count(m => m.IsPickedForProfile && !m.IsWorkshop);
-    public int PickedBrokenModCount => _allMods.Count(m => m.IsPickedForProfile && m.HasProblem);
+    public int PickedBrokenModCount => _allMods.Count(m => m.IsPickedForProfile && m.HasEffectiveProblem);
     public bool HasPickedLocalMods => PickedLocalModCount > 0;
     public bool HasPickedBrokenMods => PickedBrokenModCount > 0;
 
@@ -74,22 +74,32 @@ public sealed partial class MainViewModel
         {
             if (PickedModCount == 0)
             {
-                return "请先在左侧勾选至少 1 个 MOD，或点击「仅影响全员」一键挑选。";
+                return Loc.Pick(
+                    "请先在左侧勾选至少 1 个 MOD，或点击「仅影响全员」一键挑选。",
+                    "Select at least 1 mod on the left, or click \"Lobby-All Only\".");
             }
 
             if (PickedBrokenModCount > 0)
             {
-                return $"含 {PickedBrokenModCount} 项异常/缺卷 MOD，导出前请先排查或取消勾选。";
+                return Loc.Pick(
+                    $"含 {PickedBrokenModCount} 项异常/缺卷 MOD，导出前请先排查或取消勾选。",
+                    $"Includes {PickedBrokenModCount} broken/incomplete mod(s). Resolve or uncheck before exporting.");
             }
 
             if (PickedLocalModCount > 0)
             {
                 return ExportWithFiles
-                    ? $"{PickedLocalModCount} 项为本地 VPK，将随离线包一并打入（含 SHA-256 校验）。"
-                    : $"{PickedLocalModCount} 项为本地 VPK，轻量清单不含文件本体，朋友需手动提供。";
+                    ? Loc.Pick(
+                        $"{PickedLocalModCount} 项为本地 VPK，将随离线包一并打入（含 SHA-256 校验）。",
+                        $"{PickedLocalModCount} local VPK(s) will be bundled with SHA-256 verification.")
+                    : Loc.Pick(
+                        $"{PickedLocalModCount} 项为本地 VPK，轻量清单不含文件本体，朋友需手动提供。",
+                        $"{PickedLocalModCount} local VPK(s) are not included in manifest-only mode.");
             }
 
-            return "全部为工坊 MOD，导出前自动执行流式校验与多卷磁盘空间预估。";
+            return Loc.Pick(
+                "全部为工坊 MOD，导出前自动执行流式校验与多卷磁盘空间预估。",
+                "All selected items are Steam Workshop mods; streaming checksum & space checks run automatically.");
         }
     }
 

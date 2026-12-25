@@ -15,7 +15,7 @@
                 <!-- Current Loadout Compact Deck -->
                 <ContentControl Style="{StaticResource Style.Elevation1}" Margin="2,0,2,10">
                     <StackPanel Margin="10,9">
-                        <TextBlock Text="当前方案"
+                        <TextBlock Text="{DynamicResource Str.Nav.ActiveLoadout}"
                                    Style="{StaticResource Style.Text.Caption}" />
                         <TextBlock Text="{Binding HeroProfileTitle}"
                                    Style="{StaticResource Style.Text.Body}"
@@ -29,10 +29,11 @@
                                        Typography.NumeralAlignment="Tabular"
                                        Foreground="{DynamicResource Brush.Text.Primary}"
                                        VerticalAlignment="Center" />
-                            <TextBlock Text=" 启用"
+                            <TextBlock Text="{DynamicResource Str.Nav.EnabledSuffix}"
                                        FontFamily="{DynamicResource Theme.Font.Ui}"
                                        FontSize="{StaticResource FontSize.BodyS}"
                                        Foreground="{DynamicResource Brush.Text.Secondary}"
+                                       Margin="4,0,0,0"
                                        VerticalAlignment="Center" />
                             <TextBlock Text=" · "
                                        FontSize="{StaticResource FontSize.BodyS}"
@@ -48,7 +49,7 @@
                                          Fill="{DynamicResource Brush.Signal.Pending}"
                                          Margin="0,0,5,0"
                                          VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding ConflictPathCount, StringFormat='{}{0} 待处理'}"
+                                <TextBlock Text="{Binding OpenConflictsCompactText}"
                                            FontFamily="{DynamicResource Theme.Font.Ui}"
                                            FontSize="{StaticResource FontSize.BodyS}"
                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
@@ -64,7 +65,7 @@
                                          Fill="{DynamicResource Brush.Signal.Ok}"
                                          Margin="0,0,5,0"
                                          VerticalAlignment="Center" />
-                                <TextBlock Text="无冲突"
+                                <TextBlock Text="{DynamicResource Str.Nav.NoConflicts}"
                                            FontFamily="{DynamicResource Theme.Font.Ui}"
                                            FontSize="{StaticResource FontSize.BodyS}"
                                            Foreground="{DynamicResource Brush.Signal.Ok.Fg}"
@@ -109,10 +110,10 @@
                                    VerticalAlignment="Center">
                             <TextBlock.Style>
                                 <Style TargetType="{x:Type TextBlock}">
-                                    <Setter Property="Text" Value="启动求生之路 2" />
+                                    <Setter Property="Text" Value="{DynamicResource Str.Nav.LaunchGame}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsGameRunning}" Value="True">
-                                            <Setter Property="Text" Value="游戏运行中" />
+                                            <Setter Property="Text" Value="{DynamicResource Str.Nav.GameRunning}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -150,7 +151,7 @@
 
             <!-- Top & Main: Navigation Rail -->
             <StackPanel>
-                <TextBlock Text="导航"
+                <TextBlock Text="{DynamicResource Str.Nav.SectionNav}"
                            Style="{StaticResource Style.Text.SectionLabel}"
                            Margin="10,4,10,6" />
 
@@ -170,7 +171,7 @@
                                        Data="{StaticResource Icon.Nav.Loadouts}"
                                        Size="15"
                                        Margin="0,0,10,0" />
-                        <TextBlock Grid.Column="1" Text="方案" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Loadouts}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding Profiles.Count}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
@@ -197,7 +198,7 @@
                                        Data="{StaticResource Icon.Nav.Library}"
                                        Size="15"
                                        Margin="0,0,10,0" />
-                        <TextBlock Grid.Column="1" Text="附加内容" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Library}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
                                    Text="{Binding TotalModCount}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
@@ -224,7 +225,7 @@
                                        Data="{StaticResource Icon.Nav.Conflicts}"
                                        Size="15"
                                        Margin="0,0,10,0" />
-                        <TextBlock Grid.Column="1" Text="冲突混搭" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Conflicts}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="6"
                                      Height="6"
@@ -257,7 +258,7 @@
                                        Data="{StaticResource Icon.Nav.Share}"
                                        Size="15"
                                        Margin="0,0,10,0" />
-                        <TextBlock Grid.Column="1" Text="联机分享" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Share}" VerticalAlignment="Center" />
                     </Grid>
                 </RadioButton>
 
@@ -276,14 +277,14 @@
                                        Data="{StaticResource Icon.Nav.Diagnostics}"
                                        Size="15"
                                        Margin="0,0,10,0" />
-                        <TextBlock Grid.Column="1" Text="插件与诊断" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Diagnostics}" VerticalAlignment="Center" />
                     </Grid>
                 </RadioButton>
 
                 <Separator Margin="8,12" />
 
                 <!-- Workshop Sync Utility -->
-                <TextBlock Text="创意工坊"
+                <TextBlock Text="{DynamicResource Str.Nav.SectionWorkshop}"
                            Style="{StaticResource Style.Text.SectionLabel}"
                            Margin="10,0,10,6" />
 
@@ -305,7 +306,7 @@
                                        Size="15"
                                        Margin="0,0,10,0" />
                         <TextBlock Grid.Column="1"
-                                   Text="同步工坊名 / 查更新"
+                                   Text="{DynamicResource Str.Nav.SyncWorkshop}"
                                    FontWeight="Normal"
                                    VerticalAlignment="Center" />
                     </Grid>
@@ -315,7 +316,7 @@
                                 HorizontalAlignment="Left"
                                 Tone="Patched"
                                 ShowDot="True"
-                                Text="{Binding RemoteUpdateCount, StringFormat='发现 {0} 项工坊有新版'}"
+                                Text="{Binding RemoteUpdatesBadgeText}"
                                 Visibility="{Binding RemoteUpdateCount, Converter={StaticResource PosIntToVis}}" />
             </StackPanel>
         </DockPanel>

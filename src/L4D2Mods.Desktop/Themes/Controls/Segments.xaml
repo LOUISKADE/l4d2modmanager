@@ -3,7 +3,7 @@
 
     <!-- ==================== SEGMENTED CONTROL RADIO ITEM ==================== -->
     <Style x:Key="Style.Radio.Segment" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
@@ -76,7 +76,7 @@
 
     <!-- ==================== FILTER CHIP RADIO ==================== -->
     <Style x:Key="Style.Radio.Chip" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
@@ -145,7 +145,7 @@
 
     <!-- ==================== NAVIGATION RAIL RADIO (THEME-SPECIFIC ACTIVE ARCHITECTURE) ==================== -->
     <Style x:Key="Style.Radio.Nav" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
@@ -254,7 +254,7 @@
 
     <!-- ==================== CONFLICT MIX MATRIX CELL RADIO ==================== -->
     <Style x:Key="Style.Radio.MixCell" TargetType="{x:Type RadioButton}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />

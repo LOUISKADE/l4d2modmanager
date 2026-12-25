@@ -118,8 +118,8 @@ public sealed partial class MainViewModel
                 }
             }
 
-            // 同步刷新冲突对比台里的真实名称（保持当前报告来源与补丁判定口径不变）
-            if (_previewCoordinator.ActiveReport is not null)
+            // 仅当工坊元数据确有更新时才刷新冲突对比台里的真实名称（避免空返回引发无谓后台冲突重建与锁态竞态，R-07）
+            if (metadataUpdated && _previewCoordinator.ActiveReport is not null)
             {
                 await RebuildConflictsFromActiveReportAsync();
             }

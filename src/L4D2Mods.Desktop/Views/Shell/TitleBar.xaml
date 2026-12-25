@@ -43,7 +43,7 @@
                            FontWeight="{DynamicResource Theme.FontWeight.Display}"
                            Foreground="{DynamicResource Brush.Chrome.TitleBarFg}"
                            VerticalAlignment="Center" />
-                <TextBlock Text="安全屋"
+                <TextBlock Text="{DynamicResource Str.Shell.BrandSub}"
                            FontFamily="{DynamicResource Theme.Font.Ui}"
                            FontSize="{StaticResource FontSize.BodyS}"
                            Foreground="{DynamicResource Brush.Chrome.TitleBarMuted}"
@@ -59,10 +59,10 @@
                     Height="24"
                     Padding="10,0"
                     Cursor="Hand"
-                    FocusVisualStyle="{StaticResource Style.FocusVisual.Ring}"
+                    FocusVisualStyle="{DynamicResource Style.FocusVisual.Ring}"
                     WindowChrome.IsHitTestVisibleInChrome="True"
                     AutomationProperties.Name="打开命令面板（Ctrl+K）"
-                    ToolTip="搜索 MOD、跳转页面或执行操作（Ctrl+K）"
+                    ToolTip="{DynamicResource Str.Shell.SearchTooltip}"
                     Command="{Binding ToggleCommandPaletteCommand}">
                 <Button.Template>
                     <ControlTemplate TargetType="{x:Type Button}">
@@ -94,7 +94,7 @@
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                    Margin="0,0,8,0" />
                     <TextBlock Grid.Column="1"
-                               Text="搜索 MOD、跳转页面或执行操作…"
+                               Text="{DynamicResource Str.Shell.SearchPlaceholder}"
                                FontFamily="{DynamicResource Theme.Font.Ui}"
                                FontSize="{StaticResource FontSize.BodyS}"
                                FontWeight="Normal"
@@ -140,7 +140,7 @@
                                        Size="13"
                                        Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                        Margin="0,0,6,0" />
-                        <TextBlock Text="工坊同步失败 · 点此查看"
+                        <TextBlock Text="{DynamicResource Str.Shell.SyncFailedPill}"
                                    FontFamily="{DynamicResource Theme.Font.Ui}"
                                    FontSize="{StaticResource FontSize.BodyS}"
                                    Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
@@ -211,11 +211,11 @@
                         FontFamily="Segoe MDL2 Assets"
                         FontSize="10"
                         Content="&#xE921;"
-                        ToolTip="最小化"
+                        ToolTip="{DynamicResource Str.Shell.Minimize}"
                         AutomationProperties.Name="最小化窗口"
                         Click="OnMinimizeClick" />
                 <Button Style="{StaticResource Style.Button.WindowCaption}"
-                        ToolTip="最大化 / 还原"
+                        ToolTip="{DynamicResource Str.Shell.MaximizeRestore}"
                         AutomationProperties.Name="最大化或还原窗口"
                         Click="OnMaximizeRestoreClick">
                     <TextBlock x:Name="MaxRestoreGlyph"
@@ -229,7 +229,7 @@
                         FontFamily="Segoe MDL2 Assets"
                         FontSize="10"
                         Content="&#xE8BB;"
-                        ToolTip="关闭"
+                        ToolTip="{DynamicResource Str.Shell.Close}"
                         AutomationProperties.Name="关闭窗口"
                         Click="OnCloseClick" />
             </StackPanel>

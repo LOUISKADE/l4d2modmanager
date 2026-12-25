@@ -2,6 +2,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Core.Collections;
 using L4D2Mods.Desktop.Coordinators;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Profiles;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -121,6 +123,170 @@ public sealed partial class MainViewModel
 
     [RelayCommand]
     private void ToggleLibraryDrawer() => IsLibraryDrawerOpen = !IsLibraryDrawerOpen;
+
+    private long _whitelistRefreshGeneration;
+    private readonly object _whitelistRefreshGate = new();
+    private CancellationTokenSource? _whitelistRefreshCts;
+
+    private void CancelActiveWhitelistRefresh()
+    {
+        CancellationTokenSource? toCancel;
+        lock (_whitelistRefreshGate)
+        {
+            Interlocked.Increment(ref _whitelistRefreshGeneration);
+            toCancel = _whitelistRefreshCts;
+            _whitelistRefreshCts = null;
+        }
+
+        if (toCancel is not null)
+        {
+            try { toCancel.Cancel(); } catch { }
+            toCancel.Dispose();
+        }
+    }
+
+    /// <summary>v3.4：将非标准 VPK 工坊分发包（如 L4N 等 ZIP/7z/分卷包）加入或移出白名单（支持清理过期白名单键）。</summary>
+    [RelayCommand]
+    private async Task ToggleNonVpkWhitelistAsync(ModItemViewModel? mod)
+    {
+        var target = mod ?? SelectedMod;
+        if (target is null) return;
+
+        var currentlyPersisted = _whitelistedNonVpkKeys.Contains(target.StableKey);
+        if (!currentlyPersisted && !target.IsNonVpkArchive)
+        {
+            ShowToast(Loc.Pick("仅非标准 VPK 候选分发包允许加入此白名单。", "Only candidate Non-VPK archives can be added to this whitelist."), "warning");
+            return;
+        }
+
+        var adding = !currentlyPersisted;
+        if (adding)
+        {
+            _whitelistedNonVpkKeys.Add(target.StableKey);
+        }
+        else
+        {
+            _whitelistedNonVpkKeys.Remove(target.StableKey);
+        }
+
+        target.IsPersistedInNonVpkWhitelist = adding;
+        _lastObservedDraftDigest = WorkspaceStateStore.ComputeContentDigest(BuildCurrentWorkspaceSnapshot());
+        PersistWorkspaceState(explicitUserAction: true);
+        UpdateStats();
+        ApplyFilter();
+
+        if (_installation is not null && HasTrustedSnapshot)
+        {
+            // R-03：受请求代际、版本快照与取消令牌保护的白名单冲突刷新
+            await RefreshConflictReportWithCurrentWhitelistAsync();
+        }
+
+        var msg = adding
+            ? Loc.Pick(
+                $"已将「{target.DisplayName}」加入非 VPK 白名单（不再报损坏或未检查警告，且防止误退订）。",
+                $"Added \"{target.DisplayName}\" to Non-VPK Whitelist (suppressed corrupt/unchecked warnings & locked unsubscribe).")
+            : Loc.Pick(
+                $"已将「{target.DisplayName}」移出非 VPK 白名单。",
+                $"Removed \"{target.DisplayName}\" from Non-VPK Whitelist.");
+        ShowToast(msg, "info");
+    }
+
+    private async Task RefreshConflictReportWithCurrentWhitelistAsync()
+    {
+        if (_installation is null) return;
+        if (_previewCoordinator.IsDraftPreviewActive)
+        {
+            await PreviewDraftConflictsAsync();
+            return;
+        }
+
+        var installation = _installation;
+        var expectedInstallRoot = installation.InstallRoot;
+        var expectedVersion = _previewCoordinator.CurrentVersion;
+        var titles = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
+        var wlSnapshot = new HashSet<string>(_whitelistedNonVpkKeys, StringComparer.Ordinal);
+        var patchEnabled = _allMods.FirstOrDefault(m =>
+            string.Equals(m.AddonListKey, L4D2Mods.Infrastructure.Conflicts.ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase))?.DiskEnabled == true;
+
+        long myGeneration;
+        CancellationTokenSource myCts;
+        CancellationTokenSource? prevCts;
+        lock (_whitelistRefreshGate)
+        {
+            myGeneration = Interlocked.Increment(ref _whitelistRefreshGeneration);
+            prevCts = _whitelistRefreshCts;
+            myCts = new CancellationTokenSource();
+            _whitelistRefreshCts = myCts;
+        }
+
+        if (prevCts is not null)
+        {
+            try { prevCts.Cancel(); } catch { }
+            prevCts.Dispose();
+        }
+
+        var ct = myCts.Token;
+        try
+        {
+            L4D2Mods.Infrastructure.Conflicts.ConflictReport report;
+            if (_usesDefaultConflictAnalyzer)
+            {
+                report = await Task.Run(() => new L4D2Mods.Infrastructure.Conflicts.ConflictAnalyzer().Analyze(
+                    installation,
+                    enabledOverrides: null,
+                    titleByKey: titles,
+                    preDiscovered: null,
+                    preReadAddonList: null,
+                    cancellationToken: ct,
+                    whitelistedNonVpkKeys: wlSnapshot.Count > 0 ? wlSnapshot : null), ct);
+            }
+            else
+            {
+                report = await _conflictAnalyzer.AnalyzeAsync(
+                    installation,
+                    enabledOverrides: null,
+                    titleByKey: titles,
+                    cancellationToken: ct);
+            }
+
+            // R-03 代际、目录、库/草稿版本与白名单集合五重提交前校验：任何新操作发生后立刻丢弃过期结果，绝不覆盖新报告
+            if (ct.IsCancellationRequested
+                || Volatile.Read(ref _shutdownExecuted) != 0
+                || myGeneration != Volatile.Read(ref _whitelistRefreshGeneration)
+                || _installation is null
+                || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, expectedInstallRoot)
+                || _previewCoordinator.IsDraftPreviewActive
+                || _previewCoordinator.CurrentVersion != expectedVersion
+                || !_whitelistedNonVpkKeys.SetEquals(wlSnapshot))
+            {
+                return;
+            }
+
+            var paths = report.BuildResourcePathsByMod();
+            _previewCoordinator.CommitDiskReport(installation, report, paths, patchEnabled);
+            await RebuildConflictsFromActiveReportAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // 被更新的刷新/切目录/草稿预检取代，静默退出
+        }
+        catch
+        {
+            // 刷新冲突失败不影响白名单落盘
+        }
+        finally
+        {
+            lock (_whitelistRefreshGate)
+            {
+                if (ReferenceEquals(_whitelistRefreshCts, myCts))
+                {
+                    _whitelistRefreshCts = null;
+                }
+            }
+
+            myCts.Dispose();
+        }
+    }
 
     [RelayCommand]
     private void NavigateToConflictsForSelectedMod()
@@ -246,7 +412,7 @@ public sealed partial class MainViewModel
                 mod.AddonListKey,
                 mod.Source,
                 mod.DraftEnabled,
-                mod.HasProblem,
+                mod.HasEffectiveProblem,
                 mod.ScopeCode,
                 mod.HasConflicts,
                 mod.HasRemoteUpdate);

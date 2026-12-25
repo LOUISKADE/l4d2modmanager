@@ -8,8 +8,10 @@ public sealed record ThemePresetInfo
 {
     public required string Id { get; init; }
     public required string DisplayName { get; init; }
+    public string EnglishTitle { get; init; } = string.Empty;
     public required string EnglishTag { get; init; }
     public required string StyleCue { get; init; }
+    public string StyleCueEn { get; init; } = string.Empty;
     public required bool IsDark { get; init; }
     public required string Description { get; init; }
     public required SolidColorBrush SwatchBase { get; init; }
@@ -46,8 +48,10 @@ public static class ThemeCatalog
         {
             Id = ThemeService.SafehouseTheme,
             DisplayName = "Safehouse 暖炭",
-            EnglishTag = "Default Dark",
+            EnglishTitle = "Safehouse Charcoal",
+            EnglishTag = "Tactical Dark",
             StyleCue = "暖炭战术 · 绯红圆角",
+            StyleCueEn = "Warm Charcoal · Crimson",
             IsDark = true,
             Description = "默认暖炭暗底配安全屋绯红标与羊皮纸白字",
             SwatchBase = Frozen(0x0F, 0x0F, 0x11),
@@ -66,8 +70,10 @@ public static class ThemeCatalog
         {
             Id = ThemeService.CedaTheme,
             DisplayName = "CEDA 冷石板",
+            EnglishTitle = "CEDA Slate",
             EnglishTag = "Clinical Dark",
             StyleCue = "0px直切 · 青色左标尺",
+            StyleCueEn = "0px Sharp · Cyan Rule",
             IsDark = true,
             Description = "冷石板检疫控制台、0px 锐利直角、3px 左侧青色标尺与蓝图十字底纹",
             SwatchBase = Frozen(0x0D, 0x10, 0x14),
@@ -86,8 +92,10 @@ public static class ThemeCatalog
         {
             Id = "Minimal",
             DisplayName = "现代简约",
-            EnglishTag = "Minimalism",
+            EnglishTitle = "Minimalism",
+            EnglishTag = "Pure Monochrome",
             StyleCue = "0px纯白 · 极细发丝线",
+            StyleCueEn = "0px Pure White · Hairline",
             IsDark = false,
             Description = "极简纯白画布、0px 锐利几何、发丝分隔与纯黑主行动",
             SwatchBase = Frozen(0xFF, 0xFF, 0xFF),
@@ -106,8 +114,10 @@ public static class ThemeCatalog
         {
             Id = "Notion",
             DisplayName = "Notion 暖纸",
+            EnglishTitle = "Notion Paper",
             EnglishTag = "Notion Workspace",
             StyleCue = "暖米文档 · 轻柔圆角",
+            StyleCueEn = "Warm Paper · Soft Corners",
             IsDark = false,
             Description = "暖白文档工作区、暖灰侧栏激活块与柔和悬浮层次",
             SwatchBase = Frozen(0xFB, 0xFA, 0xF7),
@@ -126,8 +136,10 @@ public static class ThemeCatalog
         {
             Id = "Glass",
             DisplayName = "玻璃拟态",
-            EnglishTag = "Glassmorphism",
+            EnglishTitle = "Glassmorphism",
+            EnglishTag = "Aurora Frosted",
             StyleCue = "极光透卡 · 镜面亮边",
+            StyleCueEn = "Aurora Frosted · Specular",
             IsDark = true,
             Description = "深邃极光渐变底、冰透斜向光泽卡与顶左高光镜面边",
             SwatchBase = Frozen(0x0A, 0x10, 0x20),
@@ -146,8 +158,10 @@ public static class ThemeCatalog
         {
             Id = "Brutalism",
             DisplayName = "新粗野",
-            EnglishTag = "Neo-Brutalism",
+            EnglishTitle = "Neo-Brutalism",
+            EnglishTag = "Poster Bold",
             StyleCue = "2px黑框 · 实心硬影",
+            StyleCueEn = "2px Ink · Solid Hard Shadow",
             IsDark = false,
             Description = "暖奶油海报纸、漆黑黄边顶栏、2px 纯黑粗框与实心硬投影",
             SwatchBase = Frozen(0xF4, 0xEE, 0xDF),
@@ -166,8 +180,10 @@ public static class ThemeCatalog
         {
             Id = "Swiss",
             DisplayName = "瑞士排版",
-            EnglishTag = "Swiss International",
+            EnglishTitle = "Swiss International",
+            EnglishTag = "Typographic Grid",
             StyleCue = "建筑网格 · 4px瑞士红",
+            StyleCueEn = "Arch Grid · 4px Swiss Red",
             IsDark = false,
             Description = "展览白纸与建筑毫米网格、0px 严整直角与 4px 瑞士红结构边条",
             SwatchBase = Frozen(0xF7, 0xF5, 0xEF),
@@ -186,8 +202,10 @@ public static class ThemeCatalog
         {
             Id = "Editorial",
             DisplayName = "杂志编辑",
-            EnglishTag = "Editorial Print",
+            EnglishTitle = "Editorial Print",
+            EnglishTag = "Serif Broadsheet",
             StyleCue = "全衬线 · 报刊双栏线",
+            StyleCueEn = "All Serif · Editorial Rules",
             IsDark = false,
             Description = "Noto Serif SC 衬线排印、无盒化报刊栏线、暖宣纸与酒红刊头",
             SwatchBase = Frozen(0xF4, 0xEE, 0xDF),
@@ -206,8 +224,10 @@ public static class ThemeCatalog
         {
             Id = "Terminal",
             DisplayName = "终端极客",
-            EnglishTag = "CRT Terminal",
+            EnglishTitle = "CRT Terminal",
+            EnglishTag = "Phosphor Console",
             StyleCue = "全等宽 · 磷光扫描线",
+            StyleCueEn = "Monospace · Phosphor CRT",
             IsDark = true,
             Description = "经典 CRT 墨黑终端、Cascadia Mono 全等宽排印与磷光绿扫描线",
             SwatchBase = Frozen(0x02, 0x08, 0x04),
@@ -226,8 +246,10 @@ public static class ThemeCatalog
         {
             Id = "Wabisabi",
             DisplayName = "日式侘寂",
-            EnglishTag = "Wabi-sabi",
+            EnglishTitle = "Wabi-sabi",
+            EnglishTag = "Organic Washi",
             StyleCue = "和纸双框 · 陶土枯墨",
+            StyleCueEn = "Washi Frame · Terracotta",
             IsDark = false,
             Description = "和纸亚麻织纹、12px 柔角叠纸内框、衬线标题与低刺激枯墨陶土",
             SwatchBase = Frozen(0xE9, 0xE2, 0xD3),
@@ -246,8 +268,10 @@ public static class ThemeCatalog
         {
             Id = "ArtDeco",
             DisplayName = "装饰艺术",
-            EnglishTag = "Art Deco Gatsby",
+            EnglishTitle = "Art Deco Gatsby",
+            EnglishTag = "Gilded Geometry",
             StyleCue = "午夜蓝金 · 双线菱格",
+            StyleCueEn = "Midnight Gold · Art Deco",
             IsDark = true,
             Description = "盖茨比午夜蓝宝底、香槟鎏金双线几何框、衬线标题与菱格纹样",
             SwatchBase = Frozen(0x09, 0x13, 0x26),
@@ -266,8 +290,10 @@ public static class ThemeCatalog
         {
             Id = "Cyberpunk",
             DisplayName = "赛博朋克",
-            EnglishTag = "Cyberpunk HUD",
+            EnglishTitle = "Cyberpunk HUD",
+            EnglishTag = "Neon Tactical",
             StyleCue = "青框品红影 · 战术网格",
+            StyleCueEn = "Neon Cyan · Magenta Offset",
             IsDark = true,
             Description = "深渊夜城 HUD、电光青 1.5px 边框配品红霓虹错位底板与战术微网格",
             SwatchBase = Frozen(0x08, 0x0B, 0x14),
@@ -286,8 +312,10 @@ public static class ThemeCatalog
         {
             Id = "RetroOs",
             DisplayName = "复古桌面",
-            EnglishTag = "Retro OS 95",
+            EnglishTitle = "Retro OS 95",
+            EnglishTag = "Classic Bevel UI",
             StyleCue = "深蓝顶栏 · 3D灰斜面",
+            StyleCueEn = "Navy Bar · 3D Bevel Gray",
             IsDark = false,
             Description = "原汁原味 Win95 深蓝白字标题栏、青绿抖动桌底与 2px 3D 斜面灰窗体",
             SwatchBase = Frozen(0x9A, 0xC0, 0xC0),
@@ -306,8 +334,10 @@ public static class ThemeCatalog
         {
             Id = "Braun",
             DisplayName = "博朗功能",
-            EnglishTag = "Braun Rams",
+            EnglishTitle = "Braun Rams",
+            EnglishTag = "Industrial Hi-Fi",
             StyleCue = "炭黑仪表 · 铝灰橙点",
+            StyleCueEn = "Matte Aluminum · Orange Dot",
             IsDark = false,
             Description = "迪特·拉姆斯德国收音机质感：深炭仪表顶条、哑光铝灰机身与扬声器点阵",
             SwatchBase = Frozen(0xD9, 0xD5, 0xCC),
@@ -326,8 +356,10 @@ public static class ThemeCatalog
         {
             Id = "Risograph",
             DisplayName = "孔版印刷",
-            EnglishTag = "Risograph Zine",
+            EnglishTitle = "Risograph Zine",
+            EnglishTag = "Duotone Print",
             StyleCue = "钴蓝粗框 · 珊瑚错版影",
+            StyleCueEn = "Cobalt Frame · Coral Offset",
             IsDark = false,
             Description = "手工孔版印刷独立画册：暖棉纸、2px 钴蓝粗框、珊瑚红错版套印硬影与半调网点",
             SwatchBase = Frozen(0xF3, 0xE9, 0xD2),
@@ -346,8 +378,10 @@ public static class ThemeCatalog
         {
             Id = "Clay",
             DisplayName = "黏土拟态",
-            EnglishTag = "Claymorphism",
+            EnglishTitle = "Claymorphism",
+            EnglishTag = "Soft Tactile",
             StyleCue = "22px膨润 · 薰衣草软垫",
+            StyleCueEn = "22px Pill · Soft Lavender",
             IsDark = false,
             Description = "薰衣草软彩画布、20px 膨润大圆角与奶油高光/暖灰厚枕边立体软垫",
             SwatchBase = Frozen(0xE9, 0xE4, 0xF5),

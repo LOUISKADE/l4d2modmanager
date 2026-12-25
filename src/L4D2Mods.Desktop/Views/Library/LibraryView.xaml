@@ -6,7 +6,7 @@
     <UserControl.Resources>
         <!-- Compact Filter Dropdown Toggle Button (matches Style.Button.Ghost with active state) -->
         <Style x:Key="Style.ToggleButton.FilterTrigger" TargetType="{x:Type ToggleButton}">
-            <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
             <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
@@ -69,12 +69,12 @@
                 <Button Style="{StaticResource Style.Button.Ghost}"
                         ToolTip="将当前筛选结果全部标为启用（进入草稿）"
                         Command="{Binding EnableAllFilteredCommand}"
-                        Content="筛选全开"
+                        Content="{DynamicResource Str.Lib.EnableFiltered}"
                         Margin="0,0,4,0" />
                 <Button Style="{StaticResource Style.Button.Ghost}"
                         ToolTip="将当前筛选结果全部标为停用（进入草稿）"
                         Command="{Binding DisableAllFilteredCommand}"
-                        Content="筛选全关"
+                        Content="{DynamicResource Str.Lib.DisableFiltered}"
                         Margin="0,0,6,0" />
                 <Button Style="{StaticResource Style.Button.Icon}"
                         ToolTip="展开或收起右侧详情抽屉"
@@ -96,13 +96,13 @@
             </StackPanel>
 
             <StackPanel VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="附加内容" />
-                <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,2,0,0">
-                    <Run Text="{Binding TotalModCount, Mode=OneWay}" />
-                    <Run Text=" 项  ·  " />
-                    <Run Text="{Binding TotalSizeText, Mode=OneWay}" />
-                    <Run Text="  ·  仅偏离默认的状态打标（个人外观为默认不显示）" />
-                </TextBlock>
+                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Lib.Title}" />
+                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalModCount}" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.ItemsDot}" Margin="4,0,4,0" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalSizeText}" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
             </StackPanel>
         </DockPanel>
 
@@ -137,7 +137,7 @@
                            IsHitTestVisible="False" />
                 <TextBlock Style="{StaticResource Style.Text.Muted}"
                            Foreground="{DynamicResource Brush.Text.Tertiary}"
-                           Text="搜索名称、替换对象或工坊 ID"
+                           Text="{DynamicResource Str.Lib.SearchPlaceholder}"
                            VerticalAlignment="Center"
                            Margin="29,0,56,0"
                            TextTrimming="CharacterEllipsis"
@@ -167,19 +167,19 @@
                 <StackPanel Orientation="Horizontal">
                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                  GroupName="LibStatusSeg"
-                                 Content="全部"
+                                 Content="{DynamicResource Str.Lib.FilterAll}"
                                  IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=All, Mode=TwoWay}" />
                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                  GroupName="LibStatusSeg"
-                                 Content="已启用"
+                                 Content="{DynamicResource Str.Lib.FilterEnabled}"
                                  IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Enabled, Mode=TwoWay}" />
                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                  GroupName="LibStatusSeg"
-                                 Content="已停用"
+                                 Content="{DynamicResource Str.Lib.FilterDisabled}"
                                  IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Disabled, Mode=TwoWay}" />
                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                  GroupName="LibStatusSeg"
-                                 Content="有问题"
+                                 Content="{DynamicResource Str.Lib.FilterBroken}"
                                  IsChecked="{Binding StatusFilter, Converter={StaticResource EqToBool}, ConverterParameter=Broken, Mode=TwoWay}" />
                 </StackPanel>
             </Border>
@@ -193,7 +193,7 @@
                         <ctrl:Icon Data="{StaticResource Icon.Filter}"
                                    Size="13"
                                    Margin="0,0,6,0" />
-                        <TextBlock Text="筛选" VerticalAlignment="Center" />
+                        <TextBlock Text="{DynamicResource Str.Lib.FilterMore}" VerticalAlignment="Center" />
                         <Ellipse Width="6"
                                  Height="6"
                                  Margin="6,0,0,0"
@@ -216,22 +216,22 @@
                     <ContentControl Style="{StaticResource Style.Elevation2}" Margin="6">
                         <StackPanel Width="244" Margin="14,12">
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                       Text="来源"
+                                       Text="{DynamicResource Str.Lib.SourceLabel}"
                                        Margin="0,0,0,8" />
                             <WrapPanel Margin="0,0,0,12">
                                 <RadioButton Style="{StaticResource Style.Radio.Chip}"
                                              GroupName="LibSrcPopup"
-                                             Content="全部"
+                                             Content="{DynamicResource Str.Lib.FilterAll}"
                                              Margin="0,0,6,4"
                                              IsChecked="{Binding SourceFilter, Converter={StaticResource EqToBool}, ConverterParameter=All, Mode=TwoWay}" />
                                 <RadioButton Style="{StaticResource Style.Radio.Chip}"
                                              GroupName="LibSrcPopup"
-                                             Content="Steam 工坊"
+                                             Content="{DynamicResource Str.Lib.SourceWorkshop}"
                                              Margin="0,0,6,4"
                                              IsChecked="{Binding SourceFilter, Converter={StaticResource EqToBool}, ConverterParameter=Workshop, Mode=TwoWay}" />
                                 <RadioButton Style="{StaticResource Style.Radio.Chip}"
                                              GroupName="LibSrcPopup"
-                                             Content="本地 VPK"
+                                             Content="{DynamicResource Str.Lib.SourceLocal}"
                                              Margin="0,0,0,4"
                                              IsChecked="{Binding SourceFilter, Converter={StaticResource EqToBool}, ConverterParameter=Local, Mode=TwoWay}" />
                             </WrapPanel>
@@ -241,14 +241,14 @@
                                     Margin="0,0,0,10" />
 
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                       Text="快速条件"
+                                       Text="{DynamicResource Str.Lib.QuickConditions}"
                                        Margin="0,0,0,8" />
                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                      Content="仅看涉及冲突的 MOD"
+                                      Content="{DynamicResource Str.Lib.OnlyConflicts}"
                                       IsChecked="{Binding OnlyConflicts}"
                                       Margin="0,0,0,8" />
                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                      Content="仅看工坊有远端新版"
+                                      Content="{DynamicResource Str.Lib.OnlyUpdates}"
                                       IsChecked="{Binding OnlyHasUpdate}"
                                       Margin="0,0,0,12" />
 
@@ -258,7 +258,7 @@
 
                             <Button Style="{StaticResource Style.Button.Ghost}"
                                     HorizontalAlignment="Left"
-                                    Content="清除全部筛选"
+                                    Content="{DynamicResource Str.Lib.ClearFilters}"
                                     Command="{Binding ClearFiltersCommand}" />
                         </StackPanel>
                     </ContentControl>
@@ -307,10 +307,10 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="76" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Style="{StaticResource Style.Text.SectionLabel}" Text="启用" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Style="{StaticResource Style.Text.SectionLabel}" Text="名称 · 效果" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3" Style="{StaticResource Style.Text.SectionLabel}" Text="状态" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <TextBlock Grid.Column="4" Style="{StaticResource Style.Text.SectionLabel}" Text="大小" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="0" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColEnable}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColNameEffect}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="3" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColStatus}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Grid.Column="4" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColSize}" VerticalAlignment="Center" HorizontalAlignment="Right" />
                         </Grid>
                     </Border>
 
@@ -377,7 +377,7 @@
                                             <ctrl:Badge DockPanel.Dock="Left"
                                                         Tone="Patched"
                                                         IconData="{StaticResource Icon.Plug}"
-                                                        Text="安全屋插件"
+                                                        Text="{DynamicResource Str.Lib.PluginTag}"
                                                         Padding="5,1"
                                                         Margin="0,0,6,0"
                                                         VerticalAlignment="Center"
@@ -402,9 +402,14 @@
                                                 Margin="0,0,10,0">
                                         <ctrl:Badge Tone="Danger"
                                                     ShowDot="True"
-                                                    Text="异常"
+                                                    Text="{DynamicResource Str.Lib.BadgeProblem}"
                                                     Margin="0,0,6,0"
-                                                    Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}" />
+                                                    Visibility="{Binding ShowDangerProblemBanner, Converter={StaticResource BoolToVis}}" />
+                                        <ctrl:Badge Tone="{Binding NonVpkBannerTone}"
+                                                    ShowDot="True"
+                                                    Text="{Binding NonVpkListBadgeText}"
+                                                    Margin="0,0,6,0"
+                                                    Visibility="{Binding ShowNonVpkInfoBanner, Converter={StaticResource BoolToVis}}" />
                                         <ctrl:Badge Tone="Pending"
                                                     ShowDot="True"
                                                     Text="{Binding ConflictBadgeText}"
@@ -417,7 +422,7 @@
                                                     Visibility="{Binding IsExceptionScopeBadge, Converter={StaticResource BoolToVis}}" />
                                         <ctrl:Badge Tone="Patched"
                                                     ShowDot="True"
-                                                    Text="有更新"
+                                                    Text="{DynamicResource Str.Lib.BadgeUpdate}"
                                                     Visibility="{Binding HasRemoteUpdate, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
@@ -436,9 +441,9 @@
                     <!-- Empty Filter State -->
                     <ctrl:EmptyState Grid.Row="1"
                                      IconData="{StaticResource Icon.Search}"
-                                     Title="没有匹配的附加内容"
-                                     Description="尝试调整关键词或清除筛选条件以查看完整列表。"
-                                     ActionText="清除筛选"
+                                     Title="{DynamicResource Str.Lib.EmptyTitle}"
+                                     Description="{DynamicResource Str.Lib.EmptyDesc}"
+                                     ActionText="{DynamicResource Str.Lib.ClearFilters}"
                                      ActionCommand="{Binding ClearFiltersCommand}"
                                      Visibility="{Binding HasFilteredMods, Converter={StaticResource InvBoolToVis}}" />
                 </Grid>
@@ -473,7 +478,7 @@
                                 <ctrl:Icon Data="{StaticResource Icon.Chevron.Right}" Size="14" />
                             </Button>
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                       Text="详情"
+                                       Text="{DynamicResource Str.Lib.DetailTitle}"
                                        VerticalAlignment="Center" />
                         </DockPanel>
                     </Border>
@@ -481,8 +486,8 @@
                     <!-- No Selection State -->
                     <ctrl:EmptyState Grid.Row="1"
                                      IconData="{StaticResource Icon.Nav.Library}"
-                                     Title="未选择条目"
-                                     Description="点击左侧任意附加内容查看完整预览、替换对象分析与文件操作。"
+                                     Title="{DynamicResource Str.Lib.NoSelectionTitle}"
+                                     Description="{DynamicResource Str.Lib.NoSelectionDesc}"
                                      Visibility="{Binding HasSelectedMod, Converter={StaticResource InvBoolToVis}}" />
 
                     <!-- Selected Mod Dossier -->
@@ -525,7 +530,7 @@
                                         CommandParameter="{Binding WorkshopId}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ctrl:Icon Data="{StaticResource Icon.External}" Size="13" Margin="0,0,5,0" />
-                                        <TextBlock Text="工坊页" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Lib.OpenWorkshop}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button}"
@@ -534,7 +539,7 @@
                                         CommandParameter="{Binding PrimaryPath}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ctrl:Icon Data="{StaticResource Icon.Folder}" Size="13" Margin="0,0,5,0" />
-                                        <TextBlock Text="定位文件" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Lib.RevealFile}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button}"
@@ -542,19 +547,19 @@
                                         Command="{Binding DataContext.ExportSelectedModCommand, RelativeSource={RelativeSource AncestorType=Window}}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ctrl:Icon Data="{StaticResource Icon.Package}" Size="13" Margin="0,0,5,0" />
-                                        <TextBlock Text="导出此项" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Lib.ExportMod}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                             </WrapPanel>
 
-                            <!-- Problem Alert -->
+                            <!-- Problem Alert (Real corrupt / missing volume VPK only) -->
                             <Border Background="{DynamicResource Brush.Signal.Danger.Soft}"
                                     BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"
                                     CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Padding="10,8"
                                     Margin="0,6,0,0"
-                                    Visibility="{Binding HasProblem, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding ShowDangerProblemBanner, Converter={StaticResource BoolToVis}}">
                                 <DockPanel>
                                     <ctrl:Icon DockPanel.Dock="Left"
                                                Data="{StaticResource Icon.Warning}"
@@ -564,8 +569,94 @@
                                                Margin="0,2,8,0" />
                                     <TextBlock Style="{StaticResource Style.Text.BodyS}"
                                                Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
-                                               Text="{Binding Problem}"
+                                               Text="{Binding CleanProblemText}"
                                                TextWrapping="Wrap" />
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Non-Standard VPK Distribution Archive Candidate & Whitelist Card (Pending amber before whitelist; Patched only after explicit whitelist) -->
+                            <Border BorderThickness="{DynamicResource Dpi.Hairline}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Padding="10,9"
+                                    Margin="0,6,0,0"
+                                    Visibility="{Binding ShowNonVpkInfoBanner, Converter={StaticResource BoolToVis}}">
+                                <Border.Style>
+                                    <Style TargetType="{x:Type Border}">
+                                        <Setter Property="Background" Value="{DynamicResource Brush.Signal.Pending.Soft}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Pending.Line}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsWhitelistedNonVpk}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource Brush.Signal.Patched.Soft}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Patched.Line}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <DockPanel>
+                                        <ctrl:Icon DockPanel.Dock="Left"
+                                                   Size="14"
+                                                   VerticalAlignment="Top"
+                                                   Margin="0,2,8,0">
+                                            <ctrl:Icon.Style>
+                                                <Style TargetType="{x:Type ctrl:Icon}">
+                                                    <Setter Property="Data" Value="{StaticResource Icon.Warning}" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsWhitelistedNonVpk}" Value="True">
+                                                            <Setter Property="Data" Value="{StaticResource Icon.Package}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Patched.Fg}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ctrl:Icon.Style>
+                                        </ctrl:Icon>
+                                        <TextBlock Text="{Binding CleanProblemText}" TextWrapping="Wrap">
+                                            <TextBlock.Style>
+                                                <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.BodyS}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsWhitelistedNonVpk}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Patched.Fg}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DockPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="22,8,0,0">
+                                        <Button Style="{StaticResource Style.Button}"
+                                                MinHeight="24"
+                                                Padding="10,0"
+                                                Content="{Binding NonVpkWhitelistButtonText}"
+                                                Command="{Binding DataContext.ToggleNonVpkWhitelistCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Stale Persisted Whitelist Removal Strip (R-02 safety net if a previously whitelisted item becomes normal/corrupt) -->
+                            <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
+                                    BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
+                                    BorderThickness="{DynamicResource Dpi.Hairline}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}"
+                                    Padding="10,8"
+                                    Margin="0,6,0,0"
+                                    Visibility="{Binding HasStaleNonVpkWhitelistKey, Converter={StaticResource BoolToVis}}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Style="{StaticResource Style.Button}"
+                                            MinHeight="24"
+                                            Padding="8,0"
+                                            Margin="8,0,0,0"
+                                            Content="{DynamicResource Str.Lib.RemoveStaleWhitelist}"
+                                            Command="{Binding DataContext.ToggleNonVpkWhitelistCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}" />
+                                    <TextBlock Style="{StaticResource Style.Text.BodyS}"
+                                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                               Text="{DynamicResource Str.Lib.StaleWhitelistHint}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
                                 </DockPanel>
                             </Border>
 
@@ -608,23 +699,23 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="状态" Margin="0,0,0,8" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="{DynamicResource Str.Lib.MetaStatus}" Margin="0,0,0,8" VerticalAlignment="Center" />
                                     <ctrl:Badge Grid.Row="0" Grid.Column="1" Tone="{Binding StatusTone}" ShowDot="True" Text="{Binding StatusLabel}" Margin="0,0,0,8" />
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="联机" Margin="0,2,0,8" VerticalAlignment="Top" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="{DynamicResource Str.Lib.MetaLobby}" Margin="0,2,0,8" VerticalAlignment="Top" />
                                     <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,8">
                                         <TextBlock Style="{StaticResource Style.Text.BodyS}" Text="{Binding ScopeText}" FontWeight="Medium" />
                                         <TextBlock Style="{StaticResource Style.Text.Caption}" Text="{Binding ScopeReason}" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="来源" Margin="0,0,0,8" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="{DynamicResource Str.Lib.MetaSource}" Margin="0,0,0,8" VerticalAlignment="Center" />
                                     <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Style.Text.BodyS}" Margin="0,0,0,8" TextTrimming="CharacterEllipsis">
                                         <Run Text="{Binding SourceText, Mode=OneWay}" />
                                         <Run Text=" · " Foreground="{DynamicResource Brush.Text.Tertiary}" />
                                         <Run Text="{Binding ShapeText, Mode=OneWay}" />
                                     </TextBlock>
 
-                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="体积" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Style.Text.Caption}" Text="{DynamicResource Str.Lib.MetaSize}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Style.Text.Mono}" Typography.NumeralAlignment="Tabular">
                                         <Run Text="{Binding SizeText, Mode=OneWay}" />
                                         <Run Text=" · " Foreground="{DynamicResource Brush.Text.Tertiary}" />
@@ -640,23 +731,23 @@
                                     Padding="0,10,0,0">
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                               Text="加载优先级（越靠前优先级越高）"
+                                               Text="{DynamicResource Str.Lib.LoadOrderTitle}"
                                                Margin="0,0,0,6" />
                                     <StackPanel Orientation="Horizontal">
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="置顶"
+                                                Content="{DynamicResource Str.Lib.MoveTop}"
                                                 MinHeight="26"
                                                 Padding="10,0"
                                                 Margin="0,0,6,0"
                                                 Command="{Binding DataContext.MoveSelectedModToTopCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="上移一位"
+                                                Content="{DynamicResource Str.Lib.MoveUp}"
                                                 MinHeight="26"
                                                 Padding="10,0"
                                                 Margin="0,0,6,0"
                                                 Command="{Binding DataContext.MoveSelectedModUpCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                         <Button Style="{StaticResource Style.Button}"
-                                                Content="下移一位"
+                                                Content="{DynamicResource Str.Lib.MoveDown}"
                                                 MinHeight="26"
                                                 Padding="10,0"
                                                 Command="{Binding DataContext.MoveSelectedModDownCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
@@ -668,9 +759,9 @@
                             <StackPanel Margin="0,14,0,0"
                                         Visibility="{Binding HasAnnotations, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                           Text="替换了游戏里的什么"
+                                           Text="{DynamicResource Str.Lib.EffectsTitle}"
                                            Margin="0,0,0,8" />
-                                <ItemsControl ItemsSource="{Binding Annotations}">
+                                <ItemsControl ItemsSource="{Binding LocalizedAnnotations}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Border BorderBrush="{DynamicResource Brush.Stroke.Strong}"
@@ -683,13 +774,13 @@
                                                                    Style="{StaticResource Style.Text.Mono}"
                                                                    FontSize="{StaticResource FontSize.Caption}"
                                                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                                   Text="{Binding FileCount, StringFormat='{}{0} 文件'}" />
+                                                                   Text="{Binding DisplayFileCount}" />
                                                         <TextBlock Style="{StaticResource Style.Text.BodyS}"
                                                                    FontWeight="SemiBold"
-                                                                   Text="{Binding TargetObject}" />
+                                                                   Text="{Binding DisplayTarget}" />
                                                     </DockPanel>
                                                     <TextBlock Style="{StaticResource Style.Text.Muted}"
-                                                               Text="{Binding EffectSummary}"
+                                                               Text="{Binding DisplaySummary}"
                                                                TextWrapping="Wrap"
                                                                Margin="0,2,0,0" />
                                                 </StackPanel>
@@ -717,7 +808,7 @@
                                     </StackPanel>
                                 </Button>
 
-                                <Expander Header="查看冲突文件路径"
+                                <Expander Header="{DynamicResource Str.Lib.ViewConflictPaths}"
                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
                                           FontSize="{StaticResource FontSize.BodyS}"
                                           Margin="0,8,0,0">
@@ -736,22 +827,29 @@
                                 </Expander>
                             </StackPanel>
 
-                            <!-- Destructive Unsubscribe Footer -->
+                            <!-- Destructive Unsubscribe Footer (guarded while item is in non-VPK whitelist) -->
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                     Margin="0,16,0,0"
                                     Padding="0,12,0,0"
                                     Visibility="{Binding IsWorkshop, Converter={StaticResource BoolToVis}}">
-                                <Button Style="{StaticResource Style.Button.Danger}"
-                                        HorizontalAlignment="Left"
-                                        ToolTip="通过 Steamworks 官方接口三阶段退订并清理本地 VPK"
-                                        Command="{Binding DataContext.UnsubscribeWorkshopModCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ctrl:Icon Data="{StaticResource Icon.Trash}" Size="13" Margin="0,0,6,0" />
-                                        <TextBlock Text="云端退订并删除" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
+                                <StackPanel>
+                                    <Button Style="{StaticResource Style.Button.Danger}"
+                                            HorizontalAlignment="Left"
+                                            Visibility="{Binding CanUnsubscribeDirectly, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="通过 Steamworks 官方接口三阶段退订并清理本地 VPK"
+                                            Command="{Binding DataContext.UnsubscribeWorkshopModCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ctrl:Icon Data="{StaticResource Icon.Trash}" Size="13" Margin="0,0,6,0" />
+                                            <TextBlock Text="{DynamicResource Str.Lib.Unsubscribe}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock Style="{StaticResource Style.Text.Caption}"
+                                               Text="{DynamicResource Str.Lib.WhitelistProtectedHint}"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding IsWhitelistedNonVpk, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                     </ScrollViewer>

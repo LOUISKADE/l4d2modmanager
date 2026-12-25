@@ -124,7 +124,7 @@ public sealed class ThemeAndDpiTests
                 "Style.FocusVisual.Ring",
                 "Style.Button", "Style.Button.Primary", "Style.Button.Launch", "Style.Button.Danger",
                 "Style.Button.Ghost", "Style.Button.Icon", "Style.Button.WindowCaption", "Style.Button.WindowClose",
-                "Style.TextBox", "Style.TextBox.Search", "Style.CheckBox.Box", "Style.CheckBox.Switch",
+                "Style.TextBox", "Style.TextBox.Search", "Style.CheckBox.Box", "Style.CheckBox.Switch", "Style.Slider",
                 "Style.Radio.Segment", "Style.Radio.Chip", "Style.Radio.Nav", "Style.Radio.MixCell",
                 "Style.ListBoxItem.Row", "Style.ListBox.Flat",
                 "Style.Border.Card", "Style.Border.Sunken",
@@ -162,6 +162,7 @@ public sealed class ThemeAndDpiTests
             host.Children.Add(new CheckBox { Content = "Box", IsChecked = true, Style = (Style)resources["Style.CheckBox.Box"]! });
             host.Children.Add(new CheckBox { Content = "SwitchOn", IsChecked = true, Style = (Style)resources["Style.CheckBox.Switch"]! });
             host.Children.Add(new CheckBox { Content = "SwitchOff", IsChecked = false, Style = (Style)resources["Style.CheckBox.Switch"]! });
+            host.Children.Add(new Slider { Minimum = 0, Maximum = 100, Value = 42, Style = (Style)resources["Style.Slider"]! });
             host.Children.Add(new RadioButton { Content = "Seg", IsChecked = true, Style = (Style)resources["Style.Radio.Segment"]! });
             host.Children.Add(new RadioButton { Content = "Chip", IsChecked = true, Style = (Style)resources["Style.Radio.Chip"]! });
             host.Children.Add(new RadioButton { Content = "Nav", IsChecked = true, Style = (Style)resources["Style.Radio.Nav"]! });
@@ -1311,6 +1312,555 @@ public sealed class ThemeAndDpiTests
 
             Assert.False(AppAttributionGuard.VerifyVisualWatermarks(intactNav, null));
         });
+    }
+
+    [Fact]
+    public void V34_Localization_dictionaries_have_100pct_parity_zero_leak_on_50_swaps_and_bilingual_watermarks()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var zhDict = new ResourceDictionary
+            {
+                Source = LocalizationService.BuildLanguageDictionaryUri(LocalizationService.ZhCn),
+            };
+            var enDict = new ResourceDictionary
+            {
+                Source = LocalizationService.BuildLanguageDictionaryUri(LocalizationService.EnUs),
+            };
+
+            var zhKeys = zhDict.Keys.Cast<string>().ToHashSet(StringComparer.Ordinal);
+            var enKeys = enDict.Keys.Cast<string>().ToHashSet(StringComparer.Ordinal);
+
+            Assert.True(zhKeys.Count >= 130, $"Expected >= 130 localized UI keys, got {zhKeys.Count}");
+            Assert.True(zhKeys.SetEquals(enKeys), "Strings.zh-CN.xaml and Strings.en-US.xaml key sets diverged.");
+
+            foreach (var key in zhKeys)
+            {
+                var zhVal = Assert.IsType<string>(zhDict[key]);
+                var enVal = Assert.IsType<string>(enDict[key]);
+                Assert.False(string.IsNullOrWhiteSpace(zhVal), $"Empty zh-CN string for '{key}'.");
+                Assert.False(string.IsNullOrWhiteSpace(enVal), $"Empty en-US string for '{key}'.");
+            }
+
+            // 隔离临时偏好文件测试持久化与 50 次热切换零泄漏
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-lang-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var prefPath = Path.Combine(tempDir, "ui_preferences.json");
+                var store = new UiPreferencesStore(prefPath);
+                var locService = new LocalizationService(store);
+
+                var appResources = Application.Current!.Resources;
+                var initialCount = appResources.MergedDictionaries.Count;
+                Assert.True(initialCount > LocalizationService.LanguageSlot);
+
+                // 持久化切换到英文再重新加载验证
+                locService.Apply(LocalizationService.EnUs, persist: true);
+                Assert.True(locService.IsEnglish);
+                Assert.Equal(LocalizationService.EnUs, store.Load().Language);
+                Assert.Equal("Loadouts", appResources["Str.Nav.Loadouts"]);
+
+                // 英文水印也必须通过视觉完整性防篡改校验
+                var enNav = new TextBlock { Text = AppAttributionGuard.WatermarkStampEn, Visibility = Visibility.Visible, Opacity = 0.86 };
+                var enCanvas = new TextBlock { Text = AppAttributionGuard.WatermarkStampEn, Visibility = Visibility.Visible, Opacity = 0.46 };
+                Assert.True(AppAttributionGuard.VerifyVisualWatermarks(enNav, enCanvas));
+
+                // 50 次来回热切：槽位数量不增长，旧词典可被 GC 回收（零泄漏）
+                var weakOld = CaptureFirstReplacedLanguageDictionary(locService, appResources);
+                for (var i = 0; i < 50; i++)
+                {
+                    locService.ToggleLanguage(persist: false);
+                }
+
+                Assert.Equal(initialCount, appResources.MergedDictionaries.Count);
+                ForceFullGarbageCollection();
+                Assert.False(weakOld.IsAlive, "Replaced language dictionary was retained after live swaps.");
+
+                // 切回中文恢复默认测试环境状态
+                locService.Apply(LocalizationService.ZhCn, persist: false);
+                Assert.Equal("方案", appResources["Str.Nav.Loadouts"]);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public void V34_ModItemViewModel_non_vpk_whitelist_guards_unsubscribe_and_updates_bilingual_labels()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var prevLang = Loc.CurrentLanguage;
+            try
+            {
+                Loc.CurrentLanguage = LocalizationService.ZhCn;
+                var cachedMod = new L4D2Mods.Core.Indexing.CachedMod
+                {
+                    StableKey = "workshop:2900000001",
+                    DisplayName = "L4N Plugin Archive",
+                    Source = L4D2Mods.Core.Mods.ModSource.Workshop,
+                    Shape = L4D2Mods.Core.Mods.ModPackageShape.SingleFile,
+                    WorkshopId = "2900000001",
+                    AddonListKey = @"workshop\2900000001.vpk",
+                    PrimaryPath = @"C:\fake\workshop\2900000001.vpk",
+                    StatFingerprint = "v34-test-fp",
+                    Enabled = true,
+                    TotalBytes = 1024 * 512,
+                    Problem = "[non-vpk:ZIP] 检测到工坊 ZIP 压缩分发包，可加入白名单。",
+                    IndexedUtc = DateTimeOffset.UtcNow,
+                };
+
+                var vm = new ModItemViewModel(
+                    cachedMod,
+                    scopeInfo: null,
+                    effectAnalysis: null,
+                    workshopMeta: null,
+                    conflictPaths: Array.Empty<string>(),
+                    onDraftChanged: () => { },
+                    onProfilePickChanged: () => { },
+                    isWhitelistedNonVpk: false);
+
+                Assert.True(vm.IsNonVpkArchive);
+                Assert.Equal("ZIP", vm.NonVpkFormatTag);
+                Assert.False(vm.ShowDangerProblemBanner);
+                Assert.True(vm.ShowNonVpkInfoBanner);
+                Assert.True(vm.CanUnsubscribeDirectly);
+                Assert.True(vm.HasEffectiveProblem);
+
+                // 加入白名单后：不再报问题、锁定误退订按钮、状态转为 Patched
+                vm.IsWhitelistedNonVpk = true;
+                Assert.False(vm.HasEffectiveProblem);
+                Assert.False(vm.CanUnsubscribeDirectly);
+                Assert.Equal(Tone.Patched, vm.StatusTone);
+                Assert.Equal("白名单分发包", vm.StatusLabel);
+                Assert.Equal("白名单", vm.NonVpkListBadgeText);
+
+                // 切换英文后刷新双语计算属性
+                Loc.CurrentLanguage = LocalizationService.EnUs;
+                vm.RefreshLocalizedLabels();
+                Assert.Equal("Whitelisted", vm.StatusLabel);
+                Assert.Equal("Whitelisted", vm.NonVpkListBadgeText);
+                Assert.Equal("Remove from Whitelist", vm.NonVpkWhitelistButtonText);
+
+                // R-02：若曾白名单的工坊条目后来更新成正常可读 VPK（Problem == null），白名单自动失效且不再隐藏退订按钮，同时暴露过期键供清理
+                var updatedValidMod = cachedMod with { Problem = null };
+                var effect = L4D2Mods.Core.Mods.ModEffectAnalyzer.Analyze(
+                    new[] { "models/weapons/melee/v_katana.mdl", "materials/models/weapons/ak47.vmt" });
+                var vmUpdated = new ModItemViewModel(
+                    updatedValidMod,
+                    scopeInfo: null,
+                    effectAnalysis: effect,
+                    workshopMeta: null,
+                    conflictPaths: Array.Empty<string>(),
+                    onDraftChanged: () => { },
+                    onProfilePickChanged: () => { },
+                    isWhitelistedNonVpk: true);
+
+                Assert.False(vmUpdated.IsNonVpkArchive);
+                Assert.False(vmUpdated.IsWhitelistedNonVpk);
+                Assert.True(vmUpdated.HasStaleNonVpkWhitelistKey);
+                Assert.True(vmUpdated.CanUnsubscribeDirectly);
+                Assert.Equal("Enabled", vmUpdated.StatusLabel);
+
+                // R-05：英文模式下核心库副标、注释、冲突类别与 16 套主题卡均不含中文且不泄露内部 ID
+                Assert.Contains("Katana", vmUpdated.EffectSubtitle, StringComparison.Ordinal);
+                Assert.False(ContainsCjk(vmUpdated.EffectSubtitle), $"English EffectSubtitle leaked CJK: {vmUpdated.EffectSubtitle}");
+                Assert.All(vmUpdated.LocalizedAnnotations, a =>
+                {
+                    Assert.False(ContainsCjk(a.DisplayTarget), $"English annotation target leaked CJK: {a.DisplayTarget}");
+                    Assert.False(ContainsCjk(a.DisplaySummary), $"English annotation summary leaked CJK: {a.DisplaySummary}");
+                });
+
+                var conflictItem = new ConflictItemViewModel(
+                    new L4D2Mods.Infrastructure.Conflicts.ConflictGroupData
+                    {
+                        GroupKey = "k",
+                        ConflictKey = "v2|k",
+                        LegacyConflictKey = "k",
+                        EntryPath = "models/weapons/ak47.mdl",
+                        EntryPaths = new[] { "models/weapons/ak47.mdl" },
+                        TopLevel = "models",
+                        SameContent = false,
+                        IsBenign = false,
+                        IsBlockedLogic = false,
+                        IsOverridden = false,
+                        IsIgnored = false,
+                        Items = Array.Empty<L4D2Mods.Infrastructure.Conflicts.ResourceConflict>(),
+                        Providers = Array.Empty<L4D2Mods.Infrastructure.Conflicts.ConflictProvider>(),
+                    },
+                    new Dictionary<string, ModItemViewModel>(StringComparer.Ordinal));
+                Assert.Equal("3D Model", conflictItem.CategoryLabel);
+
+                foreach (var preset in ThemeService.AllPresets)
+                {
+                    var cardVm = new ThemePresetItemViewModel(preset, isSelected: false);
+                    Assert.False(ContainsCjk(cardVm.DisplayName), $"English theme title leaked CJK: {cardVm.DisplayName}");
+                    Assert.False(ContainsCjk(cardVm.StyleCue), $"English theme StyleCue leaked CJK: {cardVm.StyleCue}");
+                    Assert.False(ContainsCjk(cardVm.EnglishTag), $"English theme tag leaked CJK: {cardVm.EnglishTag}");
+                    Assert.NotEqual(preset.Id, cardVm.EnglishTag);
+                }
+            }
+            finally
+            {
+                Loc.CurrentLanguage = prevLang;
+            }
+        });
+    }
+
+    [Fact]
+    public async Task R03_Slow_stale_whitelist_refresh_cannot_overwrite_newer_draft_preview()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r03-{Guid.NewGuid():N}");
+        var gameData = Path.Combine(root, "left4dead2");
+        var workshopDir = Path.Combine(gameData, "addons", "workshop");
+        var dataDir = Path.Combine(root, "data");
+        Directory.CreateDirectory(workshopDir);
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            var installation = new L4D2Mods.Core.Environment.GameInstallation
+            {
+                SteamLibraryRoot = root,
+                InstallRoot = root,
+                GameDataRoot = gameData,
+                InstallDirectoryName = "Left 4 Dead 2",
+                ManifestValid = true,
+                IsUsable = true,
+            };
+
+            // 构造 1 个真实 ZIP 非 VPK 工坊包
+            var zipPath = Path.Combine(workshopDir, "2900000099.vpk");
+            using (var fs = File.Create(zipPath))
+            using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create, false))
+            {
+                var e = zip.CreateEntry("l4n.bin");
+                using var sw = new StreamWriter(e.Open());
+                sw.Write("payload");
+            }
+
+            File.WriteAllText(
+                installation.AddonListPath,
+                "\"AddonList\"\n{\n\t\"workshop\\2900000099.vpk\"\t\t\"1\"\n}\n",
+                new System.Text.UTF8Encoding(false));
+
+            var gatedAnalyzer = new GatedConflictAnalyzer();
+            var wsStore = new L4D2Mods.Infrastructure.Profiles.WorkspaceStateStore(Path.Combine(dataDir, "ws.json"));
+            var profStore = new L4D2Mods.Infrastructure.Profiles.ProfileStore(Path.Combine(dataDir, "profiles.json"));
+            var dbPath = Path.Combine(dataDir, "index.db");
+            var vm = new MainViewModel(
+                conflictAnalyzer: gatedAnalyzer,
+                workspaceStateStore: wsStore,
+                detectGame: _ => new L4D2Mods.Core.Environment.GameDetectionResult
+                {
+                    SteamRoot = root,
+                    GameRunState = L4D2Mods.Core.Environment.GameRunState.NotRunning,
+                    Account = new L4D2Mods.Core.Environment.AccountScope { Confidence = L4D2Mods.Core.Environment.AccountConfidence.Low, Evidence = "test" },
+                    Candidates = new[] { installation },
+                    Preferred = installation,
+                    Diagnostics = Array.Empty<string>(),
+                },
+                searchDebounceDelay: TimeSpan.Zero,
+                fetchWorkshopMetadata: (_, _) => Task.FromResult(new L4D2Mods.Infrastructure.Steam.WorkshopSyncResult
+                {
+                    Requested = 0,
+                    UpdatedCount = 0,
+                    NetworkSucceeded = true,
+                    Items = new Dictionary<string, L4D2Mods.Infrastructure.Steam.WorkshopItemMetadata>(),
+                }),
+                scanCoordinator: new FixedDbScanCoordinator(dbPath),
+                profileStore: profStore,
+                workDirectory: Path.Combine(dataDir, "work"));
+
+            await vm.LoadAndIndexAsync(root);
+            var mod = Assert.Single(vm.FilteredMods);
+            Assert.True(mod.IsNonVpkArchive);
+
+            // 启动一个受闸门阻塞的白名单磁盘刷新（模拟慢磁盘分析）
+            gatedAnalyzer.ArmGateForNextCall();
+            var slowWhitelistTask = vm.ToggleNonVpkWhitelistCommand.ExecuteAsync(mod);
+            await gatedAnalyzer.WaitUntilGateEnteredAsync();
+
+            // 在慢白名单刷新尚未返回时，用户修改草稿并触发更新的草稿预检
+            mod.DraftEnabled = false;
+            var draftPreviewTask = vm.PreviewDraftConflictsCommand.ExecuteAsync(null);
+            await draftPreviewTask;
+            Assert.True(vm.IsDraftConflictPreview, "Draft preview should now be the active report.");
+
+            // 放行旧的慢白名单刷新 -> R-03 必须丢弃过期磁盘结果，绝不能覆盖当前草稿预检报告！
+            gatedAnalyzer.ReleaseGate();
+            await slowWhitelistTask;
+
+            Assert.True(vm.IsDraftConflictPreview, "Stale slow whitelist refresh MUST NOT overwrite newer draft preview report.");
+            vm.ShutdownOnExit();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private static bool ContainsCjk(string text) =>
+        !string.IsNullOrEmpty(text) && text.Any(ch => ch >= 0x4E00 && ch <= 0x9FFF);
+
+    private sealed class FixedDbScanCoordinator : L4D2Mods.Infrastructure.Scanning.ILibraryScanCoordinator
+    {
+        private readonly L4D2Mods.Infrastructure.Scanning.LibraryScanCoordinator _inner = new();
+        private readonly string _dbPath;
+        public FixedDbScanCoordinator(string dbPath) => _dbPath = dbPath;
+        public Task<L4D2Mods.Infrastructure.Scanning.LibraryScanOutcome> ScanAsync(
+            L4D2Mods.Infrastructure.Scanning.LibraryScanRequest request,
+            CancellationToken cancellationToken = default) =>
+            _inner.ScanAsync(request with { DatabasePath = _dbPath }, cancellationToken);
+    }
+
+    private sealed class GatedConflictAnalyzer : L4D2Mods.Infrastructure.Conflicts.IConflictAnalyzer
+    {
+        private TaskCompletionSource<bool>? _gateRelease;
+        private TaskCompletionSource<bool>? _gateEntered;
+        private int _armed;
+
+        public void ArmGateForNextCall()
+        {
+            _gateEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _gateRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Interlocked.Exchange(ref _armed, 1);
+        }
+
+        public Task WaitUntilGateEnteredAsync() => _gateEntered!.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        public void ReleaseGate() => _gateRelease?.TrySetResult(true);
+
+        public L4D2Mods.Infrastructure.Conflicts.ConflictReport Analyze(
+            L4D2Mods.Core.Environment.GameInstallation installation,
+            IReadOnlyDictionary<string, bool>? enabledOverrides = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            CancellationToken cancellationToken = default) =>
+            new()
+            {
+                TotalMods = 1,
+                EnabledMods = 1,
+                AnalyzedMods = 1,
+                TotalEntries = 0,
+                Conflicts = Array.Empty<L4D2Mods.Infrastructure.Conflicts.ResourceConflict>(),
+                Elapsed = TimeSpan.FromMilliseconds(1),
+            };
+
+        public async Task<L4D2Mods.Infrastructure.Conflicts.ConflictReport> AnalyzeAsync(
+            L4D2Mods.Core.Environment.GameInstallation installation,
+            IReadOnlyDictionary<string, bool>? enabledOverrides = null,
+            IReadOnlyDictionary<string, string>? titleByKey = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1 && _gateEntered is not null && _gateRelease is not null)
+            {
+                _gateEntered.TrySetResult(true);
+                // 故意忽略 cancellationToken 等待放行，强验证提交前的五重代际/版本兜底拦截
+                await _gateRelease.Task;
+            }
+
+            return Analyze(installation, enabledOverrides, titleByKey, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public void FocusVisualStyle_survives_wallpaper_theme_and_language_dictionary_swaps_across_all_controls()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var appResources = Application.Current!.Resources;
+            var metricsDict = appResources.MergedDictionaries[App.MetricsSlot];
+            var buttonsDict = appResources.MergedDictionaries[4].MergedDictionaries[0];
+
+            // 1) 强断言：Style.FocusVisual.Ring 位于 Slot 0 基础层（Metrics.xaml），不再散落在同级 Buttons.xaml
+            Assert.True(metricsDict.Contains("Style.FocusVisual.Ring"), "Style.FocusVisual.Ring must live in Metrics.xaml (Slot 0).");
+            Assert.False(buttonsDict.Contains("Style.FocusVisual.Ring"), "Style.FocusVisual.Ring must not be duplicated in Buttons.xaml.");
+            var expectedFocusStyle = Assert.IsType<Style>(appResources["Style.FocusVisual.Ring"]);
+
+            var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-focus-swap-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var prefsPath = Path.Combine(tempDir, UiPreferencesStore.FileName);
+            var managedDir = Path.Combine(tempDir, "backgrounds");
+            var wallpaperA = Path.Combine(tempDir, "wp-a.png");
+            var wallpaperB = Path.Combine(tempDir, "wp-b.png");
+            WriteTestPng(wallpaperA, 160, 90);
+            WriteTestPng(wallpaperB, 160, 90);
+
+            var store = new UiPreferencesStore(prefsPath);
+            var themeService = new ThemeService(store);
+            var bgService = new CustomBackgroundService(store, managedDir);
+            var locService = new LocalizationService(store);
+            bgService.AttachThemeService(themeService);
+
+            var controls = new List<FrameworkElement>
+            {
+                new Button { Content = "Btn", Style = (Style)appResources["Style.Button"]! },
+                new Button { Content = "ThemeCard", Style = (Style)appResources["Style.Button.ThemeCard"]! },
+                new CheckBox { Content = "Box", Style = (Style)appResources["Style.CheckBox.Box"]! },
+                new CheckBox { Content = "Switch", Style = (Style)appResources["Style.CheckBox.Switch"]! },
+                new Slider { Minimum = 0, Maximum = 100, Value = 55, Style = (Style)appResources["Style.Slider"]! },
+                new Slider { Minimum = 0, Maximum = 100, Value = 35 }, // implicit Style -> BasedOn Style.Slider
+                new RadioButton { Content = "Seg", Style = (Style)appResources["Style.Radio.Segment"]! },
+                new RadioButton { Content = "Chip", Style = (Style)appResources["Style.Radio.Chip"]! },
+                new RadioButton { Content = "Nav", Style = (Style)appResources["Style.Radio.Nav"]! },
+                new RadioButton { Content = "Mix", Style = (Style)appResources["Style.Radio.MixCell"]! },
+            };
+
+            var list = new ListBox { Style = (Style)appResources["Style.ListBox.Flat"]! };
+            var rowItem = new ListBoxItem { Content = "Row", Style = (Style)appResources["Style.ListBoxItem.Row"]! };
+            list.Items.Add(rowItem);
+
+            var panel = new StackPanel();
+            foreach (var c in controls)
+            {
+                panel.Children.Add(c);
+            }
+
+            panel.Children.Add(list);
+            controls.Add(rowItem);
+
+            var probeWindow = new Window
+            {
+                Width = 640,
+                Height = 480,
+                Content = panel,
+            };
+
+            void AssertAllFocusStylesValid(string phase)
+            {
+                panel.Measure(new Size(640, 800));
+                panel.Arrange(new Rect(0, 0, 640, 800));
+                panel.UpdateLayout();
+
+                foreach (var ctrl in controls)
+                {
+                    ctrl.ApplyTemplate();
+                    var raw = ctrl.GetValue(FrameworkElement.FocusVisualStyleProperty);
+                    Assert.NotEqual(DependencyProperty.UnsetValue, raw);
+                    var resolved = Assert.IsType<Style>(raw);
+                    Assert.Same(expectedFocusStyle, resolved);
+                    Assert.Same(expectedFocusStyle, ctrl.FocusVisualStyle);
+                    _ = ctrl.Focus();
+                    _ = System.Windows.Input.Keyboard.Focus(ctrl);
+                }
+
+                // 验证每轮热替换后动态新建的控件（模拟首次切到 Diagnostics/展开背景滑块面板）同样安全解析
+                var freshSlider = new Slider { Minimum = 0, Maximum = 24, Value = 8, Style = (Style)appResources["Style.Slider"]! };
+                var freshNav = new RadioButton { Content = phase, Style = (Style)appResources["Style.Radio.Nav"]! };
+                panel.Children.Add(freshSlider);
+                panel.Children.Add(freshNav);
+                try
+                {
+                    panel.UpdateLayout();
+                    Assert.Same(expectedFocusStyle, freshSlider.FocusVisualStyle);
+                    Assert.Same(expectedFocusStyle, freshNav.FocusVisualStyle);
+                    _ = freshSlider.Focus();
+                    _ = freshNav.Focus();
+                }
+                finally
+                {
+                    panel.Children.Remove(freshSlider);
+                    panel.Children.Remove(freshNav);
+                }
+            }
+
+            try
+            {
+                AssertAllFocusStylesValid("initial");
+
+                // 复现用户触发路径：应用自定义背景图（热替换 Slot 5）
+                var (okA, errA) = bgService.SetBackgroundImageFromFile(wallpaperA, copyToManagedStore: true, persist: false);
+                Assert.True(okA, errA);
+                AssertAllFocusStylesValid("after-wallpaper-A");
+
+                // 调整面板不透明度 + 更换第二张背景图（再次热替换 Slot 5）
+                Assert.True(bgService.UpdateDisplaySettings(panelOpacity: 0.78, persist: false));
+                AssertAllFocusStylesValid("after-panel-opacity");
+
+                var (okB, errB) = bgService.SetBackgroundImageFromFile(wallpaperB, copyToManagedStore: true, persist: false);
+                Assert.True(okB, errB);
+                AssertAllFocusStylesValid("after-wallpaper-B");
+
+                // 带背景图连续热切换主题（Slot 2 + 联动 Slot 5）与语言（Slot 6）
+                themeService.Apply("Notion", persist: false);
+                AssertAllFocusStylesValid("after-theme-Notion");
+
+                locService.Apply(LocalizationService.EnUs, persist: false);
+                AssertAllFocusStylesValid("after-lang-enUS");
+
+                themeService.Apply("Cyberpunk", persist: false);
+                AssertAllFocusStylesValid("after-theme-Cyberpunk");
+
+                locService.Apply(LocalizationService.ZhCn, persist: false);
+                AssertAllFocusStylesValid("after-lang-zhCN");
+
+                // 清除背景图（Slot 5 恢复空字典）
+                Assert.True(bgService.ClearBackground(persist: false));
+                AssertAllFocusStylesValid("after-clear-wallpaper");
+            }
+            finally
+            {
+                bgService.ClearBackground(persist: false);
+                bgService.DetachThemeService();
+                themeService.Apply(ThemeService.SafehouseTheme, persist: false);
+                locService.Apply(LocalizationService.ZhCn, persist: false);
+                probeWindow.Content = null;
+                probeWindow.Close();
+                if (Directory.Exists(tempDir))
+                {
+                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void App_TryWriteUnhandledExceptionLog_persists_full_stack_trace_to_isolated_logs_dir()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"l4d2mods-crashlog-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            Exception captured;
+            try
+            {
+                throw new ArgumentException("Simulated FocusVisualStyle UnsetValue failure");
+            }
+            catch (Exception ex)
+            {
+                captured = ex;
+            }
+
+            var logPath = App.TryWriteUnhandledExceptionLog(captured, dataRootOverride: tempDir);
+            Assert.NotNull(logPath);
+            Assert.Equal(Path.Combine(tempDir, "logs", "ui-unhandled.log"), logPath);
+            Assert.True(File.Exists(logPath));
+
+            var content = File.ReadAllText(logPath!);
+            Assert.Contains("System.ArgumentException", content, StringComparison.Ordinal);
+            Assert.Contains("Simulated FocusVisualStyle UnsetValue failure", content, StringComparison.Ordinal);
+            Assert.Contains(nameof(App_TryWriteUnhandledExceptionLog_persists_full_stack_trace_to_isolated_logs_dir), content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CaptureFirstReplacedLanguageDictionary(
+        LocalizationService locService,
+        ResourceDictionary appResources)
+    {
+        locService.Apply(LocalizationService.EnUs, persist: false);
+        var weakRef = new WeakReference(appResources.MergedDictionaries[LocalizationService.LanguageSlot]);
+        locService.Apply(LocalizationService.ZhCn, persist: false);
+        return weakRef;
     }
 
     private static void WriteSolidIndexedPng(string path, int width, int height)

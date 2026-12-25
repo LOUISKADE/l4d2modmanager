@@ -274,7 +274,8 @@ public sealed class ModScanner
                 vpkSummary = _vpkReader.Read(primary.FullName, cancellationToken);
                 if (!vpkSummary.Succeeded)
                 {
-                    problem = $"VPK 读取失败: {vpkSummary.Error}";
+                    var sniff = Vpk.ArchiveHeaderSniffer.Sniff(primary.FullName, vpkSummary.Error);
+                    problem = sniff.ProblemText;
                     diagnostics?.Add($"{primary.Name}: {problem}");
                 }
                 else

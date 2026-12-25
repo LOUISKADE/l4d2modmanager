@@ -6,6 +6,7 @@ using L4D2Mods.Core.Mods;
 using L4D2Mods.Core.Vpk;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Vpk;
 
 namespace L4D2Mods.Infrastructure.Conflicts;
 
@@ -70,8 +71,11 @@ public sealed record ConflictReport
 
     public int DifferingCount => Conflicts.Count(c => !c.IsMetadata && !c.SameContent);
 
-    /// <summary>启用但未能完成目录解析的包数（坏包、缺分卷索引等）。未检查包不得宣称无冲突。</summary>
-    public int SkippedMods => Math.Max(0, EnabledMods - AnalyzedMods);
+    /// <summary>启用且在白名单中合法跳过的非 VPK 工坊分发包数（如 L4N 压缩分包，不算未检查坏包）。</summary>
+    public int WhitelistedSkippedMods { get; init; }
+
+    /// <summary>启用但未能完成目录解析的包数（坏包、缺分卷索引等）。白名单非 VPK 包不计入。</summary>
+    public int SkippedMods => Math.Max(0, EnabledMods - AnalyzedMods - WhitelistedSkippedMods);
 
     /// <summary>是否存在启用但未成功检查的包。</summary>
     public bool HasUncheckedMods => SkippedMods > 0;
@@ -178,7 +182,7 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
         Analyze(installation, enabledOverrides, titleByKey, preDiscovered: null, preReadAddonList: null, cancellationToken);
 
     /// <summary>
-    /// 冲突分析扩展重载：支持复用单轮扫描已完成的目录发现与 addonlist 读取结果，避免重复文件系统枚举。
+    /// 冲突分析扩展重载：支持复用单轮扫描已完成的目录发现与 addonlist 读取结果，并跳过白名单非 VPK 工坊包。
     /// </summary>
     public ConflictReport Analyze(
         GameInstallation installation,
@@ -186,7 +190,8 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
         IReadOnlyDictionary<string, string>? titleByKey,
         ModDiscoveryResult? preDiscovered,
         AddonListDocument? preReadAddonList = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? whitelistedNonVpkKeys = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var sw = Stopwatch.StartNew();
@@ -226,16 +231,29 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
         var buckets = new Dictionary<string, Bucket>(StringComparer.OrdinalIgnoreCase);
         var totalEntries = 0;
         var analyzed = 0;
+        var whitelistedSkipped = 0;
 
         foreach (var group in enabled)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var label = group.Primary.Name;
+            var isKeyWhitelisted = whitelistedNonVpkKeys is not null && whitelistedNonVpkKeys.Contains(group.Key);
 
+            // R-02：绝不盲信历史白名单键！始终优先尝试按正常 VPK 解析；
+            // 仅当该文件当前确实无法按标准 VPK 解析、且文件头嗅探确认仍属于非 VPK 分发容器候选时，白名单才生效跳过。
             if (!group.HasIndex)
             {
-                diagnostics.Add($"{label}: 缺少 _dir.vpk 索引，跳过。");
+                if (isKeyWhitelisted && ArchiveHeaderSniffer.Sniff(group.Primary.FullName).IsNonVpkDistributionCandidate)
+                {
+                    whitelistedSkipped++;
+                    diagnostics.Add($"{label}: 白名单非 VPK 分发包，安全跳过冲突比对。");
+                }
+                else
+                {
+                    diagnostics.Add($"{label}: 缺少 _dir.vpk 索引，跳过。");
+                }
+
                 continue;
             }
 
@@ -247,7 +265,16 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                diagnostics.Add($"{label}: 读取目录失败（{ex.GetType().Name}: {ex.Message}），跳过。");
+                if (isKeyWhitelisted && ArchiveHeaderSniffer.Sniff(group.Primary.FullName, ex.Message).IsNonVpkDistributionCandidate)
+                {
+                    whitelistedSkipped++;
+                    diagnostics.Add($"{label}: 白名单非 VPK 分发包，安全跳过冲突比对。");
+                }
+                else
+                {
+                    diagnostics.Add($"{label}: 读取目录失败（{ex.GetType().Name}: {ex.Message}），跳过。");
+                }
+
                 continue;
             }
 
@@ -330,6 +357,7 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
             TotalMods = groups.Count,
             EnabledMods = enabled.Count,
             AnalyzedMods = analyzed,
+            WhitelistedSkippedMods = whitelistedSkipped,
             TotalEntries = totalEntries,
             Conflicts = conflicts,
             Elapsed = sw.Elapsed,

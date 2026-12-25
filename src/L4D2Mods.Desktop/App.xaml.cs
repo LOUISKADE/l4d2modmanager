@@ -1,11 +1,17 @@
+using System.IO;
+using System.Reflection;
+using System.Text;
 using System.Windows;
 using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Persistence;
 
 namespace L4D2Mods.Desktop;
 
 public partial class App : System.Windows.Application
 {
     public const int MetricsSlot = 0;
+    private const long MaxUnhandledLogBytes = 2L * 1024 * 1024;
+    private static readonly object UnhandledLogLock = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -24,13 +30,102 @@ public partial class App : System.Windows.Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            System.Windows.MessageBox.Show(
+            var logPath = TryWriteUnhandledExceptionLog(args.Exception);
+            var body = Loc.Pick(
                 $"程序遇到未预期错误：{args.Exception.Message}",
-                "L4D2 MOD 管理器",
+                $"Unexpected UI error: {args.Exception.Message}");
+            if (!string.IsNullOrWhiteSpace(logPath))
+            {
+                body += Loc.Pick(
+                    $"\n\n完整堆栈日志已保存至：\n{logPath}",
+                    $"\n\nFull stack trace saved to:\n{logPath}");
+            }
+
+            System.Windows.MessageBox.Show(
+                body,
+                Loc.Pick("L4D2 MOD 管理器", "L4D2 Mod Manager"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             args.Handled = true;
         };
+    }
+
+    /// <summary>
+    /// 将未捕获 UI 异常的完整堆栈与当前主题/语言/背景槽位上下文落盘至 <c>&lt;DataRoot&gt;/logs/ui-unhandled.log</c>；
+    /// 任何 I/O 失败均被吞掉并返回 null，确保异常处理器自身绝不二次崩溃。
+    /// </summary>
+    internal static string? TryWriteUnhandledExceptionLog(Exception exception, string? dataRootOverride = null)
+    {
+        if (exception is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var root = string.IsNullOrWhiteSpace(dataRootOverride)
+                ? AppDataPaths.ResolveRoot().RootDirectory
+                : Path.GetFullPath(dataRootOverride);
+            var logsDir = Path.Combine(root, "logs");
+            Directory.CreateDirectory(logsDir);
+
+            var logPath = Path.Combine(logsDir, "ui-unhandled.log");
+            var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown";
+            var language = Loc.CurrentLanguage;
+            var themeSlot = "unavailable";
+            var bgOverlayKeys = -1;
+
+            try
+            {
+                var app = Current;
+                if (app is not null && (app.Dispatcher is null || app.Dispatcher.CheckAccess()))
+                {
+                    var merged = app.Resources.MergedDictionaries;
+                    if (merged.Count > ThemeService.TokenSlot)
+                    {
+                        themeSlot = merged[ThemeService.TokenSlot].Source?.OriginalString ?? "(inline)";
+                    }
+
+                    if (merged.Count > CustomBackgroundService.BackgroundSurfaceSlot)
+                    {
+                        bgOverlayKeys = merged[CustomBackgroundService.BackgroundSurfaceSlot].Count;
+                    }
+                }
+            }
+            catch
+            {
+                // 诊断上下文采集失败不影响堆栈落盘
+            }
+
+            var sb = new StringBuilder(1024);
+            sb.AppendLine("============================================================");
+            sb.AppendLine($"TimestampUtc : {DateTimeOffset.UtcNow:O}");
+            sb.AppendLine($"TimestampLoc : {DateTimeOffset.Now:O}");
+            sb.AppendLine($"AppVersion   : {version}");
+            sb.AppendLine($"Language     : {language}");
+            sb.AppendLine($"ThemeSlot    : {themeSlot}");
+            sb.AppendLine($"BgSlotKeys   : {bgOverlayKeys}");
+            sb.AppendLine("Exception    :");
+            sb.AppendLine(exception.ToString());
+            sb.AppendLine();
+
+            lock (UnhandledLogLock)
+            {
+                if (File.Exists(logPath) && new FileInfo(logPath).Length >= MaxUnhandledLogBytes)
+                {
+                    var rotated = Path.Combine(logsDir, "ui-unhandled.prev.log");
+                    File.Move(logPath, rotated, overwrite: true);
+                }
+
+                File.AppendAllText(logPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            }
+
+            return logPath;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>

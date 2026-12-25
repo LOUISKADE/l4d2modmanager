@@ -71,7 +71,7 @@
 
     <!-- ==================== SQUARE CHECKBOX ==================== -->
     <Style x:Key="Style.CheckBox.Box" TargetType="{x:Type CheckBox}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
@@ -126,7 +126,7 @@
 
     <!-- ==================== TOGGLE SWITCH (THEME-DRIVEN GEOMETRY: PILL / ROCKER / MECHANICAL) ==================== -->
     <Style x:Key="Style.CheckBox.Switch" TargetType="{x:Type CheckBox}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
@@ -221,7 +221,7 @@
 
     <!-- ==================== THEMED HORIZONTAL SLIDER (0 EFFECT, THEME-DRIVEN KNOB) ==================== -->
     <Style x:Key="Style.Slider" TargetType="{x:Type Slider}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="IsSnapToTickEnabled" Value="False" />
         <Setter Property="IsMoveToPointEnabled" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />

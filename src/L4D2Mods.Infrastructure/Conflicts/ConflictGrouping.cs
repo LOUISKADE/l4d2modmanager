@@ -23,6 +23,13 @@ public sealed record ConflictGroupData
     public string PlainSummary { get; init; } = string.Empty;
     public required bool SameContent { get; init; }
     public required bool IsBenign { get; init; }
+
+    /// <summary>v3.4：参与冲突的全部 MOD 均属于同一张多 Part 战役地图（自动识别或用户手动归组），默认折叠不按敌对冲突提醒。</summary>
+    public bool IsCampaignPartOverlap { get; init; }
+
+    /// <summary>所属同战役分 P 地图家族名称（例如 "Chernobyl: Chapter One"）。</summary>
+    public string? CampaignFamilyLabel { get; init; }
+
     public required bool IsBlockedLogic { get; init; }
     public required bool IsOverridden { get; init; }
     public string? OverrideWinnerStableKey { get; init; }
@@ -278,8 +285,9 @@ public static class ConflictGrouping
         ConflictReport report,
         IReadOnlyDictionary<string, OverrideRuleRecord>? activeOverridesByPath = null,
         IReadOnlySet<string>? ignoredConflictKeys = null,
-        IReadOnlyDictionary<string, string>? displayNameByKey = null) =>
-        GroupConflictsWithCancellation(report, activeOverridesByPath, ignoredConflictKeys, displayNameByKey, CancellationToken.None);
+        IReadOnlyDictionary<string, string>? displayNameByKey = null,
+        CampaignPartFamilyMap? campaignFamilies = null) =>
+        GroupConflictsWithCancellation(report, activeOverridesByPath, ignoredConflictKeys, displayNameByKey, CancellationToken.None, campaignFamilies);
 
     /// <summary>支持后台线程异步计算与取消的冲突分组入口（供 C3 后台线程预计算调用）。</summary>
     public static Task<IReadOnlyList<ConflictGroupData>> GroupConflictsAsync(
@@ -287,10 +295,11 @@ public static class ConflictGrouping
         IReadOnlyDictionary<string, OverrideRuleRecord>? activeOverridesByPath = null,
         IReadOnlySet<string>? ignoredConflictKeys = null,
         IReadOnlyDictionary<string, string>? displayNameByKey = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        CampaignPartFamilyMap? campaignFamilies = null) =>
         cancellationToken.IsCancellationRequested
             ? Task.FromCanceled<IReadOnlyList<ConflictGroupData>>(cancellationToken)
-            : Task.Run(() => GroupConflictsWithCancellation(report, activeOverridesByPath, ignoredConflictKeys, displayNameByKey, cancellationToken), cancellationToken);
+            : Task.Run(() => GroupConflictsWithCancellation(report, activeOverridesByPath, ignoredConflictKeys, displayNameByKey, cancellationToken, campaignFamilies), cancellationToken);
 
     /// <summary>支持取消令牌的同步纯函数冲突分组入口。</summary>
     public static IReadOnlyList<ConflictGroupData> GroupConflictsWithCancellation(
@@ -298,7 +307,8 @@ public static class ConflictGrouping
         IReadOnlyDictionary<string, OverrideRuleRecord>? activeOverridesByPath,
         IReadOnlySet<string>? ignoredConflictKeys,
         IReadOnlyDictionary<string, string>? displayNameByKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CampaignPartFamilyMap? campaignFamilies = null)
     {
         ArgumentNullException.ThrowIfNull(report);
         cancellationToken.ThrowIfCancellationRequested();
@@ -307,15 +317,25 @@ public static class ConflictGrouping
             .Where(c => !c.IsMetadata)
             .GroupBy(c =>
             {
-                var modPair = string.Join("+", c.Providers
+                var sortedProviderKeys = c.Providers
                     .Select(p => p.StableKey)
                     .Distinct(StringComparer.Ordinal)
-                    .OrderBy(k => k, StringComparer.Ordinal));
+                    .OrderBy(k => k, StringComparer.Ordinal)
+                    .ToList();
+                var modPair = string.Join("+", sortedProviderKeys);
                 var category = (c.TopLevel ?? string.Empty).ToLowerInvariant();
                 var isCoexistentHook = IsCoexistentVScriptHook(c.EntryPath);
-                var isBenign = c.SameContent || IsBenignPath(c.EntryPath);
-                var isBlocked = !isCoexistentHook && ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic;
-                return $"{modPair}|{category}|{c.SameContent}|{isBenign}|{isBlocked}";
+                var isRawBlockedLogic = !isCoexistentHook
+                                        && ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic;
+                var isManualFamily = false;
+                var inSameCampaignFamily = campaignFamilies is not null
+                                           && campaignFamilies.AreAllSameCampaignFamily(sortedProviderKeys, out _, out isManualFamily);
+                // R-06 安全守卫：按标题自动识别的同战役分 P 仅自动折叠贴图/模型/音效等纯资源共享；
+                // 不同内容的逻辑脚本（BlockedLogic）绝不静默静音，除非用户通过「同地图分P」显式手动归组。
+                var isCampaignOverlap = inSameCampaignFamily && (!isRawBlockedLogic || isManualFamily);
+                var isBenign = c.SameContent || isCampaignOverlap || IsBenignPath(c.EntryPath);
+                var isBlocked = isRawBlockedLogic && !isCampaignOverlap;
+                return $"{modPair}|{category}|{c.SameContent}|{isCampaignOverlap}|{isBenign}|{isBlocked}";
             }, StringComparer.Ordinal);
 
         var result = new List<ConflictGroupData>();
@@ -351,8 +371,18 @@ public static class ConflictGrouping
 
             var sameContent = items.All(c => c.SameContent);
             var isCoexistentHookGroup = entryPaths.Count > 0 && entryPaths.All(IsCoexistentVScriptHook);
-            var isBlocked = !isCoexistentHookGroup
-                            && items.Any(c => ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic);
+            var hasRawBlockedLogic = !isCoexistentHookGroup
+                                     && items.Any(c => ConflictOverrideService.ClassifyTier(c.EntryPath) == OverrideTier.BlockedLogic);
+            string? campaignFamilyLabel = null;
+            var isManualFamily = false;
+            var inSameCampaignFamily = campaignFamilies is not null
+                                       && campaignFamilies.AreAllSameCampaignFamily(providerKeys, out campaignFamilyLabel, out isManualFamily);
+            var isCampaignPartOverlap = inSameCampaignFamily && (!hasRawBlockedLogic || isManualFamily);
+            if (!isCampaignPartOverlap)
+            {
+                campaignFamilyLabel = null;
+            }
+            var isBlocked = hasRawBlockedLogic && !isCampaignPartOverlap;
 
             var isOverridden = false;
             string? winnerStableKey = null;
@@ -391,7 +421,7 @@ public static class ConflictGrouping
                 }
             }
 
-            var isBenign = !isOverridden && (sameContent || entryPaths.All(IsBenignPath));
+            var isBenign = !isOverridden && (sameContent || isCampaignPartOverlap || entryPaths.All(IsBenignPath));
             var conflictKey = ComputeIgnoreKey(providerKeys, first.TopLevel, entryPaths);
             var legacyKey = ComputeLegacyIgnoreKey(providerKeys, entryPaths);
             var isIgnored = ignoredConflictKeys is not null
@@ -408,6 +438,8 @@ public static class ConflictGrouping
                 PlainSummary = ModEffectAnalyzer.DescribeConflictPath(first.EntryPath),
                 SameContent = sameContent,
                 IsBenign = isBenign,
+                IsCampaignPartOverlap = isCampaignPartOverlap,
+                CampaignFamilyLabel = campaignFamilyLabel,
                 IsBlockedLogic = isBlocked,
                 IsOverridden = isOverridden,
                 OverrideWinnerStableKey = winnerStableKey,
@@ -431,6 +463,42 @@ public static class ConflictGrouping
         });
 
         return result;
+    }
+
+    /// <summary>
+    /// 仅汇总「真正需要玩家关注的实质异源冲突」路径（按 MOD 归类），
+    /// 自动排除无害缓存、同内容重叠、同地图分 P 内部重叠与用户已忽略冲突，避免列表徽标刷屏误报。
+    /// </summary>
+    public static Dictionary<string, List<string>> BuildActionablePathsByMod(IEnumerable<ConflictGroupData> groups)
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (groups is null)
+        {
+            return map;
+        }
+
+        foreach (var group in groups)
+        {
+            if (group.IsBenign || group.IsIgnored)
+            {
+                continue;
+            }
+
+            foreach (var provider in group.Providers)
+            {
+                if (!map.TryGetValue(provider.StableKey, out var list))
+                {
+                    map[provider.StableKey] = list = new List<string>();
+                }
+
+                foreach (var p in group.EntryPaths)
+                {
+                    list.Add(p);
+                }
+            }
+        }
+
+        return map;
     }
 
     private static List<string> NormalizeProviders(IEnumerable<string> providerStableKeys) =>

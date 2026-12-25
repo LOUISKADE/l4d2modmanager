@@ -56,7 +56,10 @@ public sealed partial class MainViewModel
         {
             EnsureAppearanceSubscriptions();
             var preset = ThemeService.CurrentPreset;
-            return $"{preset.DisplayName} · {preset.EnglishTag}（{preset.PolarityLabel}）";
+            var enName = string.IsNullOrWhiteSpace(preset.EnglishTitle) ? preset.EnglishTag : preset.EnglishTitle;
+            return Loc.IsEnglish
+                ? $"{enName} ({(preset.IsDark ? "Dark" : "Light")})"
+                : $"{preset.DisplayName} · {preset.EnglishTag}（{preset.PolarityLabel}）";
         }
     }
 
@@ -70,8 +73,8 @@ public sealed partial class MainViewModel
     }
 
     public string ReducedMotionStatusText => System.Windows.SystemParameters.ClientAreaAnimation
-        ? "跟随系统（已开启动效）"
-        : "跟随系统（已减弱动效）";
+        ? Loc.Pick("跟随系统（已开启动效）", "System Default (Animations On)")
+        : Loc.Pick("跟随系统（已减弱动效）", "System Default (Reduced Motion)");
 
     // 自定义背景图片（跨全主题通用）
     public System.Windows.Media.ImageSource? CustomBackgroundImageSource
@@ -117,7 +120,9 @@ public sealed partial class MainViewModel
             EnsureAppearanceSubscriptions();
             if (BackgroundService.HasBackground)
             {
-                return $"当前背景：{BackgroundService.ImageFileName}（高对比壁纸配低遮罩时会降低文字可读性，可按需调高融合遮罩或面板不透明度）";
+                return Loc.Pick(
+                    $"当前背景：{BackgroundService.ImageFileName}（高对比壁纸配低遮罩时会降低文字可读性，可按需调高融合遮罩或面板不透明度）",
+                    $"Active wallpaper: {BackgroundService.ImageFileName} (raise veil scrim or panel opacity for busy images)");
             }
 
             if (BackgroundService.HasBrokenSavedBackground)
@@ -125,7 +130,9 @@ public sealed partial class MainViewModel
                 return BackgroundService.BrokenSavedBackgroundError;
             }
 
-            return "未设置背景图片（支持 PNG / JPG / WEBP / BMP，跨全部 16 套主题联动遮罩与面板通透度；极端壁纸配低遮罩时建议适当调高遮罩）";
+            return Loc.Pick(
+                "未设置背景图片（支持 PNG / JPG / WEBP / BMP，跨全部 16 套主题联动遮罩与面板通透度；极端壁纸配低遮罩时建议适当调高遮罩）",
+                "No custom wallpaper set (supports PNG / JPG / WEBP / BMP across all 16 themes with automatic veil scrim)");
         }
     }
 
@@ -218,7 +225,9 @@ public sealed partial class MainViewModel
     public string BackgroundOpacityText => $"{(int)Math.Round(BackgroundOpacity * 100)}%";
     public string BackgroundScrimOpacityText => $"{(int)Math.Round(BackgroundScrimOpacity * 100)}%";
     public string BackgroundPanelOpacityText => $"{(int)Math.Round(BackgroundPanelOpacity * 100)}%";
-    public string BackgroundBlurText => BackgroundBlurRadius <= 0 ? "清晰 (0 px)" : $"柔化 {BackgroundBlurRadius} px";
+    public string BackgroundBlurText => BackgroundBlurRadius <= 0
+        ? Loc.Pick("清晰 (0 px)", "Sharp (0 px)")
+        : Loc.Pick($"柔化 {BackgroundBlurRadius} px", $"Soft {BackgroundBlurRadius} px");
 
     [RelayCommand]
     private void SelectTheme(string? themeName)
@@ -474,23 +483,25 @@ public sealed partial class MainViewModel
 
     public string DataRootModeText => AppDataPaths.ResolveRoot().Mode switch
     {
-        "portable" => "便携模式 (portable_data)",
-        "env-override" => "环境变量覆盖目录",
-        _ => "标准用户目录 (%LOCALAPPDATA%)",
+        "portable" => Loc.Pick("便携模式 (portable_data)", "Portable Mode (portable_data)"),
+        "env-override" => Loc.Pick("环境变量覆盖目录", "Environment Override"),
+        _ => Loc.Pick("标准用户目录 (%LOCALAPPDATA%)", "Standard User Data (%LOCALAPPDATA%)"),
     };
 
     public string? DataRootWarningText => AppDataPaths.ResolveRoot().Warning;
     public bool HasDataRootWarning => !string.IsNullOrWhiteSpace(DataRootWarningText);
     public Tone DataRootHealthTone => HasDataRootWarning ? Tone.Pending : Tone.Ok;
-    public string DataRootHealthBadgeText => HasDataRootWarning ? "目录受限" : "可写正常";
+    public string DataRootHealthBadgeText => HasDataRootWarning
+        ? Loc.Pick("目录受限", "Restricted")
+        : Loc.Pick("可写正常", "Writable");
 
     public Tone WriteCapabilityTone => !HasInstallation
         ? Tone.Neutral
         : (IsGameDirectoryReadOnly ? Tone.Pending : Tone.Ok);
 
     public string WriteCapabilityBadgeText => !HasInstallation
-        ? "未定位"
-        : (IsGameDirectoryReadOnly ? "只读受限" : "可写正常");
+        ? Loc.Pick("未定位", "Not Found")
+        : (IsGameDirectoryReadOnly ? Loc.Pick("只读受限", "Read-Only") : Loc.Pick("可写正常", "Writable"));
 
     partial void OnHasInstallationChanged(bool value)
     {
@@ -542,10 +553,10 @@ public sealed partial class MainViewModel
     public bool HasBrokenOrPlaceholderMods => LatestMemoryBudget is { BrokenOrPlaceholderCount: > 0 };
     public string MemoryBudgetBadgeText => LatestMemoryBudget?.RiskLevel switch
     {
-        MemoryRiskLevel.HighRisk => "内存高风险",
-        MemoryRiskLevel.Caution => "负载偏高",
-        MemoryRiskLevel.Healthy => "健康可控",
-        _ => "未体检",
+        MemoryRiskLevel.HighRisk => Loc.Pick("内存高风险", "High RAM Risk"),
+        MemoryRiskLevel.Caution => Loc.Pick("负载偏高", "Elevated Load"),
+        MemoryRiskLevel.Healthy => Loc.Pick("健康可控", "Healthy"),
+        _ => Loc.Pick("未体检", "Pending"),
     };
 
     public Tone MemoryBudgetTone => LatestMemoryBudget?.RiskLevel switch
@@ -604,11 +615,11 @@ public sealed partial class MainViewModel
         : (LatestCrashReport.IsAbnormalExit ? Tone.Danger : Tone.Ok);
 
     public string LatestCrashBadgeText => LatestCrashReport is null
-        ? "无记录"
-        : (LatestCrashReport.IsAbnormalExit ? "异常退出" : "体检正常");
+        ? Loc.Pick("无记录", "None")
+        : (LatestCrashReport.IsAbnormalExit ? Loc.Pick("异常退出", "Abnormal Exit") : Loc.Pick("体检正常", "Healthy"));
 
     public string LatestCrashCapturedTimeText => LatestCrashReport is null
-        ? "尚未捕获"
+        ? Loc.Pick("尚未捕获", "Not captured")
         : LatestCrashReport.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
     public string LatestCrashRawLogText
@@ -634,12 +645,16 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string CrashRawLogToggleText => IsCrashRawLogExpanded ? "收起原始日志" : "展开原始日志";
+    public string CrashRawLogToggleText => IsCrashRawLogExpanded
+        ? Loc.Pick("收起原始日志", "Hide Raw Log")
+        : Loc.Pick("展开原始日志", "Show Raw Log");
 
     public string LatestCrashHeadline => LatestCrashReport is null
-        ? "暂无崩溃或诊断记录（游戏异常退出时会自动弹窗，也可随时点击下方手动扫描）"
+        ? Loc.Pick(
+            "暂无崩溃或诊断记录（游戏异常退出时会自动弹窗，也可随时点击下方手动扫描）",
+            "No crash or diagnostic report yet (auto-captures on abnormal exit, or click Scan Logs below)")
         : $"[{LatestCrashReport.CapturedUtc.ToLocalTime():MM-dd HH:mm}] {LatestCrashReport.PrimaryCauseTitle}" +
-          (LatestCrashReport.FaultingModule is not null ? $" · 故障模块 {LatestCrashReport.FaultingModule}" : string.Empty);
+          (LatestCrashReport.FaultingModule is not null ? $" · {Loc.Pick("故障模块", "Faulting Module")} {LatestCrashReport.FaultingModule}" : string.Empty);
 
     partial void OnLatestScanTelemetryChanged(ScanPerformanceTelemetry? value) =>
         OnPropertyChanged(nameof(LatestScanPerformanceSummary));

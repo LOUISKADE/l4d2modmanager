@@ -17,11 +17,23 @@ public sealed partial class ThemePresetItemViewModel : ObservableObject
     public ThemePresetInfo Preset { get; }
 
     public string Id => Preset.Id;
-    public string DisplayName => Preset.DisplayName;
+    public string DisplayName => Loc.IsEnglish && !string.IsNullOrWhiteSpace(Preset.EnglishTitle)
+        ? Preset.EnglishTitle
+        : Preset.DisplayName;
     public string EnglishTag => Preset.EnglishTag;
-    public string StyleCue => Preset.StyleCue;
-    public string PolarityLabel => Preset.PolarityLabel;
+    public string StyleCue => Loc.IsEnglish && !string.IsNullOrWhiteSpace(Preset.StyleCueEn)
+        ? Preset.StyleCueEn
+        : Preset.StyleCue;
+    public string PolarityLabel => Loc.Pick(Preset.PolarityLabel, Preset.IsDark ? "Dark" : "Light");
     public string Description => Preset.Description;
+
+    public void RefreshLocalizedLabels()
+    {
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(EnglishTag));
+        OnPropertyChanged(nameof(StyleCue));
+        OnPropertyChanged(nameof(PolarityLabel));
+    }
     public SolidColorBrush SwatchBase => Preset.SwatchBase;
     public SolidColorBrush SwatchSurface => Preset.SwatchSurface;
     public SolidColorBrush SwatchTitleBar => Preset.SwatchTitleBar;

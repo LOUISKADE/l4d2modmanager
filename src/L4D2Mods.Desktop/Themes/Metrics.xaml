@@ -44,4 +44,22 @@
     <Duration x:Key="Motion.Slow">0:0:0.22</Duration>
     <CubicEase x:Key="Ease.Out" EasingMode="EaseOut" po:Freeze="True" />
 
+    <!-- ==================== UNIFIED KEYBOARD FOCUS RING (GLOBAL BASE SCOPE, SLOT 0) ==================== -->
+    <!-- 定义在 Slot 0 基础词典而非 Buttons.xaml，彻底消除 Controls/_All.xaml 同级词典间的跨文件 StaticResource 依赖；
+         所有控件通过 {DynamicResource Style.FocusVisual.Ring} 引用，确保运行时热替换槽位 [2]/[5]/[6] 绝不触发 UnsetValue。 -->
+    <Style x:Key="Style.FocusVisual.Ring">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="-2"
+                            CornerRadius="{DynamicResource Theme.Radius.S}"
+                            BorderBrush="{DynamicResource Brush.Focus.Ring}"
+                            BorderThickness="2"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
 </ResourceDictionary>

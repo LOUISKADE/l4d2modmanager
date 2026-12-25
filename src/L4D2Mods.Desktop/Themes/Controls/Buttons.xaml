@@ -1,25 +1,11 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- ==================== UNIFIED KEYBOARD FOCUS RING ==================== -->
-    <Style x:Key="Style.FocusVisual.Ring">
-        <Setter Property="Control.Template">
-            <Setter.Value>
-                <ControlTemplate>
-                    <Border Margin="-2"
-                            CornerRadius="{DynamicResource Theme.Radius.S}"
-                            BorderBrush="{DynamicResource Brush.Focus.Ring}"
-                            BorderThickness="2"
-                            SnapsToDevicePixels="True"
-                            IsHitTestVisible="False" />
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+    <!-- Style.FocusVisual.Ring 已上提至 Themes/Metrics.xaml (Slot 0) 全局层，避免跨同级字典 StaticResource 失效 -->
 
     <!-- ==================== SECONDARY BUTTON (THEME-DRIVEN GEOMETRY, BEVEL & HARD SHADOW) ==================== -->
     <Style x:Key="Style.Button" TargetType="{x:Type Button}">
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="FontFamily" Value="{DynamicResource Theme.Font.Ui}" />
         <Setter Property="FontSize" Value="{StaticResource FontSize.BodyS}" />
         <Setter Property="FontWeight" Value="{DynamicResource Theme.FontWeight.Button}" />
@@ -517,7 +503,7 @@
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Sunken}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Default}" />
         <Setter Property="BorderThickness" Value="{DynamicResource Theme.Border.Button}" />
-        <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="Cursor" Value="Hand" />

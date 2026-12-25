@@ -3,7 +3,7 @@ namespace L4D2Mods.Core.Mods;
 /// <summary>单个被替换/修改的游戏对象及其效果标注（纯本地规则解析，不依赖 AI）。</summary>
 public sealed record ModTargetAnnotation
 {
-    /// <summary>资源类型：模型 / 贴图 / 第一人称视角 / 音效 / 语音 / 音乐 / 界面HUD / 战役地图 / 玩法脚本 / 武器数值。</summary>
+    /// <summary>资源类型：模型 / 贴图 / 第一人称视角 / 音效 / 语音 / 音乐 / 界面HUD / 战役任务 / 地图文件 / 玩法脚本 / 武器数值。</summary>
     public required string AssetKind { get; init; }
 
     /// <summary>具体对象：例如 尼克(Nick) / AK-47 / 医疗包 / Tank(坦克) / 主菜单。</summary>
@@ -11,6 +11,12 @@ public sealed record ModTargetAnnotation
 
     /// <summary>给人看的简明效果描述，例如「替换 医疗包 的贴图与模型」。</summary>
     public required string EffectSummary { get; init; }
+
+    /// <summary>英文界面简明效果描述。</summary>
+    public string EffectSummaryEn { get; init; } = string.Empty;
+
+    /// <summary>英文界面具体对象名称。</summary>
+    public string TargetObjectEn { get; init; } = string.Empty;
 
     /// <summary>匹配到的文件数。</summary>
     public int FileCount { get; init; }
@@ -25,11 +31,23 @@ public sealed record ModEffectAnalysis
     /// <summary>一句话副标题，用于名称意义不明时直接说明实际效果。</summary>
     public required string EffectSubtitle { get; init; }
 
+    /// <summary>英文界面一句话副标题。</summary>
+    public string EffectSubtitleEn { get; init; } = string.Empty;
+
     /// <summary>具体替换对象与效果标注列表（按重要度与文件数排序）。</summary>
     public required IReadOnlyList<ModTargetAnnotation> Annotations { get; init; }
 
     /// <summary>从 addoninfo.txt 或脚本中提取出的补充说明（若存在）。</summary>
     public string? ExtractedDescription { get; init; }
+
+    /// <summary>是否包含 <c>missions/*</c> 第三方战役任务定义。</summary>
+    public bool HasCampaignMissions { get; init; }
+
+    /// <summary>是否包含真实 <c>maps/*.bsp</c> 地图主体文件（不含纯 .nav/.txt 附属数据）。</summary>
+    public bool HasMapBsp { get; init; }
+
+    /// <summary>是否包含第三方战役任务或真实 BSP 地图主体（供多 Part 战役地图识别唯一数据源使用）。</summary>
+    public bool HasCampaignOrMapContent => HasCampaignMissions || HasMapBsp;
 }
 
 /// <summary>
@@ -39,6 +57,9 @@ public sealed record ModEffectAnalysis
 /// </summary>
 public static class ModEffectAnalyzer
 {
+    public const string AssetKindCampaignMission = "战役任务";
+    public const string AssetKindMapFile = "地图文件";
+
     private static readonly (string Token, string Label)[] SurvivorRules =
     {
         ("gambler", "尼克 (Nick)"),
@@ -167,6 +188,7 @@ public static class ModEffectAnalyzer
             return new ModEffectAnalysis
             {
                 EffectSubtitle = "空包或无法读取内部资源",
+                EffectSubtitleEn = "Empty package or unreadable internal assets",
                 Annotations = Array.Empty<ModTargetAnnotation>(),
                 ExtractedDescription = ExtractAddonInfoField(addonInfoRaw, "addonDescription"),
             };
@@ -174,6 +196,8 @@ public static class ModEffectAnalyzer
 
         // Key: (TargetObject, AssetKind) -> (Count, Samples)
         var buckets = new Dictionary<(string Target, string Kind), (int Count, List<string> Samples)>();
+        var hasCampaignMissions = false;
+        var hasMapBsp = false;
 
         void AddHit(string target, string kind, string path)
         {
@@ -202,17 +226,19 @@ public static class ModEffectAnalyzer
             switch (top)
             {
                 case "missions":
-                    AddHit("第三方战役", "战役任务", path);
+                    hasCampaignMissions = true;
+                    AddHit("第三方战役", AssetKindCampaignMission, path);
                     break;
 
                 case "maps":
                     if (path.EndsWith(".bsp", StringComparison.Ordinal))
                     {
-                        AddHit("自定义地图", "地图文件", path);
+                        hasMapBsp = true;
+                        AddHit("自定义地图", AssetKindMapFile, path);
                     }
                     else
                     {
-                        AddHit("地图附属数据", "地图文件", path);
+                        AddHit("地图附属数据", AssetKindMapFile, path);
                     }
                     break;
 
@@ -329,11 +355,19 @@ public static class ModEffectAnalyzer
                     ? $"{g.Key}（{kindText}，{totalFiles} 个文件）"
                     : $"替换「{g.Key}」的{kindText}";
 
+                var targetEn = TranslateTargetToEnglish(g.Key);
+                var kindTextEn = string.Join(" / ", kinds.Select(TranslateKindToEnglish).Distinct());
+                var summaryEn = kinds.Any(k => k.Contains("脚本") || k.Contains("战役") || k.Contains("地图"))
+                    ? $"{targetEn} ({kindTextEn}, {totalFiles} file{(totalFiles == 1 ? "" : "s")})"
+                    : $"Replaces {targetEn} ({kindTextEn})";
+
                 return new ModTargetAnnotation
                 {
                     TargetObject = g.Key,
+                    TargetObjectEn = targetEn,
                     AssetKind = kindText,
                     EffectSummary = summary,
+                    EffectSummaryEn = summaryEn,
                     FileCount = totalFiles,
                     SamplePaths = samples,
                 };
@@ -343,13 +377,17 @@ public static class ModEffectAnalyzer
             .ToList();
 
         var subtitle = BuildSubtitle(groupedByTarget);
+        var subtitleEn = BuildSubtitleEn(groupedByTarget);
 
         return new ModEffectAnalysis
         {
             EffectSubtitle = subtitle,
+            EffectSubtitleEn = subtitleEn,
             Annotations = groupedByTarget,
             ExtractedDescription = ExtractAddonInfoField(addonInfoRaw, "addonDescription")
                                    ?? ExtractAddonInfoField(addonInfoRaw, "addonTagline"),
+            HasCampaignMissions = hasCampaignMissions,
+            HasMapBsp = hasMapBsp,
         };
     }
 
@@ -427,6 +465,158 @@ public static class ModEffectAnalyzer
 
         return text;
     }
+
+    private static string BuildSubtitleEn(IReadOnlyList<ModTargetAnnotation> annotations)
+    {
+        if (annotations.Count == 0)
+        {
+            return "No recognized game assets";
+        }
+
+        var top = annotations.Take(2)
+            .Select(a => string.IsNullOrWhiteSpace(a.EffectSummaryEn) ? a.EffectSummary : a.EffectSummaryEn)
+            .ToList();
+        var text = string.Join(" · ", top);
+        if (annotations.Count > 2)
+        {
+            text += $" (+{annotations.Count - 2} more)";
+        }
+
+        return text;
+    }
+
+    /// <summary>将中文对象标签映射为英文可读名称（供英文界面与冲突对象标题共用）。</summary>
+    public static string TranslateTargetToEnglish(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return label;
+        if (TargetEnMap.TryGetValue(label, out var en)) return en;
+        return label;
+    }
+
+    private static string TranslateKindToEnglish(string kind) => kind switch
+    {
+        "战役任务" => "Campaign Mission",
+        "地图文件" => "Map Files",
+        "第一人称模型" => "Viewmodel",
+        "3D 模型" => "3D Model",
+        "界面贴图" => "UI Texture",
+        "环境贴图" => "Skybox",
+        "贴图材质" => "Textures",
+        "音乐替换" => "Music",
+        "语音替换" => "Voice",
+        "音效替换" => "Audio",
+        "玩法脚本" => "VScript",
+        "武器数值脚本" => "Weapon Script",
+        "语音脚本" => "Talker Script",
+        "脚本修改" => "Script",
+        "界面布局" => "UI Layout",
+        "特效替换" => "Particles",
+        "配置脚本" => "CFG",
+        "其他资源" => "Other Assets",
+        _ => kind,
+    };
+
+    private static readonly Dictionary<string, string> TargetEnMap = new(StringComparer.Ordinal)
+    {
+        ["尼克 (Nick)"] = "Nick",
+        ["罗谢尔 (Rochelle)"] = "Rochelle",
+        ["教练 (Coach)"] = "Coach",
+        ["埃利斯 (Ellis)"] = "Ellis",
+        ["比尔 (Bill)"] = "Bill",
+        ["佐伊 (Zoey)"] = "Zoey",
+        ["弗朗西斯 (Francis)"] = "Francis",
+        ["路易斯 (Louis)"] = "Louis",
+        ["坦克 (Tank)"] = "Tank",
+        ["女巫 (Witch)"] = "Witch",
+        ["女 Boomer"] = "Boomette",
+        ["普通感染者"] = "Common Infected",
+        ["AK-47 步枪"] = "AK-47",
+        ["M16 步枪"] = "M16 Rifle",
+        ["SCAR 三连发步枪"] = "SCAR Rifle",
+        ["SCAR 步枪"] = "SCAR Rifle",
+        ["SG552 步枪"] = "SG552",
+        ["M60 重机枪"] = "M60",
+        ["消音冲锋枪 (MAC-10)"] = "Silenced SMG",
+        ["MP5 冲锋枪"] = "MP5 SMG",
+        ["UZI 冲锋枪"] = "UZI SMG",
+        ["铬合金霰弹枪"] = "Chrome Shotgun",
+        ["木喷 (泵动霰弹枪)"] = "Pump Shotgun",
+        ["SPAS-12 连喷"] = "SPAS-12",
+        ["一代连喷 (M1014)"] = "Auto Shotgun",
+        ["木狙 (猎枪)"] = "Hunting Rifle",
+        ["军狙 (G3SG1)"] = "Military Sniper",
+        ["AWP 狙击枪"] = "AWP Sniper",
+        ["鸟狙 (Scout)"] = "Scout Sniper",
+        ["榴弹发射器"] = "Grenade Launcher",
+        ["马格南 (沙漠之鹰)"] = "Magnum Pistol",
+        ["手枪"] = "Pistol",
+        ["武士刀"] = "Katana",
+        ["砍刀"] = "Machete",
+        ["消防斧"] = "Fire Axe",
+        ["撬棍"] = "Crowbar",
+        ["平底锅"] = "Frying Pan",
+        ["电吉他"] = "Electric Guitar",
+        ["板球拍"] = "Cricket Bat",
+        ["棒球棍"] = "Baseball Bat",
+        ["电锯"] = "Chainsaw",
+        ["警棍"] = "Tonfa",
+        ["高尔夫球杆"] = "Golf Club",
+        ["干草叉"] = "Pitchfork",
+        ["铁铲"] = "Shovel",
+        ["军用小刀"] = "Combat Knife",
+        ["医疗包"] = "First Aid Kit",
+        ["止痛药"] = "Pain Pills",
+        ["肾上腺素"] = "Adrenaline",
+        ["电击器"] = "Defibrillator",
+        ["燃烧瓶"] = "Molotov",
+        ["土制炸弹"] = "Pipe Bomb",
+        ["胆汁瓶"] = "Bile Jar",
+        ["燃烧弹药包"] = "Incendiary Ammo",
+        ["高爆弹药包"] = "Explosive Ammo",
+        ["弹药堆"] = "Ammo Pile",
+        ["汽油桶"] = "Gas Can",
+        ["煤气罐"] = "Propane Tank",
+        ["氧气瓶"] = "Oxygen Tank",
+        ["小矮人玩偶"] = "Gnome",
+        ["可乐箱"] = "Cola Bottles",
+        ["手电筒光束"] = "Flashlight",
+        ["倒地 / 团灭音乐"] = "Incap / Death Music",
+        ["安全屋 / 章节音乐"] = "Saferoom / Chapter Music",
+        ["加载画面 / 背景"] = "Loading Screen",
+        ["主菜单界面"] = "Main Menu",
+        ["主菜单背景"] = "Menu Background",
+        ["准星样式"] = "Crosshair",
+        ["角色状态栏头像"] = "Survivor HUD Portrait",
+        ["选人界面头像"] = "Lobby Portrait",
+        ["HUD 界面"] = "HUD",
+        ["物品/武器图标"] = "Item / Weapon Icons",
+        ["HUD 图标"] = "HUD Icons",
+        ["喷漆图案"] = "Spray",
+        ["第三方战役"] = "Custom Campaign",
+        ["自定义地图"] = "Custom Map",
+        ["地图附属数据"] = "Map Aux Data",
+        ["第一人称视角"] = "First-Person Arms",
+        ["场景/通用模型"] = "World / Prop Models",
+        ["界面 / 图标"] = "UI / Icons",
+        ["天空盒光照"] = "Skybox",
+        ["材质贴图"] = "World Textures",
+        ["坦克 BGM"] = "Tank BGM",
+        ["女巫 BGM"] = "Witch BGM",
+        ["尸潮 BGM"] = "Horde BGM",
+        ["安全屋音乐"] = "Saferoom Music",
+        ["游戏音乐 / BGM"] = "Game Music / BGM",
+        ["角色"] = "Character",
+        ["环境/通用音效"] = "Ambient / SFX",
+        ["VScript 玩法逻辑"] = "VScript Gameplay",
+        ["武器"] = "Weapons",
+        ["角色对话规则"] = "Survivor Talker",
+        ["导演/刷怪系统"] = "AI Director",
+        ["游戏配置脚本"] = "Game Config Scripts",
+        ["HUD / 字体界面"] = "HUD / Fonts",
+        ["粒子视觉特效"] = "Particle Effects",
+        ["控制台/参数配置"] = "Console CFG",
+        ["电视机道具"] = "TV Prop",
+    };
 
     private static int PriorityWeight(string kind)
     {

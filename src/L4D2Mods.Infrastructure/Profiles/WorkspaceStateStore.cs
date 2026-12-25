@@ -34,6 +34,12 @@ public sealed record WorkspaceStateSnapshot
 
     /// <summary>用户主动标记“忽略此冲突”的稳定键集合。</summary>
     public List<string> IgnoredConflictKeys { get; init; } = new();
+
+    /// <summary>v3.4：用户加入白名单的非标准 VPK 工坊分发包稳定键（如 L4N 等 ZIP/7z/分卷包）。</summary>
+    public List<string> WhitelistedNonVpkKeys { get; init; } = new();
+
+    /// <summary>v3.4：用户手动标记为「同地图分 P 配套包」的稳定键组合（每条为按字典序以 + 拼接的 StableKey 集合）。</summary>
+    public List<string> ManualCampaignFamilyGroups { get; init; } = new();
 }
 
 /// <summary>读取工作区时捕获的并发基线（保存时在跨进程锁内与磁盘当前态比对）。</summary>
@@ -232,6 +238,31 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             }
         }
 
+        // 仅在新增集合非空时追加分段，保证旧版空快照摘要与历史测试基线 100% 一致
+        if (snapshot?.WhitelistedNonVpkKeys is { Count: > 0 } whitelisted)
+        {
+            sb.Append("whitelisted-non-vpk:\n");
+            foreach (var key in whitelisted
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(k => k, StringComparer.Ordinal))
+            {
+                sb.Append(key.Length).Append(':').Append(key).Append('\n');
+            }
+        }
+
+        if (snapshot?.ManualCampaignFamilyGroups is { Count: > 0 } families)
+        {
+            sb.Append("campaign-families:\n");
+            foreach (var key in families
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(k => k, StringComparer.Ordinal))
+            {
+                sb.Append(key.Length).Append(':').Append(key).Append('\n');
+            }
+        }
+
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
@@ -296,55 +327,18 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             }
         }
 
-        var baseIgnored = new HashSet<string>(
-            (baseSnapshot.IgnoredConflictKeys ?? new List<string>()).Where(k => !string.IsNullOrWhiteSpace(k)),
-            StringComparer.Ordinal);
-        var localIgnored = new HashSet<string>(
-            (localSnapshot.IgnoredConflictKeys ?? new List<string>()).Where(k => !string.IsNullOrWhiteSpace(k)),
-            StringComparer.Ordinal);
-        var diskIgnored = new HashSet<string>(
-            (diskSnapshot.IgnoredConflictKeys ?? new List<string>()).Where(k => !string.IsNullOrWhiteSpace(k)),
-            StringComparer.Ordinal);
-
-        var allIgnoreKeys = new HashSet<string>(StringComparer.Ordinal);
-        allIgnoreKeys.UnionWith(baseIgnored);
-        allIgnoreKeys.UnionWith(localIgnored);
-        allIgnoreKeys.UnionWith(diskIgnored);
-
-        var mergedIgnored = new List<string>();
-        foreach (var key in allIgnoreKeys.OrderBy(k => k, StringComparer.Ordinal))
-        {
-            var inBase = baseIgnored.Contains(key);
-            var inLocal = localIgnored.Contains(key);
-            var inDisk = diskIgnored.Contains(key);
-
-            var localChanged = inLocal != inBase;
-            var diskChanged = inDisk != inBase;
-
-            bool keep;
-            if (!localChanged && !diskChanged)
-            {
-                keep = inBase;
-            }
-            else if (localChanged && !diskChanged)
-            {
-                keep = inLocal;
-            }
-            else if (!localChanged && diskChanged)
-            {
-                keep = inDisk;
-            }
-            else
-            {
-                // 同一布尔成员从相同基线同时翻转，双方结果一致
-                keep = inLocal;
-            }
-
-            if (keep)
-            {
-                mergedIgnored.Add(key);
-            }
-        }
+        var mergedIgnored = MergeStringSetThreeWay(
+            baseSnapshot.IgnoredConflictKeys,
+            localSnapshot.IgnoredConflictKeys,
+            diskSnapshot.IgnoredConflictKeys);
+        var mergedWhitelisted = MergeStringSetThreeWay(
+            baseSnapshot.WhitelistedNonVpkKeys,
+            localSnapshot.WhitelistedNonVpkKeys,
+            diskSnapshot.WhitelistedNonVpkKeys);
+        var mergedFamilies = MergeStringSetThreeWay(
+            baseSnapshot.ManualCampaignFamilyGroups,
+            localSnapshot.ManualCampaignFamilyGroups,
+            diskSnapshot.ManualCampaignFamilyGroups);
 
         var merged = new WorkspaceStateSnapshot
         {
@@ -352,6 +346,8 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             InstallRoot = diskSnapshot.InstallRoot ?? localSnapshot.InstallRoot,
             DraftOverrides = mergedDrafts,
             IgnoredConflictKeys = mergedIgnored,
+            WhitelistedNonVpkKeys = mergedWhitelisted,
+            ManualCampaignFamilyGroups = mergedFamilies,
         };
         merged = merged with { ContentDigest = ComputeContentDigest(merged) };
 
@@ -360,6 +356,46 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             Merged = merged,
             ConflictingDraftKeys = conflicts,
         };
+    }
+
+    private static List<string> MergeStringSetThreeWay(
+        IReadOnlyList<string>? baseList,
+        IReadOnlyList<string>? localList,
+        IReadOnlyList<string>? diskList)
+    {
+        var baseSet = new HashSet<string>((baseList ?? Array.Empty<string>()).Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal);
+        var localSet = new HashSet<string>((localList ?? Array.Empty<string>()).Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal);
+        var diskSet = new HashSet<string>((diskList ?? Array.Empty<string>()).Where(k => !string.IsNullOrWhiteSpace(k)), StringComparer.Ordinal);
+
+        var all = new HashSet<string>(StringComparer.Ordinal);
+        all.UnionWith(baseSet);
+        all.UnionWith(localSet);
+        all.UnionWith(diskSet);
+
+        var merged = new List<string>();
+        foreach (var key in all.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            var inBase = baseSet.Contains(key);
+            var inLocal = localSet.Contains(key);
+            var inDisk = diskSet.Contains(key);
+            var localChanged = inLocal != inBase;
+            var diskChanged = inDisk != inBase;
+
+            var keep = (!localChanged && !diskChanged)
+                ? inBase
+                : (localChanged && !diskChanged)
+                    ? inLocal
+                    : (!localChanged && diskChanged)
+                        ? inDisk
+                        : inLocal;
+
+            if (keep)
+            {
+                merged.Add(key);
+            }
+        }
+
+        return merged;
     }
 
     /// <summary>
@@ -1134,6 +1170,18 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             .OrderBy(k => k, StringComparer.Ordinal)
             .ToList();
 
+        var whitelisted = (source.WhitelistedNonVpkKeys ?? new List<string>())
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToList();
+
+        var families = (source.ManualCampaignFamilyGroups ?? new List<string>())
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToList();
+
         var normalized = new WorkspaceStateSnapshot
         {
             SchemaVersion = schemaVersion,
@@ -1142,6 +1190,8 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             UpdatedUtc = source.UpdatedUtc,
             DraftOverrides = drafts,
             IgnoredConflictKeys = ignored,
+            WhitelistedNonVpkKeys = whitelisted,
+            ManualCampaignFamilyGroups = families,
         };
 
         return normalized with { ContentDigest = ComputeContentDigest(normalized) };
@@ -1156,6 +1206,8 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         UpdatedUtc = source.UpdatedUtc,
         DraftOverrides = new Dictionary<string, bool>(source.DraftOverrides ?? new Dictionary<string, bool>(), StringComparer.Ordinal),
         IgnoredConflictKeys = new List<string>(source.IgnoredConflictKeys ?? new List<string>()),
+        WhitelistedNonVpkKeys = new List<string>(source.WhitelistedNonVpkKeys ?? new List<string>()),
+        ManualCampaignFamilyGroups = new List<string>(source.ManualCampaignFamilyGroups ?? new List<string>()),
     };
 
     private static WorkspaceBaseline CreateBaselineFromDisk(WorkspaceStateSnapshot diskSnapshot) => new()
@@ -1169,7 +1221,10 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
 
     private static bool IsNonEmpty(WorkspaceStateSnapshot? snapshot) =>
         snapshot is not null
-        && (snapshot.DraftOverrides.Count > 0 || snapshot.IgnoredConflictKeys.Count > 0);
+        && (snapshot.DraftOverrides.Count > 0
+            || snapshot.IgnoredConflictKeys.Count > 0
+            || snapshot.WhitelistedNonVpkKeys.Count > 0
+            || snapshot.ManualCampaignFamilyGroups.Count > 0);
 
     private static IReadOnlyList<string> ComputeDifferingDraftKeys(
         WorkspaceStateSnapshot local,

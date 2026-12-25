@@ -2,17 +2,18 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.3「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.4「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的高密度、零 VAC 风险、纯本地桌面 MOD 管理器。<br />
-  <strong>由 B站：Louizs 永久免费开源发布</strong>——集 16 套结构级独立设计风格主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
+  <strong>由 B站：Louizs 永久免费开源发布</strong>——集实时中英双语切换、僵尸进程免疫检测、多 Part 战役地图分 P 折叠、非 VPK 压缩包智能识别与白名单、16 套结构级独立设计风格主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.3.0-C8372D?style=flat-square" alt="v3.3.0" />
+  <img src="https://img.shields.io/badge/Version-v3.4.0-C8372D?style=flat-square" alt="v3.4.0" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
-  <img src="https://img.shields.io/badge/Tests-456%20Passed-4FA36B?style=flat-square" alt="456 Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-469%20Passed-4FA36B?style=flat-square" alt="469 Tests Passed" />
+  <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/VAC%20Safety-Zero%20Injection-5E9ED6?style=flat-square" alt="Zero VAC Risk" />
   <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-B%E7%AB%99%EF%BC%9ALouizs-ECE9E3?style=flat-square" alt="Free and Open Source" />
 </p>
@@ -44,6 +45,13 @@
 ---
 
 ## 核心特性
+
+### 0. v3.4.0 真实玩家痛点专项升级 & 实时中英双语
+- **僵尸进程免疫检测（Module A）**：放弃仅按进程名判断的初级方式，改用只读 Win32 API（`GetExitCodeProcess` + `WaitForSingleObject(0)` + 线程数为 0 三重校验）自动过滤系统未回收的已退出僵尸 `left4dead2.exe` PID，并在诊断页清晰展示已忽略的僵尸 PID 提示，彻底解决「Steam 认为游戏已关闭、管理器却误锁冲突页只能重启电脑」问题。
+- **多 Part 战役地图分 P 折叠（Module B）**：自动识别并折叠 `Part 1/2/3`、`P1/P2`、`(1/3)` 等同战役分 P 地图间的贴图/模型/音效同源重叠（保守安全守卫：自动归组绝不静默静音不同内容的玩法脚本，需用户显式点击「同地图分P」确认才折叠；武器/人物包因无地图标记不受误判），支持一键展开查看或手动「同地图分P / 取消同地图分P」微调。
+- **非 VPK 工坊分发压缩包识别与白名单（Module C）**：内置轻结构文件头嗅探器（ZIP 校验中央目录、7z/RAR/GZIP/XZ 魔数与封装头校验、拦截 HTML 404/截断 ZIP/纯文本与标准 VPK 魔数坏包），对 L4N 等通过工坊分发 `.vpk` 外壳的压缩包给出琥珀提示与一键「加入白名单 / 移出白名单」，加白后跳过坏包告警并隐藏误导性退订按钮；且白名单随文件变化自动过期（若更新为正常 VPK 或真正损坏则立即解除豁免）。
+- **实时中英双语切换（Module D）**：新增 `Strings.zh-CN.xaml` / `Strings.en-US.xaml` 固定槽位 `[6]` 热切换引擎，在诊断页或 `Ctrl+K` 随时一键切换 `简体中文 / English` 零闪烁生效并持久化，覆盖全部主界面、MOD 效果分析、冲突矩阵、16 套主题画廊与正版署名水印。
+- **WPF 焦点样式稳定性加固（HF-01）**：将 `Style.FocusVisual.Ring` 上提至 Slot 0 全局基础词典并全项目改用 `DynamicResource`，彻底修复切换自定义壁纸 / 主题 / 语言触发 `FocusVisualStyle = DependencyProperty.UnsetValue` 弹窗报错；未捕获 UI 异常自动落盘完整堆栈至 `<DataRoot>/logs/ui-unhandled.log`。
 
 ### 1. 「Safehouse Ops」16 套结构级独立设计风格主题、防倒卖署名守护与跨主题自定义背景（v3.3.0 全面重构）
 - **16 套结构级独立设计体系（彻底告别换色感，全项 WCAG AA+）**：保留 **Safehouse（暖炭暗色）** 与 **CEDA（0px 冷石板青标蓝图）**，携手 [VibeHub 设计风格图鉴](https://vibe-hub.org/topics/design) 全面重构 **14 套深/浅色设计风格主题**（现代简约 0px 纯白发丝线、Notion 暖米文档工作区、玻璃拟态深海极光冰透卡、新粗野 2px 纯黑粗框与实心硬偏移投影、瑞士排版 4px 瑞士红结构条与建筑网格、杂志编辑全站衬线报刊双栏线、终端极客全等宽磷光绿与扫描线、日式侘寂和纸叠层双框、装饰艺术午夜蓝金双线菱格、赛博朋克青框品红霓虹错位底板、复古桌面 Win95 深蓝顶栏与真实 2px 3D 灰斜面、博朗功能炭黑仪表与亮橙 LED 扬声器微孔、孔版印刷钴蓝油墨框与珊瑚红错版套印硬影、黏土拟态 22–26px 膨润软垫与四层枕边）；每套主题均独立驱动几何圆角、边框、3D 斜面、硬偏移投影、双线内框、标题栏、侧栏激活态、字体体系与零 `Effect` 矢量画布微纹理，通过 **304/304 项严格 WCAG 对比度自动化校验**，支持诊断页 4×4 迷你窗口架构画廊与 `Ctrl+K` 瞬切零闪烁。
@@ -79,12 +87,12 @@
 
 ## 下载、安装与首次运行（SmartScreen 指引）
 
-前往 GitHub Releases 页面下载对应版本（推荐 `v3.3.0` 发布套件）：
+前往 GitHub Releases 页面下载对应版本（推荐 `v3.4.0` 发布套件）：
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.3.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.3.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Setup-v3.4.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.4.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
 | `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10` ReadyToRun，无需额外安装运行时） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
@@ -93,7 +101,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.3.0-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.4.0-win-x64.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 
@@ -123,13 +131,13 @@ dotnet restore L4D2Mods.sln --locked-mode
 # 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全部 456 项隔离自动化测试（不触碰真实游戏库与用户数据）
+# 3. Release 构建与全部 469 项隔离自动化测试（不触碰真实游戏库与用户数据）
 dotnet build L4D2Mods.sln -c Release --no-restore
 dotnet test L4D2Mods.sln -c Release --no-build
 ```
 
 ### 可选：为发布版启用 `steam_api64.dll`
-出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 446 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
+出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 469 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
 
 1. 从官方 [Steamworks SDK](https://partner.steamgames.com/)（或本机合法 Steam 客户端目录）获取 64 位 `steam_api64.dll`；
 2. 放置于 `src\L4D2Mods.Desktop\Native\win-x64\steam_api64.dll`（已被 `.gitignore` 忽略，不会被误提交）；
@@ -146,15 +154,15 @@ dotnet test L4D2Mods.sln -c Release --no-build
 src/
   L4D2Mods.Core            纯领域模型、效果/对象识别与边界接口（net10.0）
   L4D2Mods.Infrastructure  Steam 定位、VPK/KV 读取、SQLite 索引、冲突分析、覆盖补丁、联机包与事务恢复
-  L4D2Mods.Desktop         WPF v3.3「Safehouse Ops」桌面端（16 套结构级主题、防篡改署名守护、自定义背景、异步缩略图、混搭矩阵、命令面板）
+  L4D2Mods.Desktop         WPF v3.4「Safehouse Ops」桌面端（实时中英双语、16 套结构级主题、防篡改署名守护、自定义背景、异步缩略图、混搭矩阵、命令面板）
   L4D2Mods.Uninstaller     独立白名单安全卸载器（Uninstall.exe）
 tools/
   L4D2Mods.Probe           命令行只读诊断与运维探针
   verify-ui.ps1            UI 静态门禁检查脚本（Draft / Strict）
 installer/                 Inno Setup 6 安装包脚本
 tests/
-  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（384 项）
-  L4D2Mods.Desktop.Tests   WPF STA、16 主题结构差异/WCAG/零泄漏、防篡改水印、自定义背景、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（72 项）
+  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（392 项）
+  L4D2Mods.Desktop.Tests   WPF STA、双语切换、16 主题结构差异/WCAG/零泄漏、防篡改水印、自定义背景、焦点样式热切、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（77 项）
 ```
 
 ---

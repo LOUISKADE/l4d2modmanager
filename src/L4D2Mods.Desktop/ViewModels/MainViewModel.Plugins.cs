@@ -28,19 +28,19 @@ public sealed partial class MainViewModel
     public bool IsCoopFastJoinPartial => CoopFastJoinState == CoopFastJoinState.PartiallyInstalled;
     public bool HasAnyCoopFastJoinConfig => CoopFastJoinState != CoopFastJoinState.NotInstalled;
 
-    public string VmtFixStateBadgeText => IsVmtFixInstalled ? "已生效" : "未安装";
+    public string VmtFixStateBadgeText => IsVmtFixInstalled ? Loc.Pick("已生效", "Active") : Loc.Pick("未安装", "Off");
 
     /// <summary>v3.0 语义状态色调（§4.6：Ok=已生效 / Neutral=未安装）。</summary>
     public Tone VmtFixStateTone => IsVmtFixInstalled ? Tone.Ok : Tone.Neutral;
 
     public string LocalStagingBadgeText => IsLocalStagingActive
-        ? (LocalStagingOutOfSyncCount > 0 ? $"有 {LocalStagingOutOfSyncCount} 项待同步" : "免热加载中")
-        : "未开启";
+        ? (LocalStagingOutOfSyncCount > 0 ? Loc.Pick($"有 {LocalStagingOutOfSyncCount} 项待同步", $"{LocalStagingOutOfSyncCount} out of sync") : Loc.Pick("免热加载中", "Active"))
+        : Loc.Pick("未开启", "Off");
     public Tone LocalStagingTone => IsLocalStagingActive
         ? (LocalStagingOutOfSyncCount > 0 ? Tone.Pending : Tone.Ok)
         : Tone.Neutral;
 
-    public string VpkBundleBadgeText => IsVpkBundleActive ? "合包生效中" : "未合包";
+    public string VpkBundleBadgeText => IsVpkBundleActive ? Loc.Pick("合包生效中", "Bundled") : Loc.Pick("未合包", "Off");
     public Tone VpkBundleTone => IsVpkBundleActive ? Tone.Ok : Tone.Neutral;
 
     partial void OnIsLocalStagingActiveChanged(bool value)
@@ -65,9 +65,9 @@ public sealed partial class MainViewModel
 
     public string CoopFastJoinStateBadgeText => CoopFastJoinState switch
     {
-        CoopFastJoinState.Installed => "已生效",
-        CoopFastJoinState.PartiallyInstalled => "部分安装",
-        _ => "未安装",
+        CoopFastJoinState.Installed => Loc.Pick("已生效", "Active"),
+        CoopFastJoinState.PartiallyInstalled => Loc.Pick("部分安装", "Partial"),
+        _ => Loc.Pick("未安装", "Off"),
     };
 
     /// <summary>v3.0 语义状态色调（§4.6：Ok=已生效 / Pending=部分安装 / Neutral=未安装）。</summary>
@@ -78,8 +78,8 @@ public sealed partial class MainViewModel
         _ => Tone.Neutral,
     };
 
-    public string VmtFixFilesToggleText => IsVmtFixFilesExpanded ? "收起写入文件明细" : "查看写入了哪些文件";
-    public string CoopFastJoinFilesToggleText => IsCoopFastJoinFilesExpanded ? "收起写入文件明细" : "查看写入了哪些文件";
+    public string VmtFixFilesToggleText => IsVmtFixFilesExpanded ? Loc.Pick("收起写入文件明细", "Hide Written Files") : Loc.Pick("查看写入了哪些文件", "Inspect Written Files");
+    public string CoopFastJoinFilesToggleText => IsCoopFastJoinFilesExpanded ? Loc.Pick("收起写入文件明细", "Hide Written Files") : Loc.Pick("查看写入了哪些文件", "Inspect Written Files");
 
     public string VmtFixWrittenFilesText =>
         $"addons\\{SafehousePluginService.VmtFixPatchFileName}\n" +

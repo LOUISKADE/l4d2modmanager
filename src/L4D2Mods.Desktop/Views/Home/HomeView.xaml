@@ -12,7 +12,7 @@
 
         <!-- Hero Metric Tile Button (zero border chrome, hover overlay only) -->
         <Style x:Key="Style.Home.StatButton" TargetType="{x:Type Button}">
-            <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -66,7 +66,7 @@
 
         <!-- Timeline Clickable Row Button -->
         <Style x:Key="Style.Home.TimelineRow" TargetType="{x:Type Button}">
-            <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource Brush.Stroke.Subtle}" />
             <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Top}" />
@@ -219,14 +219,14 @@
                                         ToolTip="把当前已启用 MOD 一键保存为新方案快照">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:Icon Data="{StaticResource Icon.Pin}" Size="13" Margin="0,0,6,0" />
-                                        <TextBlock Text="存当前为方案" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Home.SnapshotBtn}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button}"
                                         Command="{Binding OpenNewProfileEditorCommand}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:Icon Data="{StaticResource Icon.Nav.Loadouts}" Size="13" Margin="0,0,6,0" />
-                                        <TextBlock Text="新建方案" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Home.NewProfileBtn}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -278,7 +278,7 @@
                                                    Typography.NumeralAlignment="Tabular"
                                                    Foreground="{DynamicResource Brush.Text.Primary}" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="已启用 MOD" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{DynamicResource Str.Home.MetricEnabled}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                                             <controls:Icon Data="{StaticResource Icon.Chevron.Right}"
                                                            Size="12"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -312,7 +312,7 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="待处理冲突" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Home.MetricConflicts}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                                                 <controls:Icon Data="{StaticResource Icon.Chevron.Right}"
                                                                Size="12"
                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -337,7 +337,7 @@
                                                            FontWeight="SemiBold"
                                                            Typography.NumeralAlignment="Tabular"
                                                            Foreground="{DynamicResource Brush.Text.Primary}" />
-                                                <TextBlock Text="/2"
+                                                <TextBlock Text="/4"
                                                            FontFamily="{DynamicResource Theme.Font.Mono}"
                                                            FontSize="{StaticResource FontSize.TitleS}"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -345,8 +345,8 @@
                                                            VerticalAlignment="Bottom" />
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="插件已生效" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
-                                                <TextBlock Text=" · 部分安装"
+                                                <TextBlock Text="{DynamicResource Str.Home.MetricPlugins}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Home.PartialSuffix}"
                                                            Style="{StaticResource Style.Text.BodyS}"
                                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                                            VerticalAlignment="Center"
@@ -375,7 +375,7 @@
                                                        Typography.NumeralAlignment="Tabular"
                                                        Foreground="{DynamicResource Brush.Text.Primary}" />
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="影响全员的 MOD" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Home.MetricLobbyAll}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                                                 <controls:Icon Data="{StaticResource Icon.Chevron.Right}"
                                                                Size="12"
                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -391,8 +391,8 @@
 
             <!-- Loadouts Section Header -->
             <StackPanel Orientation="Horizontal" Margin="0,26,0,12" VerticalAlignment="Bottom">
-                <TextBlock Text="方案" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
-                <TextBlock Text="切换方案只会生成草稿，在底部确认后才写入游戏"
+                <TextBlock Text="{DynamicResource Str.Home.LoadoutsTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource Str.Home.LoadoutsHint}"
                            Style="{StaticResource Style.Text.Muted}"
                            Margin="12,0,0,0"
                            VerticalAlignment="Center" />
@@ -404,14 +404,14 @@
                     Visibility="{Binding HasNoProfiles, Converter={StaticResource BoolToVis}}">
                 <StackPanel HorizontalAlignment="Center">
                     <controls:EmptyState IconData="{StaticResource Icon.Nav.Loadouts}"
-                                         Title="还没有保存过配装方案"
-                                         Description="建议先把当前的 MOD 组合存为「日常默认配置」兜底，以后和朋友开黑、换地图或测试新模组时，随时一键切回。"
-                                         ActionText="一键把当前配置存为方案"
+                                         Title="{DynamicResource Str.Home.EmptyTitle}"
+                                         Description="{DynamicResource Str.Home.EmptyDesc}"
+                                         ActionText="{DynamicResource Str.Home.EmptyAction}"
                                          ActionCommand="{Binding QuickSnapshotCurrentProfileCommand}" />
                     <Button Style="{StaticResource Style.Button.Ghost}"
                             HorizontalAlignment="Center"
                             Margin="0,-8,0,12"
-                            Content="自由挑选 MOD 制作方案"
+                            Content="{DynamicResource Str.Home.EmptyCustomBtn}"
                             Command="{Binding OpenNewProfileEditorCommand}" />
                 </StackPanel>
             </Border>
@@ -477,7 +477,7 @@
                                     <DockPanel Margin="0,10,0,12">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                             <controls:Badge Tone="Patched"
-                                                            Text="草稿已载入"
+                                                            Text="{DynamicResource Str.Home.DraftLoaded}"
                                                             ShowDot="True"
                                                             Margin="0,0,6,0"
                                                             Visibility="{Binding IsPendingTarget, Converter={StaticResource BoolToVis}}" />
@@ -486,14 +486,22 @@
                                                             ShowDot="True" />
                                         </StackPanel>
 
-                                        <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                   VerticalAlignment="Center">
-                                            <Run Text="{Binding EnabledCount, Mode=OneWay}" Foreground="{DynamicResource Brush.Text.Primary}" />
-                                            <Run Text=" 个 MOD · " />
-                                            <Run Text="{Binding UpdatedText, Mode=OneWay}" />
-                                        </TextBlock>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding EnabledCount}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       Foreground="{DynamicResource Brush.Text.Primary}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{DynamicResource Str.Home.ModsDot}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                       Margin="4,0,4,0"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding UpdatedText}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
                                     </DockPanel>
 
                                     <!-- Restrained Action Bar: Draft-First Switch + Quick Launch + Overflow Menu -->
@@ -508,20 +516,20 @@
                                             <controls:Icon Data="{StaticResource Icon.More}" Size="15" />
                                             <Button.ContextMenu>
                                                 <ContextMenu>
-                                                    <MenuItem Header="立即应用此方案"
+                                                    <MenuItem Header="{DynamicResource Str.Home.MenuApplyNow}"
                                                               Command="{Binding PlacementTarget.Tag.ApplyProfileDirectlyCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Profile, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                                    <MenuItem Header="编辑方案 MOD"
+                                                    <MenuItem Header="{DynamicResource Str.Home.MenuEdit}"
                                                               Command="{Binding PlacementTarget.Tag.EditProfileInPickerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Profile, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                                    <MenuItem Header="复制方案"
+                                                    <MenuItem Header="{DynamicResource Str.Home.MenuDuplicate}"
                                                               Command="{Binding PlacementTarget.Tag.DuplicateProfileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Profile, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                                                    <MenuItem Header="导出为联机包"
+                                                    <MenuItem Header="{DynamicResource Str.Home.MenuExport}"
                                                               Command="{Binding PlacementTarget.Tag.ExportSpecificProfileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Profile, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                     <Separator />
-                                                    <MenuItem Header="删除方案"
+                                                    <MenuItem Header="{DynamicResource Str.Home.MenuDelete}"
                                                               Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                                               Command="{Binding PlacementTarget.Tag.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Profile, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
@@ -531,7 +539,7 @@
 
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Style="{StaticResource Style.Button}"
-                                                    Content="切换到此方案"
+                                                    Content="{DynamicResource Str.Home.SwitchDraft}"
                                                     ToolTip="将此方案载入待应用草稿，在底部确认后生效"
                                                     Command="{Binding DataContext.SwitchProfileToDraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Profile}" />
@@ -542,7 +550,7 @@
                                                     CommandParameter="{Binding Profile}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <controls:Icon Data="{StaticResource Icon.Play}" Size="12" Margin="0,0,5,0" />
-                                                    <TextBlock Text="直接启动" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{DynamicResource Str.Home.QuickLaunch}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
                                         </StackPanel>
@@ -556,8 +564,8 @@
 
             <!-- Recent Activity Timeline Section (§6.10) -->
             <StackPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom">
-                <TextBlock Text="最近活动" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
-                <TextBlock Text="本地持久化记录，最多保留 50 条"
+                <TextBlock Text="{DynamicResource Str.Home.ActivityTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource Str.Home.ActivityHint}"
                            Style="{StaticResource Style.Text.Muted}"
                            Margin="12,0,0,0"
                            VerticalAlignment="Center" />
@@ -567,7 +575,7 @@
             <Border Style="{StaticResource Style.Border.Card}"
                     Padding="16,13"
                     Visibility="{Binding HasActivityItems, Converter={StaticResource InvBoolToVis}}">
-                <TextBlock Text="暂无最近活动；应用草稿、切换方案、写入补丁、导入导出联机包或插拔插件后会自动记录在这里。"
+                <TextBlock Text="{DynamicResource Str.Home.ActivityEmpty}"
                            Style="{StaticResource Style.Text.Muted}"
                            TextWrapping="Wrap" />
             </Border>

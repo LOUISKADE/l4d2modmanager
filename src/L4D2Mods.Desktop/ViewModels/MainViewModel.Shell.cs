@@ -95,8 +95,95 @@ public sealed partial class MainViewModel
 
     // ==================== ATTRIBUTION & ANTI-RESALE NOTICE ====================
     public string BrandShortText => AppAttributionGuard.BrandShort;
-    public string WatermarkStampText => AppAttributionGuard.WatermarkStamp;
-    public string AntiResaleNoticeText => AppAttributionGuard.AntiResaleNotice;
+    public string WatermarkStampText => AppAttributionGuard.CurrentWatermarkStamp;
+    public string AntiResaleNoticeText => AppAttributionGuard.CurrentAntiResaleNotice;
+
+    // ==================== LIVE LANGUAGE SWITCHING (zh-CN / en-US) ====================
+    public string CurrentLanguage => LocalizationService.CurrentLanguage;
+    public bool IsEnglishUi => LocalizationService.IsEnglish;
+    public string OpenConflictsCompactText => Loc.Pick($"{ConflictPathCount} 待处理", $"{ConflictPathCount} open");
+    public string RemoteUpdatesBadgeText => Loc.Pick($"发现 {RemoteUpdateCount} 项工坊有新版", $"{RemoteUpdateCount} Workshop update(s)");
+
+    [RelayCommand]
+    private void SelectLanguage(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+        {
+            return;
+        }
+
+        LocalizationService.Apply(language, persist: true);
+    }
+
+    [RelayCommand]
+    private void ToggleLanguage()
+    {
+        LocalizationService.ToggleLanguage(persist: true);
+    }
+
+    private void OnLanguageChanged(string language)
+    {
+        DispatchToUi(RefreshLocalizedBindings);
+    }
+
+    private void RefreshLocalizedBindings()
+    {
+        OnPropertyChanged(nameof(CurrentLanguage));
+        OnPropertyChanged(nameof(IsEnglishUi));
+        OnPropertyChanged(nameof(WatermarkStampText));
+        OnPropertyChanged(nameof(AntiResaleNoticeText));
+        OnPropertyChanged(nameof(CurrentThemeSummary));
+        OnPropertyChanged(nameof(ReducedMotionStatusText));
+        OnPropertyChanged(nameof(CustomBackgroundFileName));
+        OnPropertyChanged(nameof(BackgroundBlurText));
+        OnPropertyChanged(nameof(DataRootModeText));
+        OnPropertyChanged(nameof(DataRootHealthBadgeText));
+        OnPropertyChanged(nameof(WriteCapabilityBadgeText));
+        OnPropertyChanged(nameof(MemoryBudgetBadgeText));
+        OnPropertyChanged(nameof(LatestCrashBadgeText));
+        OnPropertyChanged(nameof(LatestCrashHeadline));
+        OnPropertyChanged(nameof(CrashRawLogToggleText));
+        OnPropertyChanged(nameof(VmtFixStateBadgeText));
+        OnPropertyChanged(nameof(CoopFastJoinStateBadgeText));
+        OnPropertyChanged(nameof(LocalStagingBadgeText));
+        OnPropertyChanged(nameof(VpkBundleBadgeText));
+        OnPropertyChanged(nameof(VmtFixFilesToggleText));
+        OnPropertyChanged(nameof(CoopFastJoinFilesToggleText));
+        OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
+        OnPropertyChanged(nameof(PendingSummaryText));
+        OnPropertyChanged(nameof(ExportButtonLabel));
+        OnPropertyChanged(nameof(ExportRiskSummaryText));
+        OnPropertyChanged(nameof(SelectedSubjectIgnoreButtonText));
+        OnPropertyChanged(nameof(SelectedSubjectCampaignFamilyButtonText));
+        OnPropertyChanged(nameof(BenignCollapseText));
+        OnPropertyChanged(nameof(ClearOverridePatchButtonLabel));
+        OnPropertyChanged(nameof(OpenConflictsCompactText));
+        OnPropertyChanged(nameof(RemoteUpdatesBadgeText));
+        NotifyHomeHeroPropertiesChanged();
+
+        GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
+        RefreshZombieProcessStatusText();
+
+        if (_themePresetItems is not null)
+        {
+            foreach (var item in _themePresetItems)
+            {
+                item.RefreshLocalizedLabels();
+            }
+        }
+
+        foreach (var mod in _allMods)
+        {
+            mod.RefreshLocalizedLabels();
+        }
+
+        if (_allConflicts.Count > 0)
+        {
+            RebuildConflictSubjects(allowReorder: false);
+        }
+
+        RebuildProfileCards();
+    }
 
     [RelayCommand]
     private void ShowAttributionNotice()
@@ -234,9 +321,17 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(CanApplyDraftNow));
                 break;
 
+            case nameof(ConflictPathCount):
+                OnPropertyChanged(nameof(OpenConflictsCompactText));
+                NotifyHomeHeroPropertiesChanged();
+                break;
+
+            case nameof(RemoteUpdateCount):
+                OnPropertyChanged(nameof(RemoteUpdatesBadgeText));
+                break;
+
             case nameof(EnabledModCount):
             case nameof(TotalModCount):
-            case nameof(ConflictPathCount):
             case nameof(IsVmtFixInstalled):
             case nameof(CoopFastJoinState):
             case nameof(ActiveProfileId):
@@ -341,16 +436,17 @@ public sealed partial class MainViewModel
 
         var entries = new List<PaletteEntry>
         {
-            new() { Id = "nav:home", Kind = PaletteItemKind.Page, Title = "前往：方案选择", Subtitle = "首页方案卡与最近活动", SearchKeywords = "home loadout profiles", Execute = () => ActiveSection = "Home" },
-            new() { Id = "nav:mods", Kind = PaletteItemKind.Page, Title = "前往：附加内容", Subtitle = "全部本机与工坊 MOD 列表", SearchKeywords = "mods library addons", Execute = () => ActiveSection = "Mods" },
-            new() { Id = "nav:conflicts", Kind = PaletteItemKind.Page, Title = "前往：冲突混搭", Subtitle = "对象混搭矩阵与覆盖补丁", SearchKeywords = "conflicts mix patch", Execute = () => ActiveSection = "Conflicts" },
-            new() { Id = "nav:share", Kind = PaletteItemKind.Page, Title = "前往：联机分享", Subtitle = "导出离线包与导入朋友清单", SearchKeywords = "share export import pack", Execute = () => ActiveSection = "Profiles" },
-            new() { Id = "nav:diag", Kind = PaletteItemKind.Page, Title = "前往：插件与诊断", Subtitle = "外观与隐私设置、安全屋插件舱、崩溃诊断", SearchKeywords = "diagnostics settings theme privacy plugins crash", Execute = () => ActiveSection = "Diagnostics" },
-            new() { Id = "act:refresh", Kind = PaletteItemKind.Action, Title = "刷新 MOD 列表与索引", Subtitle = "重新扫描游戏目录并增量索引", ShortcutHint = "F5", SearchKeywords = "refresh reload scan", Execute = () => { if (RefreshAllCommand.CanExecute(null)) RefreshAllCommand.Execute(null); } },
-            new() { Id = "act:launch", Kind = PaletteItemKind.Action, Title = "启动 Left 4 Dead 2", Subtitle = "调用 Steam 启动游戏（AppID 550）", ShortcutHint = "F9", Tone = Tone.Ok, SearchKeywords = "launch play game steam", Execute = () => { if (LaunchGameCommand.CanExecute(null)) LaunchGameCommand.Execute(null); } },
-            new() { Id = "act:sync", Kind = PaletteItemKind.Action, Title = "同步工坊名称与查更新", Subtitle = "拉取创意工坊真实名称与远端更新时间", SearchKeywords = "workshop sync update", Execute = () => { if (SyncWorkshopMetadataCommand.CanExecute(null)) SyncWorkshopMetadataCommand.Execute(null); } },
-            new() { Id = "act:new-profile", Kind = PaletteItemKind.Action, Title = "新建配装方案", Subtitle = "打开自由挑选器创建本地方案", SearchKeywords = "profile new create", Execute = () => OpenNewProfileEditorCommand.Execute(null) },
-            new() { Id = "act:choose-bg", Kind = PaletteItemKind.Action, Title = "设置自定义背景图片…", Subtitle = "选择本地图片作为跨全主题自定义背景壁纸", SearchKeywords = "background wallpaper image 背景 壁纸 图片", Execute = () => ChooseBackgroundImageCommand.Execute(null) },
+            new() { Id = "nav:home", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：方案选择", "Go to: Loadouts"), Subtitle = Loc.Pick("首页方案卡与最近活动", "Home loadout cards and recent activity"), SearchKeywords = "home loadout profiles 方案", Execute = () => ActiveSection = "Home" },
+            new() { Id = "nav:mods", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：附加内容", "Go to: Mod Library"), Subtitle = Loc.Pick("全部本机与工坊 MOD 列表", "All local & Steam Workshop mods"), SearchKeywords = "mods library addons 附加内容", Execute = () => ActiveSection = "Mods" },
+            new() { Id = "nav:conflicts", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：冲突混搭", "Go to: Conflict Matrix"), Subtitle = Loc.Pick("对象混搭矩阵与覆盖补丁", "Asset conflict matrix and override patches"), SearchKeywords = "conflicts mix patch 冲突 混搭", Execute = () => ActiveSection = "Conflicts" },
+            new() { Id = "nav:share", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：联机分享", "Go to: Co-op Share"), Subtitle = Loc.Pick("导出离线包与导入朋友清单", "Export offline packs or import manifests"), SearchKeywords = "share export import pack 分享 联机", Execute = () => ActiveSection = "Profiles" },
+            new() { Id = "nav:diag", Kind = PaletteItemKind.Page, Title = Loc.Pick("前往：插件与诊断", "Go to: Plugins & Diagnostics"), Subtitle = Loc.Pick("外观语言与隐私设置、安全屋插件舱、崩溃诊断", "Themes, language, plugins, health, crash logs"), SearchKeywords = "diagnostics settings theme language privacy plugins crash 诊断 主题 语言", Execute = () => ActiveSection = "Diagnostics" },
+            new() { Id = "act:lang", Kind = PaletteItemKind.Action, Title = Loc.Pick("切换界面语言：English (英文)", "Switch Interface Language: 简体中文 (Chinese)"), Subtitle = Loc.Pick("实时热切换为英文界面，零闪烁生效", "Live hot-swap UI back to Simplified Chinese"), SearchKeywords = "language english chinese en zh 语言 英文 中文", Tone = Tone.Patched, Execute = () => ToggleLanguageCommand.Execute(null) },
+            new() { Id = "act:refresh", Kind = PaletteItemKind.Action, Title = Loc.Pick("刷新 MOD 列表与索引", "Refresh Mod Library & Index"), Subtitle = Loc.Pick("重新扫描游戏目录并增量索引", "Rescan game folder and update SQLite index"), ShortcutHint = "F5", SearchKeywords = "refresh reload scan 刷新", Execute = () => { if (RefreshAllCommand.CanExecute(null)) RefreshAllCommand.Execute(null); } },
+            new() { Id = "act:launch", Kind = PaletteItemKind.Action, Title = Loc.Pick("启动 Left 4 Dead 2", "Launch Left 4 Dead 2"), Subtitle = Loc.Pick("调用 Steam 启动游戏（AppID 550）", "Launch via Steam (AppID 550)"), ShortcutHint = "F9", Tone = Tone.Ok, SearchKeywords = "launch play game steam 启动 游戏", Execute = () => { if (LaunchGameCommand.CanExecute(null)) LaunchGameCommand.Execute(null); } },
+            new() { Id = "act:sync", Kind = PaletteItemKind.Action, Title = Loc.Pick("同步工坊名称与查更新", "Sync Workshop Names & Check Updates"), Subtitle = Loc.Pick("拉取创意工坊真实名称与远端更新时间", "Fetch titles and check remote Workshop updates"), SearchKeywords = "workshop sync update 工坊 同步", Execute = () => { if (SyncWorkshopMetadataCommand.CanExecute(null)) SyncWorkshopMetadataCommand.Execute(null); } },
+            new() { Id = "act:new-profile", Kind = PaletteItemKind.Action, Title = Loc.Pick("新建配装方案", "New Loadout Profile"), Subtitle = Loc.Pick("打开自由挑选器创建本地方案", "Create a new saved loadout"), SearchKeywords = "profile new create 方案 新建", Execute = () => OpenNewProfileEditorCommand.Execute(null) },
+            new() { Id = "act:choose-bg", Kind = PaletteItemKind.Action, Title = Loc.Pick("设置自定义背景图片…", "Choose Custom Wallpaper…"), Subtitle = Loc.Pick("选择本地图片作为跨全主题自定义背景壁纸", "Pick a local image works across all 16 themes"), SearchKeywords = "background wallpaper image 背景 壁纸 图片", Execute = () => ChooseBackgroundImageCommand.Execute(null) },
         };
 
         if (HasCustomBackground)

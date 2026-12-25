@@ -43,7 +43,7 @@ RestartApplications=no
 Name: "chinesesimp"; MessagesFile: "Languages\ChineseSimplified.isl"
 
 [Messages]
-WelcomeLabel2=本向导将在你的电脑上安装 {#MyAppDisplayName} v{#MyAppVersion}。%n%n· 本软件由 B站：Louizs 永久免费开源发布，绝无付费版或卡密，如系付费购买请立即退款！%n· 零 VAC 风险，纯本地管理 Steam 创意工坊与本地 VPK%n· 内置 16 套结构级独立设计风格主题与跨主题自定义背景%n· 支持配装方案一键切换、3 方冲突混搭无损补丁与联机分享包
+WelcomeLabel2=本向导将在你的电脑上安装 {#MyAppDisplayName} v{#MyAppVersion}。%n%n· 本软件由 B站：Louizs 永久免费开源发布，绝无付费版或卡密，如系付费购买请立即退款！%n· 零 VAC 风险，纯本地管理 Steam 创意工坊与本地 VPK，支持实时中英双语切换%n· 内置 16 套结构级独立设计风格主题、跨主题自定义背景、僵尸进程免疫与分 P 地图折叠%n· 支持配装方案一键切换、3 方冲突混搭无损补丁、非 VPK 白名单与联机分享包
 
 [CustomMessages]
 CreateDesktopIcon=创建桌面快捷方式（推荐）

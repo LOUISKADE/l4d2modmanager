@@ -39,7 +39,7 @@
 
         <!-- Subject List Item Container -->
         <Style x:Key="Style.ListBoxItem.Subject" TargetType="{x:Type ListBoxItem}">
-            <Setter Property="FocusVisualStyle" Value="{StaticResource Style.FocusVisual.Ring}" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="12,10" />
             <Setter Property="Margin" Value="0" />
@@ -110,9 +110,9 @@
 
             <!-- Header -->
             <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="冲突混搭" />
+                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" />
                 <TextBlock Style="{StaticResource Style.Text.Muted}"
-                           Text="按对象整理 · 每类资源只能生效其一"
+                           Text="{DynamicResource Str.Conflicts.Subtitle}"
                            Margin="0,2,0,0" />
             </StackPanel>
 
@@ -127,7 +127,7 @@
                                  GroupName="ConflictSubjSeg"
                                  IsChecked="{Binding ConflictSubjectFilter, Converter={StaticResource EqToBool}, ConverterParameter=Open, Mode=TwoWay}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="待处理" VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str.Conflicts.TabOpen}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
                                        FontSize="{StaticResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -139,7 +139,7 @@
                                  GroupName="ConflictSubjSeg"
                                  IsChecked="{Binding ConflictSubjectFilter, Converter={StaticResource EqToBool}, ConverterParameter=Resolved, Mode=TwoWay}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="已定" VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str.Conflicts.TabResolved}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
                                        FontSize="{StaticResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -151,7 +151,7 @@
                                  GroupName="ConflictSubjSeg"
                                  IsChecked="{Binding ConflictSubjectFilter, Converter={StaticResource EqToBool}, ConverterParameter=Ignored, Mode=TwoWay}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="已忽略" VerticalAlignment="Center" />
+                            <TextBlock Text="{DynamicResource Str.Conflicts.TabIgnored}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource Style.Text.Mono}"
                                        FontSize="{StaticResource FontSize.Caption}"
                                        Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -178,7 +178,7 @@
                                IsHitTestVisible="False" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}"
                                Foreground="{DynamicResource Brush.Text.Tertiary}"
-                               Text="筛选对象或 MOD 名称"
+                               Text="{DynamicResource Str.Conflicts.SearchPlaceholder}"
                                VerticalAlignment="Center"
                                Margin="29,0,8,0"
                                IsHitTestVisible="False"
@@ -190,13 +190,20 @@
                             Style="{StaticResource Style.Button.Danger}"
                             Height="24"
                             Padding="8,0"
-                            Content="取消预检"
+                            Content="{DynamicResource Str.Conflicts.CancelPreview}"
                             Visibility="{Binding IsDraftPreviewRunning, Converter={StaticResource BoolToVis}}"
                             Command="{Binding CancelDraftConflictPreviewCommand}" />
-                    <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                              Content="含同内容重叠"
-                              IsChecked="{Binding ShowSameContentConflicts}"
-                              VerticalAlignment="Center" />
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                  Content="{DynamicResource Str.Conflicts.ShowSameContent}"
+                                  IsChecked="{Binding ShowSameContentConflicts}"
+                                  Margin="0,0,10,0"
+                                  VerticalAlignment="Center" />
+                        <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                  Content="{DynamicResource Str.Conflicts.ShowCampaignParts}"
+                                  IsChecked="{Binding ShowCampaignPartOverlaps}"
+                                  VerticalAlignment="Center" />
+                    </WrapPanel>
                 </DockPanel>
 
                 <!-- One-Click Smart Conflict Resolution & Top Priority Actions -->
@@ -205,7 +212,7 @@
                             MinHeight="26"
                             Padding="9,0"
                             Margin="0,0,6,6"
-                            Content="一键按序解决安全冲突"
+                            Content="{DynamicResource Str.Conflicts.AutoResolveLoadOrder}"
                             ToolTip="按 addonlist.txt 高位优先策略，一次性批量生成全部贴图/音效安全冲突的覆盖补丁"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding AutoResolveSafeConflictsCommand}"
@@ -214,7 +221,7 @@
                             MinHeight="26"
                             Padding="9,0"
                             Margin="0,0,6,6"
-                            Content="专项小包优先"
+                            Content="{DynamicResource Str.Conflicts.AutoResolveFocused}"
                             ToolTip="让文件数更少的专项单品 MOD 自动胜过大合集，一次性批量生成补丁"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding AutoResolveSafeConflictsCommand}"
@@ -223,7 +230,7 @@
                             MinHeight="26"
                             Padding="8,0"
                             Margin="0,0,0,6"
-                            Content="置顶补丁优先级"
+                            Content="{DynamicResource Str.Conflicts.PinPatchesTop}"
                             ToolTip="将 _00_l4d2mods_override.vpk 与 _01_l4d2mods_vmt_fix.vpk 移至 addonlist.txt 最顶部"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding PromoteManagedPatchesToTopCommand}" />
@@ -315,7 +322,8 @@
                                        Text="{Binding BenignCollapseText}"
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock Style="{StaticResource Style.Text.Caption}"
-                                       Text="（sound.cache 等）" />
+                                       Text="{DynamicResource Str.Conflicts.BenignExamples}"
+                                       Margin="4,0,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -460,7 +468,7 @@
                                 </ctrl:Icon.Style>
                             </ctrl:Icon>
                             <TextBlock Style="{StaticResource Style.Text.Muted}"
-                                       Text="这一分栏没有冲突对象"
+                                       Text="{DynamicResource Str.Conflicts.EmptyBucket}"
                                        TextAlignment="Center" />
                         </StackPanel>
                     </Grid>
@@ -498,7 +506,7 @@
                                 Margin="0,0,8,0">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="14" Margin="0,0,6,0" />
-                                <TextBlock Text="按当前草稿重检" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Conflicts.RecheckCurrentDraft}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Style.Button.Danger}"
@@ -533,9 +541,14 @@
                                 Command="{Binding PreviewDraftConflictsCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="13" Margin="0,0,5,0" />
-                                <TextBlock Text="按草稿重检" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Conflicts.RecheckDraft}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
+                        <Button Style="{StaticResource Style.Button.Ghost}"
+                                Content="{Binding SelectedSubjectCampaignFamilyButtonText}"
+                                Margin="0,0,4,0"
+                                ToolTip="{DynamicResource Str.Conflicts.MarkCampaignPartsTip}"
+                                Command="{Binding MarkSelectedSubjectAsCampaignFamilyCommand}" />
                         <Button Style="{StaticResource Style.Button.Ghost}"
                                 Content="{Binding SelectedSubjectIgnoreButtonText}"
                                 Command="{Binding ToggleIgnoreSelectedSubjectCommand}" />
@@ -605,7 +618,11 @@
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Style="{StaticResource Style.Icon.Category}" Margin="0,0,5,0" />
                                             <TextBlock Style="{StaticResource Style.Text.Caption}"
-                                                       Text="{Binding CategoryLabel, StringFormat='最终{0}'}"
+                                                       Text="{DynamicResource Str.Conflicts.FinalPrefix}"
+                                                       Margin="0,0,4,0"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Style="{StaticResource Style.Text.Caption}"
+                                                       Text="{Binding CategoryLabel}"
                                                        VerticalAlignment="Center" />
                                         </StackPanel>
                                     </DockPanel>
@@ -625,13 +642,13 @@
                                         </StackPanel>
                                         <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                    Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                                   Text="来源 MOD 待停用（补丁副本仍生效）"
+                                                   Text="{DynamicResource Str.Conflicts.DisabledWinnerHint}"
                                                    TextWrapping="Wrap"
                                                    Margin="0,3,0,0"
                                                    Visibility="{Binding HasDisabledWinnerWarning, Converter={StaticResource BoolToVis}}" />
                                         <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                    Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                                   Text="源 VPK 已缺失（补丁副本仍生效）"
+                                                   Text="{DynamicResource Str.Conflicts.MissingSourceHint}"
                                                    TextWrapping="Wrap"
                                                    Margin="0,3,0,0"
                                                    Visibility="{Binding HasMissingSourceWarning, Converter={StaticResource BoolToVis}}" />
@@ -694,13 +711,13 @@
                                 <!-- Matrix Header Row (Category Label + N Provider Columns) -->
                                 <Grid Background="{DynamicResource Brush.Surface.Sunken}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="108" />
+                                        <ColumnDefinition Width="124" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
                                     <Border Grid.Column="0" Padding="10,8">
                                         <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
-                                                   Text="类别 \ MOD"
+                                                   Text="{DynamicResource Str.Conflicts.MatrixHeader}"
                                                    VerticalAlignment="Bottom" />
                                     </Border>
 
@@ -742,7 +759,7 @@
                                                                     Height="24"
                                                                     Padding="8,0"
                                                                     FontSize="{StaticResource FontSize.Caption}"
-                                                                    Content="只留这个"
+                                                                    Content="{DynamicResource Str.Conflicts.KeepOnly}"
                                                                     ToolTip="保留此 MOD 并将该对象其余竞争 MOD 标为待停用草稿"
                                                                     Command="{Binding KeepOnlyCommand}" />
 
@@ -775,7 +792,7 @@
                                                     <!-- Row Main Grid -->
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="108" />
+                                                            <ColumnDefinition Width="124" />
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
 
@@ -791,11 +808,17 @@
                                                                                Text="{Binding CategoryLabel}"
                                                                                VerticalAlignment="Center" />
                                                                 </StackPanel>
-                                                                <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                                           FontSize="{StaticResource FontSize.Caption}"
-                                                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                                           Text="{Binding FileCount, StringFormat='{}{0} 个文件'}"
-                                                                           Margin="0,2,0,0" />
+                                                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                                    <TextBlock Style="{StaticResource Style.Text.Mono}"
+                                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                                               Text="{Binding FileCount}" />
+                                                                    <TextBlock Style="{StaticResource Style.Text.Mono}"
+                                                                               FontSize="{StaticResource FontSize.Caption}"
+                                                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                                                               Text="{DynamicResource Str.Conflicts.FilesUnit}"
+                                                                               Margin="3,0,0,0" />
+                                                                </StackPanel>
                                                             </StackPanel>
                                                         </Border>
 
@@ -850,7 +873,7 @@
                                                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                                                                                Margin="0,0,6,0" />
                                                                                     <TextBlock Style="{StaticResource Style.Text.Caption}"
-                                                                                               Text="不可拆分"
+                                                                                               Text="{DynamicResource Str.Conflicts.BlockedSplit}"
                                                                                                VerticalAlignment="Center" />
                                                                                 </StackPanel>
                                                                             </Border>
@@ -912,7 +935,7 @@
                                                                        Margin="0,0,6,0" />
                                                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                        Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                                                       Text="模型替换：骨骼不匹配时可能出现手臂错位，选择后会先确认一次（自动打包整套关联模型文件）" />
+                                                                       Text="{DynamicResource Str.Conflicts.ModelCautionHint}" />
                                                         </StackPanel>
                                                     </Border>
 
@@ -929,7 +952,7 @@
                                                                        Margin="0,0,6,0" />
                                                             <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                        Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
-                                                                       Text="{Binding BlockReasonText}" />
+                                                                       Text="{Binding LocalizedBlockReasonText}" />
                                                         </StackPanel>
                                                     </Border>
                                                 </StackPanel>
@@ -953,7 +976,7 @@
                                                Margin="0,0,8,0" />
                                     <TextBlock Style="{StaticResource Style.Text.Body}"
                                                FontWeight="SemiBold"
-                                               Text="游戏运行中，补丁写入已锁定。退出 Left 4 Dead 2 后再调整混搭。" />
+                                               Text="{DynamicResource Str.Conflicts.GameRunningLock}" />
                                 </StackPanel>
                             </ContentControl>
                         </Grid>
@@ -979,11 +1002,11 @@
                                     ToolTip="仅撤销本条覆盖规则并保留其余规则">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ctrl:Icon Data="{StaticResource Icon.Undo}" Size="13" Margin="0,0,5,0" />
-                                    <TextBlock Text="撤销此项" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str.Conflicts.UndoThis}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource Style.Button.Ghost}"
-                                    Content="清除全部补丁"
+                                    Content="{DynamicResource Str.Conflicts.ClearAllPatches}"
                                     Margin="0,0,4,0"
                                     Command="{Binding ClearAllPatchesCommand}" />
                             <Button Style="{StaticResource Style.Button.Icon}"
@@ -1031,7 +1054,7 @@
                                Foreground="{DynamicResource Brush.Signal.Patched.Fg}"
                                Margin="0,0,5,0" />
                     <TextBlock Style="{StaticResource Style.Text.Caption}"
-                               Text="补丁规则立即写入独立补丁包（不改原 VPK）"
+                               Text="{DynamicResource Str.Conflicts.LegendPatch}"
                                Margin="0,0,16,0" />
                     <Ellipse Width="6"
                              Height="6"
@@ -1039,7 +1062,7 @@
                              Margin="0,0,5,0"
                              VerticalAlignment="Center" />
                     <TextBlock Style="{StaticResource Style.Text.Caption}"
-                               Text="列头开关进入底部待应用草稿条" />
+                               Text="{DynamicResource Str.Conflicts.LegendDraft}" />
                 </StackPanel>
             </Grid>
         </Grid>
