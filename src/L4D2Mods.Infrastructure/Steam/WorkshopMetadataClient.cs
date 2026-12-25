@@ -1,4 +1,7 @@
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -18,9 +21,19 @@ public sealed record WorkshopItemMetadata
     public IReadOnlyList<string> Tags { get; init; } = Array.Empty<string>();
     public DateTimeOffset FetchedUtc { get; init; } = DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// Steam API 明确返回 result != 1（已下架/私密/不存在），用于冷却期内跳过自动后台重复查询。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsUnavailable { get; init; }
+
     [JsonIgnore]
     public DateTimeOffset? TimeUpdatedUtc =>
         TimeUpdatedUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(TimeUpdatedUnix) : null;
+
+    [JsonIgnore]
+    public bool IsInUnavailableCooldown =>
+        IsUnavailable && (DateTimeOffset.UtcNow - FetchedUtc) < WorkshopMetadataClient.UnavailableCooldown;
 }
 
 public sealed record WorkshopSyncResult
@@ -29,6 +42,7 @@ public sealed record WorkshopSyncResult
     public required int UpdatedCount { get; init; }
     public required bool NetworkSucceeded { get; init; }
     public string? Error { get; init; }
+    public string? UsedEndpointHost { get; init; }
     public required IReadOnlyDictionary<string, WorkshopItemMetadata> Items { get; init; }
 }
 
@@ -40,19 +54,31 @@ public sealed record WorkshopCollectionResult
     public IReadOnlyList<string> ChildWorkshopIds { get; init; } = Array.Empty<string>();
     public IReadOnlyDictionary<string, WorkshopItemMetadata> ItemMetadata { get; init; } =
         new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
+    public string? UsedEndpointHost { get; init; }
     public string? Error { get; init; }
 }
 
 /// <summary>
 /// 调用 Valve 公开的 ISteamRemoteStorage/GetPublishedFileDetails/v1/ 与 GetCollectionDetails/v1/ 接口
 /// 批量拉取已知工坊条目与工坊合集的真实标题、简介、标签与远端更新时间（无需发布商 API Key，无需登录）。
-/// 离线或 Steam 不可达时自动降级返回本地缓存。
+/// 内置官方双 HTTPS 节点自动容灾（api.steampowered.com + api.steamchina.com）、会话优选记忆、
+/// 连接池生命周期刷新、瞬断重试与已下架项 24 小时负缓存；离线时自动降级返回本地缓存。
 /// </summary>
 public sealed class WorkshopMetadataClient
 {
-    private const string Endpoint = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
-    private const string CollectionEndpoint = "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/";
-    private const int BatchSize = 80;
+    public static readonly IReadOnlyList<string> DefaultApiBaseUrls = new[]
+    {
+        "https://api.steampowered.com",
+        "https://api.steamchina.com",
+    };
+
+    private const string PublishedFileDetailsPath = "/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+    private const string CollectionDetailsPath = "/ISteamRemoteStorage/GetCollectionDetails/v1/";
+    internal const int DefaultBatchSize = 40;
+    public static readonly TimeSpan UnavailableCooldown = TimeSpan.FromHours(24);
+
+    private static readonly TimeSpan DefaultPerAttemptTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromMilliseconds(400);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -62,16 +88,67 @@ public sealed class WorkshopMetadataClient
         PropertyNameCaseInsensitive = true,
     };
 
-    private static readonly HttpClient SharedHttp = new()
-    {
-        Timeout = TimeSpan.FromSeconds(25),
-    };
+    private static readonly HttpClient SharedHttp = CreateSharedHttpClient();
+    private static volatile string? s_sharedPreferredBaseUrl;
 
     private readonly string _cachePath;
+    private readonly HttpClient _http;
+    private readonly IReadOnlyList<string> _baseUrls;
+    private readonly bool _usesDefaultEndpoints;
+    private readonly TimeSpan _perAttemptTimeout;
+    private readonly TimeSpan _retryDelay;
+    private readonly int _batchSize;
+    private volatile string? _instancePreferredBaseUrl;
 
     public WorkshopMetadataClient(string? cachePath = null)
+        : this(cachePath, httpClient: null, baseUrls: null, perAttemptTimeout: null, retryDelay: null, batchSize: null)
+    {
+    }
+
+    internal WorkshopMetadataClient(
+        string? cachePath,
+        HttpClient? httpClient,
+        IReadOnlyList<string>? baseUrls = null,
+        TimeSpan? perAttemptTimeout = null,
+        TimeSpan? retryDelay = null,
+        int? batchSize = null)
     {
         _cachePath = cachePath ?? DefaultCachePath;
+        _http = httpClient ?? SharedHttp;
+        _usesDefaultEndpoints = baseUrls is null || baseUrls.Count == 0;
+        _baseUrls = _usesDefaultEndpoints
+            ? DefaultApiBaseUrls
+            : baseUrls!.Select(u => u.TrimEnd('/')).Where(u => !string.IsNullOrWhiteSpace(u)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (_baseUrls.Count == 0)
+        {
+            _baseUrls = DefaultApiBaseUrls;
+            _usesDefaultEndpoints = true;
+        }
+
+        _perAttemptTimeout = perAttemptTimeout is { TotalMilliseconds: > 0 } ? perAttemptTimeout.Value : DefaultPerAttemptTimeout;
+        _retryDelay = retryDelay is { TotalMilliseconds: >= 0 } ? retryDelay.Value : DefaultRetryDelay;
+        _batchSize = batchSize is > 0 ? batchSize.Value : DefaultBatchSize;
+    }
+
+    private static HttpClient CreateSharedHttpClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            // 定期回收长连接，避免用户中途开启/关闭系统代理或加速器后继续复用旧失效连接
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
+            // 境外节点被阻断时在建连期快速失败，迅速切换至蒸汽平台官方 HTTPS 节点
+            ConnectTimeout = TimeSpan.FromSeconds(6),
+            AutomaticDecompression = DecompressionMethods.All,
+            UseProxy = true,
+        };
+
+        var client = new HttpClient(handler)
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("L4D2ModManager/3.2");
+        return client;
     }
 
     public static string DefaultCachePath =>
@@ -130,31 +207,56 @@ public sealed class WorkshopMetadataClient
         }
 
         var updated = 0;
-        var networkOk = true;
+        var cacheDirty = false;
+        var succeededBatches = 0;
+        var failedBatches = 0;
+        var consecutiveFailedBatches = 0;
         string? lastError = null;
+        string? lastUsedHost = null;
 
-        for (var i = 0; i < ids.Count; i += BatchSize)
+        for (var i = 0; i < ids.Count; i += _batchSize)
         {
-            var batch = ids.Skip(i).Take(BatchSize).ToList();
-            try
-            {
-                var fields = new List<KeyValuePair<string, string>>(batch.Count + 1)
-                {
-                    new("itemcount", batch.Count.ToString()),
-                };
+            cancellationToken.ThrowIfCancellationRequested();
+            var batch = ids.Skip(i).Take(_batchSize).ToList();
 
-                for (var j = 0; j < batch.Count; j++)
+            var fields = new List<KeyValuePair<string, string>>(batch.Count + 1)
+            {
+                new("itemcount", batch.Count.ToString()),
+            };
+
+            for (var j = 0; j < batch.Count; j++)
+            {
+                fields.Add(new($"publishedfileids[{j}]", batch[j]));
+            }
+
+            var postResult = await PostFormWithFailoverAsync(
+                PublishedFileDetailsPath,
+                fields,
+                httpOverride: null,
+                cancellationToken);
+
+            if (!postResult.Success || postResult.Payload is null)
+            {
+                failedBatches++;
+                consecutiveFailedBatches++;
+                lastError = postResult.Error;
+
+                // 若首批即全节点失败（离线或彻底无网），或连续两批全失败，立即快速中止避免用户干等
+                if (succeededBatches == 0 || consecutiveFailedBatches >= 2)
                 {
-                    fields.Add(new($"publishedfileids[{j}]", batch[j]));
+                    break;
                 }
 
-                using var content = new FormUrlEncodedContent(fields);
-                using var response = await SharedHttp.PostAsync(Endpoint, content, cancellationToken);
-                response.EnsureSuccessStatusCode();
+                continue;
+            }
 
-                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            succeededBatches++;
+            consecutiveFailedBatches = 0;
+            lastUsedHost = postResult.UsedHost;
 
+            try
+            {
+                using var doc = JsonDocument.Parse(postResult.Payload);
                 if (doc.RootElement.TryGetProperty("response", out var resp)
                     && resp.TryGetProperty("publishedfiledetails", out var details)
                     && details.ValueKind == JsonValueKind.Array)
@@ -165,7 +267,22 @@ public sealed class WorkshopMetadataClient
                         if (string.IsNullOrWhiteSpace(wid)) continue;
 
                         var resultCode = el.TryGetProperty("result", out var resProp) && resProp.TryGetInt32(out var rc) ? rc : 0;
-                        if (resultCode != 1) continue; // 1 = OK（已删除/私密条目不覆盖）
+                        if (resultCode != 1)
+                        {
+                            // 已下架/私密/不存在条目：绝不覆盖已有历史标题；若从未有标题则记 24h 负缓存避免自动后台死循环弹失败
+                            if (!cache.TryGetValue(wid, out var existing) || string.IsNullOrWhiteSpace(existing.Title))
+                            {
+                                cache[wid] = new WorkshopItemMetadata
+                                {
+                                    WorkshopId = wid,
+                                    IsUnavailable = true,
+                                    FetchedUtc = DateTimeOffset.UtcNow,
+                                };
+                                cacheDirty = true;
+                            }
+
+                            continue;
+                        }
 
                         var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
                         var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
@@ -214,37 +331,45 @@ public sealed class WorkshopMetadataClient
                             FileUrl = string.IsNullOrWhiteSpace(fileUrl) ? null : fileUrl,
                             PreviewUrl = string.IsNullOrWhiteSpace(previewUrl) ? null : previewUrl,
                             Tags = tags,
+                            IsUnavailable = false,
                             FetchedUtc = DateTimeOffset.UtcNow,
                         };
                         updated++;
+                        cacheDirty = true;
                     }
                 }
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (JsonException ex)
             {
-                networkOk = false;
-                lastError = "连接 Steam 创意工坊 API 超时（25 秒），本地列表不受影响，稍后可重试。";
-                break;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                networkOk = false;
-                lastError = $"{ex.GetType().Name}: {ex.Message}";
-                break;
+                failedBatches++;
+                consecutiveFailedBatches++;
+                lastError = $"Steam 工坊返回了无法解析的响应格式：{ex.Message}";
+                if (succeededBatches == 0 || consecutiveFailedBatches >= 2)
+                {
+                    break;
+                }
             }
         }
 
-        if (updated > 0)
+        if (cacheDirty)
         {
             SaveCache(cache);
         }
+
+        var networkOk = failedBatches == 0;
+        var finalError = networkOk
+            ? null
+            : succeededBatches > 0
+                ? $"部分批次同步失败（成功 {succeededBatches} 批，失败 {failedBatches} 批，已保存已获取部分）：{lastError}"
+                : lastError;
 
         return new WorkshopSyncResult
         {
             Requested = ids.Count,
             UpdatedCount = updated,
             NetworkSucceeded = networkOk,
-            Error = lastError,
+            Error = finalError,
+            UsedEndpointHost = lastUsedHost,
             Items = cache,
         };
     }
@@ -282,19 +407,31 @@ public sealed class WorkshopMetadataClient
             };
         }
 
-        var http = httpOverride ?? SharedHttp;
+        var fields = new[]
+        {
+            new KeyValuePair<string, string>("collectioncount", "1"),
+            new KeyValuePair<string, string>("publishedfileids[0]", collectionId),
+        };
+
+        var postResult = await PostFormWithFailoverAsync(
+            CollectionDetailsPath,
+            fields,
+            httpOverride,
+            cancellationToken);
+
+        if (!postResult.Success || postResult.Payload is null)
+        {
+            return new WorkshopCollectionResult
+            {
+                Success = false,
+                CollectionId = collectionId,
+                Error = postResult.Error ?? "请求 Steam 合集接口失败，请检查网络或代理设置后重试。",
+            };
+        }
+
         try
         {
-            using var content = new FormUrlEncodedContent(new[]
-            {
-                new KeyValuePair<string, string>("collectioncount", "1"),
-                new KeyValuePair<string, string>("publishedfileids[0]", collectionId),
-            });
-            using var response = await http.PostAsync(CollectionEndpoint, content, cancellationToken);
-            response.EnsureSuccessStatusCode();
-
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            using var doc = JsonDocument.Parse(postResult.Payload);
 
             var childIds = new List<string>();
             if (doc.RootElement.TryGetProperty("response", out var resp)
@@ -310,6 +447,7 @@ public sealed class WorkshopMetadataClient
                         {
                             Success = false,
                             CollectionId = collectionId,
+                            UsedEndpointHost = postResult.UsedHost,
                             Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
                         };
                     }
@@ -335,6 +473,7 @@ public sealed class WorkshopMetadataClient
                 {
                     Success = false,
                     CollectionId = collectionId,
+                    UsedEndpointHost = postResult.UsedHost,
                     Error = $"合集 #{collectionId} 内没有任何可导入的工坊条目。",
                 };
             }
@@ -359,26 +498,233 @@ public sealed class WorkshopMetadataClient
                 Title = title,
                 ChildWorkshopIds = childIds,
                 ItemMetadata = metaMap,
+                UsedEndpointHost = postResult.UsedHost,
             };
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (JsonException ex)
         {
             return new WorkshopCollectionResult
             {
                 Success = false,
                 CollectionId = collectionId,
-                Error = "请求 Steam 合集接口超时，请检查网络或代理设置后重试。",
+                UsedEndpointHost = postResult.UsedHost,
+                Error = $"解析合集响应失败：{ex.Message}",
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+    }
+
+    private readonly record struct PostOutcome(bool Success, byte[]? Payload, string? UsedHost, string? Error);
+
+    private async Task<PostOutcome> PostFormWithFailoverAsync(
+        string relativePath,
+        IReadOnlyList<KeyValuePair<string, string>> fields,
+        HttpClient? httpOverride,
+        CancellationToken cancellationToken)
+    {
+        var client = httpOverride ?? _http;
+        var candidates = httpOverride is not null
+            ? new[] { _baseUrls[0] }
+            : BuildOrderedBaseUrls();
+
+        Exception? lastException = null;
+        HttpStatusCode? lastStatus = null;
+        var sawTransientFailure = false;
+        const int maxRounds = 2;
+
+        for (var round = 0; round < maxRounds; round++)
         {
-            return new WorkshopCollectionResult
+            if (round > 0)
             {
-                Success = false,
-                CollectionId = collectionId,
-                Error = $"解析合集失败：{ex.GetType().Name}: {ex.Message}",
+                if (!sawTransientFailure || httpOverride is not null)
+                {
+                    break;
+                }
+
+                if (_retryDelay > TimeSpan.Zero)
+                {
+                    await Task.Delay(_retryDelay, cancellationToken);
+                }
+            }
+
+            sawTransientFailure = false;
+
+            foreach (var baseUrl in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var url = baseUrl.TrimEnd('/') + relativePath;
+
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptCts.CancelAfter(_perAttemptTimeout);
+
+                try
+                {
+                    using var content = new FormUrlEncodedContent(fields);
+                    using var response = await client.PostAsync(url, content, attemptCts.Token);
+
+                    if (response.IsSuccessStatusCode)
+                    {
+                        var bytes = await response.Content.ReadAsByteArrayAsync(attemptCts.Token);
+                        if (httpOverride is null)
+                        {
+                            SetPreferredBaseUrl(baseUrl);
+                        }
+
+                        var host = Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Host : baseUrl;
+                        return new PostOutcome(true, bytes, host, null);
+                    }
+
+                    lastStatus = response.StatusCode;
+                    lastException = null;
+                    if (IsTransientHttpStatus(response.StatusCode))
+                    {
+                        sawTransientFailure = true;
+                    }
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    lastException = ex;
+                    lastStatus = null;
+                    sawTransientFailure = true;
+                }
+                catch (HttpRequestException ex)
+                {
+                    lastException = ex;
+                    lastStatus = ex.StatusCode;
+                    sawTransientFailure = ex.StatusCode is null || IsTransientHttpStatus(ex.StatusCode.Value);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    lastException = ex;
+                    lastStatus = null;
+                    sawTransientFailure = true;
+                }
+            }
+        }
+
+        return new PostOutcome(
+            false,
+            null,
+            null,
+            FormatNetworkError(lastException, lastStatus, candidates.Count));
+    }
+
+    private IReadOnlyList<string> BuildOrderedBaseUrls()
+    {
+        var preferred = GetPreferredBaseUrl();
+        if (string.IsNullOrWhiteSpace(preferred) || _baseUrls.Count <= 1)
+        {
+            return _baseUrls;
+        }
+
+        var ordered = new List<string>(_baseUrls.Count);
+        foreach (var url in _baseUrls)
+        {
+            if (string.Equals(url, preferred, StringComparison.OrdinalIgnoreCase))
+            {
+                ordered.Insert(0, url);
+            }
+            else
+            {
+                ordered.Add(url);
+            }
+        }
+
+        return ordered;
+    }
+
+    private string? GetPreferredBaseUrl() =>
+        _usesDefaultEndpoints ? s_sharedPreferredBaseUrl : _instancePreferredBaseUrl;
+
+    private void SetPreferredBaseUrl(string baseUrl)
+    {
+        if (_usesDefaultEndpoints)
+        {
+            s_sharedPreferredBaseUrl = baseUrl;
+        }
+        else
+        {
+            _instancePreferredBaseUrl = baseUrl;
+        }
+    }
+
+    private static bool IsTransientHttpStatus(HttpStatusCode statusCode)
+    {
+        var code = (int)statusCode;
+        return statusCode == HttpStatusCode.RequestTimeout
+               || statusCode == HttpStatusCode.TooManyRequests
+               || (code >= 500 && code <= 599);
+    }
+
+    internal static string FormatNetworkError(Exception? exception, HttpStatusCode? statusCode, int endpointCount)
+    {
+        var nodeHint = endpointCount > 1 ? "（已自动尝试官方主备 HTTPS 节点）" : string.Empty;
+
+        if (statusCode is { } sc)
+        {
+            var code = (int)sc;
+            if (sc == HttpStatusCode.TooManyRequests)
+            {
+                return $"Steam 创意工坊 API 触发限流（HTTP 429），请稍等片刻后重试。";
+            }
+
+            if (code >= 500)
+            {
+                return $"Steam 创意工坊服务器暂时繁忙（HTTP {code}）{nodeHint}，稍后重试即可。";
+            }
+
+            return $"Steam 创意工坊 API 返回异常状态（HTTP {code} {sc}）。";
+        }
+
+        if (exception is null)
+        {
+            return $"连接 Steam 创意工坊 API 失败{nodeHint}，请检查网络后重试。";
+        }
+
+        if (HasExceptionInChain<AuthenticationException>(exception))
+        {
+            return "HTTPS 证书校验失败（常见于加速器本地反代证书未安装或系统时间异常），请检查加速器或代理设置后重试。";
+        }
+
+        if (TryFindExceptionInChain<SocketException>(exception, out var sockEx))
+        {
+            return sockEx.SocketErrorCode switch
+            {
+                SocketError.HostNotFound or SocketError.TryAgain or SocketError.NoData =>
+                    $"无法解析 Steam 创意工坊域名{nodeHint}，请检查 DNS 或网络连接。",
+                SocketError.ConnectionRefused =>
+                    "连接被拒绝（若启用了系统代理或加速器，请确认代理客户端正在运行，或关闭失效的系统代理后重试）。",
+                SocketError.TimedOut =>
+                    $"连接 Steam 创意工坊 API 超时{nodeHint}，请检查网络或代理设置；本地 MOD 管理不受影响。",
+                _ =>
+                    $"连接 Steam 创意工坊网络中断（{sockEx.SocketErrorCode}）{nodeHint}，请稍后重试。",
             };
         }
+
+        if (exception is OperationCanceledException or TimeoutException
+            || HasExceptionInChain<TimeoutException>(exception))
+        {
+            return $"连接 Steam 创意工坊 API 超时{nodeHint}，请检查网络或代理设置；本地 MOD 管理不受影响。";
+        }
+
+        return $"连接 Steam 创意工坊 API 失败{nodeHint}：{exception.Message}";
+    }
+
+    private static bool HasExceptionInChain<T>(Exception ex) where T : Exception =>
+        TryFindExceptionInChain<T>(ex, out _);
+
+    private static bool TryFindExceptionInChain<T>(Exception ex, out T found) where T : Exception
+    {
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is T matched)
+            {
+                found = matched;
+                return true;
+            }
+        }
+
+        found = null!;
+        return false;
     }
 
     private void SaveCache(Dictionary<string, WorkshopItemMetadata> cache)

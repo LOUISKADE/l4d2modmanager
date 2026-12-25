@@ -26,13 +26,45 @@ public sealed partial class MainViewModel
     partial void OnIsPrefetchingChanged(bool value) => OnPropertyChanged(nameof(IsNotPrefetching));
 
     // ==================== WORKSHOP METADATA & UPDATE CHECK ====================
+    private int _workshopSyncGeneration;
+
+    private async Task RunPostScanBackgroundWorkshopTasksAsync(GameInstallation installation, IReadOnlyList<string> missingMetaIds)
+    {
+        try
+        {
+            if (Volatile.Read(ref _shutdownExecuted) != 0)
+            {
+                return;
+            }
+
+            // 1) 若还有未拉取过工坊名称且未处于 24h 下架冷却期的条目，先后台静默补全
+            if (missingMetaIds.Count > 0)
+            {
+                await SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot);
+            }
+
+            if (Volatile.Read(ref _shutdownExecuted) != 0)
+            {
+                return;
+            }
+
+            // 2) 检测 Steam 本地 550_subscriptions.vdf 中的新订阅 / 待更新项（D 通道）
+            await RefreshPendingSubscriptionsAsync(installation);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogs.Add($"[workshop-sync] 后台巡检异常：{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     [RelayCommand]
     private async Task SyncWorkshopMetadataAsync()
     {
-        // 先重扫本地 addons / addons\workshop 目录，确保刚下载的新地图/新 VPK 立刻刷进列表
+        // 先重扫本地 addons / addons\workshop 目录，确保刚下载的新地图/新 VPK 立刻刷进列表；
+        // 关闭内部自动后台同步，避免与下方手动全量同步并发触发两次重复请求。
         if (!IsBusy)
         {
-            await LoadAndIndexAsync(_manualRootOverride);
+            await LoadAndIndexInternalAsync(_manualRootOverride, skipPreFlush: false, triggerBackgroundWorkshopSync: false);
         }
 
         var ids = _allMods
@@ -52,6 +84,8 @@ public sealed partial class MainViewModel
 
     private async Task SyncWorkshopMetadataInternalAsync(IReadOnlyList<string> ids, bool silent, string? expectedInstallRoot = null)
     {
+        var generation = Interlocked.Increment(ref _workshopSyncGeneration);
+
         if (!silent)
         {
             StatusLine = $"正在向 Steam 工坊同步 {ids.Count} 项名称与更新状态…";
@@ -71,6 +105,8 @@ public sealed partial class MainViewModel
             {
                 return;
             }
+
+            var isLatestSync = generation == Volatile.Read(ref _workshopSyncGeneration);
 
             var metadataUpdated = false;
             foreach (var mod in _allMods)
@@ -101,12 +137,25 @@ public sealed partial class MainViewModel
 
             if (sync.NetworkSucceeded)
             {
-                ClearBackgroundStatus();
+                if (isLatestSync)
+                {
+                    ClearBackgroundStatus();
+                }
+
+                if (!string.IsNullOrWhiteSpace(sync.UsedEndpointHost))
+                {
+                    DiagnosticLogs.Add($"[workshop-sync] 已通过 {sync.UsedEndpointHost} 同步 {sync.UpdatedCount}/{sync.Requested} 项工坊元数据。");
+                }
             }
             else
             {
-                // v3.0 B4：后台同步失败不再静默吞掉，统一挂到状态胶囊
-                ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
+                // v3.0 B4：后台同步失败不再静默吞掉，统一挂到状态胶囊与诊断日志
+                if (isLatestSync)
+                {
+                    ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
+                }
+
+                DiagnosticLogs.Add($"[workshop-sync] 同步失败：{sync.Error}");
             }
 
             if (!silent)
@@ -118,11 +167,15 @@ public sealed partial class MainViewModel
 
                 if (sync.NetworkSucceeded)
                 {
+                    var nodeNote = !string.IsNullOrWhiteSpace(sync.UsedEndpointHost)
+                        && !string.Equals(sync.UsedEndpointHost, "api.steampowered.com", StringComparison.OrdinalIgnoreCase)
+                        ? $"（已自动经 {sync.UsedEndpointHost} 节点同步）"
+                        : string.Empty;
                     var msg = RemoteUpdateCount > 0
-                        ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称；检测到 {RemoteUpdateCount} 项工坊有新版，另有 {PendingSyncItems.Count} 项可预下载。"
+                        ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}；检测到 {RemoteUpdateCount} 项工坊有新版，另有 {PendingSyncItems.Count} 项可预下载。"
                         : PendingSyncItems.Count > 0
-                            ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称；发现 {PendingSyncItems.Count} 个游戏外新订阅待预下载。"
-                            : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称，全部订阅均已就绪。";
+                            ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}；发现 {PendingSyncItems.Count} 个游戏外新订阅待预下载。"
+                            : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}，全部订阅均已就绪。";
                     ShowToast(msg, (RemoteUpdateCount > 0 || PendingSyncItems.Count > 0) ? "warning" : "success");
                     StatusLine = msg;
                 }
@@ -137,7 +190,11 @@ public sealed partial class MainViewModel
         catch (Exception ex)
         {
             // v3.0 B4：后台异常显式进入状态胶囊与诊断日志，不静默吞掉
-            ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
+            if (generation == Volatile.Read(ref _workshopSyncGeneration))
+            {
+                ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
+            }
+
             DiagnosticLogs.Add($"[workshop-sync] 同步异常：{ex.GetType().Name}: {ex.Message}");
             if (!silent)
             {
@@ -199,9 +256,11 @@ public sealed partial class MainViewModel
             return;
         }
 
-        // 拉取这些待同步条目的官方元数据（含 file_url 与 file_size）
-        var sync = await _workshopClient.FetchAndCacheAsync(candidateIds);
-        if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+        // 拉取这些待同步条目的官方元数据（含 file_url 与 file_size）；统一走可注入委托避免测试期外网泄漏
+        var sync = await _fetchWorkshopMetadata(candidateIds, CancellationToken.None);
+        if (Volatile.Read(ref _shutdownExecuted) != 0
+            || _installation is null
+            || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
         {
             return;
         }

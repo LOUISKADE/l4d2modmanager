@@ -288,7 +288,7 @@ public sealed partial class MainViewModel : ObservableObject
         await LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
     }
 
-    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush)
+    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true)
     {
         // 若仅有草稿预检在途，允许切目录或刷新取消旧预检并接管；若已有其他扫描/写入在途则互斥。
         if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
@@ -616,19 +616,22 @@ public sealed partial class MainViewModel : ObservableObject
             // 0) B2 启动/切目录只读自检（绝不自动回滚；无未完成操作时零弹窗、零干扰）
             await RunStartupRecoveryInspectionAsync(installation, forceOpenIfActionable: false);
 
-            // 1) 自动检测 Steam 本地 550_subscriptions.vdf 中的新订阅 / 待更新项（D 通道）
-            await RefreshPendingSubscriptionsAsync(installation);
+            // 扫描与首屏提交已全部完成，立即释放 BusyLease 解锁界面；
+            // 后续外网工坊同步与 D 通道待预下载检测转入后台异步执行，避免弱网/无代理时卡住首屏转圈。
+            EndBusy(ref lease);
 
-            // 2) 若还有未拉取过工坊名称的条目，自动在后台静默补全一次（不阻塞首屏，离线自动跳过）
-            var missingMetaIds = _allMods
-                .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(m.WorkshopId) && !m.HasWorkshopTitle)
-                .Select(m => m.WorkshopId!)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-
-            if (missingMetaIds.Count > 0)
+            if (triggerBackgroundWorkshopSync)
             {
-                _ = SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot);
+                var missingMetaIds = _allMods
+                    .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy)
+                                && !string.IsNullOrWhiteSpace(m.WorkshopId)
+                                && !m.HasWorkshopTitle
+                                && !(m.WorkshopMeta?.IsInUnavailableCooldown ?? false))
+                    .Select(m => m.WorkshopId!)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+
+                _ = RunPostScanBackgroundWorkshopTasksAsync(installation, missingMetaIds);
             }
         }
         catch (Exception ex)

@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.2.0-C8372D?style=flat-square" alt="v3.2.0" />
+  <img src="https://img.shields.io/badge/Version-v3.2.1-C8372D?style=flat-square" alt="v3.2.1" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
-  <img src="https://img.shields.io/badge/Tests-446%20Passed-4FA36B?style=flat-square" alt="446 Tests Passed" />
+  <img src="https://img.shields.io/badge/Tests-454%20Passed-4FA36B?style=flat-square" alt="454 Tests Passed" />
   <img src="https://img.shields.io/badge/VAC%20Safety-Zero%20Injection-5E9ED6?style=flat-square" alt="Zero VAC Risk" />
   <img src="https://img.shields.io/badge/License-MIT-ECE9E3?style=flat-square" alt="MIT License" />
 </p>
@@ -59,6 +59,7 @@
 - **一键智能解决安全冲突 + 加载顺序管理**：支持按「加载顺序高位优先 / 专项小包优先」单次原子打包全部安全贴图/音效冲突（共享依赖字节冲突自动拦截并告警），并支持列表直接上移/下移/置顶调整 `addonlist.txt` 顺序。
 - **联机配置分享 v2 / 短分享码 / Steam 合集导入**：支持 `L4D2M1:...` 紧凑短分享码（含工坊 ID、加载顺序与混搭规则，编解码对称安全上限校验）、粘贴 Steam 创意工坊合集链接一键解析、Steamworks 批量订阅与「免订阅本地即玩（`_share_` 代理）」。
 - **SQLite Schema v4 热缓存与全隔离卸载器**：热刷新零物理 VPK 重开；零 `cmd.exe` 字符串拼接白名单独立卸载器 `Uninstall.exe`；启动参数管理器（`-novid` / `-console` / `-high` / `-lv` / 诊断日志）与 PCL2 风格崩溃诊断。
+- **工坊元数据同步容灾升级（v3.2.1）**：内置官方双 HTTPS 节点自动容灾（`api.steampowered.com` 无代理直连超时时自动切换蒸汽平台官方 HTTPS 节点 `api.steamchina.com` 并会话级记住可用节点，同时覆盖合集解析）、连接池自动刷新、单批缩小重试、已下架条目 24h 负缓存及首屏扫描非阻塞后台同步。
 
 ### 5. 草稿优先、操作快照与崩溃诊断
 - **悬浮 Pending Dock（`Ctrl+S`）**：方案切换与 MOD 启停先进入草稿，展开清单逐项审阅，确认后原子写入 `addonlist.txt` 并保留操作日志与快照，支持**一键撤销上次写入**与启动异常恢复体检。
@@ -71,12 +72,12 @@
 
 ## 下载、安装与首次运行（SmartScreen 指引）
 
-前往 GitHub Releases 页面下载对应版本（推荐 `v3.2.0` 四件套之一）：
+前往 GitHub Releases 页面下载对应版本（推荐 `v3.2.1` 四件套之一）：
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.2.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.2.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Setup-v3.2.1-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.2.1-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
 | `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10`，无需额外安装运行时） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
@@ -85,7 +86,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.2.0-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.2.1-win-x64.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 
@@ -115,7 +116,7 @@ dotnet restore L4D2Mods.sln --locked-mode
 # 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全部 446 项隔离自动化测试（不触碰真实游戏库与用户数据）
+# 3. Release 构建与全部 454 项隔离自动化测试（不触碰真实游戏库与用户数据）
 dotnet build L4D2Mods.sln -c Release --no-restore
 dotnet test L4D2Mods.sln -c Release --no-build
 ```
@@ -145,7 +146,7 @@ tools/
   verify-ui.ps1            UI 静态门禁检查脚本（Draft / Strict）
 installer/                 Inno Setup 6 安装包脚本
 tests/
-  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（376 项）
+  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（384 项）
   L4D2Mods.Desktop.Tests   WPF STA、16 主题 WCAG/零泄漏、自定义背景、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（70 项）
 ```
 

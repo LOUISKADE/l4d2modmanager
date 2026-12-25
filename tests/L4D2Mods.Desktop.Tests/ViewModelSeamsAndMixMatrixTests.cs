@@ -472,11 +472,16 @@ public sealed class ViewModelSeamsAndMixMatrixTests
             Requested = 3,
             UpdatedCount = 0,
             NetworkSucceeded = true,
+            UsedEndpointHost = "api.steamchina.com",
             Items = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal),
         };
+        var callsBeforeManualSync = env.WorkshopFetchCallCount;
         await vm.SyncWorkshopMetadataCommand.ExecuteAsync(null);
         Assert.False(vm.HasBackgroundIssue);
         Assert.Equal(Tone.Neutral, vm.BackgroundStatusTone);
+        // 手动同步只触发一次远端拉取，不再与内部扫描后的自动静默同步并发重复请求
+        Assert.Equal(callsBeforeManualSync + 1, env.WorkshopFetchCallCount);
+        Assert.Contains(vm.DiagnosticLogs, l => l.Contains("api.steamchina.com", StringComparison.Ordinal));
 
         vm.ShutdownOnExit();
     }
@@ -513,6 +518,8 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         public required string ModAVpkPath { get; init; }
         public required string ModBVpkPath { get; init; }
         public required string ModCVpkPath { get; init; }
+
+        public int WorkshopFetchCallCount;
 
         public WorkshopSyncResult NextWorkshopSyncResult { get; set; } = new()
         {
@@ -634,7 +641,11 @@ public sealed class ViewModelSeamsAndMixMatrixTests
                 recoveryService: null,
                 watchController: new NoOpWatchController(),
                 searchDebounceDelay: TimeSpan.Zero,
-                fetchWorkshopMetadata: (_, _) => Task.FromResult(envRef!.NextWorkshopSyncResult),
+                fetchWorkshopMetadata: (_, _) =>
+                {
+                    Interlocked.Increment(ref envRef!.WorkshopFetchCallCount);
+                    return Task.FromResult(envRef.NextWorkshopSyncResult);
+                },
                 scanCoordinator: new IsolatedScanCoordinator(dbPath),
                 profileStore: profileStore,
                 diskSpaceProbe: null,
