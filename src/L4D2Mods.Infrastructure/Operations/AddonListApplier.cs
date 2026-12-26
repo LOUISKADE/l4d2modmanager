@@ -126,6 +126,11 @@ public sealed class AddonListApplier
         var journalDir = Path.Combine(_workDir, "journal");
         var journalPath = Path.Combine(journalDir, $"{operationId}.json");
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Fail(ApplyStage.Prepared, "操作已取消，未写入配置。", log, operationId, journalPath);
+        }
+
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
@@ -145,8 +150,6 @@ public sealed class AddonListApplier
             {
                 Success = true,
                 Stage = ApplyStage.Verified,
-                OperationId = operationId,
-                JournalPath = journalPath,
                 BeforeSha256 = edit.NewSha256,
                 AfterSha256 = edit.NewSha256,
                 Log = log,
@@ -163,7 +166,7 @@ public sealed class AddonListApplier
                 log, operationId, journalPath);
         }
 
-        return ApplyWithLockHeld(installation, edit, requireGameStopped: false, cancellationToken, operationId);
+        return ApplyWithLockHeld(installation, edit, requireGameStopped, cancellationToken, operationId);
     }
 
     /// <summary>
@@ -188,6 +191,11 @@ public sealed class AddonListApplier
 
         var journalPath = Path.Combine(journalDir, $"{operationId}.json");
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Fail(ApplyStage.Prepared, "操作已取消，未写入配置。", log, operationId, journalPath);
+        }
+
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
@@ -207,8 +215,6 @@ public sealed class AddonListApplier
             {
                 Success = true,
                 Stage = ApplyStage.Verified,
-                OperationId = operationId,
-                JournalPath = journalPath,
                 BeforeSha256 = edit.NewSha256,
                 AfterSha256 = edit.NewSha256,
                 Log = log,
@@ -301,7 +307,7 @@ public sealed class AddonListApplier
         catch (Exception ex)
         {
             return FailWithRollback(ApplyStage.Staged, $"暂存失败：{ex.GetType().Name}: {ex.Message}",
-                log, operationId, journalPath, target, snapshotPath, beforeExists);
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);
         }
 
         journal = journal with { Stage = ApplyStage.Staged, StagedPath = stagedPath, Log = log.ToArray() };
@@ -316,7 +322,7 @@ public sealed class AddonListApplier
             {
                 File.Delete(stagedPath);
                 return FailWithRollback(ApplyStage.Staged, "暂存内容校验不一致，已删除暂存文件。",
-                    log, operationId, journalPath, target, snapshotPath, beforeExists);
+                    log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);
             }
 
             log.Add($"暂存校验通过 sha256={Short(stagedSha)}");
@@ -324,13 +330,19 @@ public sealed class AddonListApplier
         catch (Exception ex)
         {
             return FailWithRollback(ApplyStage.Staged, $"读回暂存文件失败：{ex.GetType().Name}: {ex.Message}",
-                log, operationId, journalPath, target, snapshotPath, beforeExists);
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);
         }
 
         journal = journal with { Stage = ApplyStage.StagedVerified, Log = log.ToArray() };
         WriteJournal(journalPath, journal);
 
         // 4) 写前基线复核 + 原子替换
+        if (cancellationToken.IsCancellationRequested || (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2")))
+        {
+            return FailWithRollback(ApplyStage.StagedVerified, "写入已取消或游戏已启动，未替换配置。",
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath, edit.NewSha256);
+        }
+
         try
         {
             if (beforeExists)
@@ -384,7 +396,7 @@ public sealed class AddonListApplier
             {
                 return FailWithRollback(ApplyStage.ConfigWritten,
                     $"读回不一致：期望 {Short(edit.NewSha256)} 实际 {Short(afterSha)}",
-                    log, operationId, journalPath, target, snapshotPath, beforeExists, afterSha: edit.NewSha256);
+                    log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, afterSha: edit.NewSha256);
             }
 
             // 再解析一遍，确认写出来的还是合法 KV
@@ -399,7 +411,7 @@ public sealed class AddonListApplier
         catch (Exception ex)
         {
             return FailWithRollback(ApplyStage.ConfigWritten, $"读回校验异常：{ex.GetType().Name}: {ex.Message}",
-                log, operationId, journalPath, target, snapshotPath, beforeExists, afterSha: edit.NewSha256);
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, afterSha: edit.NewSha256);
         }
 
         journal = journal with
@@ -424,7 +436,7 @@ public sealed class AddonListApplier
     }
 
     /// <summary>按 journal 回滚到快照状态。</summary>
-    public ApplyResult Revert(string journalPath, CancellationToken cancellationToken = default)
+    public ApplyResult Revert(string journalPath, CancellationToken cancellationToken = default, string? expectedTargetPath = null)
     {
         var log = new List<string>();
 
@@ -432,6 +444,11 @@ public sealed class AddonListApplier
         {
             return Fail(ApplyStage.Failed, $"journal 不存在：{journalPath}", log, "-", journalPath);
         }
+
+        if (cancellationToken.IsCancellationRequested || SteamLocator.IsProcessRunning("left4dead2"))
+            return Fail(ApplyStage.Failed, "操作已取消或游戏正在运行，未撤销配置。", log, "-", journalPath);
+        if (!IsPathWithinDirectory(journalPath, Path.Combine(_workDir, "journal")))
+            return Fail(ApplyStage.Failed, "请使用当前工作区的写入记录。", log, "-", journalPath);
 
         using var writeLock = WriteLock.TryAcquire(ConfigLockTargetPath(_workDir), "addonlist-revert");
         if (!writeLock.IsHeld)
@@ -441,7 +458,7 @@ public sealed class AddonListApplier
                 log, "-", journalPath);
         }
 
-        return RevertWithLockHeld(journalPath, expectedTargetPath: null, cancellationToken);
+        return RevertWithLockHeld(journalPath, expectedTargetPath, cancellationToken);
     }
 
     /// <summary>
@@ -474,6 +491,10 @@ public sealed class AddonListApplier
         {
             return Fail(ApplyStage.Failed, "journal 为空或缺少目标路径。", log, "-", journalPath);
         }
+
+        if (cancellationToken.IsCancellationRequested ||
+            !string.Equals(Path.GetFileName(journal.TargetPath), "addonlist.txt", StringComparison.OrdinalIgnoreCase))
+            return Fail(ApplyStage.Failed, "已取消或目标不是 addonlist.txt。", log, journal.OperationId, journalPath);
 
         if (expectedTargetPath is not null
             && !string.Equals(
@@ -540,6 +561,9 @@ public sealed class AddonListApplier
                 }
             }
 
+            bool MatchesWrittenFile() => File.Exists(target) && string.Equals(
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))), journal.AfterSha256, StringComparison.OrdinalIgnoreCase);
+
             if (needsRestore && journal.BeforeExists)
             {
                 if (journal.SnapshotPath is null
@@ -555,21 +579,18 @@ public sealed class AddonListApplier
                 }
 
                 var temp = Path.Combine(targetDir!, $".l4d2mods-revert-{Guid.NewGuid():N}.tmp");
-                File.Copy(journal.SnapshotPath, temp, overwrite: false);
-                if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp))) != journal.BeforeSha256)
+                try
                 {
-                    File.Delete(temp);
-                    return Fail(ApplyStage.Failed, "快照摘要不符，已取消撤销。", log, journal.OperationId, journalPath);
-                }
+                    File.Copy(journal.SnapshotPath, temp, overwrite: false);
+                    if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp))) != journal.BeforeSha256)
+                        return Fail(ApplyStage.Failed, "快照摘要不符，已取消撤销。", log, journal.OperationId, journalPath);
 
-                if (File.Exists(target))
-                {
+                    if (cancellationToken.IsCancellationRequested || !MatchesWrittenFile())
+                        return Fail(ApplyStage.Failed, "已取消或配置发生变化，已保留磁盘内容。", log, journal.OperationId, journalPath);
+
                     File.Replace(temp, target, null, ignoreMetadataErrors: true);
                 }
-                else
-                {
-                    File.Move(temp, target);
-                }
+                finally { TryDelete(temp); }
 
                 var restored = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)));
                 if (restored != journal.BeforeSha256)
@@ -582,6 +603,8 @@ public sealed class AddonListApplier
             }
             else if (needsRestore)
             {
+                if (cancellationToken.IsCancellationRequested || !MatchesWrittenFile())
+                    return Fail(ApplyStage.Failed, "已取消或配置发生变化，未删除文件。", log, journal.OperationId, journalPath);
                 // 原来不存在 → 删掉我们创建的文件
                 if (File.Exists(target))
                 {
@@ -727,8 +750,14 @@ public sealed class AddonListApplier
                         && File.Exists(target))
                     {
                         var temp = Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-rb-{Guid.NewGuid():N}.tmp");
-                        File.Copy(snapshotPath, temp, overwrite: true);
-                        File.Replace(temp, target, null, ignoreMetadataErrors: true);
+                        try
+                        {
+                            File.Copy(snapshotPath, temp);
+                            if (!string.Equals(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp))), beforeSha, StringComparison.OrdinalIgnoreCase))
+                                throw new IOException("快照摘要不符，已保留目标文件。");
+                            File.Replace(temp, target, null, ignoreMetadataErrors: true);
+                        }
+                        finally { TryDelete(temp); }
                         var restored = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)));
                         if (!string.Equals(restored, beforeSha, StringComparison.OrdinalIgnoreCase))
                         {

@@ -242,7 +242,18 @@ public sealed class ModPackExporter
             };
         }
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        var fullOutput = Path.GetFullPath(outputPath);
+        if (fullOutput.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fullOutput, Path.GetFullPath(installation.AddonListPath), StringComparison.OrdinalIgnoreCase))
+        {
+            return new ExportResult
+            {
+                Success = false, OutputPath = outputPath, WithFiles = withFiles,
+                Error = "不能用分享包覆盖游戏配置或 VPK 文件，请选择其他导出路径。", Log = log,
+            };
+        }
+
+        var directory = Path.GetDirectoryName(fullOutput);
 
         if (!withFiles)
         {
@@ -407,7 +418,18 @@ public sealed class ModPackExporter
                     var entry = zip.CreateEntry($"payload/{hash}.vpk", CompressionLevel.Fastest);
                     using var target = entry.Open();
                     using var source = File.OpenRead(info.Path);
-                    source.CopyTo(target);
+                    // 工坊可能在初次计算摘要与实际压缩之间更新文件。
+                    using var check = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    var buffer = new byte[81920];
+                    int read;
+                    while ((read = source.Read(buffer)) > 0)
+                    {
+                        check.AppendData(buffer, 0, read);
+                        target.Write(buffer, 0, read);
+                    }
+                    if (source.Position != info.Bytes ||
+                        !string.Equals(Convert.ToHexString(check.GetHashAndReset()), hash, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException($"打包期间文件已改变：{Path.GetFileName(info.Path)}。请重新导出。");
                 }
             }
 

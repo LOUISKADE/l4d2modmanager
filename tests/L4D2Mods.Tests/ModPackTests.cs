@@ -415,4 +415,32 @@ public sealed class ModPackTests : IDisposable
         Assert.False(inspection.Ok);
         Assert.Contains(inspection.Issues, i => i.Code == "items-null");
     }
+
+    [Theory]
+    [InlineData("{\"key\":null}")]
+    [InlineData("{\"key\":\"A\",\"requires\":[null]}")]
+    [InlineData("{\"key\":\"A\",\"members\":[{\"name\":null}]}")]
+    [InlineData("{\"key\":\"A\",\"source\":null}")]
+    [InlineData("{\"key\":\"A\",\"members\":[{\"name\":\"other.txt\"}]}")]
+    [InlineData("{\"key\":\"A\",\"members\":[{\"name\":\"a.vpk\",\"bytes\":9223372036854775807},{\"name\":\"b.vpk\",\"bytes\":1}]}")]
+    public void Invalid_manifest_is_rejected_without_throwing_or_approving(string item)
+    {
+        var path = Path.Combine(_root, "bad.l4d2mods.json");
+        File.WriteAllText(path, "{\"items\":[" + item + "]}");
+        var report = new ModPackInspector().Inspect(path);
+        Assert.False(report.Ok);
+        Assert.True(report.ErrorCount > 0);
+        Assert.Null(new ModPackImporter().BuildPlan(path, _installation).Manifest);
+    }
+
+    [Fact]
+    public void Export_cannot_replace_source_mod_with_the_package()
+    {
+        SeedTwoMods();
+        var path = Path.Combine(AddonsRoot, "alpha.vpk");
+        var before = File.ReadAllBytes(path);
+        var result = new ModPackExporter().Export(_installation, path, "test", withFiles: true);
+        Assert.False(result.Success);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
 }

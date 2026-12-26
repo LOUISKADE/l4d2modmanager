@@ -129,6 +129,23 @@ public sealed class AddonListEditor
         var replacement = new Dictionary<int, string>();
         var toAdd = new List<(string Key, bool Enabled)>();
 
+        // 校验整批请求。大小写及路径分隔符别名不得产生重复行或相互覆盖。
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in desired.Keys)
+        {
+            if (string.IsNullOrWhiteSpace(key) || key.Contains('"') || key.Any(char.IsControl)
+                || key.EndsWith('\\') || !seen.Add(AddonListDocument.Normalize(key)))
+            {
+                return new AddonEditResult
+                {
+                    Changed = false, Text = document.Text, Bytes = document.RawBytes,
+                    Changes = Array.Empty<AddonChange>(), NewSha256 = document.Sha256,
+                    BaselineSha256 = document.Sha256,
+                    Warnings = new[] { "MOD 键含无效字符或有重复项，未更改配置。" },
+                };
+            }
+        }
+
         foreach (var (key, want) in desired)
         {
             var normalized = AddonListDocument.Normalize(key);
@@ -336,9 +353,11 @@ public sealed class AddonListEditor
         for (var i = 0; i < entrySlots.Count; i++)
         {
             var lineIdx = entrySlots[i].LineIndex;
-            if (!string.Equals(lines[lineIdx], sortedLines[i], StringComparison.Ordinal))
+            // Split('\n') 会将 CR 留在线尾，换行符应跟随槽位而非被移动的条目。
+            var content = sortedLines[i].TrimEnd('\r') + (lines[lineIdx].EndsWith('\r') ? "\r" : "");
+            if (!string.Equals(lines[lineIdx], content, StringComparison.Ordinal))
             {
-                lines[lineIdx] = sortedLines[i];
+                lines[lineIdx] = content;
                 changed = true;
             }
         }
@@ -407,10 +426,16 @@ public sealed class AddonListEditor
         }
 
         // 找最后一个只含 } 的行；若要求置顶插入，则找第一个含 { 的行
+        static string BeforeComment(string line)
+        {
+            var pos = line.IndexOf("//", StringComparison.Ordinal);
+            return (pos < 0 ? line : line[..pos]).Trim();
+        }
+
         var closeIndex = -1;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
-            if (lines[i].Trim() == "}")
+            if (BeforeComment(lines[i]) == "}")
             {
                 closeIndex = i;
                 break;
@@ -428,10 +453,17 @@ public sealed class AddonListEditor
         {
             for (var i = 0; i < closeIndex; i++)
             {
-                if (lines[i].Trim() == "{")
+                var header = BeforeComment(lines[i]);
+                if (header == "{" || (header.StartsWith("\"AddonList\"", StringComparison.OrdinalIgnoreCase)
+                    && header[11..].Trim() == "{"))
                 {
                     insertIndex = i + 1;
                     break;
+                }
+                if (i == closeIndex - 1)
+                {
+                    warnings.Add("无法定位根块起始位置，未改变加载顺序。");
+                    return text;
                 }
             }
         }

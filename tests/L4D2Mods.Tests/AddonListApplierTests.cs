@@ -300,4 +300,33 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.True(reverted.Success, reverted.Error);
         Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
     }
+
+    [Fact]
+    public void No_op_does_not_offer_a_nonexistent_undo_journal()
+    {
+        var result = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", false)), false);
+        Assert.True(result.Success);
+        Assert.Null(result.JournalPath);
+    }
+
+    [Fact]
+    public void Cancelled_apply_preserves_original_and_creates_no_journal()
+    {
+        var original = File.ReadAllBytes(_installation.AddonListPath);
+        var result = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", true)), false, new CancellationToken(true));
+        Assert.False(result.Success);
+        Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.False(File.Exists(result.JournalPath));
+    }
+
+    [Fact]
+    public void Cancelled_revert_leaves_written_bytes_and_undo_available()
+    {
+        var applier = new AddonListApplier(_workDir);
+        var result = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false);
+        var written = File.ReadAllBytes(_installation.AddonListPath);
+        Assert.False(applier.Revert(result.JournalPath!, new CancellationToken(true)).Success);
+        Assert.Equal(written, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.True(applier.Revert(result.JournalPath!).Success);
+    }
 }

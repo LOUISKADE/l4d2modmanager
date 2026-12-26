@@ -80,7 +80,7 @@ public sealed class ModPackInspector
 
         if (!File.Exists(path))
         {
-            issues.Add(Error("pack-missing", $"文件不存在：{path}"));
+            issues.Add(Error("pack-missing", $"联机包不存在：{path}"));
             return new PackInspection { Ok = false, IsZip = false, Issues = issues };
         }
 
@@ -110,6 +110,7 @@ public sealed class ModPackInspector
 
             ValidateStructure(manifest, issues);
             ResolveInsideInstallation(manifest, issues);
+            var totalBytes = SumDeclaredBytes(manifest, issues);
 
             return new PackInspection
             {
@@ -119,7 +120,7 @@ public sealed class ModPackInspector
                 Issues = issues,
                 ItemsWithPayload = 0,
                 ItemsWithoutPayload = manifest.Items.Count,
-                DeclaredBytes = SumDeclaredBytes(manifest, issues),
+                DeclaredBytes = totalBytes,
                 PackFileSha256 = packSha,
             };
         }
@@ -141,6 +142,12 @@ public sealed class ModPackInspector
             }
 
             using var zip = ZipFile.OpenRead(path);
+
+            if (zip.Entries.Select(e => e.FullName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != zip.Entries.Count)
+            {
+                issues.Add(Error("duplicate-zip-entry", "包内存在同名文件，无法唯一确定清单或载荷。"));
+                return new PackInspection { Ok = false, IsZip = true, Issues = issues, PackFileSha256 = packSha };
+            }
 
             var manifestEntry = zip.GetEntry("manifest.json");
             if (manifestEntry is null)
@@ -235,6 +242,11 @@ public sealed class ModPackInspector
                         continue;
                     }
 
+                    if (string.IsNullOrWhiteSpace(member.Sha256)
+                        || !string.Equals(member.Payload, $"payload/{member.Sha256}.vpk", StringComparison.OrdinalIgnoreCase))
+                    {
+                        issues.Add(Error("payload-digest", "载荷路径与成员摘要不一致，无法验证文件。", item.Key));
+                    }
                     declaredPayloads.Add(member.Payload);
 
                     var entry = zip.GetEntry(member.Payload);
@@ -440,6 +452,12 @@ public sealed class ModPackInspector
                 return null;
             }
 
+            if (string.IsNullOrWhiteSpace(item.Key) || item.Requires.Any(string.IsNullOrWhiteSpace))
+            {
+                issues.Add(Error("item-key", "条目或依赖的键不能为空。"));
+                return null;
+            }
+
             if (item.Members.Any(m => m is null))
             {
                 issues.Add(Error("member-null", "条目 members 中不能包含 null。", item.Key));
@@ -475,7 +493,7 @@ public sealed class ModPackInspector
 
             if (item.Source is not ("workshop" or "local"))
             {
-                issues.Add(Warning("item-source", $"source 取值异常：{item.Source}", item.Key));
+                issues.Add(Error("item-source", $"source 取值异常：{item.Source}", item.Key));
             }
 
             if (item.Scope is not ("all" or "host" or "personal" or "review"))
@@ -487,7 +505,7 @@ public sealed class ModPackInspector
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var member in item.Members)
             {
-                if (!IsSafeFileName(member.Name))
+                if (!IsSafeFileName(member.Name) || !member.Name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))
                 {
                     issues.Add(Error("member-name", $"成员名不安全：{member.Name}", item.Key));
                 }
@@ -654,48 +672,31 @@ public sealed class ModPackInspector
             .GroupBy(i => i.Key, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().Requires.ToList(), StringComparer.Ordinal);
 
+        // 依赖深度取决于导入文件，显式保存游标以免长链耗尽线程栈。
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var done = new HashSet<string>(StringComparer.Ordinal);
-        var stack = new List<string>();
-
-        bool Visit(string key)
+        var stack = new Stack<(string Key, int Next)>();
+        foreach (var root in graph.Keys)
         {
-            if (done.Contains(key))
+            if (done.Contains(root)) continue;
+            visiting.Add(root);
+            stack.Push((root, 0));
+            while (stack.TryPop(out var frame))
             {
-                return false;
-            }
-
-            if (!visiting.Add(key))
-            {
-                stack.Add(key);
-                return true;
-            }
-
-            stack.Add(key);
-
-            if (graph.TryGetValue(key, out var next))
-            {
-                foreach (var n in next)
+                var dependencies = graph[frame.Key];
+                if (frame.Next == dependencies.Count)
                 {
-                    if (graph.ContainsKey(n) && Visit(n))
-                    {
-                        return true;
-                    }
+                    visiting.Remove(frame.Key);
+                    done.Add(frame.Key);
+                    continue;
                 }
-            }
 
-            visiting.Remove(key);
-            done.Add(key);
-            stack.RemoveAt(stack.Count - 1);
-            return false;
-        }
-
-        foreach (var key in graph.Keys)
-        {
-            stack.Clear();
-            if (Visit(key))
-            {
-                return stack.ToList();
+                stack.Push((frame.Key, frame.Next + 1));
+                var next = dependencies[frame.Next];
+                if (!graph.ContainsKey(next) || done.Contains(next)) continue;
+                if (!visiting.Add(next))
+                    return stack.Reverse().Select(f => f.Key).SkipWhile(k => k != next).Append(next).ToList();
+                stack.Push((next, 0));
             }
         }
 
@@ -805,7 +806,7 @@ public sealed class ModPackInspector
     }
 
     private static bool IsValidWorkshopId(string workshopId) =>
-        ulong.TryParse(workshopId, out var value) && value > 0;
+        workshopId.All(char.IsAsciiDigit) && ulong.TryParse(workshopId, out var value) && value > 0;
 
     /// <summary>清单里不该出现本机绝对路径。</summary>
     private static void ResolveInsideInstallation(ModPackManifest manifest, List<ManifestIssue> issues)
@@ -814,6 +815,7 @@ public sealed class ModPackInspector
         {
             foreach (var member in item.Members)
             {
+                if (member.Name is null) continue;
                 if (member.Name.Contains(':') || member.Name.StartsWith(@"\\", StringComparison.Ordinal))
                 {
                     issues.Add(Error("member-absolute", $"成员名像绝对路径：{member.Name}", item.Key));

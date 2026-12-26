@@ -101,12 +101,12 @@ public sealed class ModPackInstaller
         // 避免对数 GB 联机包重复全量解压 2~3 次（dry-run 预览仍完整校验）。
         var inspection = new ModPackInspector().Inspect(packPath, maxBytes, verifyPayloadStreams: !commit);
         var fatalInspectErrors = inspection.Issues
-            .Where(i => i.Severity == "error"
-                        && !string.Equals(i.Code, "payload-hash", StringComparison.Ordinal)
-                        && !string.Equals(i.Code, "payload-size", StringComparison.Ordinal))
+            .Where(i => i.Severity == "error")
             .ToList();
         if (fatalInspectErrors.Count > 0 || inspection.Manifest is null)
         {
+            foreach (var issue in fatalInspectErrors.Where(i => i.Code is "payload-size" or "payload-hash"))
+                steps.Add(new InstallStep { Kind = "copy", Target = issue.ItemKey ?? packPath, Success = false, Note = issue.Message });
             return Fail("inspect", string.Join("; ", fatalInspectErrors.Select(i => i.Message)), steps, log);
         }
 
@@ -242,7 +242,14 @@ public sealed class ModPackInstaller
             return Fail("preflight", spaceEstimate.InsufficientSpaceMessage ?? "磁盘空间不足，已中止导入。", steps, log, spaceEstimate);
         }
 
-        var createdFiles = new List<string>();
+        var createdFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void CheckBeforePlacement()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (requireGameStopped && Steam.SteamLocator.IsProcessRunning("left4dead2"))
+                throw new IOException("游戏已启动，已停止导入。");
+        }
+
         var copiedBytes = 0L;
 
         try
@@ -334,7 +341,10 @@ public sealed class ModPackInstaller
                             break;
                         }
 
+                        CheckBeforePlacement();
                         File.Move(temp, target);
+                        // 立即登记，确保下一分卷取消或读取失败时也能撤回这一卷。
+                        createdFiles.Add(target);
                         itemCreatedFiles.Add(target);
                         itemCopiedBytes += written;
 
@@ -375,6 +385,7 @@ public sealed class ModPackInstaller
                         try
                         {
                             if (File.Exists(partial)) File.Delete(partial);
+                            createdFiles.Remove(partial);
                             log.Add($"已清理冲突条目的部分文件 {Path.GetFileName(partial)}");
                         }
                         catch
@@ -393,6 +404,7 @@ public sealed class ModPackInstaller
                         try
                         {
                             if (File.Exists(partial)) File.Delete(partial);
+                            createdFiles.Remove(partial);
                         }
                         catch
                         {
@@ -402,7 +414,6 @@ public sealed class ModPackInstaller
                     continue;
                 }
 
-                createdFiles.AddRange(itemCreatedFiles);
                 copiedBytes += itemCopiedBytes;
                 desired[workItem.ConfigRelKey] = workItem.DesiredEnabled;
             }
@@ -434,7 +445,8 @@ public sealed class ModPackInstaller
             var edit = new AddonListEditor().Compute(current, merge.Effective);
 
             if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
-            var applied = _applier.Apply(installation, edit, requireGameStopped: false);
+            CheckBeforePlacement();
+            var applied = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
 
             steps.Add(new InstallStep
             {

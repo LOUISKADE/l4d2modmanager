@@ -27,6 +27,48 @@ public sealed class AddonListEditorTests
     private const string Sample = "\"AddonList\"\n{\n\t\"workshop\\111.vpk\"\t\t\"1\"\n\t\"workshop\\222.vpk\"\t\t\"0\"\n\t\"local.vpk\"\t\t\"1\"\n}\n";
 
     [Fact]
+    public void Colliding_aliases_do_not_create_a_duplicate_or_apply_half_a_batch()
+    {
+        var doc = Read(Sample);
+        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool>
+        {
+            [@"Workshop\333.vpk"] = true, ["workshop/333.vpk"] = false, ["local.vpk"] = false
+        });
+        Assert.False(result.Changed);
+        Assert.NotEmpty(result.Warnings);
+        Assert.Equal(doc.RawBytes, result.Bytes);
+    }
+
+    [Theory]
+    [InlineData("line\nbreak.vpk")]
+    [InlineData("bad\"key.vpk")]
+    [InlineData(" ")]
+    public void Invalid_key_prevents_partial_write(string key)
+    {
+        var doc = Read(Sample);
+        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { [key] = true });
+        Assert.False(result.Changed);
+        Assert.NotEmpty(result.Warnings);
+    }
+
+    [Fact]
+    public void Comments_after_braces_do_not_move_priority_patch_to_bottom()
+    {
+        var doc = Read(Sample.Replace("{", "{ // mods").Replace("}", "} // end"));
+        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["patch.vpk"] = true }, insertAtTop: true);
+        Assert.True(result.Changed);
+        Assert.Equal("patch.vpk", Read(result.Text).Entries[0].Key);
+        Assert.Contains("} // end", result.Text);
+    }
+
+    [Fact]
+    public void Reorder_preserves_each_line_end_in_mixed_files()
+    {
+        var doc = Read("\"AddonList\"\r\n{\r\n\"a.vpk\" \"1\"\r\n\"b.vpk\" \"0\"\n}\n");
+        var result = new AddonListEditor().ComputeReorder(doc, ["b.vpk"]);
+        Assert.Contains("\"b.vpk\" \"0\"\r\n\"a.vpk\" \"1\"\n", result.Text);
+    }
+    [Fact]
     public void Changing_one_value_touches_only_that_value()
     {
         var doc = Read(Sample);

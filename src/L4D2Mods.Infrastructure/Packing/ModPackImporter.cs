@@ -1,7 +1,4 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Packing;
 using L4D2Mods.Infrastructure.Configuration;
@@ -96,79 +93,15 @@ public sealed record ImportPlan
 /// </summary>
 public sealed class ModPackImporter
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly AddonListReader _addonListReader = new();
 
     public ImportPlan BuildPlan(string packPath, GameInstallation installation, long maxBytes = 0)
     {
-        var diagnostics = new List<string>();
-        var issues = new List<ManifestIssue>();
+        var inspection = new ModPackInspector().Inspect(packPath, Math.Max(maxBytes, ModPackInspector.DefaultMaxTotalBytes), verifyPayloadStreams: false);
+        if (!inspection.Ok || inspection.Manifest is null)
+            return EmptyPlan(packPath, installation, inspection.Issues.Select(i => i.Message).ToList(), inspection.Issues.ToList());
 
-        if (!File.Exists(packPath))
-        {
-            diagnostics.Add($"包不存在：{packPath}");
-            return EmptyPlan(packPath, installation, diagnostics, issues);
-        }
-
-        var isZip = string.Equals(Path.GetExtension(packPath), ".l4d2pack", StringComparison.OrdinalIgnoreCase);
-        ModPackManifest? manifest;
-
-        try
-        {
-            if (isZip)
-            {
-                using var zip = ZipFile.OpenRead(packPath);
-                var entry = zip.GetEntry("manifest.json");
-                if (entry is null)
-                {
-                    diagnostics.Add("ZIP 里没有 manifest.json。");
-                    return EmptyPlan(packPath, installation, diagnostics, issues);
-                }
-
-                if (entry.Length > ModPackInspector.MaxManifestBytes)
-                {
-                    issues.Add(new ManifestIssue { Severity = "error", Code = "manifest-too-large", Message = "manifest.json 超过 16 MB 上限。" });
-                    diagnostics.Add("manifest.json 超过 16 MB 上限，已拒绝读取。");
-                    return EmptyPlan(packPath, installation, diagnostics, issues);
-                }
-
-                using var stream = entry.Open();
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-                manifest = JsonSerializer.Deserialize<ModPackManifest>(reader.ReadToEnd(), JsonOptions);
-            }
-            else
-            {
-                var fileLen = new FileInfo(packPath).Length;
-                if (fileLen > ModPackInspector.MaxManifestBytes)
-                {
-                    issues.Add(new ManifestIssue { Severity = "error", Code = "manifest-too-large", Message = $"清单文件超过 {ModPackInspector.MaxManifestBytes / 1024 / 1024} MB 上限。" });
-                    diagnostics.Add("清单文件超过 16 MB 上限，已拒绝读取。");
-                    return EmptyPlan(packPath, installation, diagnostics, issues);
-                }
-
-                manifest = JsonSerializer.Deserialize<ModPackManifest>(File.ReadAllText(packPath, Encoding.UTF8), JsonOptions);
-            }
-        }
-        catch (Exception ex)
-        {
-            diagnostics.Add($"读包失败：{ex.GetType().Name}: {ex.Message}");
-            return EmptyPlan(packPath, installation, diagnostics, issues);
-        }
-
-        if (manifest is null)
-        {
-            diagnostics.Add("清单解析为空。");
-            return EmptyPlan(packPath, installation, diagnostics, issues);
-        }
-
-        return BuildPlan(packPath, installation, manifest, maxBytes);
+        return BuildPlan(packPath, installation, inspection.Manifest, maxBytes);
     }
 
     /// <summary>基于已通过 <see cref="ModPackInspector"/> 校验的清单生成导入计划（避免重复读取不受信任文件）。</summary>
@@ -280,14 +213,15 @@ public sealed class ModPackImporter
 
             if (localPath is null && !string.IsNullOrEmpty(primaryMember?.Name) && IsSafeSimpleFileName(primaryMember.Name))
             {
-                var byName = Path.Combine(workshopRoot, primaryMember.Name);
+                var localFirst = string.Equals(item.Source, "local", StringComparison.OrdinalIgnoreCase);
+                var byName = Path.Combine(localFirst ? addonsRoot : workshopRoot, primaryMember.Name);
                 if (File.Exists(byName))
                 {
                     localPath = byName;
                 }
                 else
                 {
-                    var inAddons = Path.Combine(addonsRoot, primaryMember.Name);
+                    var inAddons = Path.Combine(localFirst ? workshopRoot : addonsRoot, primaryMember.Name);
                     if (File.Exists(inAddons))
                     {
                         localPath = inAddons;
@@ -324,7 +258,7 @@ public sealed class ModPackImporter
             {
                 if (!string.IsNullOrEmpty(primaryMember?.Payload))
                 {
-                    if (maxBytes > 0 && plannedBytes + bytes > maxBytes)
+                    if (maxBytes > 0 && bytes > maxBytes - plannedBytes)
                     {
                         items.Add(Make(item, ImportAction.Blocked,
                             $"包里带了文件，但会超过总量上限 {maxBytes / 1024 / 1024} MB；本次不导入。",
