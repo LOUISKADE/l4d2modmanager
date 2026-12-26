@@ -40,7 +40,7 @@ internal sealed record LibraryJournal(
 /// the first move, publish a flushed plan including the id of the child config operation.
 /// On restart never reuse paths supplied by a log: derive them from the current installation.
 /// </summary>
-internal sealed class LibraryFileTransaction : IDisposable
+internal sealed partial class LibraryFileTransaction : IDisposable
 {
     private readonly GameInstallation _game;
     private readonly string _work;
@@ -48,7 +48,6 @@ internal sealed class LibraryFileTransaction : IDisposable
     private readonly List<LibraryChange> _changes = [];
     private readonly string _id = Guid.NewGuid().ToString("N");
     private readonly LibraryOperation _kind;
-    private readonly HashSet<string> _staged = new(StringComparer.OrdinalIgnoreCase);
     private bool _planned;
 
     private const string Manifest = "@manifest";
@@ -151,7 +150,8 @@ internal sealed class LibraryFileTransaction : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
         if (File.Exists(staged) || File.Exists(SidePath(key, "old")))
             throw new IOException("暂存路径已存在，已中止。");
-        _staged.Add(staged);
+        RecordStaging(key, null);
+        _staged[staged] = null;
         LibraryStamp after;
         try
         {
@@ -164,6 +164,8 @@ internal sealed class LibraryFileTransaction : IDisposable
             try { File.Delete(staged); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             throw;
         }
+        _staged[staged] = after;
+        RecordStaging(key, after);
         _changes.Add(new LibraryChange(key, expected, after));
         return after;
     }
@@ -178,7 +180,9 @@ internal sealed class LibraryFileTransaction : IDisposable
     {
         var change = _changes.Single(c => string.Equals(Resolve(c.Key), target, StringComparison.OrdinalIgnoreCase));
         if (change.Before is not null || _planned) throw new InvalidOperationException();
-        File.Delete(SidePath(change.Key, "new"));
+        var temp = SidePath(change.Key, "new");
+        DeleteStagedIfUnchanged(temp, change.After);
+        _staged.Remove(temp);
         _changes.Remove(change);
     }
 
@@ -248,6 +252,7 @@ internal sealed class LibraryFileTransaction : IDisposable
 
         Save(PathOfJournal, journal);
         _planned = true;
+        EndPreparation(discardRecord: true);
         checkpoint?.Invoke(LibraryStep.Prepared);
         try
         {
@@ -421,6 +426,10 @@ internal sealed class LibraryFileTransaction : IDisposable
         var dir = JournalDirectory(work, game);
         if (!OperationRecoveryService.HasJournalDirectory(Path.Combine(work, "library-journal")) ||
             !OperationRecoveryService.HasJournalDirectory(dir)) yield break;
+        foreach (var pending in Directory.GetFiles(dir, "*.prepare"))
+        {
+            if (!File.Exists(Path.ChangeExtension(pending, ".json"))) yield return CheckPreparation(work, game, pending);
+        }
         foreach (var path in Directory.GetFiles(dir, "*.json"))
         {
             var id = Path.GetFileNameWithoutExtension(path);
@@ -474,6 +483,18 @@ internal sealed class LibraryFileTransaction : IDisposable
         {
             using var gate = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(work), "library-recovery");
             if (!gate.IsHeld) return failure with { FinalStatus = RecoveryItemStatus.ActiveInOtherProcess, Message = "文件操作进行中。" };
+            if (candidate.Kind == RecoveryItemKind.LibraryPreparation)
+            {
+                if (requireStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                    return failure with { Message = "请先退出游戏后再清理暂存文件。" };
+                var checkedItem = CheckPreparation(work, game, candidate.JournalPath, candidate);
+                var cleaned = checkedItem.Status == RecoveryItemStatus.Completed;
+                return failure with
+                {
+                    Success = cleaned, CleanedUpArtifacts = cleaned, FinalStatus = checkedItem.Status,
+                    Message = checkedItem.Detail,
+                };
+            }
             var journal = Read(candidate.JournalPath, work, game);
             if (journal.Id != candidate.OperationId || journal.Step.ToString() != candidate.Stage || !candidate.CanAutoRecover)
                 return failure with { Message = "记录已变化，请重新检查。" };
@@ -500,7 +521,6 @@ internal sealed class LibraryFileTransaction : IDisposable
     public void Dispose()
     {
         if (_planned) return;
-        foreach (var path in _staged)
-            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        DiscardPreparation();
     }
 }

@@ -12,6 +12,7 @@ public enum RecoveryItemKind
     AddonListOperation = 1,
     LibraryTransaction = 2,
     InspectionFailure = 3,
+    LibraryPreparation = 4,
 }
 
 public enum RecoveryItemStatus
@@ -38,6 +39,8 @@ public sealed record RecoveryCandidate
     public required string Summary { get; init; }
     public string? Detail { get; init; }
     public string? LockOwner { get; init; }
+    public string? ReviewFile { get; init; }
+    internal string? ReviewFingerprint { get; init; }
     public IReadOnlyList<string> ExternalModifiedFiles { get; init; } = Array.Empty<string>();
 
     public bool RequiresUserAttention => Status is RecoveryItemStatus.Recoverable
@@ -48,7 +51,7 @@ public sealed record RecoveryCandidate
 
     public bool MatchesReview(RecoveryCandidate previous) =>
         Kind == previous.Kind && OperationId == previous.OperationId && Status == previous.Status &&
-        Stage == previous.Stage && StartedUtc == previous.StartedUtc &&
+        Stage == previous.Stage && StartedUtc == previous.StartedUtc && ReviewFingerprint == previous.ReviewFingerprint &&
         ChildConfigOperationId == previous.ChildConfigOperationId &&
         string.Equals(JournalPath, previous.JournalPath, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(ChildConfigJournalPath, previous.ChildConfigJournalPath, StringComparison.OrdinalIgnoreCase);
@@ -195,6 +198,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         foreach (var item in LibraryFileTransaction.Inspect(_workDir, installation))
         {
             inspected.Add(item);
+            if (item.Kind == RecoveryItemKind.LibraryPreparation) continue;
             claimedChildOpIds.Add("library-" + item.OperationId);
             claimedChildPaths.Add(Path.Combine(_workDir, "journal", "library-" + item.OperationId + ".json"));
         }
@@ -254,7 +258,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 Success = false, FinalStatus = RecoveryItemStatus.IncompleteOrCorrupted, ChangedTargetFiles = false,
                 CleanedUpArtifacts = false, RequiresRefresh = false, Message = "请先重新检查恢复记录。",
             };
-        if (candidate.Kind == RecoveryItemKind.LibraryTransaction)
+        if (candidate.Kind is RecoveryItemKind.LibraryTransaction or RecoveryItemKind.LibraryPreparation)
             return LibraryFileTransaction.Recover(_workDir, installation, candidate, requireGameStopped);
 
         if (candidate.Kind == RecoveryItemKind.OverridePatchTransaction)

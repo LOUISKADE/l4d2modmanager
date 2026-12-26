@@ -153,6 +153,12 @@
                                                    Style="{StaticResource Style.Text.Muted}"
                                                    TextWrapping="Wrap"
                                                    Margin="0,6,0,0" />
+                                        <Button HorizontalAlignment="Left" Style="{StaticResource Style.Button}"
+                                                Visibility="{Binding Candidate.ReviewFile, Converter={StaticResource NullToVis}}"
+                                                Content="{DynamicResource Str.Lib.RevealFile}" Margin="0,8,0,0"
+                                                ToolTip="{Binding Candidate.ReviewFile}"
+                                                Command="{Binding DataContext.OpenInExplorerCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding Candidate.ReviewFile}" />
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>

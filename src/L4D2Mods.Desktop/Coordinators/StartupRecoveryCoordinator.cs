@@ -319,6 +319,7 @@ public sealed class StartupRecoveryCoordinator
             RecoveryItemKind.OverridePatchTransaction => "覆盖补丁事务",
             RecoveryItemKind.LibraryTransaction => "库文件与配置",
             RecoveryItemKind.InspectionFailure => "读取恢复记录",
+            RecoveryItemKind.LibraryPreparation => "准备阶段",
             _ => "addonlist 配置",
         };
 

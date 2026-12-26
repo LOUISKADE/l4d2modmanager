@@ -281,4 +281,50 @@ public sealed class LibraryTransactionTests : IDisposable
         Assert.True(removed.Success, removed.Error);
         Assert.Equal(original, File.ReadAllBytes(Config));
     }
+
+    [Fact]
+    public void Preparation_dispose_and_recovery_preserve_externally_changed_temporary_files()
+    {
+        var initial = File.ReadAllBytes(Config);
+        string staged = "";
+        using (var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false))
+        {
+            tx.Stage(Path.Combine(_game.WorkshopAddonsRoot, "99001.vpk"), path =>
+            {
+                staged = path;
+                File.WriteAllText(path, "planned");
+            });
+            File.WriteAllText(staged, "outside edit");
+        }
+        Assert.True(File.Exists(staged));
+        Assert.Equal("outside edit", File.ReadAllText(staged));
+        var service = new OperationRecoveryService(_work);
+        var manual = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.False(manual.CanAutoRecover);
+        Assert.False(service.Recover(_game, manual, false).Success);
+        Assert.Equal("outside edit", File.ReadAllText(staged));
+        File.Move(staged, staged + ".user-copy");
+        var fresh = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, fresh.Status);
+        Assert.True(service.Recover(_game, fresh, false).Success);
+        Assert.Empty(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Equal(initial, File.ReadAllBytes(Config));
+        Assert.Equal("outside edit", File.ReadAllText(staged + ".user-copy"));
+    }
+
+    [Fact]
+    public void Current_preparation_is_not_available_for_cleanup_by_another_process()
+    {
+        var service = new OperationRecoveryService(_work);
+        using (var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false))
+        {
+            tx.Stage(Path.Combine(_game.AddonsRoot, "staging.vpk"), path => File.WriteAllText(path, "working"));
+            var active = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+            Assert.Equal(RecoveryItemStatus.ActiveInOtherProcess, active.Status);
+            Assert.Equal(0, service.RecoverAllSafe(_game, false).Attempted);
+            Assert.Single(Directory.EnumerateFiles(_game.AddonsRoot, "*.tmp"));
+        }
+        Assert.Empty(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Empty(Directory.EnumerateFiles(_game.AddonsRoot, "*.tmp"));
+    }
 }
