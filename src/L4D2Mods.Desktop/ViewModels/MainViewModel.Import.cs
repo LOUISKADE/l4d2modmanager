@@ -111,6 +111,7 @@ public sealed partial class MainViewModel
         _confirmedCurrentPlan = false;
         _targetGuard.ClearLoadedPack();
         ImportItems.Clear();
+        ClearSubscriptionState();
     }
 
     // ==================== EXPORT & IMPORT COMMANDS ====================
@@ -176,6 +177,7 @@ public sealed partial class MainViewModel
             _verifiedImportPlan = null;
             _targetGuard.ClearLoadedPack();
             ImportItems.Clear();
+            ClearSubscriptionState();
 
             if (!inspection.Ok || inspection.Manifest is null)
             {
@@ -248,6 +250,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(DownloadMissingLabel));
         OnPropertyChanged(nameof(ImportUnverifiedBadgeText));
         foreach (var item in ImportItems) item.RefreshLabels();
+        NotifySubscriptionState();
         if (_verifiedImportPlan is not { Manifest: { } manifest } plan || _previewSpace is null) return;
         var rules = manifest.OverrideRules?.Count ?? 0;
         var order = manifest.LoadOrder is { Count: > 1 };

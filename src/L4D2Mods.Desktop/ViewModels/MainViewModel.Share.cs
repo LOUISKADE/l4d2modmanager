@@ -474,43 +474,113 @@ public sealed partial class MainViewModel
         }
     }
 
-    [RelayCommand]
-    private async Task SubscribeMissingOnSteamAsync()
+    [ObservableProperty] private bool _isSubscribing;
+    private readonly HashSet<string> _confirmedWorkshopIds = new(StringComparer.Ordinal);
+    public bool HasSubscribableItems => ImportItems.Any(i => i.Action == ImportAction.NeedDownload &&
+        i.WorkshopId is not null && !_confirmedWorkshopIds.Contains(i.WorkshopId));
+    public string? SubscriptionNotice => _confirmedWorkshopIds.Count == 0 ? null : Loc.Pick(
+        $"Steam 已确认订阅 {_confirmedWorkshopIds.Count} 项。下载结束后请重新检查文件。",
+        $"Steam confirmed {_confirmedWorkshopIds.Count} subscriptions. Check the files again after downloading.");
+
+    private void NotifySubscriptionState()
     {
-        if (IsBusy || IsPrefetching) return;
+        OnPropertyChanged(nameof(HasSubscribableItems));
+        OnPropertyChanged(nameof(SubscriptionNotice));
+    }
 
-        var missingIds = ImportItems
-            .Where(i => i.Action == ImportAction.NeedDownload && i.CanOpenWorkshop && !string.IsNullOrWhiteSpace(i.WorkshopId))
-            .Select(i => i.WorkshopId!)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+    private void ClearSubscriptionState()
+    {
+        _confirmedWorkshopIds.Clear();
+        NotifySubscriptionState();
+    }
 
-        if (missingIds.Count == 0)
+    private string WorkshopAccountHint()
+    {
+        var id = _lastDetection?.Account.SteamId64;
+        return id is { Length: > 4 }
+            ? Loc.Pick($"将核对 Steam 账号尾号 {id[^4..]}。", $"Steam account ending in {id[^4..]} will be checked.")
+            : Loc.Pick("将使用 Steam 当前登录的账号。", "This uses the account currently signed in to Steam.");
+    }
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task SubscribeMissingOnSteamAsync(CancellationToken cancellationToken)
+    {
+        if (IsBusy || IsPrefetching || IsSubscribing) return;
+        var preview = _verifiedImportPlan;
+        var account = _lastDetection?.Account;
+        var installation = _installation;
+        if (preview is null || installation is null || !HasTrustedSnapshot ||
+            !OperationTargetGuard.PathsEqual(installation.InstallRoot, _targetGuard.LoadedPackInstallRoot))
         {
-            ShowToast("没有需要通过 Steam 订阅的缺失工坊 MOD。", "info");
+            ShowToast(Loc.Pick("请重新加载分享包并核对游戏目录。", "Reload the pack and check the game folder."), "warning");
+            return;
+        }
+        var pending = ImportItems.Where(i => i.Action == ImportAction.NeedDownload && !string.IsNullOrWhiteSpace(i.WorkshopId)
+                && !_confirmedWorkshopIds.Contains(i.WorkshopId))
+            .DistinctBy(i => i.WorkshopId).ToArray();
+        if (pending.Length == 0)
+        {
+            ShowToast(Loc.Pick("当前没有需要订阅的工坊条目。", "No further Workshop subscriptions are needed."), "info");
             return;
         }
 
-        var lease = BeginBusy("steam-subscribe-batch", $"正在通过 Steamworks 批量订阅 {missingIds.Count} 项工坊 MOD…");
+        var names = pending.Take(4).Select(i => $"• {i.Title} (#{i.WorkshopId})");
+        var summary = string.Join(Environment.NewLine, names);
+        if (pending.Length > 4) summary += Loc.Pick($"\n另有 {pending.Length - 4} 项", $"\n{pending.Length - 4} more");
+        var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+        {
+            Title = Loc.Pick("确认 Steam 订阅", "Confirm Workshop subscriptions"),
+            Message = Loc.Pick($"向 Steam 订阅这 {pending.Length} 个缺失条目？", $"Subscribe to {pending.Length} missing items on Steam?"),
+            DetailText = $"{WorkshopAccountHint()}\n{summary}\n\n" + Loc.Pick(
+                "订阅会保存到账号，Steam 可能开始下载。停止后续请求不会撤销已确认的订阅。",
+                "Subscriptions stay on this account. Steam may begin downloading. Stopping does not undo confirmed items."),
+            PrimaryButtonText = Loc.Pick("确认订阅", "Subscribe"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
+        }, cancellationToken);
+        if (choice != ConfirmResult.Primary || cancellationToken.IsCancellationRequested) return;
+        if (IsBusy || IsPrefetching || !ReferenceEquals(preview, _verifiedImportPlan) ||
+            !ReferenceEquals(installation, _installation) || account != _lastDetection?.Account)
+        {
+            ShowToast(Loc.Pick("目录、清单或账号已改变，请重新核对。", "The library, pack or account changed. Review again."), "warning");
+            return;
+        }
+
+        var lease = BeginBusy("steam-subscribe-batch", Loc.Pick("正在连接 Steam…", "Connecting to Steam…"));
+        IsSubscribing = true;
         try
         {
             var progress = new Progress<(int Done, int Total, string CurrentId)>(p =>
             {
-                UpdateBusy(lease, $"正在订阅工坊 MOD ({p.Done + 1}/{p.Total})：#{p.CurrentId}…");
+                if (!IsSubscribing || string.IsNullOrWhiteSpace(p.CurrentId)) return;
+                var n = Math.Min(p.Total, p.Done + 1);
+                UpdateBusy(lease, Loc.Pick($"订阅 {n}/{p.Total} · #{p.CurrentId}", $"Subscribing {n}/{p.Total} · #{p.CurrentId}"));
             });
-
-            var res = await _unsubscriber.SubscribeBatchAsync(missingIds, requireGameStopped: true, progress: progress);
+            var ids = pending.Select(i => i.WorkshopId!).ToArray();
+            var res = await Task.Run(() => _unsubscriber.SubscribeBatchAsync(ids, requireGameStopped: true,
+                progress: progress, ct: cancellationToken, expectedAccount: account), cancellationToken);
             if (res.SubscribedCount > 0)
             {
-                Activity.Record(ActivityKind.Import, $"Steam 批量订阅 {res.SubscribedCount} 项工坊 MOD");
+                _confirmedWorkshopIds.UnionWith(res.ConfirmedIds);
+                NotifySubscriptionState();
+                Activity.Record(ActivityKind.Import, Loc.Pick($"Steam 已确认订阅 {res.SubscribedCount} 项", $"Steam confirmed {res.SubscribedCount} subscriptions"));
             }
-
-            ShowToast(res.Message ?? res.Error ?? "订阅操作结束。", res.Success ? "success" : (res.SubscribedCount > 0 ? "warning" : "error"));
+            var message = res.Message ?? res.Error ?? Loc.Pick("订阅操作结束。", "Subscription request finished.");
+            if (Loc.IsEnglish && res.Success) message = SubscriptionNotice ?? message;
+            ShowToast(message, res.Success ? "success" : (res.SubscribedCount > 0 ? "warning" : "error"));
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast(Loc.Pick("订阅已停止，请在 Steam 核对状态。", "Stopped. Check your subscriptions in Steam."), "warning");
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.Pick($"订阅未完成，请在 Steam 核对。{ex.Message}", $"Check the subscription status in Steam. {ex.Message}"), "error");
         }
         finally
         {
+            IsSubscribing = false;
             EndBusy(ref lease);
         }
     }
-
 }

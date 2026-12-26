@@ -190,7 +190,7 @@ public sealed partial class MainViewModel
             {
                 if (_installation is not null)
                 {
-                    await RefreshPendingSubscriptionsAsync(_installation);
+                    await RefreshPendingSubscriptionsAsync(_installation, token);
                 }
 
                 if (sync.NetworkSucceeded)
@@ -643,30 +643,32 @@ public sealed partial class MainViewModel
             // 清单不可读时不阻塞退订确认框
         }
 
-        var detail =
-            "安全三阶段防回弹机制：\n" +
-            "1. 先通过 Steamworks 官方接口向云端退订，并等待服务器返回确认；\n" +
-            "2. 核对 Steam 本地订阅缓存（550_subscriptions.vdf）已同步移除该项，杜绝过早删文件导致 Steam 重新拉取；\n" +
-            "3. 前两步全部确认后，才停用 addonlist.txt 并删除本地 VPK（执行瞬间 Steam 好友状态可能闪现一下 L4D2）。";
-
+        var account = _lastDetection?.Account;
+        var steamRoot = _lastDetection?.SteamRoot;
+        var detail = WorkshopAccountHint() + "\n\n" + Loc.Pick(
+            "Steam 确认退订后会同步本地状态。只有账号、订阅记录、配置和文件都能核对时，管理器才会停用并清理本地文件。其他账号仍订阅时将保留共用文件。Steam 也可能自行移除文件。",
+            "Steam may remove the files after confirming. The manager only disables and cleans verified files when the account, subscription list and local state agree. Files shared by another local account are kept.");
         if (dependentRuleCount > 0)
-        {
-            detail += $"\n\n覆盖补丁引用提示：当前有 {dependentRuleCount} 条冲突覆盖规则依赖此 MOD 作为来源；" +
-                      "退订删除本地 VPK 后，现有补丁副本仍会在下次重新生成前生效，建议随后在「冲突对比」中撤销相关规则。";
-        }
+            detail += Loc.Pick($"\n\n{dependentRuleCount} 条覆盖规则依赖此 MOD。退订不会自动撤销已生成的覆盖补丁。",
+                $"\n\n{dependentRuleCount} override rules depend on this mod. Existing patches will remain.");
 
         var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
         {
-            Title = "Steam 创意工坊云端退订确认",
-            Message = $"确定要从 Steam 创意工坊真正取消订阅并清理「{mod.DisplayName}」(#{mod.WorkshopId}) 吗？",
-            DetailText = detail,
-            PrimaryButtonText = "确认退订并清理",
-            CancelButtonText = "取消",
-            Tone = Tone.Danger,
-            IsDestructive = true,
-            DefaultFocus = ConfirmDefaultFocus.Cancel,
+            Title = Loc.Pick("确认 Steam 退订", "Unsubscribe from Steam Workshop"),
+            Message = Loc.Pick($"退订「{mod.DisplayName}」并清理本地副本？", $"Unsubscribe from “{mod.DisplayName}” and clean the local copy?"),
+            DetailText = $"#{mod.WorkshopId}\n{detail}",
+            PrimaryButtonText = Loc.Pick("确认退订并清理", "Unsubscribe and clean"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            Tone = Tone.Danger, IsDestructive = true, DefaultFocus = ConfirmDefaultFocus.Cancel,
         });
         if (confirm != ConfirmResult.Primary) return;
+        var current = _targetGuard.ValidateGameMutation("退订工坊 MOD");
+        if (IsBusy || !current.Allowed || !ReferenceEquals(installation, current.Installation)
+            || account != _lastDetection?.Account || !_allMods.Contains(mod))
+        {
+            ShowToast(Loc.Pick("游戏库、账号或运行状态已变化，请重新确认。", "The library or Steam session changed. Review again."), "warning");
+            return;
+        }
 
         var lease = BeginBusy("unsubscribe", $"正在三阶段确认退订「{mod.DisplayName}」(#{mod.WorkshopId})…");
 
@@ -675,25 +677,18 @@ public sealed partial class MainViewModel
             var res = await _unsubscriber.UnsubscribeAndCleanAsync(
                 installation,
                 mod.WorkshopId,
-                _lastDetection?.SteamRoot,
-                _lastDetection?.Account,
+                steamRoot,
+                account,
                 requireGameStopped: true);
-
-            if (res.Success)
-            {
-                Activity.Record(ActivityKind.Unsubscribe, $"云端退订并清理：{mod.DisplayName}", $"Workshop #{mod.WorkshopId}");
-                ShowToast($"【云端】{res.CloudStatus} ｜ 【配置】{res.AddonListStatus} ｜ 【本地】{res.LocalCleanupStatus}", "success");
-                EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                return;
-            }
 
             if (res.CloudConfirmed)
             {
-                Activity.Record(ActivityKind.Unsubscribe, $"云端已退订（本地待复核）：{mod.DisplayName}", $"Workshop #{mod.WorkshopId}");
-                ShowToast($"【云端】{res.CloudStatus} ｜ 【配置】{res.AddonListStatus} ｜ 【本地】{res.LocalCleanupStatus}", "warning");
+                var status = Loc.Pick(res.Success ? $"已退订并清理「{mod.DisplayName}」" : $"已退订「{mod.DisplayName}」，本地待核对",
+                    res.Success ? $"Unsubscribed and cleaned “{mod.DisplayName}”" : $"Unsubscribed from “{mod.DisplayName}”. Local files need review.");
+                Activity.Record(ActivityKind.Unsubscribe, status, $"Workshop #{mod.WorkshopId} · {res.LocalCleanupStatus}");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                ShowToast(res.Success ? status : $"{status} · {res.Error}", res.Success ? "success" : "warning");
                 return;
             }
 

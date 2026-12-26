@@ -350,7 +350,7 @@
     <sys:String x:Key="Str.Action.NoWrite">只检查并预检内容，不自动写入游戏目录</sys:String>
     <sys:String x:Key="Str.Action.Enter">Enter 执行</sys:String>
     <sys:String x:Key="Str.Action.Escape">Esc 关闭</sys:String>
-    <sys:String x:Key="Str.Action.Subscribe">Steam 一键订阅缺失项</sys:String>
+    <sys:String x:Key="Str.Action.Subscribe">在 Steam 订阅…</sys:String>
     <sys:String x:Key="Str.Diag.AutoSync">自动同步工坊信息</sys:String>
     <sys:String x:Key="Str.Diag.AutoSyncDetail">开启后，扫描时会向 Steam 查询工坊编号和更新。关闭后仅使用本地缓存，仍可手动同步。</sys:String>
     <sys:String x:Key="Str.Diag.FullReport">完整报告（含日志）…</sys:String>
@@ -423,4 +423,5 @@
     <sys:String x:Key="Str.Diag.VerifyIndex">复核 VPK 索引</sys:String>
     <sys:String x:Key="Str.Diag.VerifyIndexHint">文件被替换但大小和修改时间没变时，重新读取 VPK 目录并刷新本机索引，不修改游戏文件。此操作不逐字节校验资源内容。</sys:String>
     <sys:String x:Key="Str.Diag.CancelIndex">取消复核</sys:String>
+    <sys:String x:Key="Str.Share.StopSubscription">停止后续订阅</sys:String>
 </ResourceDictionary>

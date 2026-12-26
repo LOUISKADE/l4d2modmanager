@@ -350,7 +350,7 @@
     <sys:String x:Key="Str.Action.NoWrite">Preview only. Nothing is installed automatically.</sys:String>
     <sys:String x:Key="Str.Action.Enter">Enter Run</sys:String>
     <sys:String x:Key="Str.Action.Escape">Esc Close</sys:String>
-    <sys:String x:Key="Str.Action.Subscribe">Subscribe to missing items</sys:String>
+    <sys:String x:Key="Str.Action.Subscribe">Subscribe on Steam…</sys:String>
     <sys:String x:Key="Str.Diag.AutoSync">Automatic Workshop sync</sys:String>
     <sys:String x:Key="Str.Diag.AutoSyncDetail">Allow scans to request mod details from Steam using Workshop IDs. When off, scans only read local data. Manual sync stays available.</sys:String>
     <sys:String x:Key="Str.Diag.FullReport">Full report with logs…</sys:String>
@@ -423,4 +423,5 @@
     <sys:String x:Key="Str.Diag.VerifyIndex">Recheck VPK index</sys:String>
     <sys:String x:Key="Str.Diag.VerifyIndexHint">Reread the VPK directory if a file changed without a size or timestamp change. This updates the local index only. Resource contents are not checked byte by byte.</sys:String>
     <sys:String x:Key="Str.Diag.CancelIndex">Cancel check</sys:String>
+    <sys:String x:Key="Str.Share.StopSubscription">Stop remaining requests</sys:String>
 </ResourceDictionary>

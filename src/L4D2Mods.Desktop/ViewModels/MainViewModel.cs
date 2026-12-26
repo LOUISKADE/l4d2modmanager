@@ -58,7 +58,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SafehousePluginService _pluginService;
     private readonly LocalStagingService _localStagingService;
     private readonly VpkBundleService _vpkBundleService;
-    private readonly SteamWorkshopUnsubscriber _unsubscriber = new();
+    private readonly SteamWorkshopUnsubscriber _unsubscriber;
     private readonly CrashAnalyzer _crashAnalyzer = new();
     private readonly List<ModItemViewModel> _allMods = new();
     private readonly List<ConflictItemViewModel> _allConflicts = new();
@@ -148,11 +148,13 @@ public sealed partial class MainViewModel : ObservableObject
         string? workDirectory = null,
         CustomBackgroundService? backgroundService = null,
         LocalizationService? localizationService = null,
-        FontScaleService? fontScaleService = null)
+        FontScaleService? fontScaleService = null,
+        ISteamUgcClient? steamClient = null)
     {
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
             : Path.GetFullPath(workDirectory);
+        _unsubscriber = new SteamWorkshopUnsubscriber(steamClient, workRoot: _workDirectory);
         _syncPreferences = new UiPreferencesStore(Path.Combine(_workDirectory, UiPreferencesStore.FileName));
         _autoSyncWorkshop = _syncPreferences.Load().AutoSyncWorkshop;
         _pluginService = new SafehousePluginService(_workDirectory);
@@ -831,6 +833,7 @@ public sealed partial class MainViewModel : ObservableObject
             _verifiedImportPlan = null;
             _previewSpace = null;
             _confirmedCurrentPlan = false;
+            ClearSubscriptionState();
             PendingSyncBannerText = string.Empty;
 
             HasInstallation = nextInstallation is not null;
@@ -940,6 +943,7 @@ public sealed partial class MainViewModel : ObservableObject
         Palette.OpenStateChanged -= OnShellChildModalStateChanged;
         CancelAutomaticSync();
         if (IsVerifyingIndex) VerifyLibraryIndexCommand.Cancel();
+        if (IsSubscribing) SubscribeMissingOnSteamCommand.Cancel();
         StopGameMonitor();
         (Activity as ActivityLogService)?.Dispose();
         CancelActiveWhitelistRefresh();

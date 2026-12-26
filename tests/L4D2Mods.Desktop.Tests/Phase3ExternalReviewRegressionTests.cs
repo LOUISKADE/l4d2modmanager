@@ -389,7 +389,8 @@ public sealed class Phase3ExternalReviewRegressionTests
         public required string ModAVpkPath { get; init; }
         public required string ModBVpkPath { get; init; }
 
-        public static DesktopTestEnv CreateTwoWorkshopMods(ILibraryScanCoordinator? scanner = null)
+        public static DesktopTestEnv CreateTwoWorkshopMods(ILibraryScanCoordinator? scanner = null,
+            ISteamUgcClient? steamClient = null, IDialogService? dialogService = null)
         {
             var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-{Guid.NewGuid():N}");
             var gameData = Path.Combine(root, "left4dead2");
@@ -413,7 +414,7 @@ public sealed class Phase3ExternalReviewRegressionTests
                 ["materials/weapons/skin_b.vtf"] = Encoding.UTF8.GetBytes("SKIN-B"),
             });
 
-            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner);
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner, steamClient, dialogService);
         }
 
         public static DesktopTestEnv CreateConflictingSharedDependencyMods()
@@ -453,7 +454,7 @@ public sealed class Phase3ExternalReviewRegressionTests
             string modB,
             string widA,
             string widB,
-            ILibraryScanCoordinator? scanner = null)
+            ILibraryScanCoordinator? scanner = null, ISteamUgcClient? steamClient = null, IDialogService? dialogService = null)
         {
             var installation = new GameInstallation
             {
@@ -501,7 +502,8 @@ public sealed class Phase3ExternalReviewRegressionTests
                 scanCoordinator: scanner ?? new IsolatedScanCoordinator(Path.Combine(dataDir, "catalog.db")),
                 profileStore: new ProfileStore(Path.Combine(dataDir, "profiles.json")),
                 diskSpaceProbe: null,
-                dialogService: new AutoConfirmDialogService(),
+                dialogService: dialogService ?? new AutoConfirmDialogService(),
+                steamClient: steamClient,
                 shellService: shell,
                 fileDialogService: new NoOpFileDialogService(),
                 activityLog: new InMemoryActivityLog(),
@@ -1270,6 +1272,76 @@ public sealed class Phase3ExternalReviewRegressionTests
                 Assert.True(item.IsModified);
                 Assert.True(vm.HasPendingChanges);
                 Assert.Equal(baseline, File.ReadAllBytes(env.Installation.AddonListPath));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    private sealed class SimulatedSubscriptions : ISteamUgcClient, IDialogService
+    {
+        public bool Confirm { get; set; }
+        public int Confirmations { get; private set; }
+        public List<ulong> Requests { get; } = [];
+        public bool TryInit(uint appId, out string? error) { error = null; return appId == 550; }
+        public ulong? GetCurrentUserSteamId64() => 76561198000000088UL;
+        public void PumpCallbacks() { }
+        public uint GetItemState(ulong id) => 0;
+        public void Shutdown() { }
+        public Task<ConfirmResult> ConfirmAsync(ConfirmRequest request, CancellationToken cancellationToken = default)
+        {
+            Confirmations++;
+            Assert.Equal(ConfirmDefaultFocus.Cancel, request.EffectiveDefaultFocus);
+            Assert.Contains("8100003", request.DetailText);
+            return Task.FromResult(Confirm ? ConfirmResult.Primary : ConfirmResult.Cancel);
+        }
+        public Task<UnsubscribeCallOutcome> UnsubscribeAndAwaitAsync(ulong id, TimeSpan timeout, CancellationToken ct) =>
+            throw new InvalidOperationException();
+        public Task<UnsubscribeCallOutcome> SubscribeAndAwaitAsync(ulong id, TimeSpan timeout, CancellationToken ct)
+        {
+            Requests.Add(id);
+            return Task.FromResult(new UnsubscribeCallOutcome { Succeeded = true });
+        }
+    }
+
+    [Fact]
+    public void Workshop_batch_must_be_confirmed_and_success_is_not_resent_before_refresh()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var service = new SimulatedSubscriptions();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(steamClient: service, dialogService: service);
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var pack = Path.Combine(env.RootDir, "missing.l4d2mods.json");
+                var manifest = new ModPackManifest
+                {
+                    Name = "Missing Workshop fixture", SchemaVersion = 2, PackId = "test-missing",
+                    Items = [MakeWorkshopItem("8100003", "Missing item", env.ModAVpkPath) with
+                    {
+                        Members = [new ModPackMember
+                        {
+                            Name = "8100003.vpk", Role = "vpk", Bytes = 24681357, Sha256 = new string('e', 64)
+                        }]
+                    }],
+                };
+                File.WriteAllText(pack, JsonSerializer.Serialize(manifest, ManifestJson));
+                await vm.LoadPackForImportAsync(pack);
+                Assert.True(vm.HasSubscribableItems, vm.LoadedPackSummary);
+                await vm.SubscribeMissingOnSteamCommand.ExecuteAsync(null);
+                Assert.Empty(service.Requests);
+                service.Confirm = true;
+                await vm.SubscribeMissingOnSteamCommand.ExecuteAsync(null);
+                Assert.Equal([8100003UL], service.Requests.ToArray());
+                Assert.False(vm.HasSubscribableItems);
+                Assert.NotNull(vm.SubscriptionNotice);
+                await vm.SubscribeMissingOnSteamCommand.ExecuteAsync(null);
+                Assert.Single(service.Requests);
+                Assert.Equal(2, service.Confirmations);
+                vm.ClearLoadedPackCommand.Execute(null);
+                Assert.Null(vm.SubscriptionNotice);
+                Assert.False(vm.IsBusy);
             }
             finally { vm.ShutdownOnExit(); }
         });

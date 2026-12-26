@@ -948,6 +948,9 @@
                                 </CheckBox>
                             </StackPanel>
                             <StackPanel>
+                                <TextBlock Text="{Binding SubscriptionNotice}" AutomationProperties.LiveSetting="Polite"
+                                           Visibility="{Binding SubscriptionNotice, Converter={StaticResource NullToVis}}"
+                                           Style="{StaticResource Style.Text.BodyS}" TextWrapping="Wrap" Margin="0,0,0,8" />
                                 <TextBlock Text="{DynamicResource Str.Action.ImportHint}"
                                            Style="{StaticResource Style.Text.Muted}"
                                            TextWrapping="Wrap"
@@ -957,7 +960,7 @@
                                             Padding="10,4"
                                             MinHeight="34"
                                             Margin="0,0,8,6"
-                                            Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
+                                            Visibility="{Binding HasSubscribableItems, Converter={StaticResource BoolToVis}}"
                                             IsEnabled="{Binding IsNotBusy}"
                                             ToolTip="{DynamicResource Str.Hint.Subscribe}"
                                             Command="{Binding SubscribeMissingOnSteamCommand}">
@@ -966,6 +969,10 @@
                                             <TextBlock Text="{DynamicResource Str.Action.Subscribe}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
+
+                                    <Button Style="{StaticResource Style.Button}" Padding="10,4" MinHeight="34" Margin="0,0,8,6"
+                                            Visibility="{Binding IsSubscribing, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding SubscribeMissingOnSteamCancelCommand}" Content="{DynamicResource Str.Share.StopSubscription}" />
 
                                     <Button Style="{StaticResource Style.Button}"
                                             Padding="12,4"
