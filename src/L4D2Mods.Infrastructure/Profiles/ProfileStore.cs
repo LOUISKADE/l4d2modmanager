@@ -64,7 +64,9 @@ public sealed class ProfileStore
                 if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
                 var list = JsonSerializer.Deserialize<List<ModProfile>>(json, JsonOptions);
                 if (list is null) return null;
-                if (list.Any(p => p is null || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name)))
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                if (list.Any(p => p is null || string.IsNullOrWhiteSpace(p.Id) || !ids.Add(p.Id)
+                    || string.IsNullOrWhiteSpace(p.Name) || p.States is null || p.States.Keys.Any(string.IsNullOrWhiteSpace)))
                 {
                     return null;
                 }

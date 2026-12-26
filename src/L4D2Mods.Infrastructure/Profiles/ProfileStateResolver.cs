@@ -95,6 +95,16 @@ public static class ProfileStateResolver
         return normalizedStates.TryGetValue(norm, out var enabled) && enabled;
     }
 
+    /// <summary>标准工坊键和本地代理映射到同一个物理需求，避免把缺失项计作已生效。</summary>
+    public static int CountMissingEnabled(IEnumerable<string?> installedKeys, IReadOnlyDictionary<string, bool> states)
+    {
+        static string Canonical(string key) => AddonListDocument.Normalize(CanonicalizeStorageKey(key));
+        var installed = installedKeys.Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => Canonical(k!)).ToHashSet(StringComparer.Ordinal);
+        return states.Where(p => p.Value && !string.IsNullOrWhiteSpace(p.Key))
+            .Select(p => Canonical(p.Key)).Distinct(StringComparer.Ordinal).Count(k => !installed.Contains(k));
+    }
+
     public static int CountDifferences(
         IEnumerable<(string? AddonListKey, bool DiskEnabled)> mods,
         IReadOnlyDictionary<string, bool>? profileStates)

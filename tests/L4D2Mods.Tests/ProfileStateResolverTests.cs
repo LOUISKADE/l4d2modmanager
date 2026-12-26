@@ -47,4 +47,31 @@ public sealed class ProfileStateResolverTests
         Assert.True(ProfileStateResolver.ResolveDesired(normalized, "workshop/111.vpk"));
         Assert.False(ProfileStateResolver.ResolveDesired(normalized, "workshop/333.vpk"));
     }
+
+    [Fact]
+    public void Missing_count_respects_proxy_and_only_enabled_unique_keys()
+    {
+        Assert.Equal(1, ProfileStateResolver.CountMissingEnabled(["_lm_111.vpk"], new Dictionary<string, bool>
+        {
+            ["workshop/111.vpk"] = true, ["workshop/222.vpk"] = true, ["_lm_222.vpk"] = true, ["off.vpk"] = false,
+        }));
+    }
+
+    [Theory]
+    [InlineData("[{\"Id\":\"1\",\"Name\":\"A\",\"States\":null}]")]
+    [InlineData("[{\"Id\":\"1\",\"Name\":\"A\"},{\"Id\":\"1\",\"Name\":\"B\"}]")]
+    public void Unusable_profile_uses_valid_backup(string bad)
+    {
+        var root = Directory.CreateTempSubdirectory("safehouse-profile-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "profiles.json");
+            File.WriteAllText(path, bad);
+            File.WriteAllText(path + ".bak", "[{\"id\":\"kept\",\"name\":\"Good\"}]");
+            var result = new ProfileStore(path).LoadAllWithStatus();
+            Assert.True(result.IsRecovered);
+            Assert.Equal("kept", Assert.Single(result.Value!).Id);
+        }
+        finally { root.Delete(true); }
+    }
 }

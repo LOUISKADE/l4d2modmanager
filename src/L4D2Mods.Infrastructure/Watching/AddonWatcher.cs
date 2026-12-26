@@ -701,6 +701,7 @@ public sealed class AddonWatcher : IAsyncDisposable
     private async Task MarkFileStableAsync(string relative, FileState state, FileInfo file)
     {
         state.Stable = true;
+        state.StableSince = _clock.Elapsed;
         state.EverStable = true;
         if (_writer is not null)
         {
@@ -997,6 +998,13 @@ public sealed class AddonWatcher : IAsyncDisposable
                 continue;
             }
 
+            // Steam 分卷可能跨轮到达。最后一卷稳定后再短暂合并通知，
+            // 但不永久等待 _dir（残缺包也必须能被报告）。
+            if (members.Any(m => !m.Deleted
+                && SplitVolumeSuffixRegex.IsMatch(Path.GetFileNameWithoutExtension(m.RelativePath))
+                && _clock.Elapsed - m.StableSince < TimeSpan.FromMilliseconds(450)))
+                continue;
+
             readyGroupKeys.Add(groupKey);
             foreach (var member in members)
             {
@@ -1275,6 +1283,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         public DateTime LastWriteUtc { get; set; }
         public int FirstSeenRound { get; init; }
         public bool Stable { get; set; }
+        public TimeSpan StableSince { get; set; }
         public bool EverStable { get; set; }
         public bool Deleted { get; set; }
         public bool DirtyForBatch { get; set; }

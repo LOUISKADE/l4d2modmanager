@@ -405,6 +405,7 @@ public sealed class SteamWorkshopUnsubscriber
 
         // 校验 VDF 与 addonlist 时必须使用与删除路径相同的规范十进制字符串。
         // 否则 "0555001"/"+555001" 会通过解析、按 555001 删除文件，却拿原始字符串去查 VDF/addonlist，绕过门禁。
+        if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
         var canonicalWorkshopId = workshopId.ToString(CultureInfo.InvariantCulture);
 
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
@@ -425,6 +426,7 @@ public sealed class SteamWorkshopUnsubscriber
             return Fail(initErr ?? "无法连接 Steam 客户端。");
         }
 
+        var cloudConfirmed = false;
         bool itemStateCleared = false;
         uint lastItemState = 0;
         AccountScope? effectiveAccount = account;
@@ -445,6 +447,7 @@ public sealed class SteamWorkshopUnsubscriber
             }
 
             // 阶段 2A：必须明确观察到 Subscribed / Downloading / DownloadPending 状态位全部清零
+            cloudConfirmed = true;
             var stateSw = Stopwatch.StartNew();
             while (true)
             {
@@ -471,13 +474,13 @@ public sealed class SteamWorkshopUnsubscriber
             return new WorkshopUnsubscribeResult
             {
                 Success = false,
-                CloudConfirmed = false,
+                CloudConfirmed = cloudConfirmed,
                 ItemStateCleared = false,
                 VdfConfirmedClean = false,
                 AddonListDisabled = false,
                 LocalFilesDeleted = false,
                 DeferredLocalCleanup = true,
-                CloudStatus = "操作已取消（请检查 Steam 订阅状态）",
+                CloudStatus = cloudConfirmed ? "云端已确认退订，本地清理已取消" : "操作已取消（请检查 Steam 订阅状态）",
                 AddonListStatus = "未修改",
                 LocalCleanupStatus = "已保留本地 VPK 与预览图",
                 Error = "退订操作已取消，未删除任何本地文件。",
@@ -492,16 +495,34 @@ public sealed class SteamWorkshopUnsubscriber
 
         // ==================== 阶段 2B：严格校验当前精确账号的 550_subscriptions.vdf ====================
         var resolvedSteamRoot = string.IsNullOrWhiteSpace(steamRoot) ? installation.SteamLibraryRoot : steamRoot;
-        var (vdfConfirmedClean, vdfReason) = await WaitForExactAccountVdfRemovalAsync(
-            resolvedSteamRoot,
-            effectiveAccount,
-            canonicalWorkshopId,
-            ct).ConfigureAwait(false);
+        var vdfConfirmedClean = false;
+        string vdfReason;
+        try
+        {
+            (vdfConfirmedClean, vdfReason) = await WaitForExactAccountVdfRemovalAsync(
+                resolvedSteamRoot, effectiveAccount, canonicalWorkshopId, ct).ConfigureAwait(false);
+            if (itemStateCleared && vdfConfirmedClean && _postVdfDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(_postVdfDelay, ct).ConfigureAwait(false);
+                // Steam 可能在等待期间重写缓存或恢复订阅，落盘前重新核对。
+                var latest = _subscriptionReader.ReadForExactAccount(resolvedSteamRoot, effectiveAccount!);
+                vdfConfirmedClean = latest.Found && string.IsNullOrEmpty(latest.Problem)
+                    && !latest.Items.Any(i => i.WorkshopId == canonicalWorkshopId);
+                if (!vdfConfirmedClean) vdfReason = "等待期间 Steam 订阅状态发生变化，已保留文件。";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            vdfConfirmedClean = false;
+            vdfReason = "等待本地订阅状态时已取消。";
+        }
 
-        // 先尝试在 addonlist.txt 中停用（记录精确结果，绝不吞错）
-        var (addonDisabled, addonStatus) = DisableInAddonList(installation, canonicalWorkshopId, requireGameStopped);
+        var canChange = itemStateCleared && vdfConfirmedClean && !ct.IsCancellationRequested
+            && !(requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"));
+        var (addonDisabled, addonStatus) = canChange
+            ? DisableInAddonList(installation, canonicalWorkshopId, requireGameStopped)
+            : (false, "未满足清理条件，配置未更改");
 
-        // 严格门控：只要 2A、2B 或 addonlist 停用任一未确认，绝不删除本地 VPK 与预览图！
         if (!itemStateCleared || !vdfConfirmedClean || !addonDisabled)
         {
             var reasons = new List<string>();
@@ -536,16 +557,14 @@ public sealed class SteamWorkshopUnsubscriber
             };
         }
 
-        if (_postVdfDelay > TimeSpan.Zero)
-        {
-            await Task.Delay(_postVdfDelay, ct).ConfigureAwait(false);
-        }
 
         // ==================== 阶段 3：全部屏障确认通过，安全删除本地单文件或拆卷 VPK 与预览图 ====================
         var deletedAny = false;
 
         try
         {
+            if (ct.IsCancellationRequested || (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2")))
+                throw new IOException("操作已取消或游戏已经启动，已保留本地文件。");
             if (Directory.Exists(installation.WorkshopAddonsRoot))
             {
                 // 精确匹配 <id>.vpk / <id>_dir.vpk / <id>_NNN.vpk，绝不按前缀误删兄弟工坊 ID

@@ -420,4 +420,31 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => handler(request, cancellationToken);
     }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"response\":{\"publishedfiledetails\":[null]}}")]
+    [InlineData("{\"response\":{\"publishedfiledetails\":[{\"publishedfileid\":\"777\",\"result\":1}]}}")]
+    [InlineData("{\"response\":{\"publishedfiledetails\":[{\"publishedfileid\":\"1001\",\"result\":\"broken\"}]}}")]
+    public async Task Invalid_batch_does_not_claim_success_or_store_unrequested_items(string payload)
+    {
+        using var handler = new DelegateHttpMessageHandler((req, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://workshop.test.invalid"],
+            TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        var result = await client.FetchAndCacheAsync(["1001"], TestContext.Current.CancellationToken);
+        Assert.False(result.NetworkSucceeded);
+        Assert.Equal(0, result.UpdatedCount);
+        Assert.Empty(client.LoadCache());
+    }
+
+    [Fact]
+    public void Invalid_cache_rows_do_not_hide_valid_items_or_crash_date_display()
+    {
+        File.WriteAllText(_cachePath, "[null,{\"workshopId\":\"12\",\"timeUpdatedUnix\":9223372036854775807,\"tags\":null}]");
+        var meta = new WorkshopMetadataClient(_cachePath).LoadCache()["12"];
+        Assert.Null(meta.TimeUpdatedUtc);
+        Assert.Empty(meta.Tags);
+    }
 }

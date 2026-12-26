@@ -108,6 +108,8 @@ public sealed class BatchCAddonWatcherTests : IDisposable
 
         // 2. 分卷乱序到达 + 临时文件改名 + 短时 100 次突发写入合并
         await File.WriteAllBytesAsync(Path.Combine(_installA.AddonsRoot, "bigcamp_001.vpk"), new byte[100], ct);
+        // 模拟各分卷落在不同轮询周期，不能仅靠同一轮事件碰巧同时到达。
+        await Task.Delay(220, ct);
         await File.WriteAllBytesAsync(Path.Combine(_installA.AddonsRoot, "bigcamp_000.vpk"), new byte[100], ct);
         await File.WriteAllBytesAsync(Path.Combine(_installA.AddonsRoot, "bigcamp_dir.vpk"), new byte[100], ct);
 
@@ -135,6 +137,8 @@ public sealed class BatchCAddonWatcherTests : IDisposable
         Assert.False(gotCamp.OnlySelfManagedPatch);
         Assert.False(gotCamp.OnlySelfManagedVpkChanges);
         Assert.Contains("bigcamp_dir.vpk", gotCamp.ChangedPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("bigcamp_000.vpk", gotCamp.ChangedPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("bigcamp_001.vpk", gotCamp.ChangedPaths, StringComparer.OrdinalIgnoreCase);
 
         var gotRenamed = await WaitUntilAsync(
             () => batches.FirstOrDefault(b => b.ChangedPaths.Any(p => p.Equals("workshop/55555.vpk", StringComparison.OrdinalIgnoreCase))),

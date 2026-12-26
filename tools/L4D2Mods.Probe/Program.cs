@@ -43,6 +43,11 @@ internal static class Program
 
         var command = args[0].ToLowerInvariant();
         var options = ParseOptions(args.Skip(1).ToArray());
+        if (options.Has("game-root") && string.IsNullOrWhiteSpace(options.Last("game-root")))
+        {
+            Console.Error.WriteLine("--game-root 后必须指定有效的游戏目录。");
+            return 3;
+        }
 
         try
         {
@@ -647,7 +652,7 @@ internal static class Program
         if (!string.IsNullOrWhiteSpace(gameRoot))
         {
             var probe = new GameProbe();
-            var detection = probe.Detect(gameRoot);
+            var detection = probe.Detect(gameRoot, probeWriteCapability: false);
             if (detection.Preferred is null)
             {
                 Console.Error.WriteLine("--game-root 无法解析成安装。");
@@ -1728,7 +1733,7 @@ internal static class Program
         {
             if (string.IsNullOrWhiteSpace(steamRoot))
             {
-                var detection = new GameProbe().Detect(options.Last("game-root"));
+                var detection = new GameProbe().Detect(options.Last("game-root"), probeWriteCapability: false);
                 steamRoot = detection.SteamRoot;
             }
 
@@ -1829,7 +1834,7 @@ internal static class Program
     private static GameInstallation? ResolveInstallation(OptionBag options, out GameDetectionResult? detection)
     {
         var gameProbe = new GameProbe();
-        detection = gameProbe.Detect(options.Last("game-root"));
+        detection = gameProbe.Detect(options.Last("game-root"), probeWriteCapability: false);
         var installation = detection.Preferred;
 
         if (installation is null)

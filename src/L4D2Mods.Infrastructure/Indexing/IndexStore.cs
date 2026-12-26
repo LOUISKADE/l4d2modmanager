@@ -84,6 +84,7 @@ public sealed class IndexStore : IDisposable
         }
         catch
         {
+            _connection?.Dispose();
             _writeLock.Dispose();
             throw;
         }

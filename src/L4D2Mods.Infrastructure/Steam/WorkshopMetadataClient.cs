@@ -29,7 +29,7 @@ public sealed record WorkshopItemMetadata
 
     [JsonIgnore]
     public DateTimeOffset? TimeUpdatedUtc =>
-        TimeUpdatedUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(TimeUpdatedUnix) : null;
+        TimeUpdatedUnix is > 0 and <= 253402300799L ? DateTimeOffset.FromUnixTimeSeconds(TimeUpdatedUnix) : null;
 
     [JsonIgnore]
     public bool IsInUnavailableCooldown =>
@@ -170,9 +170,9 @@ public sealed class WorkshopMetadataClient
             {
                 foreach (var item in list)
                 {
-                    if (!string.IsNullOrWhiteSpace(item.WorkshopId))
+                    if (item is not null && !string.IsNullOrWhiteSpace(item.WorkshopId))
                     {
-                        result[item.WorkshopId] = item;
+                        result[item.WorkshopId] = item.Tags is null ? item with { Tags = [] } : item;
                     }
                 }
             }
@@ -250,8 +250,6 @@ public sealed class WorkshopMetadataClient
                 continue;
             }
 
-            succeededBatches++;
-            consecutiveFailedBatches = 0;
             lastUsedHost = postResult.UsedHost;
 
             try
@@ -261,12 +259,14 @@ public sealed class WorkshopMetadataClient
                     && resp.TryGetProperty("publishedfiledetails", out var details)
                     && details.ValueKind == JsonValueKind.Array)
                 {
+                    var received = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var el in details.EnumerateArray())
                     {
                         var wid = el.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(wid)) continue;
+                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid) || !received.Add(wid)) continue;
 
                         var resultCode = el.TryGetProperty("result", out var resProp) && resProp.TryGetInt32(out var rc) ? rc : 0;
+                        if (resultCode == 0) throw new JsonException("缺少有效的工坊返回状态。");
                         if (resultCode != 1)
                         {
                             // 已下架/私密/不存在条目：绝不覆盖已有历史标题；若从未有标题则记 24h 负缓存避免自动后台死循环弹失败
@@ -337,9 +337,15 @@ public sealed class WorkshopMetadataClient
                         updated++;
                         cacheDirty = true;
                     }
+
+                    if (received.Count != batch.Count)
+                        throw new JsonException($"返回条目不完整（{received.Count}/{batch.Count}）。");
                 }
+                else throw new JsonException("找不到工坊详情列表。");
+                succeededBatches++;
+                consecutiveFailedBatches = 0;
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 failedBatches++;
                 consecutiveFailedBatches++;
@@ -501,7 +507,7 @@ public sealed class WorkshopMetadataClient
                 UsedEndpointHost = postResult.UsedHost,
             };
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return new WorkshopCollectionResult
             {
@@ -559,10 +565,12 @@ public sealed class WorkshopMetadataClient
                 try
                 {
                     using var content = new FormUrlEncodedContent(fields);
-                    using var response = await client.PostAsync(url, content, attemptCts.Token);
+                    using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token);
 
                     if (response.IsSuccessStatusCode)
                     {
+                        await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, attemptCts.Token);
                         var bytes = await response.Content.ReadAsByteArrayAsync(attemptCts.Token);
                         if (httpOverride is null)
                         {
@@ -590,7 +598,7 @@ public sealed class WorkshopMetadataClient
                 {
                     lastException = ex;
                     lastStatus = ex.StatusCode;
-                    sawTransientFailure = ex.StatusCode is null || IsTransientHttpStatus(ex.StatusCode.Value);
+                    sawTransientFailure |= ex.StatusCode is null || IsTransientHttpStatus(ex.StatusCode.Value);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -739,8 +747,12 @@ public sealed class WorkshopMetadataClient
 
             var json = JsonSerializer.Serialize(cache.Values.ToList(), JsonOptions);
             var temp = _cachePath + $".{Guid.NewGuid():N}.tmp";
-            File.WriteAllText(temp, json, new UTF8Encoding(false));
-            File.Move(temp, _cachePath, overwrite: true);
+            try
+            {
+                File.WriteAllText(temp, json, new UTF8Encoding(false));
+                File.Move(temp, _cachePath, overwrite: true);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
         catch
         {

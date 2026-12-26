@@ -117,7 +117,7 @@ public sealed class DiscoveryTrial
 
         if (logPath is not null && File.Exists(logPath))
         {
-            var initial = _logReader.Scan(logPath, appId);
+            var initial = _logReader.Scan(logPath, appId, cancellationToken: externalToken);
             startCount = initial.LastKnownItemCount;
             logOffset = new FileInfo(logPath).Length;
             diagnostics.Add($"L1 起点：偏移 {logOffset} 字节，Steam 记录的订阅条目数 {startCount?.ToString() ?? "(未知)"}");

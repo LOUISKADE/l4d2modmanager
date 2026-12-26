@@ -49,15 +49,11 @@ public sealed class WriteLock : IDisposable
         var ownerPath = OwnerPathFor(databasePath);
 
         var directory = Path.GetDirectoryName(Path.GetFullPath(lockPath));
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
         var ownerInfo = $"{owner}|pid={System.Environment.ProcessId}|{DateTimeOffset.Now:O}";
 
         try
         {
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
             var stream = new FileStream(
                 lockPath,
                 FileMode.OpenOrCreate,

@@ -218,7 +218,8 @@ public static class CampaignPartFamilyDetector
         IEnumerable<string>? manualFamilyGroups = null)
     {
         var list = descriptors?.ToList() ?? new List<CampaignPartDescriptor>();
-        if (list.Count == 0 && (manualFamilyGroups is null || !manualFamilyGroups.Any()))
+        var manualList = manualFamilyGroups?.ToList();
+        if (list.Count == 0 && (manualList is null || manualList.Count == 0))
         {
             return CampaignPartFamilyMap.Empty;
         }
@@ -233,9 +234,15 @@ public static class CampaignPartFamilyDetector
                 return x;
             }
 
-            if (p == x) return x;
-            parent[x] = Find(p);
-            return parent[x];
+            var root = p;
+            while (parent[root] != root) root = parent[root];
+            while (x != root)
+            {
+                var next = parent[x];
+                parent[x] = root;
+                x = next;
+            }
+            return root;
         }
 
         void Union(string a, string b)
@@ -307,9 +314,9 @@ public static class CampaignPartFamilyDetector
             .ToDictionary(g => g.Key, g => g.First().DisplayName, StringComparer.Ordinal);
 
         var manualGroupSets = new List<HashSet<string>>();
-        if (manualFamilyGroups is not null)
+        if (manualList is not null)
         {
-            foreach (var rawGroup in manualFamilyGroups)
+            foreach (var rawGroup in manualList)
             {
                 if (string.IsNullOrWhiteSpace(rawGroup)) continue;
                 var keys = rawGroup

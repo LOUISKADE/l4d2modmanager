@@ -64,7 +64,8 @@ public static class AppDataPaths
 
         try
         {
-            var mainMod = Process.GetCurrentProcess().MainModule?.FileName;
+            using var process = Process.GetCurrentProcess();
+            var mainMod = process.MainModule?.FileName;
             if (!string.IsNullOrWhiteSpace(mainMod))
             {
                 var dir = Path.GetDirectoryName(Path.GetFullPath(mainMod));

@@ -118,6 +118,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
     {
         // 独立审查复现场景：云端返回 OK，但内存状态仍为 Subscribed(1)，且本地 VDF 缺失
         File.Delete(_vdfPath);
+        var original = File.ReadAllBytes(_installation.AddonListPath);
         var fake = new FakeUgcClient { StateAfterUnsub = 1 };
 
         var unsub = new SteamWorkshopUnsubscriber(
@@ -131,6 +132,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.ItemStateCleared);
+        Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
         Assert.False(res.VdfConfirmedClean);
         Assert.False(res.LocalFilesDeleted);
         Assert.True(res.DeferredLocalCleanup);
@@ -230,7 +232,9 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.True(res.DeferredLocalCleanup);
         Assert.True(File.Exists(_vpkPath));
         Assert.True(File.Exists(_jpgPath));
-        Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find(@"workshop\555001.vpk")!.Enabled);
+        // 与退订确认框的承诺一致，两项确认均完成前不得停用本地配置。
+        Assert.False(res.AddonListDisabled);
+        Assert.True(new AddonListReader().Read(_installation.AddonListPath).Find(@"workshop\555001.vpk")!.Enabled);
     }
 
     [Fact]
@@ -266,5 +270,40 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.True(res.Success, res.Error);
         Assert.True(res.LocalFilesDeleted);
         Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find(@"workshop\555001.vpk")!.Enabled);
+    }
+
+    [Fact]
+    public async Task Cancel_after_steam_ack_preserves_config_and_reports_cloud_result()
+    {
+        using var cts = new CancellationTokenSource();
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+        var fake = new FakeUgcClient { OnUnsubSuccess = cts.Cancel };
+        var service = new SteamWorkshopUnsubscriber(ugcClient: fake, workRoot: _root);
+        var result = await service.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot,
+            TestAccount, requireGameStopped: false, ct: cts.Token);
+        Assert.False(result.Success);
+        Assert.True(result.CloudConfirmed);
+        Assert.False(result.AddonListDisabled);
+        Assert.True(result.DeferredLocalCleanup);
+        Assert.True(File.Exists(_vpkPath));
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+    }
+
+    [Theory]
+    [InlineData("\"other\" { }")]
+    [InlineData("\"UGC\" { \"subscriptions\" \"invalid\" }")]
+    [InlineData("\"subscriptions\" { \"0\" { \"unexpected\" \"555001\" } }")]
+    public async Task Ambiguous_subscription_document_never_counts_as_confirmed_removal(string text)
+    {
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+        var fake = new FakeUgcClient { OnUnsubSuccess = () => File.WriteAllText(_vdfPath, text) };
+        var service = new SteamWorkshopUnsubscriber(ugcClient: fake, workRoot: _root,
+            vdfSettleTimeout: TimeSpan.Zero, postVdfDelay: TimeSpan.Zero);
+        var result = await service.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot,
+            TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
+        Assert.True(result.CloudConfirmed);
+        Assert.False(result.VdfConfirmedClean);
+        Assert.True(File.Exists(_vpkPath));
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
     }
 }

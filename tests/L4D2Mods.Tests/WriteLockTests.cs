@@ -139,4 +139,16 @@ public sealed class WriteLockTests : IDisposable
         Assert.False(reader.IsReadOnly);
         Assert.Contains(reader.Query(reader.EnsureInstallation(installation)), m => m.DisplayName == "只读可见");
     }
+
+    [Fact]
+    public void Unavailable_parent_reports_lock_failure_without_throwing()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            using var unavailable = WriteLock.TryAcquire(Path.Combine(file, "test.db"), "blocked");
+            Assert.False(unavailable.IsHeld);
+        }
+        finally { File.Delete(file); }
+    }
 }

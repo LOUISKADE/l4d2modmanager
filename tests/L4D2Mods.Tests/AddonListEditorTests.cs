@@ -26,6 +26,20 @@ public sealed class AddonListEditorTests
 
     private const string Sample = "\"AddonList\"\n{\n\t\"workshop\\111.vpk\"\t\t\"1\"\n\t\"workshop\\222.vpk\"\t\t\"0\"\n\t\"local.vpk\"\t\t\"1\"\n}\n";
 
+    [Theory]
+    [InlineData("\"a.vpk\" \"2\"")]
+    [InlineData("\"a.vpk\" \"1\" \"b.vpk\" \"0\"")]
+    [InlineData("\"a.vpk\"")]
+    [InlineData("\"a.vpk\" \"1\"\n}\n{")]
+    public void Ambiguous_input_cannot_be_partially_rewritten(string entry)
+    {
+        var doc = Read("\"AddonList\"\n{\n" + entry + "\n}\n");
+        Assert.NotNull(doc.Problem);
+        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["a.vpk"] = true });
+        Assert.False(result.Changed);
+        Assert.Equal(doc.RawBytes, result.Bytes);
+    }
+
     [Fact]
     public void Colliding_aliases_do_not_create_a_duplicate_or_apply_half_a_batch()
     {

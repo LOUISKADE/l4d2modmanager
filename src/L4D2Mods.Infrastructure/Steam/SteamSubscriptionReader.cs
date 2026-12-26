@@ -67,10 +67,12 @@ public sealed class SteamSubscriptionReader
             return Empty(direct, $"当前账号 ({accountId32}) 缺少 {appId}_subscriptions.vdf。");
         }
 
-        return ReadFromFile(direct);
+        return ReadFromFile(direct, requireValidContainer: true);
     }
 
-    public SubscriptionSnapshot ReadFromFile(string vdfPath)
+    public SubscriptionSnapshot ReadFromFile(string vdfPath) => ReadFromFile(vdfPath, false);
+
+    private static SubscriptionSnapshot ReadFromFile(string vdfPath, bool requireValidContainer)
     {
         if (!File.Exists(vdfPath))
         {
@@ -82,11 +84,15 @@ public sealed class SteamSubscriptionReader
             var lastWrite = File.GetLastWriteTimeUtc(vdfPath);
             using var stream = new FileStream(vdfPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             var kv = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
-            var root = kv.Deserialize(stream).Root;
-
-            var container = root.Children
-                .FirstOrDefault(c => c.Key.Equals("subscriptions", StringComparison.OrdinalIgnoreCase))
-                .Value ?? root;
+            var document = kv.Deserialize(stream);
+            var root = document.Root;
+            var nested = root.Children.Where(c => c.Key.Equals("subscriptions", StringComparison.OrdinalIgnoreCase)).ToList();
+            var isRootList = string.Equals(document.Name, "subscriptions", StringComparison.OrdinalIgnoreCase);
+            if (requireValidContainer && (isRootList ? nested.Count != 0 : nested.Count != 1))
+                return Empty(vdfPath, "订阅节点缺失或重复，无法确认退订。");
+            var container = nested.Count > 0 ? nested[0].Value : root;
+            if (requireValidContainer && container.ValueType != KVValueType.Collection)
+                return Empty(vdfPath, "订阅节点类型无效，无法确认退订。");
 
             var items = new List<SubscribedWorkshopItem>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -100,6 +106,9 @@ public sealed class SteamSubscriptionReader
                     .FirstOrDefault(c => c.Key.Equals("publishedfileid", StringComparison.OrdinalIgnoreCase))
                     .Value?.ToString()?.Trim();
 
+                if (requireValidContainer && (string.IsNullOrWhiteSpace(id) || !id.All(char.IsAsciiDigit)
+                    || !ulong.TryParse(id, out var numericId) || numericId == 0 || id != numericId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                    return Empty(vdfPath, "订阅记录缺少有效工坊 ID，无法确认退订。");
                 if (string.IsNullOrWhiteSpace(id) || !id.All(char.IsDigit) || !seen.Add(id))
                 {
                     continue;

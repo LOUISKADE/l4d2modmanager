@@ -36,6 +36,7 @@ public sealed class GameProbe
         var diagnostics = new List<string>();
         var candidates = new List<GameInstallation>();
 
+        var explicitTarget = manualGameRoot is not null;
         var steamRoot = _locator.FindSteamRoot();
 
         if (steamRoot is not null)
@@ -50,7 +51,7 @@ public sealed class GameProbe
                 }
 
                 var installRoot = Path.Combine(library, "steamapps", "common", manifest.InstallDir);
-                var installation = BuildInstallation(library, installRoot, manifest, probeWriteCapability, diagnostics);
+                var installation = BuildInstallation(library, installRoot, manifest, probeWriteCapability && !explicitTarget, diagnostics);
                 if (installation is not null)
                 {
                     candidates.Add(installation);
@@ -81,17 +82,23 @@ public sealed class GameProbe
             else
             {
                 // 与自动发现重合：沿用自动发现那份（带 manifest 与 build 信息）
-                manualInstallation = candidates.First(c => c.NormalizedKey == manualInstallation.NormalizedKey);
+                var index = candidates.FindIndex(c => c.NormalizedKey == manualInstallation.NormalizedKey);
+                var found = candidates[index];
+                manualInstallation = candidates[index] = new GameInstallation
+                {
+                    SteamLibraryRoot = found.SteamLibraryRoot, InstallRoot = found.InstallRoot,
+                    GameDataRoot = found.GameDataRoot, InstallDirectoryName = found.InstallDirectoryName,
+                    BuildId = found.BuildId, LastOwner = found.LastOwner, ManifestValid = found.ManifestValid,
+                    WriteCapability = manualInstallation.WriteCapability, WriteProblem = manualInstallation.WriteProblem,
+                    IsUsable = found.IsUsable,
+                };
             }
         }
 
-        // 显式指定的路径优先于自动发现，否则临时测试库会被真实安装抢走
-        var preferred = manualInstallation is not null && manualInstallation.IsUsable
-            ? manualInstallation
-            : candidates
-                .OrderByDescending(c => c.IsUsable)
-                .ThenByDescending(c => c.ManifestValid)
-                .FirstOrDefault();
+        // 显式路径无效时停止，绝不能把用户针对该目录的操作转交给另一份真实安装。
+        var preferred = explicitTarget
+            ? (manualInstallation is { IsUsable: true } ? manualInstallation : null)
+            : candidates.Where(c => c.IsUsable && c.ManifestValid).FirstOrDefault();
 
         if (candidates.Count > 1)
         {
@@ -155,23 +162,30 @@ public sealed class GameProbe
         string installRoot;
         string gameDataRoot;
 
-        var trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string trimmed;
+        try { trimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            problem = ex.Message;
+            return null;
+        }
 
-        if (File.Exists(Path.Combine(trimmed, GameExecutable)))
+        if (Directory.Exists(Path.Combine(trimmed, "addons"))
+            && Path.GetFileName(trimmed).Equals("left4dead2", StringComparison.OrdinalIgnoreCase))
         {
-            installRoot = trimmed;
-            gameDataRoot = Path.Combine(trimmed, "left4dead2");
-        }
-        else if (File.Exists(Path.Combine(trimmed, "left4dead2", GameExecutable)))
-        {
-            installRoot = trimmed;
-            gameDataRoot = Path.Combine(trimmed, "left4dead2");
-        }
-        else if (Directory.Exists(Path.Combine(trimmed, "addons")))
-        {
-            // 直接给了 left4dead2 目录
             gameDataRoot = trimmed;
             installRoot = Path.GetDirectoryName(trimmed) ?? trimmed;
+        }
+        else if (File.Exists(Path.Combine(trimmed, GameExecutable)))
+        {
+            installRoot = trimmed;
+            gameDataRoot = Path.Combine(trimmed, "left4dead2");
+        }
+        else if (Directory.Exists(Path.Combine(trimmed, "left4dead2", "addons"))
+                 || File.Exists(Path.Combine(trimmed, "left4dead2", GameExecutable)))
+        {
+            installRoot = trimmed;
+            gameDataRoot = Path.Combine(trimmed, "left4dead2");
         }
         else
         {

@@ -159,11 +159,17 @@ public sealed class AddonListReader
             var match = EntryRegex.Match(withoutComment);
             if (!match.Success)
             {
+                var trimmed = withoutComment.TrimStart();
+                if (trimmed.StartsWith('"') && !trimmed.StartsWith("\"AddonList\"", StringComparison.OrdinalIgnoreCase))
+                    problems.Add($"第 {i + 1} 行的键值不完整，已暂停自动写入。");
                 continue;
             }
 
             var key = match.Groups["key"].Value.Replace("\\\\", "\\");
             var rawValue = match.Groups["value"].Value.Trim();
+            if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl)
+                || rawValue is not ("0" or "1") || withoutComment.AsSpan(match.Index + match.Length).Trim().Length != 0)
+                problems.Add($"第 {i + 1} 行的条目格式不明确，已暂停自动写入。");
             var normalized = AddonListDocument.Normalize(key);
 
             if (!seen.Add(normalized))
@@ -332,6 +338,7 @@ public sealed class AddonListReader
             }
             else if (c == '{')
             {
+                if (sawBlock) return "配置存在多个块或嵌套块，无法确认条目所属位置。";
                 depth++;
                 sawBlock = true;
             }
