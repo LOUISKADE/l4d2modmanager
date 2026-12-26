@@ -45,8 +45,8 @@
                         </Button>
                         <Button Style="{StaticResource Style.Button.Icon}"
                                 Margin="4,0,0,0"
-                                ToolTip="暂时隐藏提醒"
-                                AutomationProperties.Name="隐藏外部文件变更提醒"
+                                ToolTip="{DynamicResource Str.Hint.HideAlert}"
+                                AutomationProperties.Name="{DynamicResource Str.A11y.External}"
                                 Command="{Binding DismissExternalChangeBannerCommand}">
                             <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
                         </Button>
@@ -137,8 +137,8 @@
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource Style.Button.Icon}"
                             Margin="8,0,0,0"
-                            ToolTip="关闭提示"
-                            AutomationProperties.Name="关闭提示"
+                            ToolTip="{DynamicResource Str.Hint.CloseNotice}"
+                            AutomationProperties.Name="{DynamicResource Str.Hint.CloseNotice}"
                             Command="{Binding DismissToastCommand}">
                         <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
                     </Button>

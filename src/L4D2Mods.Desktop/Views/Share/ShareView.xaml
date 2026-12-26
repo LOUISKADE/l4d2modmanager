@@ -181,7 +181,7 @@
                                     <Button Style="{StaticResource Style.Button}"
                                             Padding="10,2"
                                             Margin="0,0,6,4"
-                                            ToolTip="只勾选地图和全员必需 MOD，剔除个人外观，联机包体积最小（推荐）"
+                                            ToolTip="{DynamicResource Str.Hint.Essentials}"
                                             Command="{Binding PickCoopRequiredForProfileCommand}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Data="{StaticResource Icon.Nav.Share}" Size="13" Margin="0,0,5,0" />
@@ -259,7 +259,8 @@
 
                                             <CheckBox Grid.Column="0"
                                                       Style="{StaticResource Style.CheckBox.Box}"
-                                                      AutomationProperties.Name="{Binding DisplayName, StringFormat='加入本次分享：{0}'}"
+                                                      AutomationProperties.Name="{Binding DisplayName}"
+                                                      AutomationProperties.HelpText="{DynamicResource Str.A11y.Share}"
                                                       IsChecked="{Binding IsPickedForProfile, Mode=TwoWay}"
                                                       Margin="0,0,10,0" />
 
@@ -568,7 +569,7 @@
                                     MinHeight="32"
                                     Margin="0,8,0,0"
                                     IsEnabled="{Binding CanExportNow}"
-                                    ToolTip="把工坊 MOD ID、加载顺序与混搭规则编码为 L4D2M1:... 短码，直接粘贴进 QQ/微信/Discord"
+                                    ToolTip="{DynamicResource Str.Hint.ShareCode}"
                                     Command="{Binding CopyShareCodeCommand}">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ctrl:Icon Data="{StaticResource Icon.Copy}" Size="14" Margin="0,0,6,0" />
@@ -721,7 +722,7 @@
                                             Command="{Binding ImportFromShareCodeOrCollectionCommand}" />
                                     <TextBox Style="{StaticResource Style.TextBox}"
                                              Text="{Binding ShareQuickInputText, UpdateSourceTrigger=PropertyChanged}"
-                                             ToolTip="支持粘贴 L4D2M1:... 分享码或 https://steamcommunity.com/sharedfiles/filedetails/?id=..." />
+                                             ToolTip="{DynamicResource Str.Hint.PasteCode}" />
                                 </DockPanel>
                             </StackPanel>
                         </Border>
@@ -750,20 +751,21 @@
                                         IsEnabled="{Binding IsNotBusy}" Command="{Binding ClearLoadedPackCommand}" />
                             </StackPanel>
 
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <ctrl:Badge Tone="{Binding LoadedPackHeaderTone}"
-                                            Text="{Binding LoadedPackName}"
-                                            ShowDot="True" />
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{Binding LoadedPackName}" ToolTip="{Binding LoadedPackName}"
+                                           Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
                                 <ctrl:Badge Tone="Pending"
                                             Text="{Binding ImportUnverifiedBadgeText}"
                                             ShowDot="True"
-                                            Margin="8,0,0,0"
-                                            ToolTip="部分条目在清单中缺少 SHA-256 摘要，仅校验结构可读，未验证与来源内容完全一致。"
+                                            Margin="0,4,0,0" HorizontalAlignment="Left"
+                                            ToolTip="{DynamicResource Str.Hint.Unverified}"
                                             Visibility="{Binding HasImportUnverifiedDigest, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                         </DockPanel>
 
-                        <Border Visibility="{Binding HasImportReceipt, Converter={StaticResource BoolToVis}}"
+                        <Border x:Name="ReceiptPanel" AutomationProperties.LiveSetting="Polite"
+                                Visibility="{Binding HasImportReceipt, Converter={StaticResource BoolToVis}}"
                                 Style="{StaticResource Style.Border.Sunken}" Margin="0,0,0,10" Padding="12,9">
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Icon}" VerticalAlignment="Top"
@@ -785,7 +787,7 @@
                                    Style="{StaticResource Style.Text.Body}"
                                    FontWeight="SemiBold"
                                    TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding LoadedPackPath}"
+                        <TextBlock Text="{Binding LoadedPackFileName}" ToolTip="{Binding LoadedPackPath}"
                                    Style="{StaticResource Style.Text.Mono}"
                                    FontSize="{DynamicResource FontSize.Caption}"
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -832,7 +834,17 @@
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
                                 CornerRadius="{DynamicResource Theme.Radius.M}"
                                 ClipToBounds="True">
-                            <UniformGrid Columns="4">
+                            <UniformGrid>
+                                <UniformGrid.Style>
+                                    <Style TargetType="UniformGrid">
+                                        <Setter Property="Columns" Value="4" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <Setter Property="Columns" Value="2" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </UniformGrid.Style>
                                 <Border Padding="12,10">
                                     <StackPanel>
                                         <TextBlock Text="{Binding ImportReuseCount}"
@@ -914,22 +926,27 @@
                     </StackPanel>
 
                     <!-- Bottom Commit Action Bar -->
-                    <Border DockPanel.Dock="Bottom"
+                    <Border DockPanel.Dock="Bottom" x:Name="ImportActions"
+                            Visibility="{Binding ShowImportActions, Converter={StaticResource BoolToVis}}"
                             Margin="0,12,0,0"
                             Padding="0,10,0,0"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}">
                         <StackPanel>
-                            <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,0,8">
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                          Content="{DynamicResource Str.Action.Proxy}"
+                                          AutomationProperties.Name="{DynamicResource Str.Action.Proxy}"
                                           IsChecked="{Binding ImportWorkshopAsLocalProxy, Mode=TwoWay}"
-                                          Margin="0,0,16,4" />
+                                          Margin="0,0,0,6">
+                                    <TextBlock Text="{DynamicResource Str.Action.Proxy}" TextWrapping="Wrap" />
+                                </CheckBox>
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                          Content="{DynamicResource Str.Action.UpdateLatest}"
-                                          IsChecked="{Binding AllowLatestWorkshopVersion, Mode=TwoWay}"
-                                          Margin="0,0,0,4" />
-                            </WrapPanel>
+                                          AutomationProperties.Name="{DynamicResource Str.Action.UpdateLatest}"
+                                          Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
+                                          IsChecked="{Binding AllowLatestWorkshopVersion, Mode=TwoWay}">
+                                    <TextBlock Text="{DynamicResource Str.Action.UpdateLatest}" TextWrapping="Wrap" />
+                                </CheckBox>
+                            </StackPanel>
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource Str.Action.ImportHint}"
                                            Style="{StaticResource Style.Text.Muted}"
@@ -942,7 +959,7 @@
                                             Margin="0,0,8,6"
                                             Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
                                             IsEnabled="{Binding IsNotBusy}"
-                                            ToolTip="通过 Steamworks 官方接口批量订阅缺失的工坊条目"
+                                            ToolTip="{DynamicResource Str.Hint.Subscribe}"
                                             Command="{Binding SubscribeMissingOnSteamCommand}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Data="{StaticResource Icon.Pin}" Size="14" Margin="0,0,5,0" />
@@ -959,7 +976,7 @@
                                             Command="{Binding DownloadMissingFromLoadedPackCommand}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Data="{StaticResource Icon.Cloud}" Size="14" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding MissingWorkshopCountInLoadedPack, StringFormat='云端下载缺失的 {0} 个工坊 MOD'}"
+                                            <TextBlock Text="{Binding DownloadMissingLabel}"
                                                        VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -974,7 +991,7 @@
                                             Command="{Binding CommitLoadedPackCommand}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Data="{StaticResource Icon.Check}" Size="14" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding CommitImportButtonLabel}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding CommitImportButtonLabel}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                 </WrapPanel>

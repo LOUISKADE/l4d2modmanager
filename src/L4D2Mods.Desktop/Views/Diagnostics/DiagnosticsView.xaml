@@ -740,7 +740,7 @@
                                                             ShowDot="True"
                                                             Margin="0,0,12,0" />
                                                 <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                          AutomationProperties.Name="开关 VMT 材质着色器修复 MOD"
+                                                          AutomationProperties.Name="{DynamicResource Str.A11y.Vmt}"
                                                           IsChecked="{Binding IsVmtFixInstalled, Mode=OneWay}"
                                                           IsEnabled="{Binding IsNotBusy}"
                                                           Command="{Binding ToggleVmtFixPluginCommand}" />
@@ -806,7 +806,7 @@
                                                             ShowDot="True"
                                                             Margin="0,0,12,0" />
                                                 <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                          AutomationProperties.Name="开关联机秒进防卡顿配置"
+                                                          AutomationProperties.Name="{DynamicResource Str.A11y.Coop}"
                                                           IsChecked="{Binding IsCoopFastJoinInstalled, Mode=OneWay}"
                                                           Command="{Binding ToggleCoopFastJoinPluginCommand}" />
                                             </StackPanel>
@@ -883,7 +883,7 @@
                                                             ShowDot="True"
                                                             Margin="0,0,12,0" />
                                                 <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                          AutomationProperties.Name="开关本地化免热加载硬链接代理"
+                                                          AutomationProperties.Name="{DynamicResource Str.A11y.Staging}"
                                                           IsChecked="{Binding IsLocalStagingActive, Mode=OneWay}"
                                                           IsEnabled="{Binding IsNotBusy}"
                                                           Command="{Binding ToggleLocalStagingPluginCommand}" />
@@ -928,7 +928,7 @@
                                                             ShowDot="True"
                                                             Margin="0,0,12,0" />
                                                 <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                          AutomationProperties.Name="开关外观与音效 VPK 合包加速"
+                                                          AutomationProperties.Name="{DynamicResource Str.A11y.Bundle}"
                                                           IsChecked="{Binding IsVpkBundleActive, Mode=OneWay}"
                                                           IsEnabled="{Binding IsNotBusy}"
                                                           Command="{Binding ToggleVpkBundlePluginCommand}" />
@@ -1010,13 +1010,13 @@
                                                       Margin="0,0,16,6" />
                                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
                                                       Content="{DynamicResource Str.Diag.LaunchCondebug}"
-                                                      ToolTip="仅在排查闪退时开启，平时保持关闭可避免 console.log 膨胀"
+                                                      ToolTip="{DynamicResource Str.Hint.DebugLog}"
                                                       IsChecked="{Binding LaunchInDebugMode, Mode=TwoWay}"
                                                       Margin="0,0,0,6" />
                                         </WrapPanel>
                                         <TextBox Style="{StaticResource Style.TextBox}"
                                                  Text="{Binding CustomLaunchArguments, UpdateSourceTrigger=PropertyChanged}"
-                                                 ToolTip="附加自定义启动参数（例如 -windowed -noborder）"
+                                                 ToolTip="{DynamicResource Str.Hint.CustomArgs}"
                                                  Margin="0,0,0,6" />
                                         <TextBlock Style="{StaticResource Style.Text.Mono}"
                                                    FontSize="{DynamicResource FontSize.Caption}"

@@ -232,7 +232,7 @@
                     <TextBox Style="{StaticResource Style.TextBox.Search}"
                              Padding="28,0,8,0"
                              Text="{Binding ConflictSearchText, UpdateSourceTrigger=PropertyChanged}"
-                             ToolTip="按对象名、冲突路径或 MOD 名称筛选" />
+                             ToolTip="{DynamicResource Str.Hint.ConflictSearch}" />
                     <ctrl:Icon Data="{StaticResource Icon.Search}"
                                Size="13"
                                Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -277,7 +277,7 @@
                             Padding="9,0"
                             Margin="0,0,6,6"
                             Content="{DynamicResource Str.Conflicts.AutoResolveLoadOrder}"
-                            ToolTip="按 addonlist.txt 高位优先策略，一次性批量生成全部贴图/音效安全冲突的覆盖补丁"
+                            ToolTip="{DynamicResource Str.Hint.AutoPatch}"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding AutoResolveSafeConflictsCommand}"
                             CommandParameter="LoadOrder" />
@@ -286,7 +286,7 @@
                             Padding="9,0"
                             Margin="0,0,6,6"
                             Content="{DynamicResource Str.Conflicts.AutoResolveFocused}"
-                            ToolTip="让文件数更少的专项单品 MOD 自动胜过大合集，一次性批量生成补丁"
+                            ToolTip="{DynamicResource Str.Hint.SmallPatch}"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding AutoResolveSafeConflictsCommand}"
                             CommandParameter="Focused" />
@@ -295,7 +295,7 @@
                             Padding="8,0"
                             Margin="0,0,0,6"
                             Content="{DynamicResource Str.Conflicts.PinPatchesTop}"
-                            ToolTip="将 _00_l4d2mods_override.vpk 与 _01_l4d2mods_vmt_fix.vpk 移至 addonlist.txt 最顶部"
+                            ToolTip="{DynamicResource Str.Hint.PinPatches}"
                             IsEnabled="{Binding IsNotBusy}"
                             Command="{Binding PromoteManagedPatchesToTopCommand}" />
                 </WrapPanel>
@@ -710,7 +710,7 @@
                                                 Style="{StaticResource Style.Button.Icon}"
                                                 Width="22"
                                                 Height="22"
-                                                ToolTip="撤销此项覆盖规则"
+                                                ToolTip="{DynamicResource Str.Hint.UndoRule}"
                                                 Visibility="{Binding CanUndoRule, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding UndoRuleCommand}">
                                             <ctrl:Icon Data="{StaticResource Icon.Undo}" Size="12" />
@@ -861,15 +861,16 @@
                                                                     Padding="8,2"
                                                                     FontSize="{DynamicResource FontSize.Caption}"
                                                                     Content="{DynamicResource Str.Conflicts.KeepOnly}"
-                                                                    ToolTip="保留此 MOD 并将该对象其余竞争 MOD 标为待停用草稿"
+                                                                    ToolTip="{DynamicResource Str.Hint.KeepOnly}"
                                                                     Command="{Binding KeepOnlyCommand}" />
 
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                                 <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                                          AutomationProperties.Name="{Binding DisplayName, StringFormat='草稿启停：{0}'}"
+                                                                          AutomationProperties.Name="{Binding DisplayName}"
+                                                                          AutomationProperties.HelpText="{DynamicResource Str.A11y.Draft}"
                                                                           IsChecked="{Binding IsDraftEnabled, Mode=OneWay}"
                                                                           Command="{Binding ToggleDraftCommand}"
-                                                                          ToolTip="切换此 MOD 的启用/待停用草稿（进入底部待生效条）" />
+                                                                          ToolTip="{DynamicResource Str.Hint.ToggleDraft}" />
                                                                 <TextBlock Style="{StaticResource Style.Text.Caption}"
                                                                            Text="{Binding DraftStateText}"
                                                                            Margin="6,0,0,0"
@@ -1115,7 +1116,7 @@
                                     Margin="0,2,6,2"
                                     IsEnabled="{Binding CanUndoRule}"
                                     Command="{Binding UndoRuleCommand}"
-                                    ToolTip="仅撤销本条覆盖规则并保留其余规则">
+                                    ToolTip="{DynamicResource Str.Hint.RemoveRule}">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ctrl:Icon Data="{StaticResource Icon.Undo}" Size="13" Margin="0,0,5,0" />
                                     <TextBlock Text="{DynamicResource Str.Conflicts.UndoThis}" VerticalAlignment="Center" />
@@ -1129,7 +1130,7 @@
                                     Width="26"
                                     Height="26"
                                     Margin="0,2,0,2"
-                                    ToolTip="关闭回执"
+                                    ToolTip="{DynamicResource Str.Hint.CloseReceipt}"
                                     Command="{Binding DataContext.DismissPatchReceiptCommand, RelativeSource={RelativeSource AncestorType=Window}}">
                                 <ctrl:Icon Data="{StaticResource Icon.Close}" Size="12" />
                             </Button>

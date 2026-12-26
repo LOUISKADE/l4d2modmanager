@@ -86,7 +86,7 @@
                     Cursor="Hand"
                     FocusVisualStyle="{DynamicResource Style.FocusVisual.Ring}"
                     WindowChrome.IsHitTestVisibleInChrome="True"
-                    AutomationProperties.Name="打开命令面板（Ctrl+K）"
+                    AutomationProperties.Name="{DynamicResource Str.A11y.OpenPalette}"
                     ToolTip="{DynamicResource Str.Shell.SearchTooltip}"
                     Command="{Binding ToggleCommandPaletteCommand}">
                 <Button.Style>
@@ -167,8 +167,8 @@
                         Background="{DynamicResource Brush.Signal.Danger.Soft}"
                         BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
                         WindowChrome.IsHitTestVisibleInChrome="True"
-                        AutomationProperties.Name="查看后台同步异常详情"
-                        ToolTip="后台工坊同步未完成，点击查看详情或重试"
+                        AutomationProperties.Name="{DynamicResource Str.A11y.SyncError}"
+                        ToolTip="{DynamicResource Str.Hint.SyncError}"
                         Visibility="{Binding HasBackgroundIssue, Converter={StaticResource BoolToVis}}"
                         Command="{Binding ToggleBackgroundStatusPopoverCommand}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -252,11 +252,11 @@
                         FontSize="10"
                         Content="&#xE921;"
                         ToolTip="{DynamicResource Str.Shell.Minimize}"
-                        AutomationProperties.Name="最小化窗口"
+                        AutomationProperties.Name="{DynamicResource Str.Shell.Minimize}"
                         Click="OnMinimizeClick" />
                 <Button Style="{StaticResource Style.Button.WindowCaption}"
                         ToolTip="{DynamicResource Str.Shell.MaximizeRestore}"
-                        AutomationProperties.Name="最大化或还原窗口"
+                        AutomationProperties.Name="{DynamicResource Str.Shell.MaximizeRestore}"
                         Click="OnMaximizeRestoreClick">
                     <TextBlock x:Name="MaxRestoreGlyph"
                                Text="&#xE922;"
@@ -270,7 +270,7 @@
                         FontSize="10"
                         Content="&#xE8BB;"
                         ToolTip="{DynamicResource Str.Shell.Close}"
-                        AutomationProperties.Name="关闭窗口"
+                        AutomationProperties.Name="{DynamicResource Str.Shell.Close}"
                         Click="OnCloseClick" />
             </StackPanel>
         </Grid>

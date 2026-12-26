@@ -84,7 +84,7 @@
                                          CaretBrush="{DynamicResource Brush.Text.Primary}"
                                          SelectionBrush="{DynamicResource Brush.Text.Selection}"
                                          VerticalContentAlignment="Center"
-                                         AutomationProperties.Name="命令面板搜索框"
+                                         AutomationProperties.Name="{DynamicResource Str.A11y.CommandSearch}"
                                          Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" />
                             </Grid>
 

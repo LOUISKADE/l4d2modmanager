@@ -67,19 +67,19 @@
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
             <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
-                        ToolTip="将当前筛选结果全部标为启用（进入草稿）"
+                        ToolTip="{DynamicResource Str.Hint.EnableFiltered}"
                         Command="{Binding EnableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.EnableFiltered}"
                         Margin="0,0,4,4" />
                 <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
-                        ToolTip="将当前筛选结果全部标为停用（进入草稿）"
+                        ToolTip="{DynamicResource Str.Hint.DisableFiltered}"
                         Command="{Binding DisableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.DisableFiltered}"
                         Margin="0,0,6,4" />
                 <Button Style="{StaticResource Style.Button.Icon}"
                         Margin="0,0,0,4"
-                        ToolTip="展开或收起右侧详情抽屉"
-                        AutomationProperties.Name="切换详情抽屉"
+                        ToolTip="{DynamicResource Str.Hint.Drawer}"
+                        AutomationProperties.Name="{DynamicResource Str.A11y.Drawer}"
                         Command="{Binding ToggleLibraryDrawerCommand}">
                     <ctrl:Icon Size="15">
                         <ctrl:Icon.Style>
@@ -125,7 +125,7 @@
             <Grid Grid.Row="0" Grid.Column="0" Margin="0,0,10,6">
                 <TextBox x:Name="SearchBox"
                          Style="{StaticResource Style.TextBox.Search}"
-                         AutomationProperties.Name="搜索 MOD"
+                         AutomationProperties.Name="{DynamicResource Str.A11y.ModSearch}"
                          Padding="28,4,54,4"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
                 <ctrl:Icon Data="{StaticResource Icon.Search}"
@@ -204,7 +204,7 @@
                 <Grid Margin="0,0,6,6">
                 <ToggleButton x:Name="FilterPopupToggle"
                               Style="{StaticResource Style.ToggleButton.FilterTrigger}"
-                              AutomationProperties.Name="更多筛选条件">
+                              AutomationProperties.Name="{DynamicResource Str.A11y.Filters}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ctrl:Icon Data="{StaticResource Icon.Filter}"
                                    Size="13"
@@ -292,8 +292,8 @@
                 <!-- Refresh Button -->
                 <Button Style="{StaticResource Style.Button.Icon}"
                         Margin="0,0,0,6"
-                        ToolTip="重新扫描本地目录与索引 (F5)"
-                        AutomationProperties.Name="刷新列表"
+                        ToolTip="{DynamicResource Str.Hint.Rescan}"
+                        AutomationProperties.Name="{DynamicResource Str.A11y.Refresh}"
                         IsEnabled="{Binding IsNotBusy}"
                         Command="{Binding RefreshAllCommand}">
                     <ctrl:Icon Data="{StaticResource Icon.Refresh}" Size="15" />
@@ -382,11 +382,12 @@
                                                  Height="5"
                                                  Margin="0,0,5,0"
                                                  Fill="{DynamicResource Brush.Signal.Pending}"
-                                                 ToolTip="存在待应用草稿更改"
+                                                 ToolTip="{DynamicResource Str.Hint.Pending}"
                                                  Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}" />
                                         <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
                                                   IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ListBox}}"
-                                                  AutomationProperties.Name="{Binding DisplayName, StringFormat='启用或停用：{0}'}"
+                                                  AutomationProperties.Name="{Binding DisplayName}"
+                                                  AutomationProperties.HelpText="{DynamicResource Str.A11y.Toggle}"
                                                   IsChecked="{Binding DraftEnabled, Mode=TwoWay}" />
                                     </StackPanel>
 
@@ -536,7 +537,7 @@
                                     Style="{StaticResource Style.Button.Icon}"
                                     Width="26"
                                     Height="26"
-                                    ToolTip="收起详情抽屉"
+                                    ToolTip="{DynamicResource Str.Hint.CollapseDetails}"
                                     Command="{Binding ToggleLibraryDrawerCommand}">
                                 <ctrl:Icon Data="{StaticResource Icon.Chevron.Right}" Size="14" />
                             </Button>
@@ -912,7 +913,7 @@
                                     <Button Style="{StaticResource Style.Button.Danger}"
                                             HorizontalAlignment="Left"
                                             Visibility="{Binding CanUnsubscribeDirectly, Converter={StaticResource BoolToVis}}"
-                                            ToolTip="通过 Steamworks 官方接口三阶段退订并清理本地 VPK"
+                                            ToolTip="{DynamicResource Str.Hint.Unsubscribe}"
                                             Command="{Binding DataContext.UnsubscribeWorkshopModCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

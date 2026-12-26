@@ -227,7 +227,7 @@
                                 <Button Style="{StaticResource Style.Button.Ghost}"
                                         Margin="0,0,6,4"
                                         Command="{Binding QuickSnapshotCurrentProfileCommand}"
-                                        ToolTip="把当前已启用 MOD 一键保存为新方案快照">
+                                        ToolTip="{DynamicResource Str.Hint.Snapshot}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:Icon Data="{StaticResource Icon.Pin}" Size="13" Margin="0,0,6,0" />
                                         <TextBlock Text="{DynamicResource Str.Home.SnapshotBtn}" VerticalAlignment="Center" />
@@ -565,8 +565,9 @@
                                         <!-- Overflow Menu Button (Tag carries MainViewModel across Popup ContextMenu boundary) -->
                                         <Button DockPanel.Dock="Right"
                                                 Style="{StaticResource Style.Button.Icon}"
-                                                ToolTip="更多操作（编辑 / 复制 / 导出 / 删除）"
-                                                AutomationProperties.Name="{Binding Name, StringFormat='更多方案操作：{0}'}"
+                                                ToolTip="{DynamicResource Str.Hint.MoreLoadout}"
+                                                AutomationProperties.Name="{DynamicResource Str.A11y.MoreLoadout}"
+                                                AutomationProperties.HelpText="{Binding Name}"
                                                 Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 Click="OnCardMoreButtonClick">
                                             <controls:Icon Data="{StaticResource Icon.More}" Size="15" />
@@ -597,12 +598,12 @@
                                             <Button Style="{StaticResource Style.Button}"
                                                     Content="{DynamicResource Str.Home.SwitchDraft}"
                                                     Margin="0,0,6,4"
-                                                    ToolTip="将此方案载入待应用草稿，在底部确认后生效"
+                                                    ToolTip="{DynamicResource Str.Hint.PreviewLoadout}"
                                                     Command="{Binding DataContext.SwitchProfileToDraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Profile}" />
                                             <Button Style="{StaticResource Style.Button.Ghost}"
                                                     Margin="0,0,0,4"
-                                                    ToolTip="应用此方案并直接通过 Steam 启动游戏"
+                                                    ToolTip="{DynamicResource Str.Hint.LaunchLoadout}"
                                                     Command="{Binding DataContext.PlayWithProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Profile}">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

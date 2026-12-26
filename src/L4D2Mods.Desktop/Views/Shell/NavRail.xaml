@@ -81,7 +81,7 @@
                         Command="{Binding LaunchGameCommand}"
                         IsEnabled="{Binding CanLaunchGame}"
                         AutomationProperties.Name="{DynamicResource Str.Nav.LaunchGame}" AutomationProperties.AcceleratorKey="F9"
-                        ToolTip="调用 Steam 启动 Left 4 Dead 2（快捷键 F9）">
+                        ToolTip="{DynamicResource Str.Hint.Play}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -311,7 +311,7 @@
                         Command="{Binding SyncWorkshopMetadataCommand}"
                         IsEnabled="{Binding IsNotBusy}"
                         AutomationProperties.Name="{DynamicResource Str.Nav.SyncWorkshop}"
-                        ToolTip="从 Steam 创意工坊拉取真实名称、简介并检查远端更新">
+                        ToolTip="{DynamicResource Str.Hint.Sync}">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />

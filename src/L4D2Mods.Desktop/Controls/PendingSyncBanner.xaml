@@ -31,11 +31,11 @@
                                 <ctrl:Icon Data="{StaticResource Icon.Download}"
                                            Size="14"
                                            Margin="0,0,6,0" />
-                                <TextBlock Text="立即预下载" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Sync.Fetch}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Style.Button.Danger}"
-                                Content="取消下载"
+                                Content="{DynamicResource Str.Sync.Cancel}"
                                 Command="{Binding CancelPrefetchCommand}"
                                 Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>

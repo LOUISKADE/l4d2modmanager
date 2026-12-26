@@ -129,7 +129,7 @@
                             <Grid x:Name="PageHost" Grid.Row="1">
                                 <Grid.Style>
                                     <Style TargetType="{x:Type Grid}">
-                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="Margin" Value="0,0,0,24" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding ShouldShowPendingDock}" Value="True">
                                                 <Setter Property="Margin" Value="0,0,0,80" />
@@ -194,7 +194,7 @@
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right"
                                                 Style="{StaticResource Style.Button.Icon}"
-                                                ToolTip="关闭"
+                                                ToolTip="{DynamicResource Str.Shell.Close}"
                                                 Command="{Binding CloseBackgroundStatusPopoverCommand}">
                                             <controls:Icon Data="{StaticResource Icon.Close}" Size="12" />
                                         </Button>
@@ -203,7 +203,7 @@
                                                            Size="14"
                                                            Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                                            Margin="0,0,7,0" />
-                                            <TextBlock Text="工坊名称同步未完成"
+                                            <TextBlock Text="{DynamicResource Str.Sync.Incomplete}"
                                                        Style="{StaticResource Style.Text.Body}"
                                                        FontWeight="SemiBold"
                                                        VerticalAlignment="Center" />
@@ -214,7 +214,7 @@
                                                Style="{StaticResource Style.Text.Muted}"
                                                TextWrapping="Wrap"
                                                Margin="0,8,0,0" />
-                                    <TextBlock Text="本地扫描与启用状态不受影响；可稍后重试同步工坊标题。"
+                                    <TextBlock Text="{DynamicResource Str.Sync.Offline}"
                                                Style="{StaticResource Style.Text.Caption}"
                                                TextWrapping="Wrap"
                                                Margin="0,6,0,0" />
@@ -226,11 +226,11 @@
                                                 Margin="0,0,8,0">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <controls:Icon Data="{StaticResource Icon.Refresh}" Size="12" Margin="0,0,6,0" />
-                                                <TextBlock Text="重试同步" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Sync.Retry}" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
                                         <Button Style="{StaticResource Style.Button.Ghost}"
-                                                Content="忽略提醒"
+                                                Content="{DynamicResource Str.Sync.Dismiss}"
                                                 Command="{Binding DismissBackgroundStatusCommand}" />
                                     </StackPanel>
                                 </StackPanel>

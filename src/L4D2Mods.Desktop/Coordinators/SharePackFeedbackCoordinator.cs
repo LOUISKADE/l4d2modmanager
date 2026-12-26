@@ -140,80 +140,59 @@ public static class SharePackFeedbackCoordinator
     public static ImportPreviewFeedback BuildImportPreviewFeedback(
         ImportPlan plan,
         int missingWorkshopCount,
-        DiskSpaceEstimate? spaceEstimate)
+        DiskSpaceEstimate? spaceEstimate,
+        bool english = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        var packName = plan.Manifest?.Name ?? "未命名方案";
+        string Pick(string zh, string en) => english ? en : zh;
+        var missing = plan.NeedDownloadCount;
+        var blocked = plan.BlockedCount;
+        var different = plan.VersionDiffersCount;
+        var unresolved = missing + blocked + different;
+        var unverified = plan.Manifest?.Items.Any(i => i.Members.Count == 0 ||
+            i.Members.Any(m => string.IsNullOrWhiteSpace(m.Sha256))) == true;
+        var summary = Pick(
+            $"共 {plan.Items.Count} 项 · 拟修改 {plan.PlannedConfigChanges} 项启停设置",
+            $"{plan.Items.Count} items · {plan.PlannedConfigChanges} settings to update");
+        if (unresolved > 0)
+            summary += Pick($" · 缺件 {missing} / 版本不同 {different} / 已阻止 {blocked}",
+                            $" · Missing {missing} / Different {different} / Blocked {blocked}");
 
-        var summary =
-            $"「{packName}」共 {plan.Items.Count} 项 · " +
-            $"计划复制 {plan.ImportCount} / 本地复用 {plan.ReuseCount} / 拟改配置 {plan.PlannedConfigChanges} / 缺工坊 {missingWorkshopCount}" +
-            (plan.VersionDiffersCount > 0 ? $" / 版本差异 {plan.VersionDiffersCount}" : string.Empty);
-
-        var hasInsufficientSpace = spaceEstimate is { HasSufficientSpace: false };
-        var spaceSummaryText = hasInsufficientSpace
-            ? $"空间不足：{spaceEstimate!.InsufficientSpaceMessage ?? spaceEstimate.Summary}"
-            : (spaceEstimate?.Summary ?? string.Empty);
-
-        if (hasInsufficientSpace)
+        var insufficient = spaceEstimate is { HasSufficientSpace: false };
+        var space = insufficient ? $"空间不足：{spaceEstimate!.InsufficientSpaceMessage ?? spaceEstimate.Summary}"
+            : spaceEstimate?.Summary ?? string.Empty;
+        if (english && spaceEstimate is not null)
         {
-            return new ImportPreviewFeedback
-            {
-                SummaryText = summary,
-                SpaceSummaryText = spaceSummaryText,
-                HasInsufficientSpace = true,
-                ToastMessage = spaceEstimate!.InsufficientSpaceMessage ?? "磁盘空间预计不足，清理空间后再执行导入。",
-                ToastSeverity = "warning",
-            };
+            var volumes = spaceEstimate.Volumes.Select(v =>
+                $"{v.VolumeRoot} {v.TotalRequiredBytes / 1048576d:F1} MiB required" +
+                (v.AvailableFreeBytes is long free ? $", {free / 1048576d:F1} MiB available" : ", free space unknown"));
+            space = (insufficient ? "Not enough space. " : "") + string.Join(" · ", volumes);
         }
 
-        if (plan.HasEffectiveChanges)
+        ImportPreviewFeedback Feedback(string message, string severity) => new()
         {
-            var toast = plan.ImportCount > 0
-                ? $"联机包校验通过！点击右侧按钮即可安装随包 MOD 并应用启停配置（{spaceEstimate?.Summary ?? "空间核验正常"}）。"
-                : $"本机已拥有全部所需文件（0 需复制），有 {plan.PlannedConfigChanges} 项启停状态不同，点击按钮即可直接应用方案。";
-            return new ImportPreviewFeedback
-            {
-                SummaryText = summary,
-                SpaceSummaryText = spaceSummaryText,
-                HasInsufficientSpace = false,
-                ToastMessage = toast,
-                ToastSeverity = "success",
-            };
-        }
-
-        if (missingWorkshopCount > 0)
-        {
-            return new ImportPreviewFeedback
-            {
-                SummaryText = summary,
-                SpaceSummaryText = spaceSummaryText,
-                HasInsufficientSpace = false,
-                ToastMessage = $"清单校验通过！可直接点「一键云端下载缺失的 {missingWorkshopCount} 个工坊 MOD」。",
-                ToastSeverity = "success",
-            };
-        }
-
-        if (plan.VersionDiffersCount > 0)
-        {
-            return new ImportPreviewFeedback
-            {
-                SummaryText = summary,
-                SpaceSummaryText = spaceSummaryText,
-                HasInsufficientSpace = false,
-                ToastMessage = $"存在 {plan.VersionDiffersCount} 项本地版本差异，请先核对后再决定。",
-                ToastSeverity = "warning",
-            };
-        }
-
-        return new ImportPreviewFeedback
-        {
-            SummaryText = summary + "（本机文件与启停配置已与该方案完全一致）",
-            SpaceSummaryText = spaceSummaryText,
-            HasInsufficientSpace = false,
-            ToastMessage = "本机文件与启停配置已与该方案完全一致，无需重复应用。",
-            ToastSeverity = "info",
+            SummaryText = summary, SpaceSummaryText = space,
+            HasInsufficientSpace = insufficient, ToastMessage = message, ToastSeverity = severity,
         };
+
+        if (insufficient)
+            return Feedback(english ? space : spaceEstimate!.InsufficientSpaceMessage ?? space, "warning");
+        if (unresolved > 0)
+        {
+            var note = Pick($"有 {unresolved} 项无法直接应用，请核对缺件、版本差异和受阻项。",
+                $"{unresolved} items need review. Check for missing, different or blocked files.");
+            if (missingWorkshopCount > 0)
+                note += Pick($"可向工坊请求 {missingWorkshopCount} 项缺件。", $" You can request {missingWorkshopCount} Workshop items.");
+            return Feedback(note, "warning");
+        }
+        if (unverified)
+            return Feedback(Pick("部分文件按名称匹配，版本未验证。请核对后再应用。",
+                "Some files were matched by name. Verify their versions before applying."), "warning");
+        if (plan.HasEffectiveChanges)
+            return Feedback(Pick("预检完成。请核对文件和启停变更后再应用。",
+                "Preview ready. Check files and settings before applying."), "success");
+
+        return Feedback(Pick("文件与启停设置无变化。", "Files and enabled states are unchanged."), "info");
     }
 
     public static ActionFeedback BuildExportFeedback(ExportResult result)

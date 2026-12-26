@@ -59,7 +59,7 @@
                 </Border>
 
                 <!-- Collapsible Affected Files List -->
-                <Expander Header="查看将打包进 _00_l4d2mods_override.vpk 的文件列表"
+                <Expander Header="{DynamicResource Str.Hint.PatchFiles}"
                           Foreground="{DynamicResource Brush.Text.Secondary}"
                           FontSize="{DynamicResource FontSize.BodyS}"
                           Margin="0,12,0,0"

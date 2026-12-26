@@ -79,7 +79,7 @@
                         <DockPanel Margin="16,10,10,8">
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource Style.Button.Icon}"
-                                    ToolTip="收起清单"
+                                    ToolTip="{DynamicResource Str.Hint.Changes}"
                                     Command="{Binding PendingChanges.CollapseCommand}">
                                 <controls:Icon Data="{StaticResource Icon.Chevron.Down}" Size="13" />
                             </Button>
@@ -242,7 +242,7 @@
                                 Margin="0,2,0,2"
                                 IsEnabled="{Binding CanApplyDraftNow}"
                                 Command="{Binding ApplyDraftCommand}"
-                                AutomationProperties.Name="应用更改到游戏（Ctrl+S）">
+                                AutomationProperties.Name="{DynamicResource Str.A11y.Apply}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="{DynamicResource Str.Dock.Apply}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 <TextBlock Text="Ctrl+S" Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}"
@@ -342,7 +342,7 @@
                         </Button>
                         <Button Style="{StaticResource Style.Button.Icon}"
                                 Margin="0,2,0,2"
-                                ToolTip="收起回执"
+                                ToolTip="{DynamicResource Str.Hint.HideReceipt}"
                                 Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding DismissApplyReceiptCommand}">
                             <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />

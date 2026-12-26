@@ -25,6 +25,8 @@ public sealed partial class MainViewModel
 
     private string? _verifiedLoadedPackSha256;
     private ImportPlan? _verifiedImportPlan;
+    private DiskSpaceEstimate? _previewSpace;
+    private bool _confirmedCurrentPlan;
     private ModPackManifest? LoadedManifest => _verifiedImportPlan?.Manifest;
 
     // Import state
@@ -44,16 +46,28 @@ public sealed partial class MainViewModel
     [ObservableProperty] private int _importUnverifiedDigestCount;
     [ObservableProperty] private bool _loadedPackInspectionFailed;
 
+    public string LoadedPackFileName => Path.GetFileName(LoadedPackPath) ?? string.Empty;
+    partial void OnLoadedPackPathChanged(string? value) => OnPropertyChanged(nameof(LoadedPackFileName));
+    public string DownloadMissingLabel => Loc.Pick($"云端下载缺失的 {MissingWorkshopCountInLoadedPack} 个工坊 MOD",
+        $"Download {MissingWorkshopCountInLoadedPack} missing mods");
+    public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack;
+    partial void OnCanCommitImportChanged(bool value) => OnPropertyChanged(nameof(ShowImportActions));
     public bool HasMissingWorkshopInLoadedPack => MissingWorkshopCountInLoadedPack > 0;
     public bool HasLoadedPackSpaceSummary => !string.IsNullOrWhiteSpace(LoadedPackSpaceSummary);
     public bool HasImportUnverifiedDigest => ImportUnverifiedDigestCount > 0;
-    public string ImportUnverifiedBadgeText => $"版本未验证 ({ImportUnverifiedDigestCount})";
+    public string ImportUnverifiedBadgeText => Loc.Pick($"版本未验证 ({ImportUnverifiedDigestCount})", $"Unverified ({ImportUnverifiedDigestCount})");
     public Tone LoadedPackSpaceTone => HasLoadedPackSpaceWarning ? Tone.Pending : Tone.Neutral;
     public Tone LoadedPackHeaderTone => LoadedPackInspectionFailed
         ? Tone.Danger
-        : (HasImportUnverifiedDigest || ImportBlockedOrDiffCount > 0 ? Tone.Pending : Tone.Ok);
+        : (HasImportUnverifiedDigest || ImportBlockedOrDiffCount > 0 || ImportNeedDownloadCount > 0 ? Tone.Pending : Tone.Ok);
+    partial void OnImportNeedDownloadCountChanged(int value) => OnPropertyChanged(nameof(LoadedPackHeaderTone));
 
-    partial void OnMissingWorkshopCountInLoadedPackChanged(int value) => OnPropertyChanged(nameof(HasMissingWorkshopInLoadedPack));
+    partial void OnMissingWorkshopCountInLoadedPackChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasMissingWorkshopInLoadedPack));
+        OnPropertyChanged(nameof(ShowImportActions));
+        OnPropertyChanged(nameof(DownloadMissingLabel));
+    }
     partial void OnLoadedPackSpaceSummaryChanged(string? value) => OnPropertyChanged(nameof(HasLoadedPackSpaceSummary));
     partial void OnImportUnverifiedDigestCountChanged(int value)
     {
@@ -93,6 +107,8 @@ public sealed partial class MainViewModel
         LoadedPackInspectionFailed = false;
         _verifiedLoadedPackSha256 = null;
         _verifiedImportPlan = null;
+        _previewSpace = null;
+        _confirmedCurrentPlan = false;
         _targetGuard.ClearLoadedPack();
         ImportItems.Clear();
     }
@@ -103,7 +119,7 @@ public sealed partial class MainViewModel
     private async Task PickPackToImportAsync()
     {
         var packPath = _fileDialogService.PickOpenFile(
-            title: "选择朋友发来的联机包或清单",
+            title: Loc.Pick("选择朋友发来的联机包或清单", "Choose a shared pack or manifest"),
             filter: "L4D2 联机包或清单 (*.l4d2pack;*.l4d2mods.json)|*.l4d2pack;*.l4d2mods.json|所有文件 (*.*)|*.*");
 
         if (!string.IsNullOrWhiteSpace(packPath))
@@ -132,8 +148,10 @@ public sealed partial class MainViewModel
         LastImportReceipt = null;
         _verifiedLoadedPackSha256 = null;
         _verifiedImportPlan = null;
+        _previewSpace = null;
+        _confirmedCurrentPlan = false;
         _targetGuard.ClearLoadedPack();
-        var lease = BeginBusy("load-pack", "正在安全校验联机包并比对本机 MOD…");
+        var lease = BeginBusy("load-pack", Loc.Pick("正在校验联机包并比对本机 MOD…", "Checking pack and matching local mods…"));
 
         try
         {
@@ -209,53 +227,10 @@ public sealed partial class MainViewModel
                 MissingWorkshopCountInLoadedPack = ImportItems.Count(i =>
                     i.Action == ImportAction.NeedDownload && i.CanOpenWorkshop);
 
-                // R-06：纯 v2 顺序/混搭规则更新（文件与启停状态都已一致，但清单含 LoadOrder 或 OverrideRules）也必须露出提交按钮！
-                var v2OverrideCount = plan.Manifest.OverrideRules?.Count ?? 0;
-                var hasV2Order = plan.Manifest.LoadOrder is { Count: > 1 };
-                var hasPendingV2Extras = v2OverrideCount > 0 || hasV2Order;
-
-                CanCommitImport = spaceEstimate.HasSufficientSpace && (plan.HasEffectiveChanges || hasPendingV2Extras);
-                CommitImportButtonLabel = plan.ImportCount > 0
-                    ? $"安装并应用（复制 {plan.ImportCount} / 改配置 {plan.PlannedConfigChanges}）"
-                    : plan.PlannedConfigChanges > 0
-                        ? $"应用方案启停配置（复制 0 / 改配置 {plan.PlannedConfigChanges}）"
-                        : hasPendingV2Extras
-                            ? (v2OverrideCount > 0 && hasV2Order
-                                ? $"同步 v2 加载顺序与 {v2OverrideCount} 条混搭规则"
-                                : v2OverrideCount > 0
-                                    ? $"应用 {v2OverrideCount} 条 v2 混搭冲突规则"
-                                    : "同步 v2 加载顺序")
-                            : $"应用方案启停配置（复制 0 / 改配置 {plan.PlannedConfigChanges}）";
-
-                if (Loc.IsEnglish)
-                    CommitImportButtonLabel = plan.ImportCount > 0
-                        ? $"Install {plan.ImportCount} · Update {plan.PlannedConfigChanges} settings"
-                        : hasPendingV2Extras ? "Apply settings and v2 rules" : $"Apply {plan.PlannedConfigChanges} settings";
-
+                _previewSpace = spaceEstimate;
+                _confirmedCurrentPlan = false;
                 DiagnosticLogs.Add($"[import-preview] {spaceEstimate.Summary}");
-                var previewFeedback = SharePackFeedbackCoordinator.BuildImportPreviewFeedback(
-                    plan,
-                    MissingWorkshopCountInLoadedPack,
-                    spaceEstimate);
-                if (!plan.HasEffectiveChanges && hasPendingV2Extras && !previewFeedback.HasInsufficientSpace)
-                {
-                    var v2Label = v2OverrideCount > 0 && hasV2Order
-                        ? $"包含加载顺序与 {v2OverrideCount} 条 v2 混搭冲突规则"
-                        : v2OverrideCount > 0
-                            ? $"包含 {v2OverrideCount} 条 v2 混搭冲突规则"
-                            : "包含 v2 加载顺序";
-                    LoadedPackSummary = previewFeedback.SummaryText + $" · {v2Label}待应用";
-                    LoadedPackSpaceSummary = previewFeedback.SpaceSummaryText;
-                    HasLoadedPackSpaceWarning = false;
-                    ShowToast($"本机文件与启停已一致，但清单{v2Label}；点击右侧按钮即可应用。", "info");
-                }
-                else
-                {
-                    LoadedPackSummary = previewFeedback.SummaryText;
-                    LoadedPackSpaceSummary = previewFeedback.SpaceSummaryText;
-                    HasLoadedPackSpaceWarning = previewFeedback.HasInsufficientSpace;
-                    ShowToast(previewFeedback.ToastMessage, previewFeedback.ToastSeverity);
-                }
+                RefreshImportPreviewText(announce: true);
             }
         }
         catch (Exception ex)
@@ -266,6 +241,38 @@ public sealed partial class MainViewModel
         {
             EndBusy(ref lease);
         }
+    }
+
+    private void RefreshImportPreviewText(bool announce = false)
+    {
+        OnPropertyChanged(nameof(DownloadMissingLabel));
+        OnPropertyChanged(nameof(ImportUnverifiedBadgeText));
+        foreach (var item in ImportItems) item.RefreshLabels();
+        if (_verifiedImportPlan is not { Manifest: { } manifest } plan || _previewSpace is null) return;
+        var rules = manifest.OverrideRules?.Count ?? 0;
+        var order = manifest.LoadOrder is { Count: > 1 };
+        var extras = rules > 0 || order;
+        var report = SharePackFeedbackCoordinator.BuildImportPreviewFeedback(plan, MissingWorkshopCountInLoadedPack, _previewSpace, Loc.IsEnglish);
+        LoadedPackSpaceSummary = _confirmedCurrentPlan ? null : report.SpaceSummaryText;
+        HasLoadedPackSpaceWarning = report.HasInsufficientSpace;
+        LoadedPackSummary = report.SummaryText;
+
+        var extraLabel = order && rules > 0 ? Loc.Pick($"v2 顺序和 {rules} 条规则", $"v2 order and {rules} rules")
+            : order ? Loc.Pick("v2 加载顺序", "v2 load order") : Loc.Pick($"{rules} 条 v2 规则", $"{rules} v2 rules");
+        if (extras && !_confirmedCurrentPlan) LoadedPackSummary += $" · {extraLabel}";
+        if (_confirmedCurrentPlan)
+            LoadedPackSummary = Loc.Pick("本轮导入完成。重新选择文件可再次预检。", "Import complete. Choose the file again to review it.");
+
+        CanCommitImport = !_confirmedCurrentPlan && !report.HasInsufficientSpace && (plan.HasEffectiveChanges || extras);
+        CommitImportButtonLabel = plan.ImportCount > 0
+            ? Loc.Pick($"安装 {plan.ImportCount} 项并应用设置", $"Install {plan.ImportCount} and apply settings")
+            : plan.PlannedConfigChanges > 0
+                ? Loc.Pick($"应用 {plan.PlannedConfigChanges} 项启停设置", $"Apply {plan.PlannedConfigChanges} settings")
+                : Loc.Pick($"应用{extraLabel}", $"Apply {extraLabel}");
+        if (!announce) return;
+        if (!plan.HasEffectiveChanges && extras && report.ToastSeverity == "info")
+            ShowToast(Loc.Pick($"文件与启停无变化。可单独应用{extraLabel}。", $"Files and settings match. You can apply {extraLabel}."), "info");
+        else ShowToast(report.ToastMessage, report.ToastSeverity);
     }
 
     [RelayCommand]
@@ -292,7 +299,7 @@ public sealed partial class MainViewModel
         var loadedManifest = preview.Manifest;
         var asLocalProxy = ImportWorkshopAsLocalProxy;
         LastImportReceipt = null;
-        var lease = BeginBusy("commit-pack", "正在安全解包并写入配置（含快照回滚）…");
+        var lease = BeginBusy("commit-pack", Loc.Pick("正在解包并保存配置快照…", "Installing files and saving a configuration backup…"));
 
         try
         {
@@ -385,8 +392,14 @@ public sealed partial class MainViewModel
                     foreach (var e in v2Outcome.Errors) DiagnosticLogs.Add($"[import-v2-error] {e}");
                 }
 
-                if (_installation is not null && OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+                if (_installation is not null && OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot)
+                    && string.Equals(LoadedPackPath, path, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(_verifiedLoadedPackSha256, expectedSha, StringComparison.OrdinalIgnoreCase))
+                {
                     LastImportReceipt = ImportReceipt.From(result, v2Outcome);
+                    _confirmedCurrentPlan = !LastImportReceipt.RequiresAttention && _verifiedImportPlan is { HasEffectiveChanges: false };
+                    RefreshImportPreviewText();
+                }
                 ShowToast(finalMsg, finalSeverity);
                 return;
             }

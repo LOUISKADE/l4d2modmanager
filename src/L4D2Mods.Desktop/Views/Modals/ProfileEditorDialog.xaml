@@ -189,7 +189,8 @@
 
                                         <CheckBox Grid.Column="0"
                                                   Style="{StaticResource Style.CheckBox.Box}"
-                                                  AutomationProperties.Name="{Binding DisplayName, StringFormat='选入方案：{0}'}"
+                                                  AutomationProperties.Name="{Binding DisplayName}"
+                                                  AutomationProperties.HelpText="{DynamicResource Str.A11y.Loadout}"
                                                   IsChecked="{Binding IsPickedForProfile, Mode=TwoWay}"
                                                   Margin="0,0,10,0" />
 

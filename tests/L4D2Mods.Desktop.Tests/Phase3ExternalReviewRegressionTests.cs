@@ -146,6 +146,8 @@ public sealed class Phase3ExternalReviewRegressionTests
             }
 
             Assert.True(vm.CanUndoLastApply);
+            Assert.False(vm.CanCommitImport);
+            await VerifyImportReceiptAsync(vm);
             }
             finally
             {
@@ -619,6 +621,61 @@ public sealed class Phase3ExternalReviewRegressionTests
         });
     }
 
+    private static async Task VerifyImportReceiptAsync(MainViewModel vm)
+    {
+        var dir = Environment.GetEnvironmentVariable("L4D2MODS_LAYOUT_DIR");
+        var window = NewHiddenWindow(vm);
+        var previousLanguage = vm.CurrentLanguage;
+        var previousFont = vm.FontScalePercent;
+        try
+        {
+            window.Show();
+            vm.DismissToastCommand.Execute(null);
+            foreach (var (width, height, scale, lang) in new[] { (1360, 820, 100, "zh-CN"), (780, 520, 140, "en-US") })
+            {
+                window.Width = width;
+                window.Height = height;
+                vm.SelectLanguageCommand.Execute(lang);
+                vm.FontScalePercent = scale;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                var root = (FrameworkElement)window.Content;
+                var panel = Visuals<Border>(root).Single(b => b.Name == "ReceiptPanel");
+                Assert.True(panel.IsVisible && panel.ActualWidth > 250);
+                Assert.False(Visuals<Border>(root).Single(b => b.Name == "ImportActions").IsVisible);
+                var watermark = Visuals<TextBlock>(root).Single(t => t.Name == "WorkspaceWatermarkText");
+                var page = Visuals<Grid>(root).Single(g => g.Name == "PageHost");
+                Assert.True(page.TranslatePoint(new Point(0, page.ActualHeight), root).Y <=
+                    watermark.TranslatePoint(new Point(0, 0), root).Y + 1);
+                Assert.Contains(Visuals<TextBlock>(panel), t => t.Text.Contains(lang == "en-US" ? "2 reused" : "复用 2 项", StringComparison.Ordinal));
+                Assert.DoesNotContain(Visuals<TextBlock>(root), t => t.IsVisible && t.Text == vm.LoadedPackPath);
+                Assert.False(vm.CanCommitImport);
+                Assert.Contains(lang == "en-US" ? "complete" : "完成", vm.LoadedPackSummary);
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                Directory.CreateDirectory(dir);
+                await Task.Delay(320);
+                var bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bmp.Render(root);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bmp));
+                using var stream = File.Create(Path.Combine(dir, $"receipt-{width}-{lang}.png"));
+                encoder.Save(stream);
+            }
+
+            var dismiss = Visuals<Button>(window).Single(b => ReferenceEquals(b.Command, vm.DismissImportReceiptCommand));
+            ((IInvokeProvider)new ButtonAutomationPeer(dismiss)).Invoke();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.False(vm.HasImportReceipt);
+            Assert.False(vm.CanCommitImport);
+        }
+        finally
+        {
+            vm.SelectLanguageCommand.Execute(previousLanguage);
+            vm.FontScalePercent = previousFont;
+            window.Close();
+        }
+    }
+
     private static MainWindow NewHiddenWindow(MainViewModel vm) => new(vm, enableAutoLoad: false, enableTrayIcon: false)
     {
         Width = 1360, Height = 820, WindowStartupLocation = WindowStartupLocation.Manual,
@@ -699,6 +756,14 @@ public sealed class Phase3ExternalReviewRegressionTests
                         {
                             var list = Visuals<ListBox>(root).First(l => l.Name == "ModListBox" && l.IsVisible);
                             Assert.True(list.ActualWidth > 300 && list.ActualHeight > 65);
+                            var searchLabel = language == "en-US" ? "Search mods" : "搜索 MOD";
+                            Assert.Contains(Visuals<TextBox>(root), box => box.IsVisible &&
+                                System.Windows.Automation.AutomationProperties.GetName(box) == searchLabel);
+                            var rowSwitch = Visuals<CheckBox>(list).First(b => b.IsVisible && b.DataContext is ModItemViewModel);
+                            Assert.Equal(((ModItemViewModel)rowSwitch.DataContext).DisplayName,
+                                System.Windows.Automation.AutomationProperties.GetName(rowSwitch));
+                            Assert.Equal(language == "en-US" ? "Enable or disable this mod" : "启用或停用此项",
+                                System.Windows.Automation.AutomationProperties.GetHelpText(rowSwitch));
                             Assert.Contains(Visuals<TextBlock>(list), t => t.IsVisible && t.ActualWidth > 145);
                         }
                         if (section == "Profiles")

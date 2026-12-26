@@ -342,4 +342,21 @@ public sealed class DesktopBatchDCoordinatorTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(ImportAction.Blocked)]
+    [InlineData(ImportAction.VersionDiffers)]
+    [InlineData(ImportAction.NeedDownload)]
+    public void Import_preview_never_reports_matching_files_for_unresolved_items(ImportAction action)
+    {
+        var sample = MakeSampleImportPlan(MakeInstall(@"D:\Library"), 128);
+        var plan = sample with { Items = [sample.Items[0] with { Action = action }] };
+        foreach (var english in new[] { true, false })
+        {
+            var result = SharePackFeedbackCoordinator.BuildImportPreviewFeedback(plan, 0, null, english);
+            Assert.Equal("warning", result.ToastSeverity);
+            Assert.Contains(english ? "review" : "核对", result.ToastMessage);
+            Assert.DoesNotContain("完全一致", result.SummaryText);
+        }
+    }
 }

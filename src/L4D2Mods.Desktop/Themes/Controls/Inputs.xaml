@@ -81,8 +81,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type CheckBox}">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
-                        <Border x:Name="Box"
+                    <DockPanel VerticalAlignment="Center" Background="Transparent">
+                        <Border x:Name="Box" DockPanel.Dock="Left" VerticalAlignment="Center"
                                 Width="16"
                                 Height="16"
                                 Background="{DynamicResource Brush.Chrome.InputBg}"
@@ -105,7 +105,7 @@
                         <ContentPresenter Margin="8,0,0,0"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                           RecognizesAccessKey="True" />
-                    </StackPanel>
+                    </DockPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Box" Property="Background" Value="{DynamicResource Brush.Accent.Primary}" />

@@ -811,6 +811,8 @@ public sealed partial class MainViewModel : ObservableObject
             MissingWorkshopCountInLoadedPack = 0;
             _verifiedLoadedPackSha256 = null;
             _verifiedImportPlan = null;
+            _previewSpace = null;
+            _confirmedCurrentPlan = false;
             PendingSyncBannerText = string.Empty;
 
             HasInstallation = nextInstallation is not null;

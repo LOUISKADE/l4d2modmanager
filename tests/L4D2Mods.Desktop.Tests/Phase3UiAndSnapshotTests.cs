@@ -312,10 +312,13 @@ public sealed class Phase3UiAndSnapshotTests
                 Assert.True(heroThumb!.HasImage, "Hero Thumbnail should have loaded bitmap in Privacy mode");
                 var heroBitmap = Assert.IsAssignableFrom<BitmapSource>(heroThumb.InnerImage.Source);
                 Assert.True(
-                    heroBitmap.PixelWidth <= L4D2Mods.Desktop.Behaviors.ThumbnailLoader.PrivacyDecodeWidth,
-                    $"Privacy mode should decode at <=8px width, actual={heroBitmap.PixelWidth}");
+                    Math.Max(heroBitmap.PixelWidth, heroBitmap.PixelHeight) <= L4D2Mods.Desktop.Behaviors.ThumbnailLoader.PrivacyDecodeWidth,
+                    $"Privacy preview exceeds 8 px: {heroBitmap.PixelWidth} × {heroBitmap.PixelHeight}");
+                var hint = Assert.IsType<string>(heroThumb.FindResource("Str.Thumbnail.PrivacyHint"));
+                Assert.Contains("Alt", hint, StringComparison.Ordinal);
+                Assert.Contains(Loc.IsEnglish ? "Privacy" : "隐私模式", hint, StringComparison.Ordinal);
                 var hintBorder = FindVisualDescendants<Border>(heroThumb)
-                    .LastOrDefault(b => FindVisualDescendants<TextBlock>(b).Any(tb => tb.Text.Contains("隐私模式", StringComparison.Ordinal)));
+                    .LastOrDefault(b => FindVisualDescendants<TextBlock>(b).Any(tb => tb.Text == hint));
                 Assert.NotNull(hintBorder);
                 Assert.True(
                     hintBorder!.Visibility == Visibility.Visible,
@@ -386,9 +389,27 @@ public sealed class Phase3UiAndSnapshotTests
 
         if (waitForThumbnails)
         {
-            Thread.Sleep(240);
-            PumpDispatcher();
-            root.UpdateLayout();
+            // Wait for actual visible demo posters, including the async privacy transition.
+            var posters = FindVisualDescendants<L4D2Mods.Desktop.Controls.Thumbnail>(root)
+                .Where(t => t.IsVisible && !string.IsNullOrWhiteSpace(t.Source) && File.Exists(t.Source)).ToArray();
+            Assert.NotEmpty(posters);
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(15) };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            void Tick(object? _, EventArgs e)
+            {
+                if (posters.All(p => p.HasImage) || clock.Elapsed >= TimeSpan.FromSeconds(5))
+                    frame.Continue = false;
+            }
+
+            timer.Tick += Tick;
+            try
+            {
+                timer.Start();
+                if (posters.Any(p => !p.HasImage)) Dispatcher.PushFrame(frame);
+            }
+            finally { timer.Stop(); timer.Tick -= Tick; }
+            Assert.All(posters, p => Assert.True(p.HasImage));
             PumpDispatcher();
             root.UpdateLayout();
         }
