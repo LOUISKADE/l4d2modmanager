@@ -239,6 +239,8 @@ public sealed class BatchDProactiveFixesTests : IDisposable
         Assert.True(result.Success, result.Error);
         // shared_000.vpk 保留为先落盘的 payloadX
         Assert.Equal(payloadX, File.ReadAllBytes(Path.Combine(_installation.AddonsRoot, "shared_000.vpk")));
+        Assert.Empty(Directory.GetFiles(_installation.AddonsRoot, "*.tmp", SearchOption.AllDirectories));
+        Assert.Equal(1, result.FilesCopied);
         // 半拆卷的 split_dir.vpk 必须已清理，绝不能残留孤立目录文件
         Assert.False(File.Exists(Path.Combine(_installation.AddonsRoot, "split_dir.vpk")));
         // addonlist.txt 绝不能启用冲突未完成的 split_dir.vpk

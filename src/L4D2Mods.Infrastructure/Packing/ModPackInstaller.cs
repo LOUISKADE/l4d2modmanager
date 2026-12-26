@@ -244,7 +244,7 @@ public sealed class ModPackInstaller
             return Fail("preflight", spaceEstimate.InsufficientSpaceMessage ?? "磁盘空间不足，已中止导入。", steps, log, spaceEstimate);
         }
 
-        var createdFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stagedFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var transaction = new LibraryFileTransaction(installation, _applier.WorkDirectory,
             LibraryOperation.Import, requireGameStopped);
         var copiedBytes = 0L;
@@ -259,6 +259,14 @@ public sealed class ModPackInstaller
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                if (desired.TryGetValue(workItem.ConfigRelKey, out var previous) && previous != workItem.DesiredEnabled)
+                {
+                    unresolvedCount++;
+                    steps.Add(new InstallStep { Kind = "skip", Target = workItem.ConfigRelKey,
+                        Success = false, Note = "同一文件的启停要求互相冲突，保留先前条目的设置。" });
+                    continue;
+                }
+
                 var itemCreatedFiles = new List<string>();
                 var itemCopiedBytes = 0L;
                 var itemConflict = false;
@@ -268,10 +276,10 @@ public sealed class ModPackInstaller
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (File.Exists(target))
+                    // Earlier items in this pack are staged, so File.Exists alone misses a duplicate target.
+                    if (stagedFiles.TryGetValue(target, out var stagedDigest) || File.Exists(target))
                     {
-                        // 已存在：流式算 SHA-256，同内容就复用，不同就拒绝（不覆盖别人的文件）
-                        var existing = ComputeFileSha256(target);
+                        var existing = stagedDigest ?? ComputeFileSha256(target);
                         if (string.Equals(existing, member.Sha256, StringComparison.OrdinalIgnoreCase))
                         {
                             steps.Add(new InstallStep
@@ -319,7 +327,7 @@ public sealed class ModPackInstaller
                             if (!string.Equals(payload.Sha256, member.Sha256, StringComparison.OrdinalIgnoreCase))
                                 throw new InvalidDataException("载荷摘要不符。");
                         });
-                        createdFiles.Add(target);
+                        stagedFiles.Add(target, member.Sha256);
                         itemCreatedFiles.Add(target);
                         itemCopiedBytes += written;
 
@@ -346,7 +354,7 @@ public sealed class ModPackInstaller
                     foreach (var partial in itemCreatedFiles)
                     {
                         transaction.DropStaged(partial);
-                        createdFiles.Remove(partial);
+                        stagedFiles.Remove(partial);
                     }
                     if (itemConflict) unresolvedCount++;
                     continue;
@@ -367,7 +375,7 @@ public sealed class ModPackInstaller
                 {
                     Success = true,
                     Stage = "files-placed",
-                    FilesCopied = createdFiles.Count,
+                    FilesCopied = stagedFiles.Count,
                     BytesCopied = copiedBytes,
                     ConfigChanges = 0,
                     UnresolvedCount = unresolvedCount,
@@ -384,7 +392,7 @@ public sealed class ModPackInstaller
 
             if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
             var applied = transaction.Commit(edit, cancellationToken);
-            log.Add($"操作 {transaction.Id} 已提交，共 {createdFiles.Count} 份文件。");
+            log.Add($"操作 {transaction.Id} 已提交，共 {stagedFiles.Count} 份文件。");
             if (transaction.CleanupWarning is { } warning) log.Add(warning);
 
             steps.Add(new InstallStep
@@ -403,7 +411,7 @@ public sealed class ModPackInstaller
                 Stage = "verified",
                 TransactionId = transaction.Id,
                 CleanupWarning = transaction.CleanupWarning,
-                FilesCopied = createdFiles.Count,
+                FilesCopied = stagedFiles.Count,
                 BytesCopied = copiedBytes,
                 ConfigChanges = merge.ChangeCount,
                 UnresolvedCount = unresolvedCount,
