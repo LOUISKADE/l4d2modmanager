@@ -12,7 +12,7 @@ namespace L4D2Mods.Desktop.Behaviors;
 /// <summary>
 /// 异步缩略图加载附加行为（ADR D8 / §6.1）：
 /// <list type="bullet">
-/// <item><description>DPI/目标宽分档归档到 <c>{128, 256, 512}</c>；隐私未揭示时强制 <c>DecodePixelWidth=8</c> + <c>BitmapScalingMode.Linear</c> 原生糊化（零 <c>BlurEffect</c>）。</description></item>
+/// <item><description>DPI/目标宽分档归档到 <c>{128, 256, 512}</c>；隐私未揭示时将长边限制为 8 像素 + <c>BitmapScalingMode.Linear</c> 原生糊化（零 <c>BlurEffect</c>）。</description></item>
 /// <item><description>命中 <see cref="ThumbnailCache"/> 时同步赋值冻结 <see cref="BitmapSource"/>，避免回滚闪烁。</description></item>
 /// <item><description>未命中时进入 LIFO 有界并发队列（并发度 2），配合每控件单调版本号防止虚拟化 Recycling 容器错图。</description></item>
 /// <item><description>响应 <see cref="PreviewMode.ModeProperty"/> 与 <see cref="PreviewMode.IsRevealActiveProperty"/> 变更即时热重解码。</description></item>
@@ -31,6 +31,8 @@ public static class ThumbnailLoader
     private sealed class RequestState
     {
         private long _version;
+        // Only accessed under QueueGate. Superseded requests cannot evict another visible poster.
+        public LinkedListNode<DecodeRequest>? Pending { get; set; }
 
         public long NextVersion() => Interlocked.Increment(ref _version);
 
@@ -49,7 +51,12 @@ public static class ThumbnailLoader
         Dispatcher Dispatcher);
 
     private readonly record struct CachedFileStat(long TickMs, bool Exists, long Length, long LastWriteTicks);
-    private static readonly ConcurrentDictionary<string, CachedFileStat> StatCache = new(StringComparer.OrdinalIgnoreCase);
+    private static ConcurrentDictionary<string, CachedFileStat> _statCache = new(StringComparer.OrdinalIgnoreCase);
+
+    // A fresh scan can deliver new JPEGs under existing filenames. Preserve matching decoded
+    // pixels, but let the workers recheck size and time. Pre-scan work keeps its old map.
+    internal static void RefreshFileMetadata() =>
+        Interlocked.Exchange(ref _statCache, new ConcurrentDictionary<string, CachedFileStat>(StringComparer.OrdinalIgnoreCase));
     private const long StatCacheTtlMs = 5000;
     private const int MaxStatCacheEntries = 4096;
 
@@ -137,7 +144,7 @@ public static class ThumbnailLoader
     {
         var safeDip = double.IsNaN(dipWidth) || double.IsInfinity(dipWidth) || dipWidth <= 0 ? SmallBucketWidth : dipWidth;
         var safeScale = double.IsNaN(dpiScale) || double.IsInfinity(dpiScale) || dpiScale <= 0 ? 1.0 : dpiScale;
-        var physicalWidth = (int)Math.Ceiling(safeDip * safeScale);
+        var physicalWidth = (int)Math.Min(LargeBucketWidth, Math.Ceiling(safeDip * safeScale));
         return NormalizeBucketWidth(physicalWidth);
     }
 
@@ -216,12 +223,6 @@ public static class ThumbnailLoader
         // 首次遇到路径时下沉到后台解码队列执行 FileInfo + 解码。
         if (TryGetFreshStat(canonicalPath, out var stat))
         {
-            if (!stat.Exists)
-            {
-                image.Source = null;
-                LoadApplied?.Invoke(image, sourcePath, null);
-                return;
-            }
 
             cacheKey = ThumbnailCache.BuildKey(effectiveMode, decodeWidth, canonicalPath, stat.Length, stat.LastWriteTicks);
 
@@ -253,7 +254,7 @@ public static class ThumbnailLoader
 
     private static bool TryGetFreshStat(string canonicalPath, out CachedFileStat stat)
     {
-        if (StatCache.TryGetValue(canonicalPath, out stat))
+        if (Volatile.Read(ref _statCache).TryGetValue(canonicalPath, out stat))
         {
             if (Environment.TickCount64 - stat.TickMs <= StatCacheTtlMs)
             {
@@ -267,6 +268,7 @@ public static class ThumbnailLoader
 
     private static CachedFileStat CaptureAndCacheStat(string canonicalPath)
     {
+        var map = Volatile.Read(ref _statCache);
         CachedFileStat stat;
         try
         {
@@ -280,12 +282,10 @@ public static class ThumbnailLoader
             stat = new CachedFileStat(Environment.TickCount64, false, 0, 0);
         }
 
-        if (StatCache.Count >= MaxStatCacheEntries)
-        {
-            StatCache.Clear();
-        }
-
-        StatCache[canonicalPath] = stat;
+        // Do not cache an absent path. Workshop may finish the poster after the VPK.
+        if (!stat.Exists) return stat;
+        if (map.Count >= MaxStatCacheEntries) map.Clear();
+        map[canonicalPath] = stat;
         return stat;
     }
 
@@ -293,9 +293,11 @@ public static class ThumbnailLoader
     {
         lock (QueueGate)
         {
-            LifoQueue.AddFirst(request);
+            if (request.State.Pending is { } stale) LifoQueue.Remove(stale);
+            request.State.Pending = LifoQueue.AddFirst(request);
             while (LifoQueue.Count > MaxPendingRequests)
             {
+                LifoQueue.Last!.Value.State.Pending = null;
                 LifoQueue.RemoveLast();
             }
 
@@ -322,6 +324,7 @@ public static class ThumbnailLoader
 
                 request = LifoQueue.First.Value;
                 LifoQueue.RemoveFirst();
+                request.State.Pending = null;
             }
 
             ExecuteRequest(request);
@@ -405,11 +408,22 @@ public static class ThumbnailLoader
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
 
+            // Read dimensions without expanding the full bitmap. Width alone can create
+            // a very tall buffer and leave vertical detail visible in privacy mode.
+            var probe = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.None);
+            var frame = probe.Frames[0];
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
+            if (width <= 0 || height <= 0 || (long)width * height > 64L * 1024 * 1024) return null;
+            stream.Position = 0;
+            var factor = (double)decodeWidth / Math.Max(width, height);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bitmap.DecodePixelWidth = Math.Max(1, decodeWidth);
+            bitmap.DecodePixelWidth = Math.Max(1, (int)Math.Round(width * factor));
+            bitmap.DecodePixelHeight = Math.Max(1, (int)Math.Round(height * factor));
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();

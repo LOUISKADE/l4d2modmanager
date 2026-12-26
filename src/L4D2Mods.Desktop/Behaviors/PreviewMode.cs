@@ -8,7 +8,7 @@ namespace L4D2Mods.Desktop.Behaviors;
 /// <list type="bullet">
 /// <item><description><see cref="Color"/>：原色高清展示。</description></item>
 /// <item><description><see cref="Soft"/>：默认柔和压暗（叠加 <c>Brush.Surface.ImageDim</c>，悬停/选中时 120ms 淡出）。</description></item>
-/// <item><description><see cref="Privacy"/>：隐私防社死模式（<c>DecodePixelWidth=8</c> + <c>BitmapScalingMode.Linear</c> 原生糊化，按住 Alt 临时揭示）。</description></item>
+/// <item><description><see cref="Privacy"/>：隐私防社死模式（长边限制为 8 像素 + <c>BitmapScalingMode.Linear</c> 原生糊化，按住 Alt 临时揭示）。</description></item>
 /// </list>
 /// </summary>
 public enum PreviewDisplayMode

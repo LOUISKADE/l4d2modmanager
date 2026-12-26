@@ -157,10 +157,10 @@ public class Thumbnail : FrameworkElement
 
         var hintText = new TextBlock
         {
-            Text = "隐私模式 · 按住 Alt 查看",
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        hintText.SetResourceReference(TextBlock.TextProperty, "Str.Thumbnail.PrivacyHint");
         hintText.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Primary");
 
         var hintPanel = new StackPanel
@@ -182,7 +182,7 @@ public class Thumbnail : FrameworkElement
             Visibility = Visibility.Collapsed,
             Child = hintPanel,
         };
-        _privacyHint.SetResourceReference(Border.BackgroundProperty, "Brush.Surface.Scrim");
+        _privacyHint.SetResourceReference(Border.BackgroundProperty, "Brush.Surface.Sunken");
 
         _clipHost = new Grid
         {

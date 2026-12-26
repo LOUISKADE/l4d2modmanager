@@ -703,4 +703,74 @@ public sealed class ControlsAndThumbnailTests
 
         return crc;
     }
+
+    [Fact]
+    public void ThumbnailLoader_bounds_portrait_privacy_and_handles_recycling_bursts()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            var poster = Path.Combine(dir, "portrait.png");
+            var landscape = Path.Combine(dir, "wide.png");
+            File.WriteAllBytes(poster, BuildSolidPngBytes(24, 384, 20, 100, 123));
+            File.WriteAllBytes(landscape, BuildSolidPngBytes(128, 64, 83, 82, 19));
+            StaTestRunner.Run(() =>
+            {
+                var host = new Grid();
+                var images = Enumerable.Range(0, 24).Select(_ => new WpfImage()).ToArray();
+                foreach (var image in images) host.Children.Add(image);
+                for (var i = 0; i < 80; i++)
+                    foreach (var image in images) ThumbnailLoader.SetSource(image, i % 2 == 0 ? landscape : poster);
+                Assert.True(PumpUntil(() => images.All(i => i.Source is BitmapSource), TimeSpan.FromSeconds(5)));
+                Assert.All(images, i =>
+                {
+                    var bmp = Assert.IsAssignableFrom<BitmapSource>(i.Source);
+                    Assert.Equal(128, bmp.PixelHeight);
+                    Assert.Equal(8, bmp.PixelWidth);
+                });
+
+                PreviewMode.SetMode(host, PreviewDisplayMode.Privacy);
+                Assert.All(images, i => Assert.True(i.Source is null or BitmapSource { PixelHeight: <= 8 }));
+                Assert.True(PumpUntil(() => images.All(i => i.Source is BitmapSource), TimeSpan.FromSeconds(5)));
+                Assert.All(images, i =>
+                {
+                    var bmp = Assert.IsAssignableFrom<BitmapSource>(i.Source);
+                    Assert.Equal(ThumbnailLoader.PrivacyDecodeWidth, bmp.PixelHeight);
+                    Assert.InRange(bmp.PixelWidth, 1, ThumbnailLoader.PrivacyDecodeWidth);
+                });
+            });
+        }
+        finally { CleanupTempDir(dir); }
+    }
+
+    [Fact]
+    public void ThumbnailLoader_recovers_on_rebind_when_a_missing_poster_arrives()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            var file = Path.Combine(dir, "arrived.png");
+            StaTestRunner.Run(() =>
+            {
+                var image = new WpfImage();
+                bool missed = false;
+                void Applied(WpfImage target, string? path, BitmapSource? bitmap)
+                {
+                    if (image == target && path == file && bitmap is null) missed = true;
+                }
+                ThumbnailLoader.LoadApplied += Applied;
+                try
+                {
+                    ThumbnailLoader.SetSource(image, file);
+                    Assert.True(PumpUntil(() => missed, TimeSpan.FromSeconds(5)));
+                    ThumbnailLoader.SetSource(image, null);
+                    File.WriteAllBytes(file, BuildSolidPngBytes(128, 64, 123, 111, 153));
+                    ThumbnailLoader.SetSource(image, file);
+                    Assert.True(PumpUntil(() => image.Source is BitmapSource { PixelHeight: 64 }, TimeSpan.FromSeconds(5)));
+                }
+                finally { ThumbnailLoader.LoadApplied -= Applied; }
+            });
+        }
+        finally { CleanupTempDir(dir); }
+    }
 }

@@ -504,6 +504,7 @@ public sealed partial class MainViewModel : ObservableObject
             SyncWriteCapabilityDisplay();
 
             var scopeByKey = scopeReport.Items.ToDictionary(i => i.StableKey, StringComparer.Ordinal);
+            Behaviors.ThumbnailLoader.RefreshFileMetadata();
             var prevSelectedKey = switchedDirectory ? null : SelectedMod?.StableKey;
             _allMods.Clear();
             foreach (var mod in mods)

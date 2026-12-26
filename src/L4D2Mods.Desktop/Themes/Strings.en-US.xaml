@@ -232,6 +232,7 @@
     <sys:String x:Key="Str.Diag.PreviewModeDesc">Soft mode dims vivid thumbnails until hover; Privacy mode applies native 8px pixelation (hold Alt to peek).</sys:String>
     <sys:String x:Key="Str.Diag.PreviewColor">Color</sys:String>
     <sys:String x:Key="Str.Diag.PreviewSoft">Soft (Default)</sys:String>
+    <sys:String x:Key="Str.Thumbnail.PrivacyHint">Hold Alt to peek</sys:String>
     <sys:String x:Key="Str.Diag.PreviewPrivacy">Privacy</sys:String>
     <sys:String x:Key="Str.Diag.ReducedMotionTitle">Reduced Motion</sys:String>
     <sys:String x:Key="Str.Diag.ReducedMotionDesc">Follows Windows system animation preference; automatically disables UI transitions when disabled.</sys:String>
