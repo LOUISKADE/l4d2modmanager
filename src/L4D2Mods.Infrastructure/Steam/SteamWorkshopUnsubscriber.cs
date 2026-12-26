@@ -33,38 +33,64 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
 {
     private bool _initialized;
 
+    private static int _clientInUse;
+
     public bool TryInit(uint appId, out string? error)
     {
         error = null;
+        if (Interlocked.CompareExchange(ref _clientInUse, 1, 0) != 0)
+        {
+            error = "Steam 正在处理另一项请求，请稍后再试。";
+            return false;
+        }
+
+        var oldApp = System.Environment.GetEnvironmentVariable("SteamAppId");
+        var oldGame = System.Environment.GetEnvironmentVariable("SteamGameId");
+        var success = false;
         try
         {
-            System.Environment.SetEnvironmentVariable("SteamAppId", appId.ToString());
-            System.Environment.SetEnvironmentVariable("SteamGameId", appId.ToString());
-
             if (!SteamAPI.IsSteamRunning())
             {
-                error = "未检测到正在运行的 Steam 客户端。请先启动并登录 Steam 后再执行云端退订。";
+                error = "请先启动 Steam 并登录，再操作创意工坊订阅。";
                 return false;
             }
-
+            var id = appId.ToString(CultureInfo.InvariantCulture);
+            System.Environment.SetEnvironmentVariable("SteamAppId", id);
+            System.Environment.SetEnvironmentVariable("SteamGameId", id);
             if (!SteamAPI.Init())
             {
-                error = "Steamworks 初始化失败（请确认 Steam 客户端已登录且未在启动 L4D2）。";
+                error = "无法初始化 Steamworks，请确认客户端已登录且可使用此游戏。";
                 return false;
             }
-
             _initialized = true;
+            if (SteamUtils.GetAppID().m_AppId != appId || !SteamUser.BLoggedOn() ||
+                !SteamApps.BIsSubscribedApp(new AppId_t(appId)))
+            {
+                error = "Steam 当前会话离线、游戏不匹配或没有游戏使用权。未更改订阅。";
+                return false;
+            }
+            success = true;
             return true;
         }
-        catch (DllNotFoundException ex)
+        catch (DllNotFoundException)
         {
-            error = $"缺少 steam_api64.dll 运行库：{ex.Message}";
+            error = "缺少可用的 steam_api64.dll，无法修改订阅。可在 Steam 工坊页面操作。";
             return false;
         }
         catch (Exception ex)
         {
             error = $"Steamworks 初始化异常：{ex.Message}";
             return false;
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable("SteamAppId", oldApp);
+            System.Environment.SetEnvironmentVariable("SteamGameId", oldGame);
+            if (!success)
+            {
+                if (_initialized) Shutdown();
+                else Volatile.Write(ref _clientInUse, 0);
+            }
         }
     }
 
@@ -73,6 +99,7 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
         if (!_initialized) return null;
         try
         {
+            if (!SteamUser.BLoggedOn()) return null;
             var id = SteamUser.GetSteamID().m_SteamID;
             return id > 76561197960265728UL ? id : null;
         }
@@ -102,6 +129,7 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
             }
         });
 
+        ct.ThrowIfCancellationRequested();
         var handle = SteamUGC.UnsubscribeItem(new PublishedFileId_t(workshopId));
         if (handle == SteamAPICall_t.Invalid)
         {
@@ -126,6 +154,8 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
         try
         {
             var result = await tcs.Task.ConfigureAwait(false);
+            if (result.m_nPublishedFileId.m_PublishedFileId != workshopId)
+                return new UnsubscribeCallOutcome { Succeeded = false, Error = "Steam 返回的条目与请求不一致，请在工坊核对。" };
             if (result.m_eResult == EResult.k_EResultOK)
             {
                 return new UnsubscribeCallOutcome { Succeeded = true };
@@ -163,6 +193,7 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
             }
         });
 
+        ct.ThrowIfCancellationRequested();
         var handle = SteamUGC.SubscribeItem(new PublishedFileId_t(workshopId));
         if (handle == SteamAPICall_t.Invalid)
         {
@@ -187,6 +218,8 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
         try
         {
             var result = await tcs.Task.ConfigureAwait(false);
+            if (result.m_nPublishedFileId.m_PublishedFileId != workshopId)
+                return new UnsubscribeCallOutcome { Succeeded = false, Error = "Steam 返回的条目与请求不一致，请在工坊核对。" };
             if (result.m_eResult == EResult.k_EResultOK)
             {
                 return new UnsubscribeCallOutcome { Succeeded = true };
@@ -220,6 +253,7 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
         if (!_initialized) return;
         try { SteamAPI.Shutdown(); } catch { }
         _initialized = false;
+        Volatile.Write(ref _clientInUse, 0);
     }
 }
 
@@ -229,6 +263,7 @@ public sealed record WorkshopBatchSubscribeResult
     public int RequestedCount { get; init; }
     public int SubscribedCount { get; init; }
     public int FailedCount { get; init; }
+    public IReadOnlyList<string> ConfirmedIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> FailedDetails { get; init; } = Array.Empty<string>();
     public string? Message { get; init; }
     public string? Error { get; init; }
@@ -251,12 +286,12 @@ public sealed record WorkshopUnsubscribeResult
 }
 
 /// <summary>
-/// 严格三阶段强确认 Steam 创意工坊退订器（杜绝过早删文件导致 Steam 误判缺文件重新拉取）：
+/// 退订时依次核实实时账号、Steam 确认和本机文件状态。
 /// - 阶段 1：调用官方 ISteamUGC::UnsubscribeItem，阻塞等待云端回调 k_EResultOK；失败或超时立刻中止，不动本地文件；
 /// - 阶段 2：必须同时确认：
 ///   (2A) Steamworks 内存中 Subscribed / Downloading / DownloadPending 位均明确清零（超时未清零则拒绝删本地文件）；
 ///   (2B) 正确账号（绝不回退其他账号）的 550_subscriptions.vdf 存在、可读、解析无错，且明确不含目标 ID；
-/// - 阶段 3：先停用 addonlist.txt（停用失败则保留本地文件并报具体原因），全部确认后才删除本地 .vpk 与 .jpg。
+/// - 阶段 3：复核其他账号、文件身份和配置。将本地清理与停用纳入同一条可恢复记录。
 /// </summary>
 public sealed class SteamWorkshopUnsubscriber
 {
@@ -296,15 +331,18 @@ public sealed class SteamWorkshopUnsubscriber
         IReadOnlyList<string> workshopIds,
         bool requireGameStopped = true,
         IProgress<(int Done, int Total, string CurrentId)>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        AccountScope? expectedAccount = null)
     {
+        if (ct.IsCancellationRequested) return new() { Success = false, Error = "操作已取消，未调用 Steam。" };
         var parsedIds = new List<(string Text, ulong Id)>();
         foreach (var raw in workshopIds ?? Array.Empty<string>())
         {
-            if (ulong.TryParse(raw?.Trim(), out var id) && id > 0)
+            if (ulong.TryParse(raw?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
             {
                 parsedIds.Add((id.ToString(CultureInfo.InvariantCulture), id));
             }
+            else return new() { Success = false, Error = "订阅清单包含无效工坊编号，请先检查。未调用 Steam。" };
         }
 
         parsedIds = parsedIds.DistinctBy(x => x.Id).ToList();
@@ -349,45 +387,54 @@ public sealed class SteamWorkshopUnsubscriber
             };
         }
 
-        var ok = 0;
+        var confirmed = new List<string>();
         var failed = new List<string>();
+        string? interruption = null;
         try
         {
+            var account = RequireLiveAccount(expectedAccount);
             for (var i = 0; i < parsedIds.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                RequireLiveAccount(account);
+                if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                    throw new IOException("游戏已经启动，已停止后续订阅。");
                 var (text, id) = parsedIds[i];
                 progress?.Report((i, parsedIds.Count, text));
                 var outcome = await _ugcClient.SubscribeAndAwaitAsync(id, _cloudTimeout, ct).ConfigureAwait(false);
-                if (outcome.Succeeded)
-                {
-                    ok++;
-                }
-                else
-                {
-                    failed.Add($"#{text}: {outcome.Error ?? "订阅失败"}");
-                }
+                if (outcome.Succeeded) confirmed.Add(text);
+                else failed.Add($"#{text}: {outcome.Error ?? "订阅失败"}");
+                RequireLiveAccount(account);
             }
-
-            progress?.Report((parsedIds.Count, parsedIds.Count, string.Empty));
         }
-        finally
-        {
-            _ugcClient.Shutdown();
-        }
+        catch (OperationCanceledException) { interruption = "订阅已停止，请在 Steam 中核对最后一项。"; }
+        catch (Exception ex) { interruption = ex.Message; }
+        finally { _ugcClient.Shutdown(); }
 
+        var ok = confirmed.Count;
+        var done = ok + failed.Count;
+        progress?.Report((done, parsedIds.Count, string.Empty));
+        var message = $"已确认订阅 {ok}/{parsedIds.Count} 项";
+        if (failed.Count > 0) message += $"，未确认 {failed.Count} 项。{string.Join("；", failed.Take(3))}";
+        if (interruption is not null) message += $"。{interruption}";
+        else if (ok == parsedIds.Count) message += "。下载进度请在 Steam 中查看。";
         return new WorkshopBatchSubscribeResult
         {
-            Success = ok > 0 && failed.Count == 0,
-            RequestedCount = parsedIds.Count,
-            SubscribedCount = ok,
-            FailedCount = failed.Count,
-            FailedDetails = failed,
-            Message = failed.Count == 0
-                ? $"已通过 Steamworks 成功订阅全部 {ok} 项工坊 MOD，Steam 客户端将同步管理其更新。"
-                : $"已订阅 {ok}/{parsedIds.Count} 项，失败 {failed.Count} 项：{string.Join("；", failed.Take(3))}",
-            Error = ok == 0 ? (failed.FirstOrDefault() ?? "批量订阅失败。") : null,
+            Success = ok == parsedIds.Count && interruption is null,
+            RequestedCount = parsedIds.Count, SubscribedCount = ok, ConfirmedIds = confirmed,
+            FailedCount = failed.Count, FailedDetails = failed,
+            Message = message, Error = interruption ?? (ok == 0 ? failed.FirstOrDefault() : null),
         };
+    }
+
+    private AccountScope RequireLiveAccount(AccountScope? expected)
+    {
+        if (_ugcClient.GetCurrentUserSteamId64() is not ulong sid || sid <= 76561197960265728UL)
+            throw new IOException("无法确认 Steam 当前登录账号，已停止操作。请登录后刷新。");
+        var text = sid.ToString(CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(expected?.SteamId64) && expected.SteamId64 != text)
+            throw new IOException("检测到 Steam 账号已切换，已停止操作。请重新扫描并核对账号。");
+        return new AccountScope { SteamId64 = text, Confidence = AccountConfidence.High, Evidence = "steamworks-live" };
     }
 
     public async Task<WorkshopUnsubscribeResult> UnsubscribeAndCleanAsync(
@@ -398,13 +445,13 @@ public sealed class SteamWorkshopUnsubscriber
         bool requireGameStopped = true,
         CancellationToken ct = default)
     {
-        if (!ulong.TryParse(workshopIdText?.Trim(), out var workshopId) || workshopId == 0)
+        if (!ulong.TryParse(workshopIdText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var workshopId) || workshopId == 0)
         {
             return Fail("无效的创意工坊 ID。");
         }
 
         // 校验 VDF 与 addonlist 时必须使用与删除路径相同的规范十进制字符串。
-        // 否则 "0555001"/"+555001" 会通过解析、按 555001 删除文件，却拿原始字符串去查 VDF/addonlist，绕过门禁。
+        // 前导零只在入口处理，后续的路径和比较都使用同一个规范编号。
         if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
         var canonicalWorkshopId = workshopId.ToString(CultureInfo.InvariantCulture);
 
@@ -420,209 +467,134 @@ public sealed class SteamWorkshopUnsubscriber
             return Fail("另一个退订操作正在进行中，请稍候。");
         }
 
-        // ==================== 阶段 1：官方 Steamworks 云端退订并等待 k_EResultOK ====================
+        // Capture file ownership before contacting Steam. Missing access prevents cleanup,
+        // but a confirmed request to unsubscribe can still be sent to the current account.
+        var snapshot = await Task.Run(() => CaptureLocalState(installation, canonicalWorkshopId, ct)).ConfigureAwait(false);
+        if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
         if (!_ugcClient.TryInit(L4D2AppId, out var initErr))
-        {
             return Fail(initErr ?? "无法连接 Steam 客户端。");
-        }
 
         var cloudConfirmed = false;
-        bool itemStateCleared = false;
-        uint lastItemState = 0;
-        AccountScope? effectiveAccount = account;
-
+        var stateCleared = false;
+        var vdfConfirmed = false;
+        var steam = string.IsNullOrWhiteSpace(steamRoot) ? installation.SteamLibraryRoot : steamRoot;
         try
         {
-            // Steamworks 实时会话返回的 SteamID64 置信度最高，始终优先于 loginusers.vdf 历史猜测
-            var liveSid64 = _ugcClient.GetCurrentUserSteamId64();
-            if (liveSid64 is ulong sid)
-            {
-                effectiveAccount = new AccountScope { SteamId64 = sid.ToString(), Confidence = AccountConfidence.High, Evidence = "steamworks-live" };
-            }
-
-            var cloudRes = await _ugcClient.UnsubscribeAndAwaitAsync(workshopId, _cloudTimeout, ct).ConfigureAwait(false);
-            if (!cloudRes.Succeeded)
-            {
-                return Fail(cloudRes.Error ?? "Steam 云端退订未确认成功，已保留本地文件。");
-            }
-
-            // 阶段 2A：必须明确观察到 Subscribed / Downloading / DownloadPending 状态位全部清零
+            var live = RequireLiveAccount(account);
+            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                return Fail("游戏正在运行，已停止退订。");
+            ct.ThrowIfCancellationRequested();
+            var cloud = await _ugcClient.UnsubscribeAndAwaitAsync(workshopId, _cloudTimeout, ct).ConfigureAwait(false);
+            if (!cloud.Succeeded) return Fail(cloud.Error ?? "未收到 Steam 退订确认，保留本地文件。");
             cloudConfirmed = true;
-            var stateSw = Stopwatch.StartNew();
-            while (true)
+
+            bool Inactive()
             {
                 ct.ThrowIfCancellationRequested();
                 _ugcClient.PumpCallbacks();
-                lastItemState = _ugcClient.GetItemState(workshopId);
-                var stillActive = (lastItemState & (ItemStateSubscribed | ItemStateDownloading | ItemStateDownloadPending)) != 0;
-                if (!stillActive)
-                {
-                    itemStateCleared = true;
-                    break;
-                }
+                RequireLiveAccount(live);
+                var bits = _ugcClient.GetItemState(workshopId);
+                return (bits & (ItemStateSubscribed | ItemStateDownloading | ItemStateDownloadPending)) == 0;
+            }
 
-                if (stateSw.Elapsed >= _itemStateTimeout)
-                {
-                    break;
-                }
-
+            var timer = Stopwatch.StartNew();
+            while (!(stateCleared = Inactive()))
+            {
+                if (timer.Elapsed >= _itemStateTimeout)
+                    throw new IOException("Steam 仍显示已订阅、正在下载或等待下载。");
                 await Task.Delay(80, ct).ConfigureAwait(false);
             }
-        }
-        catch (OperationCanceledException)
-        {
+
+            var check = await WaitForExactAccountVdfRemovalAsync(steam, live, canonicalWorkshopId, ct).ConfigureAwait(false);
+            if (!check.ConfirmedClean) throw new IOException(check.Reason);
+            if (_postVdfDelay > TimeSpan.Zero) await Task.Delay(_postVdfDelay, ct).ConfigureAwait(false);
+
+            void VerifySubscriptions()
+            {
+                stateCleared = false;
+                stateCleared = Inactive();
+                if (!stateCleared) throw new IOException("等待期间 Steam 订阅状态发生变化。");
+                var latest = _subscriptionReader.ReadForExactAccount(steam, live);
+                vdfConfirmed = latest.Found && latest.Problem is null && !latest.Items.Any(i => i.WorkshopId == canonicalWorkshopId);
+                if (!vdfConfirmed) throw new IOException("当前账号的订阅记录未能确认清除。");
+                SteamSubscriptionReader.VerifyNoOtherSubscriber(steam, latest.VdfPath!, canonicalWorkshopId);
+            }
+
+            VerifySubscriptions();
+            if (snapshot.Error is not null) throw new IOException(snapshot.Error);
+            var current = CaptureLocalState(installation, canonicalWorkshopId, ct);
+            if (current.Error is not null || snapshot.Config != current.Config ||
+                current.Files.Any(kv => !snapshot.Files.TryGetValue(kv.Key, out var stamp) || stamp != kv.Value))
+                throw new IOException("等待期间配置或文件已更改，保留现场。");
+            var doc = new AddonListReader().Read(installation.AddonListPath);
+            if (!doc.Exists || doc.Problem is not null || doc.Sha256 != snapshot.Config?.Digest)
+                throw new IOException("无法确认当前游戏配置，请重新扫描。");
+
+            var changes = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in new[] { $"{canonicalWorkshopId}.vpk", $"{canonicalWorkshopId}_dir.vpk" })
+                if (doc.Find($@"workshop\{name}") is { Enabled: true } entry) changes[entry.Key] = false;
+            var edit = new AddonListEditor().Compute(doc, changes);
+            using var transaction = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.WorkshopCleanup, requireGameStopped);
+            foreach (var pair in current.Files) transaction.Remove(pair.Key, pair.Value);
+            transaction.Commit(edit, ct, beforeManifest: VerifySubscriptions);
+
+            var note = transaction.CleanupWarning;
             return new WorkshopUnsubscribeResult
             {
-                Success = false,
-                CloudConfirmed = cloudConfirmed,
-                ItemStateCleared = false,
-                VdfConfirmedClean = false,
-                AddonListDisabled = false,
-                LocalFilesDeleted = false,
-                DeferredLocalCleanup = true,
-                CloudStatus = cloudConfirmed ? "云端已确认退订，本地清理已取消" : "操作已取消（请检查 Steam 订阅状态）",
-                AddonListStatus = "未修改",
-                LocalCleanupStatus = "已保留本地 VPK 与预览图",
-                Error = "退订操作已取消，未删除任何本地文件。",
+                Success = note is null, CloudConfirmed = true, ItemStateCleared = true, VdfConfirmedClean = true,
+                AddonListDisabled = true, LocalFilesDeleted = current.Files.Count > 0 && note is null,
+                DeferredLocalCleanup = note is not null, CloudStatus = $"Steam 已确认退订 #{canonicalWorkshopId}",
+                AddonListStatus = changes.Count > 0 ? "已停用" : "无需修改",
+                LocalCleanupStatus = note ?? (current.Files.Count == 0 ? "没有残留文件" : $"已清理 {current.Files.Count} 个文件"),
+                Message = note ?? "已确认退订并核对本地配置与文件。", Error = note,
             };
-        }
-        finally
-        {
-            _ugcClient.Shutdown();
-        }
-
-        var cloudStatus = $"云端已确认退订 #{workshopId}（请勿重复点击退订）";
-
-        // ==================== 阶段 2B：严格校验当前精确账号的 550_subscriptions.vdf ====================
-        var resolvedSteamRoot = string.IsNullOrWhiteSpace(steamRoot) ? installation.SteamLibraryRoot : steamRoot;
-        var vdfConfirmedClean = false;
-        string vdfReason;
-        try
-        {
-            (vdfConfirmedClean, vdfReason) = await WaitForExactAccountVdfRemovalAsync(
-                resolvedSteamRoot, effectiveAccount, canonicalWorkshopId, ct).ConfigureAwait(false);
-            if (itemStateCleared && vdfConfirmedClean && _postVdfDelay > TimeSpan.Zero)
-            {
-                await Task.Delay(_postVdfDelay, ct).ConfigureAwait(false);
-                // Steam 可能在等待期间重写缓存或恢复订阅，落盘前重新核对。
-                var latest = _subscriptionReader.ReadForExactAccount(resolvedSteamRoot, effectiveAccount!);
-                vdfConfirmedClean = latest.Found && string.IsNullOrEmpty(latest.Problem)
-                    && !latest.Items.Any(i => i.WorkshopId == canonicalWorkshopId);
-                if (!vdfConfirmedClean) vdfReason = "等待期间 Steam 订阅状态发生变化，已保留文件。";
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            vdfConfirmedClean = false;
-            vdfReason = "等待本地订阅状态时已取消。";
-        }
-
-        var canChange = itemStateCleared && vdfConfirmedClean && !ct.IsCancellationRequested
-            && !(requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"));
-        var (addonDisabled, addonStatus) = canChange
-            ? DisableInAddonList(installation, canonicalWorkshopId, requireGameStopped)
-            : (false, "未满足清理条件，配置未更改");
-
-        if (!itemStateCleared || !vdfConfirmedClean || !addonDisabled)
-        {
-            var reasons = new List<string>();
-            if (!itemStateCleared)
-            {
-                reasons.Add($"Steam 客户端内存状态仍未清除（state=0x{lastItemState:X}）");
-            }
-            if (!vdfConfirmedClean)
-            {
-                reasons.Add(vdfReason);
-            }
-            if (!addonDisabled)
-            {
-                reasons.Add($"addonlist.txt 停用失败（{addonStatus}）");
-            }
-
-            var combinedReason = string.Join("；", reasons);
-            return new WorkshopUnsubscribeResult
-            {
-                Success = false,
-                CloudConfirmed = true,
-                ItemStateCleared = itemStateCleared,
-                VdfConfirmedClean = vdfConfirmedClean,
-                AddonListDisabled = addonDisabled,
-                LocalFilesDeleted = false,
-                DeferredLocalCleanup = true,
-                CloudStatus = cloudStatus,
-                AddonListStatus = addonStatus,
-                LocalCleanupStatus = $"已保守保留本地 VPK 与预览图（原因：{combinedReason}）",
-                Message = $"{cloudStatus}。配置状态：{addonStatus}。为杜绝误删触发 Steam 重新拉取，已保留本地 VPK（{combinedReason}）。",
-                Error = combinedReason,
-            };
-        }
-
-
-        // ==================== 阶段 3：全部屏障确认通过，安全删除本地单文件或拆卷 VPK 与预览图 ====================
-        var deletedAny = false;
-
-        try
-        {
-            if (ct.IsCancellationRequested || (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2")))
-                throw new IOException("操作已取消或游戏已经启动，已保留本地文件。");
-            if (Directory.Exists(installation.WorkshopAddonsRoot))
-            {
-                // 精确匹配 <id>.vpk / <id>_dir.vpk / <id>_NNN.vpk，绝不按前缀误删兄弟工坊 ID
-                var matchingVpks = Directory.EnumerateFiles(installation.WorkshopAddonsRoot, $"{canonicalWorkshopId}*.vpk", SearchOption.TopDirectoryOnly)
-                    .Where(path => PrefetchInspector.IsExactWorkshopVpkFileName(Path.GetFileName(path), canonicalWorkshopId))
-                    .ToList();
-
-                foreach (var vpkPath in matchingVpks)
-                {
-                    if (File.Exists(vpkPath))
-                    {
-                        File.Delete(vpkPath);
-                        deletedAny = true;
-                    }
-                }
-
-                foreach (var previewName in new[] { $"{canonicalWorkshopId}.jpg", $"{canonicalWorkshopId}_dir.jpg" })
-                {
-                    var previewPath = Path.Combine(installation.WorkshopAddonsRoot, previewName);
-                    if (File.Exists(previewPath))
-                    {
-                        File.Delete(previewPath);
-                    }
-                }
-            }
         }
         catch (Exception ex)
         {
+            var reason = ex is OperationCanceledException ? "操作已取消，请核对 Steam 状态。" : ex.Message;
+            if (!cloudConfirmed) return Fail(reason);
             return new WorkshopUnsubscribeResult
             {
-                Success = false,
-                CloudConfirmed = true,
-                ItemStateCleared = true,
-                VdfConfirmedClean = true,
-                AddonListDisabled = true,
-                LocalFilesDeleted = false,
-                DeferredLocalCleanup = true,
-                CloudStatus = cloudStatus,
-                AddonListStatus = addonStatus,
-                LocalCleanupStatus = $"本地文件删除失败：{ex.Message}",
-                Error = $"{cloudStatus}；配置已停用，但删除本地文件失败（可能被占用）：{ex.Message}",
+                Success = false, CloudConfirmed = true, ItemStateCleared = stateCleared, VdfConfirmedClean = vdfConfirmed,
+                AddonListDisabled = false, LocalFilesDeleted = false, DeferredLocalCleanup = true,
+                CloudStatus = $"Steam 已确认退订 #{canonicalWorkshopId}",
+                AddonListStatus = "未确认更改", LocalCleanupStatus = $"本地清理已暂停。{reason}",
+                Message = $"Steam 已退订，本地清理未完成。{reason}", Error = reason,
             };
         }
+        finally { _ugcClient.Shutdown(); }
+    }
 
-        return new WorkshopUnsubscribeResult
+    private sealed record LocalState(LibraryStamp? Config, Dictionary<string, LibraryStamp> Files, string? Error);
+
+    private static LocalState CaptureLocalState(GameInstallation game, string id, CancellationToken token)
+    {
+        var files = new Dictionary<string, LibraryStamp>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            Success = true,
-            CloudConfirmed = true,
-            ItemStateCleared = true,
-            VdfConfirmedClean = true,
-            AddonListDisabled = true,
-            LocalFilesDeleted = deletedAny,
-            DeferredLocalCleanup = false,
-            CloudStatus = cloudStatus,
-            AddonListStatus = addonStatus,
-            LocalCleanupStatus = deletedAny ? "已安全删除本地 VPK 与预览图" : "本地无残留 VPK 文件",
-            Message = $"已完成三阶段确认退订 #{workshopId}：云端已退订、Steam 状态与当前账号 VDF 均已确认清除、配置已停用且本地文件已清理。",
-        };
+            var config = LibraryStamp.Read(game.AddonListPath);
+            if (config is null) return new(null, files, "缺少 addonlist.txt。");
+            foreach (var folder in new[] { game.AddonsRoot, game.WorkshopAddonsRoot })
+                if (Directory.Exists(folder) && File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("保留重定向的工坊目录。");
+            if (Directory.Exists(game.WorkshopAddonsRoot))
+            {
+                foreach (var path in Directory.EnumerateFiles(game.WorkshopAddonsRoot, id + "*"))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var name = Path.GetFileName(path);
+                    if (!PrefetchInspector.IsExactWorkshopVpkFileName(name, id)
+                        && !name.Equals(id + ".jpg", StringComparison.OrdinalIgnoreCase)
+                        && !name.Equals(id + "_dir.jpg", StringComparison.OrdinalIgnoreCase)) continue;
+                    files.Add(path, LibraryStamp.Read(path) ?? throw new IOException("工坊文件正在变动。"));
+                }
+            }
+            return new(config, files, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return new(null, files, $"无法核对本地文件。{ex.Message}");
+        }
     }
 
     private async Task<(bool ConfirmedClean, string Reason)> WaitForExactAccountVdfRemovalAsync(
@@ -665,71 +637,6 @@ public sealed class SteamWorkshopUnsubscriber
             }
 
             await Task.Delay(150, ct).ConfigureAwait(false);
-        }
-    }
-
-    private (bool Success, string Status) DisableInAddonList(GameInstallation installation, string workshopId, bool requireGameStopped)
-    {
-        try
-        {
-            var reader = new AddonListReader();
-            var doc = reader.Read(installation.AddonListPath);
-            if (!doc.Exists || doc.Problem is not null)
-            {
-                return (false, doc.Problem ?? "缺少或无法读取 addonlist.txt");
-            }
-
-            // 同时兼容单文件 workshop\<id>.vpk 与拆卷 workshop\<id>_dir.vpk
-            var candidateKeys = new[]
-            {
-                $@"workshop\{workshopId}.vpk",
-                $@"workshop\{workshopId}_dir.vpk",
-            };
-
-            var toDisable = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            var anyListed = false;
-            foreach (var key in candidateKeys)
-            {
-                var existing = doc.Find(key);
-                if (existing is null) continue;
-                anyListed = true;
-                if (existing.Enabled)
-                {
-                    toDisable[existing.Key] = false;
-                }
-            }
-
-            if (toDisable.Count == 0)
-            {
-                return (true, anyListed ? "addonlist.txt 已为停用状态" : "addonlist.txt 中未列出（无需停用）");
-            }
-
-            var edit = new AddonListEditor().Compute(doc, toDisable);
-            if (!edit.Changed)
-            {
-                return (true, "addonlist.txt 无需修改");
-            }
-
-            var res = new AddonListApplier(_workRoot).Apply(installation, edit, requireGameStopped);
-            if (!res.Success)
-            {
-                return (false, res.Error ?? "写入 addonlist.txt 失败");
-            }
-
-            var verify = reader.Read(installation.AddonListPath);
-            foreach (var key in toDisable.Keys)
-            {
-                if (verify.Find(key)?.Enabled == true)
-                {
-                    return (false, $"写入后校验发现条目 {key} 仍处于启用状态");
-                }
-            }
-
-            return (true, "addonlist.txt 已安全停用");
-        }
-        catch (Exception ex)
-        {
-            return (false, $"{ex.GetType().Name}: {ex.Message}");
         }
     }
 

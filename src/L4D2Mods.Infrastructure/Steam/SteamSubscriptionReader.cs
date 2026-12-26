@@ -21,8 +21,7 @@ public sealed record SubscriptionSnapshot
 
 /// <summary>
 /// 读取 Steam 本地订阅清单 <c>userdata/&lt;accountId32&gt;/ugc/550_subscriptions.vdf</c>。
-/// 实机已验证：即使 L4D2 处于关闭状态，玩家在 Steam 创意工坊点订阅后，
-/// Steam 会立刻更新此 VDF 文件并写入新的 publishedfileid。
+/// 本地文件可能晚于云端回调写入，缺失、歧义或读取失败时不能作为清理依据。
 /// </summary>
 public sealed class SteamSubscriptionReader
 {
@@ -35,13 +34,14 @@ public sealed class SteamSubscriptionReader
             return Empty(null, "未检测到 Steam 根目录。");
         }
 
+        if (account?.IsKnown == true) return ReadForExactAccount(steamRoot, account, appId);
         var vdfPath = ResolveSubscriptionsVdfPath(steamRoot, account, appId);
         if (vdfPath is null || !File.Exists(vdfPath))
         {
-            return Empty(vdfPath, $"未找到 {appId}_subscriptions.vdf。");
+            return Empty(vdfPath, $"找不到可唯一归属的 {appId}_subscriptions.vdf，请登录对应账号再试。");
         }
 
-        return ReadFromFile(vdfPath);
+        return ReadFromFile(vdfPath, requireValidContainer: true, expectedAppId: appId);
     }
 
     /// <summary>
@@ -67,12 +67,12 @@ public sealed class SteamSubscriptionReader
             return Empty(direct, $"当前账号 ({accountId32}) 缺少 {appId}_subscriptions.vdf。");
         }
 
-        return ReadFromFile(direct, requireValidContainer: true);
+        return ReadFromFile(direct, requireValidContainer: true, expectedAppId: appId);
     }
 
     public SubscriptionSnapshot ReadFromFile(string vdfPath) => ReadFromFile(vdfPath, false);
 
-    private static SubscriptionSnapshot ReadFromFile(string vdfPath, bool requireValidContainer)
+    private static SubscriptionSnapshot ReadFromFile(string vdfPath, bool requireValidContainer, int expectedAppId = 550)
     {
         if (!File.Exists(vdfPath))
         {
@@ -82,13 +82,21 @@ public sealed class SteamSubscriptionReader
         try
         {
             var lastWrite = File.GetLastWriteTimeUtc(vdfPath);
-            using var stream = new FileStream(vdfPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = new FileStream(vdfPath, FileMode.Open, FileAccess.Read,
+                requireValidContainer ? FileShare.Read : FileShare.ReadWrite);
             var kv = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
             var document = kv.Deserialize(stream);
             var root = document.Root;
             var nested = root.Children.Where(c => c.Key.Equals("subscriptions", StringComparison.OrdinalIgnoreCase)).ToList();
             var isRootList = string.Equals(document.Name, "subscriptions", StringComparison.OrdinalIgnoreCase);
-            if (requireValidContainer && (isRootList ? nested.Count != 0 : nested.Count != 1))
+            // Steam's app-specific file is often a flat "subscribedfiles" root with
+            // sibling metadata. Older exports use a "subscriptions" list instead.
+            var flat = string.Equals(document.Name, "subscribedfiles", StringComparison.OrdinalIgnoreCase);
+            var apps = root.Children.Where(c => c.Key.Equals("appid", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if ((flat || apps.Length > 0) && (apps.Length != 1 ||
+                apps[0].Value?.ToString() != expectedAppId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                return Empty(vdfPath, "订阅记录缺少有效的游戏编号或与当前游戏不符。");
+            if (requireValidContainer && (flat || isRootList ? nested.Count != 0 : nested.Count != 1))
                 return Empty(vdfPath, "订阅节点缺失或重复，无法确认退订。");
             var container = nested.Count > 0 ? nested[0].Value : root;
             if (requireValidContainer && container.ValueType != KVValueType.Collection)
@@ -97,11 +105,27 @@ public sealed class SteamSubscriptionReader
             var items = new List<SubscribedWorkshopItem>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
+            var fieldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var child in container.Children)
             {
                 var node = child.Value;
+                if (requireValidContainer && (!fieldNames.Add(child.Key) || node is null))
+                    return Empty(vdfPath, "订阅记录字段缺失或重复，无法确认退订。");
                 if (node is null) continue;
+                if (flat && (child.Key.Equals("appid", StringComparison.OrdinalIgnoreCase) ||
+                             child.Key.Equals("time_last_updated", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (requireValidContainer && !ulong.TryParse(node.ToString(), out _))
+                        return Empty(vdfPath, "订阅记录元数据无效。");
+                    continue;
+                }
+                if (requireValidContainer && flat &&
+                    (child.Key.Length == 0 || !child.Key.All(char.IsAsciiDigit)))
+                    return Empty(vdfPath, "订阅记录带有未识别的字段，无法确认退订。");
 
+                if (requireValidContainer && (node.ValueType != KVValueType.Collection ||
+                    node.Children.Count(c => c.Key.Equals("publishedfileid", StringComparison.OrdinalIgnoreCase)) != 1))
+                    return Empty(vdfPath, "订阅条目缺少工坊 ID 或含重复字段，无法确认退订。");
                 var id = node.Children
                     .FirstOrDefault(c => c.Key.Equals("publishedfileid", StringComparison.OrdinalIgnoreCase))
                     .Value?.ToString()?.Trim();
@@ -109,7 +133,9 @@ public sealed class SteamSubscriptionReader
                 if (requireValidContainer && (string.IsNullOrWhiteSpace(id) || !id.All(char.IsAsciiDigit)
                     || !ulong.TryParse(id, out var numericId) || numericId == 0 || id != numericId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
                     return Empty(vdfPath, "订阅记录缺少有效工坊 ID，无法确认退订。");
-                if (string.IsNullOrWhiteSpace(id) || !id.All(char.IsDigit) || !seen.Add(id))
+                if (requireValidContainer && id is not null && seen.Contains(id))
+                    return Empty(vdfPath, "订阅条目重复，无法确认退订。");
+                if (string.IsNullOrWhiteSpace(id) || !id.All(char.IsAsciiDigit) || !seen.Add(id))
                 {
                     continue;
                 }
@@ -158,24 +184,42 @@ public sealed class SteamSubscriptionReader
         {
             var accountId32 = (sid64 - SteamId64Base).ToString();
             var direct = Path.Combine(userdataDir, accountId32, "ugc", $"{appId}_subscriptions.vdf");
-            if (File.Exists(direct))
-            {
-                return direct;
-            }
+            return File.Exists(direct) ? direct : null;
         }
+        if (!string.IsNullOrWhiteSpace(account?.SteamId64)) return null;
 
-        // 2) 兜底：在 userdata 下找最近更新的 550_subscriptions.vdf
+        // Only an unambiguous, single local listing can be used for a read-only preview.
         try
         {
-            return Directory.EnumerateDirectories(userdataDir)
+            var files = Directory.EnumerateDirectories(userdataDir)
+                .Where(d => Path.GetFileName(d).All(char.IsAsciiDigit))
                 .Select(d => Path.Combine(d, "ugc", $"{appId}_subscriptions.vdf"))
-                .Where(File.Exists)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
+                .Where(File.Exists).Take(2).ToList();
+            return files.Count == 1 ? files[0] : null;
         }
         catch
         {
             return null;
+        }
+    }
+
+    // Workshop VPKs live in a shared game folder even when subscriptions are per account.
+    internal static void VerifyNoOtherSubscriber(string steamRoot, string currentVdf, string workshopId)
+    {
+        foreach (var folder in Directory.EnumerateDirectories(Path.Combine(steamRoot, "userdata")))
+        {
+            if (!Path.GetFileName(folder).All(char.IsAsciiDigit)) continue;
+            var path = Path.Combine(folder, "ugc", "550_subscriptions.vdf");
+            if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(currentVdf), StringComparison.OrdinalIgnoreCase))
+                continue;
+            try { _ = File.GetAttributes(path); }
+            catch (FileNotFoundException) { continue; }
+            catch (DirectoryNotFoundException) { continue; }
+            var other = ReadFromFile(path, requireValidContainer: true);
+            if (!other.Found || other.Problem is not null)
+                throw new IOException("其他本机账号的订阅记录无法确认，保留共用的游戏文件。");
+            if (other.Items.Any(item => item.WorkshopId == workshopId))
+                throw new IOException("其他本机账号仍订阅此项，保留共用的文件和启停配置。");
         }
     }
 

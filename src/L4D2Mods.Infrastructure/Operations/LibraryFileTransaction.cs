@@ -28,7 +28,7 @@ internal sealed record LibraryStamp(string Digest, string? Identity)
     }
 }
 
-internal enum LibraryOperation { Import, Bundle, Staging }
+internal enum LibraryOperation { Import, Bundle, Staging, WorkshopCleanup }
 internal enum LibraryStep { Prepared, FilesPlaced, ConfigApplied, ManifestApplied, Committed }
 internal sealed record LibraryChange(string Key, LibraryStamp? Before, LibraryStamp? After);
 internal sealed record LibraryJournal(
@@ -95,12 +95,13 @@ internal sealed class LibraryFileTransaction : IDisposable
 
         var segments = key.Split('/');
         var name = segments[^1];
-        if (segments.Length > 2 || (segments.Length == 2 && (segments[0] != "workshop" || _kind != LibraryOperation.Import))
+        if (segments.Length > 2 || (segments.Length == 2 && (segments[0] != "workshop" || _kind is not (LibraryOperation.Import or LibraryOperation.WorkshopCleanup)))
             || name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("..", StringComparison.Ordinal))
             throw new InvalidDataException("文件记录超出当前游戏库。");
         bool vpk = name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
         bool valid = _kind switch
         {
+            LibraryOperation.WorkshopCleanup => segments.Length == 2 && IsWorkshopPayload(name),
             LibraryOperation.Import => vpk && !SafehousePluginService.IsManagedPluginFileName(name),
             LibraryOperation.Staging => (vpk || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
                 && LocalStagingService.TryExtractWorkshopId(Path.ChangeExtension(name, ".vpk")) is not null,
@@ -117,13 +118,24 @@ internal sealed class LibraryFileTransaction : IDisposable
         return Path.Combine(dir, name);
     }
 
+    private static bool IsWorkshopPayload(string name)
+    {
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var id = stem.Split('_')[0];
+        if (!ulong.TryParse(id, out var value) || value == 0 ||
+            value.ToString(System.Globalization.CultureInfo.InvariantCulture) != id) return false;
+        return Prefetch.PrefetchInspector.IsExactWorkshopVpkFileName(name, id)
+            || name.Equals(id + ".jpg", StringComparison.OrdinalIgnoreCase)
+            || name.Equals(id + "_dir.jpg", StringComparison.OrdinalIgnoreCase);
+    }
+
     private string SidePath(string key, string role) =>
         Path.Combine(Path.GetDirectoryName(Resolve(key))!, $".l4d2mods-{_id}-{Convert.ToHexString(
             SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..16]}-{role}.tmp");
 
     private string KeyFor(string target)
     {
-        string key = _kind != LibraryOperation.Import &&
+        string key = _kind is LibraryOperation.Bundle or LibraryOperation.Staging &&
             string.Equals(Path.GetFullPath(target), Resolve(Manifest), StringComparison.OrdinalIgnoreCase)
             ? Manifest : Path.GetRelativePath(_game.AddonsRoot, target).Replace('\\', '/');
         if (!string.Equals(Path.GetFullPath(target), Resolve(key), StringComparison.OrdinalIgnoreCase)
@@ -397,7 +409,8 @@ internal sealed class LibraryFileTransaction : IDisposable
             || journal.BeforeConfig is not { Length: 64 } || journal.AfterConfig is not { Length: 64 }
             || journal.Changes is null || journal.Changes.Any(c => c is null || string.IsNullOrEmpty(c.Key)
                 || (c.Before is null && c.After is null)
-                || (journal.Kind == LibraryOperation.Import && c.Before is not null))
+                || (journal.Kind == LibraryOperation.Import && c.Before is not null)
+                || (journal.Kind == LibraryOperation.WorkshopCleanup && c.After is not null))
             || journal.Changes.Select(c => c.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != journal.Changes.Count)
             throw new InvalidDataException("跨文件操作记录已损坏，无法安全恢复。");
         return journal;
@@ -429,6 +442,7 @@ internal sealed class LibraryFileTransaction : IDisposable
                     Summary = journal.Kind switch
                     {
                         LibraryOperation.Staging => "本地工坊代理", LibraryOperation.Bundle => "外观与音效合包",
+                        LibraryOperation.WorkshopCleanup => "退订后的本地清理（不改变 Steam 订阅）",
                         _ => "联机包导入",
                     },
                 };

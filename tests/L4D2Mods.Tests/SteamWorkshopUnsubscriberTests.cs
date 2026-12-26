@@ -57,7 +57,18 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
     {
         public bool InitOk { get; init; } = true;
         public bool UnsubOk { get; init; } = true;
-        public ulong? LiveSteamId64 { get; init; }
+        public ulong? LiveSteamId64 { get; set; } = (ulong)(SteamId64Base + 123456L);
+        public bool ThrowOnState { get; init; }
+        public int CloudCalls { get; private set; }
+        public int ShutdownCalls { get; private set; }
+        public List<ulong> Sent { get; } = [];
+        public Action? OnSubscribed { get; set; }
+        public Task<UnsubscribeCallOutcome> SubscribeAndAwaitAsync(ulong id, TimeSpan timeout, CancellationToken ct)
+        {
+            Sent.Add(id);
+            OnSubscribed?.Invoke();
+            return Task.FromResult(new UnsubscribeCallOutcome { Succeeded = true });
+        }
         public Action? OnUnsubSuccess { get; init; }
         public uint StateAfterUnsub { get; init; } = 0;
 
@@ -71,6 +82,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
 
         public Task<UnsubscribeCallOutcome> UnsubscribeAndAwaitAsync(ulong workshopId, TimeSpan timeout, CancellationToken ct)
         {
+            CloudCalls++;
             if (UnsubOk)
             {
                 OnUnsubSuccess?.Invoke();
@@ -80,9 +92,9 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             return Task.FromResult(new UnsubscribeCallOutcome { Succeeded = false, Error = "EResult=Fail" });
         }
 
-        public uint GetItemState(ulong workshopId) => StateAfterUnsub;
+        public uint GetItemState(ulong workshopId) => ThrowOnState ? throw new IOException("state unavailable") : StateAfterUnsub;
         public void PumpCallbacks() { }
-        public void Shutdown() { }
+        public void Shutdown() => ShutdownCalls++;
     }
 
     [Fact]
@@ -305,5 +317,147 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.False(result.VdfConfirmedClean);
         Assert.True(File.Exists(_vpkPath));
         Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reject_missing_or_different_live_session_before_unsubscribe(bool switched)
+    {
+        var fake = new FakeUgcClient { LiveSteamId64 = switched ? (ulong)SteamId64Base + 99999UL : null };
+        var service = new SteamWorkshopUnsubscriber(fake, workRoot: _root, vdfSettleTimeout: TimeSpan.Zero);
+        var result = await service.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot,
+            TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
+        Assert.Equal(0, fake.CloudCalls);
+        Assert.Equal(1, fake.ShutdownCalls);
+        Assert.False(result.CloudConfirmed);
+        Assert.True(File.Exists(_vpkPath));
+    }
+
+    [Theory]
+    [InlineData("content")]
+    [InlineData("same-bytes")]
+    [InlineData("new-volume")]
+    [InlineData("config")]
+    [InlineData("state-failure")]
+    [InlineData("account")]
+    [InlineData("other-account")]
+    [InlineData("duplicate-field")]
+    public async Task Cloud_success_retains_an_unconfirmed_or_changed_local_copy(string change)
+    {
+        var config = _installation.AddonListPath;
+        var before = File.ReadAllText(config);
+        var original = File.ReadAllBytes(_vpkPath);
+        FakeUgcClient? fake = null;
+        fake = new FakeUgcClient
+        {
+            ThrowOnState = change == "state-failure",
+            OnUnsubSuccess = () =>
+            {
+                File.WriteAllText(_vdfPath, "\"subscriptions\" { }");
+                switch (change)
+                {
+                    case "content": File.AppendAllText(_vpkPath, "user update"); break;
+                    case "same-bytes":
+                        File.Move(_vpkPath, _vpkPath + ".original");
+                        File.WriteAllBytes(_vpkPath, original);
+                        break;
+                    case "new-volume": File.WriteAllText(Path.Combine(_installation.WorkshopAddonsRoot, "555001_001.vpk"), "volume"); break;
+                    case "config": File.AppendAllText(config, "// user edit\n"); break;
+                    case "account": fake!.LiveSteamId64 = (ulong)SteamId64Base + 44UL; break;
+                    case "other-account":
+                        var other = Directory.CreateDirectory(Path.Combine(_installation.SteamLibraryRoot, "userdata", "777", "ugc"));
+                        File.WriteAllText(Path.Combine(other.FullName, "550_subscriptions.vdf"),
+                            "\"subscriptions\" { \"0\" { \"publishedfileid\" \"555001\" } }");
+                        break;
+                    case "duplicate-field":
+                        File.WriteAllText(_vdfPath, "\"subscriptions\" { \"0\" { \"publishedfileid\" \"666\" \"publishedfileid\" \"555001\" } }");
+                        break;
+                }
+            },
+        };
+        var service = new SteamWorkshopUnsubscriber(fake, workRoot: _root, vdfSettleTimeout: TimeSpan.Zero, postVdfDelay: TimeSpan.Zero);
+        var result = await service.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot,
+            TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
+        Assert.True(result.CloudConfirmed);
+        Assert.True(result.DeferredLocalCleanup);
+        Assert.False(result.AddonListDisabled);
+        Assert.Equal(before + (change == "config" ? "// user edit\n" : ""), File.ReadAllText(config));
+        Assert.True(File.Exists(_vpkPath));
+        Assert.True(File.Exists(_jpgPath));
+        Assert.Equal(1, fake.ShutdownCalls);
+    }
+
+    [Fact]
+    public void Known_or_ambiguous_accounts_must_not_use_another_users_subscription_list()
+    {
+        var other = Directory.CreateDirectory(Path.Combine(_installation.SteamLibraryRoot, "userdata", "9999", "ugc"));
+        File.Copy(_vdfPath, Path.Combine(other.FullName, "550_subscriptions.vdf"));
+        var reader = new SteamSubscriptionReader();
+        Assert.False(reader.Read(_installation.SteamLibraryRoot).Found);
+        File.Delete(_vdfPath);
+        Assert.False(reader.Read(_installation.SteamLibraryRoot, TestAccount).Found);
+        Assert.Null(SteamSubscriptionReader.ResolveSubscriptionsVdfPath(_installation.SteamLibraryRoot, TestAccount));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reads_Steam_subscribedfiles_with_appid_numbered_entries_and_optional_local_disable(bool modern)
+    {
+        var body = "\"subscribedfiles\" { \"appid\" \"550\" \"time_last_updated\" \"1100\" " +
+            "\"0\" { \"publishedfileid\" \"555001\" \"time_subscribed\" \"1000\" " +
+            (modern ? "\"disabled_locally\" \"1\"" : "") + " } }";
+        File.WriteAllText(_vdfPath, body);
+        var snap = new SteamSubscriptionReader().ReadForExactAccount(_installation.SteamLibraryRoot, TestAccount);
+        Assert.True(snap.Found, snap.Problem);
+        var item = Assert.Single(snap.Items);
+        Assert.Equal("555001", item.WorkshopId);
+        Assert.Equal(1000, item.TimeSubscribedUnix);
+        Assert.Equal(modern, item.DisabledLocally);
+        Assert.False(new SteamSubscriptionReader().ReadForExactAccount(_installation.SteamLibraryRoot, TestAccount, 440).Found);
+    }
+
+    [Theory]
+    [InlineData("\"appid\" \"440\"")]
+    [InlineData("\"appid\" \"550\" \"appid\" \"440\"")]
+    [InlineData("\"appid\" \"550\" \"subscriptions\" { }")]
+    [InlineData("\"appid\" \"550\" \"0\" { \"invalid\" \"123\" }")]
+    [InlineData("\"appid\" \"550\" \"0\" { \"publishedfileid\" \"9\" } \"0\" { \"publishedfileid\" \"10\" }")]
+    [InlineData("\"appid\" \"550\" \"unexpected\" { \"publishedfileid\" \"123\" }")]
+    [InlineData("\"time_last_updated\" \"1100\"")]
+    public void Unsafe_subscribedfiles_data_is_not_a_cleanup_confirmation(string content)
+    {
+        File.WriteAllText(_vdfPath, "\"subscribedfiles\" { " + content + " }");
+        var snapshot = new SteamSubscriptionReader().ReadForExactAccount(_installation.SteamLibraryRoot, TestAccount);
+        Assert.False(snapshot.Found);
+        Assert.NotNull(snapshot.Problem);
+    }
+
+    [Theory]
+    [InlineData("switch")]
+    [InlineData("cancel")]
+    [InlineData("bad-input")]
+    [InlineData("missing-session")]
+    public async Task Batch_subscribe_never_continues_across_session_changes_and_preserves_confirmed_count(string mode)
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var fake = new FakeUgcClient();
+        if (mode == "missing-session") fake.LiveSteamId64 = null;
+        fake.OnSubscribed = () =>
+        {
+            if (mode == "cancel") cancel.Cancel();
+            if (mode == "switch") fake.LiveSteamId64 = (ulong)SteamId64Base + 42UL;
+        };
+        var service = new SteamWorkshopUnsubscriber(fake, workRoot: _root);
+        var result = await service.SubscribeBatchAsync(["555001", mode == "bad-input" ? "-555002" : "555002"],
+            requireGameStopped: false, ct: cancel.Token, expectedAccount: TestAccount);
+        Assert.False(result.Success);
+        var count = mode is "switch" or "cancel" ? 1 : 0;
+        Assert.Equal(count, fake.Sent.Count);
+        Assert.Equal(count, result.SubscribedCount);
+        Assert.Equal(count, result.ConfirmedIds.Count);
+        Assert.Equal(mode == "bad-input" ? 0 : 1, fake.ShutdownCalls);
+        Assert.NotNull(result.Error);
     }
 }

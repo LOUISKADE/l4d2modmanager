@@ -373,7 +373,7 @@ public sealed class BatchDProactiveFixesTests : IDisposable
     {
         public Action? OnUnsubSuccess { get; init; }
         public bool TryInit(uint appId, out string? error) { error = null; return true; }
-        public ulong? GetCurrentUserSteamId64() => null;
+        public ulong? GetCurrentUserSteamId64() => (ulong)(SteamId64Base + 654321L);
         public Task<UnsubscribeCallOutcome> UnsubscribeAndAwaitAsync(ulong workshopId, TimeSpan timeout, CancellationToken ct)
         {
             OnUnsubSuccess?.Invoke();
