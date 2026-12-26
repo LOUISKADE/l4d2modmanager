@@ -110,8 +110,22 @@ public sealed partial class MainViewModel
     public int LobbyAllModCount => _allMods.Count(m => m.DraftEnabled && m.ScopeCode == LobbyScope.All);
     public bool HasOpenConflicts => ConflictPathCount > 0;
 
+    public string EnabledComparison => HasPendingChanges
+        ? $"{EnabledModCount - PendingEnableCount + PendingDisableCount} → {EnabledModCount}"
+        : EnabledModCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
+    public string EnabledComparisonCaption => HasPendingChanges
+        ? Loc.Pick("磁盘 → 草稿", "On disk → draft") : Loc.Pick("已启用 MOD", "Enabled mods");
+    public string ConflictBasisLabel => IsDraftConflictPreviewStale
+        ? Loc.Pick("预检已过期", "Recheck draft")
+        : IsDraftConflictPreview ? Loc.Pick("草稿预检", "Draft preview")
+        : Loc.Pick("磁盘扫描", "On disk");
+    public string ConflictCountCaption => Loc.Pick($"冲突路径 · {ConflictBasisLabel}", $"Paths · {ConflictBasisLabel}");
+
     private void NotifyHomeHeroPropertiesChanged()
     {
+        OnPropertyChanged(nameof(EnabledComparison));
+        OnPropertyChanged(nameof(EnabledComparisonCaption));
+        OnPropertyChanged(nameof(ConflictCountCaption));
         OnPropertyChanged(nameof(HeroProfileTitle));
         OnPropertyChanged(nameof(HeroStatusSubtitle));
         OnPropertyChanged(nameof(InstalledPluginCount));
@@ -120,10 +134,39 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasOpenConflicts));
     }
 
-    partial void OnIsProfileEditorOpenChanged(bool value) => OnPropertyChanged(nameof(IsAnyModalOpen));
+    // The editor and export picker share row objects. Editing a loadout is a separate
+    // session: restore the export selection, filter and query on both Save and Cancel.
+    private sealed record PickerSnapshot(HashSet<string> Picked, string Query, string Filter);
+    private PickerSnapshot? _beforeEditing;
+
+    private void RememberSharePicker()
+    {
+        _beforeEditing ??= new PickerSnapshot(
+            _allMods.Where(m => m.IsPickedForProfile).Select(m => m.StableKey).ToHashSet(StringComparer.Ordinal),
+            ProfilePickerSearch, ProfilePickerFilter);
+    }
+
+    partial void OnIsProfileEditorOpenChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsAnyModalOpen));
+        if (value || _beforeEditing is not { } prior) return;
+        _beforeEditing = null;
+        _profilePickerSearchDebouncer.CancelPending();
+        _suppressFilterRefresh = true;
+        try
+        {
+            ProfilePickerSearch = prior.Query;
+            ProfilePickerFilter = prior.Filter;
+            foreach (var mod in _allMods) mod.SetPickedSilent(prior.Picked.Contains(mod.StableKey));
+        }
+        finally { _suppressFilterRefresh = false; }
+        RecalculatePickedCount();
+        ApplyProfilePickerFilter();
+    }
 
     partial void OnPendingProfileChanged(ModProfile? value)
     {
+        NotifyHomeHeroPropertiesChanged();
         OnPropertyChanged(nameof(HasPendingProfile));
         OnPropertyChanged(nameof(PendingProfileBannerText));
         OnPropertyChanged(nameof(PendingSummaryText));
@@ -131,6 +174,7 @@ public sealed partial class MainViewModel
 
     partial void OnPendingProfileDivergedChanged(bool value)
     {
+        NotifyHomeHeroPropertiesChanged();
         OnPropertyChanged(nameof(PendingProfileBannerText));
         OnPropertyChanged(nameof(PendingSummaryText));
     }
@@ -337,7 +381,10 @@ public sealed partial class MainViewModel
     private void RecalculatePickedCount()
     {
         var picked = _allMods.Where(m => m.IsPickedForProfile).ToList();
-        PickedModCount = picked.Count;
+        if (PickedModCount == picked.Count) NotifyExportSelectionSummary();
+        else PickedModCount = picked.Count;
+        if (ProfilePickerFilter == "Picked" && !_suppressFilterRefresh)
+            ApplyProfilePickerFilter();
         var bytes = picked.Sum(m => m.Mod.TotalBytes);
         PickedTotalSizeText = bytes >= 1024L * 1024 * 1024
             ? $"{bytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
@@ -352,8 +399,7 @@ public sealed partial class MainViewModel
             var isCoopEssential = !m.IsSafehousePlugin && (
                 m.ScopeCode == LobbyScope.All
                 || m.ScopeCode == LobbyScope.Host
-                || m.EffectSubtitle.Contains("地图", StringComparison.Ordinal)
-                || m.EffectSubtitle.Contains("战役", StringComparison.Ordinal));
+                || m.Mod.HasMissions || m.EffectAnalysis?.HasCampaignOrMapContent == true);
             m.SetPickedSilent(isCoopEssential);
         }
 
@@ -384,6 +430,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void OpenNewProfileEditor()
     {
+        RememberSharePicker();
         _editingProfileId = null;
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
@@ -494,6 +541,7 @@ public sealed partial class MainViewModel
     private void EditProfileInPicker(ModProfile? profile)
     {
         if (profile is null) return;
+        RememberSharePicker();
         _editingProfileId = profile.Id;
         NewProfileName = profile.Name;
         NewProfileDescription = profile.Description ?? string.Empty;

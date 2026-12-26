@@ -6,4 +6,9 @@ public partial class ShareView : System.Windows.Controls.UserControl
     {
         InitializeComponent();
     }
+
+    internal bool CyclePane() => Behaviors.WorkspaceNavigation.Cycle(WorkspaceScroll, SelectionPane, ExportPane);
+
+    private void GoToExport(object sender, System.Windows.RoutedEventArgs e) =>
+        Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, ExportPane);
 }

@@ -83,7 +83,7 @@ public sealed partial class MainViewModel
         UpdatePendingProfileDivergence();
         PendingChanges.Refresh(_allMods, RevertSingleModDraft, HasPendingProfile ? PendingProfileBannerText : null);
 
-        if (!_suppressWorkspaceAutoSave && ModLibraryDraftEngine.ShouldRefilterOnDraftChange(StatusFilter))
+        if (!_suppressWorkspaceAutoSave && (OnlyModified || ModLibraryDraftEngine.ShouldRefilterOnDraftChange(StatusFilter)))
         {
             _modSearchDebouncer.CancelPending();
             ApplyFilter();

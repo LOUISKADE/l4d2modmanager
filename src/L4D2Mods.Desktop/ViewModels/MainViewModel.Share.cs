@@ -240,6 +240,20 @@ public sealed partial class MainViewModel
 
     // ==================== EXPORT & IMPORT COMMANDS ====================
     [RelayCommand]
+    private void UnpickBrokenForExport()
+    {
+        if (IsBusy || IsProfileEditorOpen) return;
+        var removed = 0;
+        foreach (var mod in _allMods.Where(m => m.IsPickedForProfile && m.HasEffectiveProblem))
+        {
+            mod.SetPickedSilent(false);
+            removed++;
+        }
+        RecalculatePickedCount();
+        ShowToast(Loc.Pick($"本次分享已排除 {removed} 项异常内容，未更改游戏配置。", $"Excluded {removed} issues from this export. Game settings unchanged."), "info");
+    }
+
+    [RelayCommand]
     private async Task ExportCurrentProfileAsync()
     {
         if (PickedModCount == 0)
@@ -280,6 +294,12 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (ExportWithFiles && selectedKeys is not null &&
+            _allMods.Any(m => selectedKeys.Contains(m.StableKey) && m.HasEffectiveProblem))
+        {
+            ShowToast(Loc.Pick("离线包不能包含损坏或缺卷的 MOD，请先排除异常项。", "Exclude incomplete or broken mods before bundling."), "warning");
+            return;
+        }
         var installationBeforeDialog = preGuard.Installation;
         var withFiles = ExportWithFiles;
         var targetPath = _fileDialogService.PickSaveFile(

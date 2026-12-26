@@ -178,6 +178,7 @@ public sealed partial class MainViewModel
             scanCoordinator: null,
             profileStore: profileStore,
             diskSpaceProbe: null,
+            activityLog: new ActivityLogService(Path.Combine(dataDir, ActivityLogService.FileName), action => action()),
             themeService: demoThemeService,
             previewModeService: demoPreviewModeService,
             workDirectory: dataDir,

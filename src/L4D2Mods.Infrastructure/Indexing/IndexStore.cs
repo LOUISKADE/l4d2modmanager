@@ -774,7 +774,7 @@ public sealed class IndexStore : IDisposable
     {
         using var ms = new MemoryStream();
         using (var gz = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
-        using (var sw = new StreamWriter(gz, new UTF8Encoding(false), 16384, leaveOpen: true))
+        using (var sw = new StreamWriter(gz, new UTF8Encoding(false), entries.Count < 128 ? 1024 : 8192, leaveOpen: true))
         {
             foreach (var e in entries)
             {

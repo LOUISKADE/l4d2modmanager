@@ -78,10 +78,10 @@
             <!-- Center: Responsive Command Palette Trigger (Ctrl+K, flexes cleanly across narrow and ultrawide windows) -->
             <Button Grid.Column="1"
                     VerticalAlignment="Center"
-                    MinWidth="40"
+                    MinWidth="30"
                     MaxWidth="380"
                     MinHeight="24"
-                    Margin="10,4,10,4"
+                    Margin="4,4,4,4"
                     Padding="10,2"
                     Cursor="Hand"
                     FocusVisualStyle="{DynamicResource Style.FocusVisual.Ring}"

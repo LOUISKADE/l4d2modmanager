@@ -305,14 +305,14 @@
                                         Command="{Binding NavigateCommand}"
                                         CommandParameter="Mods">
                                     <StackPanel>
-                                        <TextBlock Text="{Binding EnabledModCount}"
+                                        <TextBlock Text="{Binding EnabledComparison}"
                                                    FontFamily="{DynamicResource Theme.Font.Mono}"
                                                    FontSize="{DynamicResource FontSize.Title}"
                                                    FontWeight="SemiBold"
                                                    Typography.NumeralAlignment="Tabular"
                                                    Foreground="{DynamicResource Brush.Text.Primary}" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Str.Home.MetricEnabled}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding EnabledComparisonCaption}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                                             <controls:Icon Data="{StaticResource Icon.Chevron.Right}"
                                                            Size="12"
                                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
@@ -346,7 +346,7 @@
                                                 </TextBlock.Style>
                                             </TextBlock>
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{DynamicResource Str.Home.MetricConflicts}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ConflictCountCaption}" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                                                 <controls:Icon Data="{StaticResource Icon.Chevron.Right}"
                                                                Size="12"
                                                                Foreground="{DynamicResource Brush.Text.Tertiary}"

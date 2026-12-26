@@ -91,7 +91,7 @@
         </Style>
     </UserControl.Resources>
 
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
+    <ScrollViewer x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
         <ScrollViewer.Style>
             <Style TargetType="ScrollViewer">
                 <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
@@ -107,10 +107,10 @@
             <Style TargetType="Grid">
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
-                        <Setter Property="Height" Value="730" />
+                        <Setter Property="MinHeight" Value="540" />
                     </DataTrigger>
                     <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
-                        <Setter Property="Height" Value="1320" />
+                        <Setter Property="MinHeight" Value="0" />
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
@@ -122,7 +122,7 @@
                         <Setter Property="Height" Value="*" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
-                                <Setter Property="Height" Value="530" />
+                                <Setter Property="Height" Value="Auto" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -148,7 +148,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- ==================== LEFT RAIL: OBJECT SUBJECT LIST ==================== -->
-        <Grid Grid.Column="0">
+        <Grid x:Name="SubjectsPane" Grid.Column="0">
             <Grid.Style>
                 <Style TargetType="Grid">
                     <Style.Triggers>
@@ -168,7 +168,12 @@
 
             <!-- Header -->
             <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" TextWrapping="Wrap" />
+                <DockPanel>
+                    <Button x:Name="JumpMatrix" Style="{StaticResource Style.Button}" DockPanel.Dock="Right"
+                            Visibility="{Binding IsCompactWindow, Converter={StaticResource BoolToVis}}"
+                            Content="{DynamicResource Str.Shortcuts.Matrix}" Click="GoToMatrix" Margin="8,0,0,0" />
+                    <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" TextWrapping="Wrap" />
+                </DockPanel>
                 <TextBlock Style="{StaticResource Style.Text.Muted}"
                            Text="{DynamicResource Str.Conflicts.Subtitle}"
                            TextWrapping="Wrap"
@@ -361,7 +366,7 @@
             </Border>
 
             <!-- Subject List Container + Bottom Benign Collapse Line -->
-            <Border Grid.Row="4"
+            <Border Grid.Row="4" MaxHeight="{Binding WorkspaceListMaxHeight}"
                     Style="{StaticResource Style.Border.Card}"
                     ClipToBounds="True">
                 <DockPanel LastChildFill="True">
@@ -389,7 +394,8 @@
 
                     <Grid>
                         <!-- Subject ListBox (Sticky order while staying on Conflicts page) -->
-                        <ListBox Style="{StaticResource Style.ListBox.Flat}"
+                        <ListBox Style="{StaticResource Style.ListBox.Flat}" MinHeight="100"
+                                 AutomationProperties.Name="{DynamicResource Str.Conflicts.Title}"
                                  ItemContainerStyle="{StaticResource Style.ListBoxItem.Subject}"
                                  ItemsSource="{Binding FilteredConflictSubjects}"
                                  SelectedItem="{Binding SelectedConflictSubject}"
@@ -537,7 +543,7 @@
         </Grid>
 
         <!-- ==================== RIGHT STAGE: MIX MATRIX WORKSPACE ==================== -->
-        <Grid>
+        <Grid x:Name="MatrixPane">
             <Grid.Style>
                 <Style TargetType="Grid">
                     <Setter Property="Grid.Column" Value="2" />
@@ -546,7 +552,7 @@
                             <Setter Property="Grid.Row" Value="1" />
                             <Setter Property="Grid.Column" Value="0" />
                             <Setter Property="Grid.ColumnSpan" Value="3" />
-                            <Setter Property="Height" Value="756" />
+                            <Setter Property="MinHeight" Value="180" />
                             <Setter Property="Margin" Value="0,16,0,0" />
                         </DataTrigger>
                     </Style.Triggers>
@@ -599,9 +605,17 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <ScrollViewer Grid.Row="0"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.Style>
+                        <Style TargetType="ScrollViewer">
+                            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                                    <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ScrollViewer.Style>
                 <StackPanel>
                 <!-- Subject Header & Top Actions -->
                 <DockPanel Margin="0,0,0,10">

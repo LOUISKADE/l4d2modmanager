@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Automation.Peers;
+using System.Windows.Input;
+using L4D2Mods.Desktop.Behaviors;
 using System.Windows.Automation.Provider;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -644,6 +646,11 @@ public sealed class Phase3ExternalReviewRegressionTests
             var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
             using var data = scope;
             var window = NewHiddenWindow(vm);
+            // A Canvas is an unconstrained layout host. The real HWND may be narrower
+            // than 1920 DIPs on this monitor. Render its actual WPF content, not the HWND clip.
+            var viewport = (FrameworkElement)window.Content;
+            window.Content = null;
+            window.Content = new Canvas { Children = { viewport } };
             var previousFont = vm.FontScalePercent;
             var previousLanguage = vm.CurrentLanguage;
             try
@@ -653,20 +660,33 @@ public sealed class Phase3ExternalReviewRegressionTests
                 foreach (var (wide, high, scale, language) in new[]
                 {
                     (780,520,140,"zh-CN"), (1024,640,125,"en-US"), (1360,820,100,"zh-CN"),
-                    (780,520,140,"en-US"), (1600,900,110,"zh-CN")
+                    (780,520,140,"en-US"), (1600,900,110,"zh-CN"),
+                    (1366,768,100,"zh-CN"), (1920,1080,85,"en-US"), (1366,768,140,"en-US"),
+                    (780,520,85,"zh-CN"), (1920,1080,140,"zh-CN")
                 })
                 {
                     if (string.IsNullOrEmpty(dir) && wide != 780) continue;
                     window.Width = wide;
                     window.Height = high;
+                    viewport.Width = wide;
+                    viewport.Height = high;
                     vm.SelectLanguageCommand.Execute(language);
                     vm.FontScalePercent = scale;
                     foreach (var section in new[] { "Home", "Mods", "Conflicts", "Profiles", "Diagnostics" })
                     {
                         await SelectPage(window, section);
                         Assert.Equal(section, vm.ActiveSection);
-                        var root = (FrameworkElement)window.Content;
+                        var root = viewport;
                         Assert.True(root.ActualWidth > 0 && root.ActualHeight > 0);
+                        // WPF limits the HWND to the monitor. Explicitly arrange the content at
+                        // the requested DIP dimensions so larger snapshots have no empty margins.
+                        if (root.ActualWidth != wide || root.ActualHeight != high)
+                        {
+                            vm.UpdateViewportSize(wide, high);
+                            root.Measure(new Size(wide, high));
+                            root.Arrange(new Rect(0, 0, wide, high));
+                            root.UpdateLayout();
+                        }
                         if (section == "Mods")
                         {
                             var list = Visuals<ListBox>(root).First(l => l.Name == "ModListBox" && l.IsVisible);
@@ -684,8 +704,17 @@ public sealed class Phase3ExternalReviewRegressionTests
                         window.UpdateLayout();
                         void Capture(string label)
                         {
+                            vm.UpdateViewportSize(wide, high);
+                            root.Measure(new Size(wide, high));
+                            root.Arrange(new Rect(0, 0, wide, high));
+                            root.UpdateLayout();
+                            Assert.Equal(wide, root.ActualWidth);
+                            Assert.Equal(high, root.ActualHeight);
                             var bitmap = new RenderTargetBitmap(wide, high, 96, 96, PixelFormats.Pbgra32);
                             bitmap.Render(root);
+                            var edge = new byte[4];
+                            bitmap.CopyPixels(new Int32Rect(wide - 4, high / 2, 1, 1), edge, 4, 0);
+                            Assert.True(edge[3] > 0, $"Clipped right edge: {label}");
                             var encoder = new PngBitmapEncoder();
                             encoder.Frames.Add(BitmapFrame.Create(bitmap));
                             using var image = File.Create(Path.Combine(dir, label + ".png"));
@@ -707,9 +736,10 @@ public sealed class Phase3ExternalReviewRegressionTests
                         }
                         if (section == "Conflicts" && vm.IsCompactWindow)
                         {
-                            var outer = Visuals<ScrollViewer>(root).First(x => x.IsVisible && x.ScrollableHeight > 650);
-                            outer.ScrollToVerticalOffset(546);
+                            var outer = Visuals<ScrollViewer>(root).First(x => x.IsVisible && x.Name == "WorkspaceScroll");
+                            Assert.True(window.TryNavigateWorkspace(Key.F6, ModifierKeys.None));
                             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            Assert.True(outer.VerticalOffset > 0);
                             Capture(name + "-matrix");
                             outer.ScrollToTop();
                         }
@@ -733,6 +763,16 @@ public sealed class Phase3ExternalReviewRegressionTests
                         }
                         if (section == "Profiles")
                         {
+                            if (vm.IsShareStacked)
+                            {
+                                var jump = Visuals<Button>(root).First(b => b.IsVisible && b.Name == "JumpExport");
+                                ((IInvokeProvider)new ButtonAutomationPeer(jump)).Invoke();
+                                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                                var outer = Visuals<ScrollViewer>(root).First(x => x.IsVisible && x.Name == "WorkspaceScroll");
+                                Assert.True(outer.VerticalOffset > 0);
+                                Capture(name + "-export");
+                                outer.ScrollToTop();
+                            }
                             vm.ShareSubTab = "Import";
                             await Task.Delay(260);
                             Capture(name + "-import");
@@ -740,6 +780,8 @@ public sealed class Phase3ExternalReviewRegressionTests
                         }
                         if (section == "Diagnostics")
                         {
+                            var switcher = Visuals<CheckBox>(root).First(b => b.Name == "AutoSyncSwitch");
+                            Assert.False(switcher.IsChecked);
                             var jump = Visuals<Button>(root).First(b => b.IsVisible && b.Tag is FrameworkElement { Name: "HealthSection" });
                             ((IInvokeProvider)new ButtonAutomationPeer(jump)).Invoke();
                             await Task.Delay(260);
@@ -832,6 +874,132 @@ public sealed class Phase3ExternalReviewRegressionTests
                 Assert.All(vm.FilteredMods, m => Assert.True(m.HasRemoteUpdate));
             }
             finally { vm.ShutdownOnExit(); scope.Dispose(); }
+        });
+    }
+
+    [Fact]
+    public void Nested_lists_only_pass_wheel_to_an_outer_view_when_their_edge_is_reached()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var child = new Border { Height = 600 };
+            var inner = new ScrollViewer { Content = child, Height = 180 };
+            var outer = new ScrollViewer { Content = new StackPanel { Children = { inner, new Border { Height = 400 } } } };
+            var window = new Window { Width = 480, Height = 340, WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false, Content = outer };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                Assert.Null(WorkspaceNavigation.ScrollParent(child, -120));
+                inner.ScrollToBottom();
+                window.UpdateLayout();
+                Assert.Same(outer, WorkspaceNavigation.ScrollParent(child, -120));
+                Assert.Null(WorkspaceNavigation.ScrollParent(child, 120));
+                outer.ScrollToBottom();
+                inner.ScrollToTop();
+                window.UpdateLayout();
+                Assert.Same(outer, WorkspaceNavigation.ScrollParent(child, 120));
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public void Navigation_shortcuts_and_F6_respect_modal_focus_and_restore_the_list()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(24);
+            using var data = scope;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                window.Width = 780;
+                window.Height = 520;
+                window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.True(window.TryNavigateWorkspace(Key.D2, ModifierKeys.Control));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal("Mods", vm.ActiveSection);
+                Assert.False(vm.IsLibraryDrawerOpen);
+                Assert.True(window.TryNavigateWorkspace(Key.F6, ModifierKeys.None));
+                Assert.True(vm.IsLibraryDrawerOpen);
+                Assert.True(window.TryNavigateWorkspace(Key.F6, ModifierKeys.Shift));
+                Assert.False(vm.IsLibraryDrawerOpen);
+                vm.ToggleCommandPaletteCommand.Execute(null);
+                Assert.False(window.TryNavigateWorkspace(Key.D5, ModifierKeys.Control));
+                Assert.Equal("Mods", vm.ActiveSection);
+                vm.Palette.Close();
+                Assert.True(window.TryNavigateWorkspace(Key.NumPad5, ModifierKeys.Control));
+                Assert.Equal("Diagnostics", vm.ActiveSection);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Saving_or_cancelling_the_editor_preserves_share_state(bool save)
+    {
+        StaTestRunner.Run(() =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(24);
+            using var data = scope;
+            try
+            {
+                vm.ClearAllPickedForProfileCommand.Execute(null);
+                var selected = vm.FilteredMods[1];
+                selected.IsPickedForProfile = true;
+                vm.ProfilePickerSearch = selected.DisplayName;
+                vm.ProfilePickerFilter = "Picked";
+                vm.OpenNewProfileEditorCommand.Execute(null);
+                Assert.True(vm.IsProfileEditorOpen);
+                vm.NewProfileName = "Temporary loadout";
+                vm.PickFromCurrentEnabledCommand.Execute(null);
+                if (save) vm.SavePickedAsProfileCommand.Execute(null);
+                else vm.CloseTopModal();
+                Assert.False(vm.IsProfileEditorOpen);
+                Assert.Equal(1, vm.PickedModCount);
+                Assert.Equal("Picked", vm.ProfilePickerFilter);
+                Assert.Equal(selected.DisplayName, vm.ProfilePickerSearch);
+                Assert.Same(selected, Assert.Single(vm.ProfilePickerMods));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Changed_filter_and_share_exclusions_do_not_edit_disk_or_other_selections()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
+            using var data = scope;
+            try
+            {
+                var disk = vm.FilteredMods.Count(m => m.DiskEnabled);
+                Assert.Equal($"{disk} → {vm.EnabledModCount}", vm.EnabledComparison);
+                var broken = vm.FilteredMods.First(m => m.HasEffectiveProblem);
+                broken.IsPickedForProfile = true;
+                var before = vm.PickedModCount;
+                var problems = vm.PickedBrokenModCount;
+                var pending = vm.PendingChangeCount;
+                vm.UnpickBrokenForExportCommand.Execute(null);
+                Assert.False(broken.IsPickedForProfile);
+                Assert.Equal(before - problems, vm.PickedModCount);
+                Assert.Equal(pending, vm.PendingChangeCount);
+                vm.OnlyModified = true;
+                Assert.Equal(pending, vm.FilteredMods.Count);
+                Assert.All(vm.FilteredMods, item => Assert.True(item.IsModified));
+                vm.DiscardDraftCommand.Execute(null);
+                Assert.Empty(vm.FilteredMods);
+                Assert.Equal(disk.ToString(), vm.EnabledComparison);
+                vm.ClearFiltersCommand.Execute(null);
+                Assert.Equal(120, vm.FilteredMods.Count);
+            }
+            finally { vm.ShutdownOnExit(); }
         });
     }
 }

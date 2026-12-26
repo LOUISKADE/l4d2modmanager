@@ -353,4 +353,9 @@
     <sys:String x:Key="Str.Diag.AutoSync">Automatic Workshop sync</sys:String>
     <sys:String x:Key="Str.Diag.AutoSyncDetail">Allow scans to request mod details from Steam using Workshop IDs. When off, scans only read local data. Manual sync stays available.</sys:String>
     <sys:String x:Key="Str.Diag.FullReport">Full report with logs…</sys:String>
+    <sys:String x:Key="Str.Shortcuts.Matrix">Mix matrix  F6</sys:String>
+    <sys:String x:Key="Str.Shortcuts.Export">Review &amp; export  F6</sys:String>
+    <sys:String x:Key="Str.Lib.OnlyModified">Changed in this draft</sys:String>
+    <sys:String x:Key="Str.Lib.OnlyUnlisted">Not listed in addonlist.txt</sys:String>
+    <sys:String x:Key="Str.Share.ExcludeBroken">Exclude broken items</sys:String>
 </ResourceDictionary>

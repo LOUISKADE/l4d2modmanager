@@ -80,7 +80,7 @@
                         Margin="2,0"
                         Command="{Binding LaunchGameCommand}"
                         IsEnabled="{Binding CanLaunchGame}"
-                        AutomationProperties.Name="启动求生之路 2（F9）"
+                        AutomationProperties.Name="{DynamicResource Str.Nav.LaunchGame}" AutomationProperties.AcceleratorKey="F9"
                         ToolTip="调用 Steam 启动 Left 4 Dead 2（快捷键 F9）">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -157,7 +157,7 @@
             <ScrollViewer Margin="0,0,0,8" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <TextBlock Text="{DynamicResource Str.Nav.SectionNav}"
+                <TextBlock Text="{DynamicResource Str.Nav.SectionNav}" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}"
                            Style="{StaticResource Style.Text.SectionLabel}"
                            Margin="10,4,10,6" />
 
@@ -165,7 +165,9 @@
                 <RadioButton Style="{StaticResource Style.Radio.Nav}"
                              GroupName="MainNav"
                              Margin="0,1"
-                             AutomationProperties.Name="导航：方案"
+                             AutomationProperties.Name="{DynamicResource Str.Nav.Loadouts}"
+                             AutomationProperties.AcceleratorKey="Ctrl+1"
+                             ToolTip="Ctrl+1"
                              IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter=Home, Mode=TwoWay}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -192,7 +194,9 @@
                 <RadioButton Style="{StaticResource Style.Radio.Nav}"
                              GroupName="MainNav"
                              Margin="0,1"
-                             AutomationProperties.Name="导航：附加内容"
+                             AutomationProperties.Name="{DynamicResource Str.Nav.Library}"
+                             AutomationProperties.AcceleratorKey="Ctrl+2"
+                             ToolTip="Ctrl+2"
                              IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter=Mods, Mode=TwoWay}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -219,7 +223,9 @@
                 <RadioButton Style="{StaticResource Style.Radio.Nav}"
                              GroupName="MainNav"
                              Margin="0,1"
-                             AutomationProperties.Name="导航：冲突混搭"
+                             AutomationProperties.Name="{DynamicResource Str.Nav.Conflicts}"
+                             AutomationProperties.AcceleratorKey="Ctrl+3"
+                             ToolTip="Ctrl+3"
                              IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter=Conflicts, Mode=TwoWay}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -253,7 +259,9 @@
                 <RadioButton Style="{StaticResource Style.Radio.Nav}"
                              GroupName="MainNav"
                              Margin="0,1"
-                             AutomationProperties.Name="导航：联机分享"
+                             AutomationProperties.Name="{DynamicResource Str.Nav.Share}"
+                             AutomationProperties.AcceleratorKey="Ctrl+4"
+                             ToolTip="Ctrl+4"
                              IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter=Profiles, Mode=TwoWay}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -272,7 +280,9 @@
                 <RadioButton Style="{StaticResource Style.Radio.Nav}"
                              GroupName="MainNav"
                              Margin="0,1"
-                             AutomationProperties.Name="导航：插件与诊断"
+                             AutomationProperties.Name="{DynamicResource Str.Nav.Diagnostics}"
+                             AutomationProperties.AcceleratorKey="Ctrl+5"
+                             ToolTip="Ctrl+5"
                              IsChecked="{Binding ActiveSection, Converter={StaticResource EqToBool}, ConverterParameter=Diagnostics, Mode=TwoWay}">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -287,10 +297,10 @@
                     </Grid>
                 </RadioButton>
 
-                <Separator Margin="8,12" />
+                <Separator Margin="8,6" />
 
                 <!-- Workshop Sync Utility -->
-                <TextBlock Text="{DynamicResource Str.Nav.SectionWorkshop}"
+                <TextBlock Text="{DynamicResource Str.Nav.SectionWorkshop}" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}"
                            Style="{StaticResource Style.Text.SectionLabel}"
                            Margin="10,0,10,6" />
 
@@ -300,7 +310,7 @@
                         Padding="10,4"
                         Command="{Binding SyncWorkshopMetadataCommand}"
                         IsEnabled="{Binding IsNotBusy}"
-                        AutomationProperties.Name="同步创意工坊名称与检查更新"
+                        AutomationProperties.Name="{DynamicResource Str.Nav.SyncWorkshop}"
                         ToolTip="从 Steam 创意工坊拉取真实名称、简介并检查远端更新">
                     <Grid>
                         <Grid.ColumnDefinitions>

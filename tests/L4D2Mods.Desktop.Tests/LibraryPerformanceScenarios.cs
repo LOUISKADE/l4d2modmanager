@@ -38,6 +38,8 @@ public sealed class LibraryPerformanceScenarios
         foreach (var count in full ? new[] { 100, 500, 2000 } : new[] { 30 })
         {
             var root = Directory.CreateTempSubdirectory("l4d2-synthetic-");
+            var windows = new List<WeakReference>();
+            var models = new List<WeakReference>();
             try
             {
                 var game = new GameInstallation
@@ -53,12 +55,24 @@ public sealed class LibraryPerformanceScenarios
                     var database = Path.Combine(root.FullName, $"scan-{run}.db");
                     StaTestRunner.Run(() =>
                     {
-                        var task = RunAsync(game, database, count, run, csv);
+                        var task = RunAsync(game, database, count, run, csv, windows, models);
                         var frame = new DispatcherFrame();
                         _ = task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
                         Dispatcher.PushFrame(frame);
                         task.GetAwaiter().GetResult();
                     });
+                }
+                if (full)
+                {
+                    // Outside timed work, distinguish a high allocation rate from retained windows.
+                    for (int pass = 0; pass < 3; pass++)
+                    {
+                        StaTestRunner.Run(() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle));
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
+                    File.AppendAllText(csv! + ".lifetime.txt",
+                        $"mods={count} windows={windows.Count(w => w.IsAlive)} models={models.Count(m => m.IsAlive)} managed={GC.GetTotalMemory(true)}\n");
                 }
             }
             finally { root.Delete(true); }
@@ -91,7 +105,7 @@ public sealed class LibraryPerformanceScenarios
         return null;
     }
 
-    private static async Task RunAsync(GameInstallation game, string db, int count, int run, string? csv)
+    private static async Task RunAsync(GameInstallation game, string db, int count, int run, string? csv, List<WeakReference> windows, List<WeakReference> models)
     {
         var vm = new MainViewModel(null, detectGame: _ => new GameDetectionResult
         {
@@ -106,6 +120,8 @@ public sealed class LibraryPerformanceScenarios
             Width = 1366, Height = 768, WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false,
         };
+        windows.Add(new WeakReference(window));
+        models.Add(new WeakReference(vm));
         try
         {
             var sw = Stopwatch.StartNew();

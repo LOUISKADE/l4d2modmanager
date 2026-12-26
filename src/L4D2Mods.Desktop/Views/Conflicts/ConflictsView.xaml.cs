@@ -22,4 +22,9 @@ public partial class ConflictsView : System.Windows.Controls.UserControl
             BindingOperations.GetBindingExpression(toggle, ToggleButton.IsCheckedProperty)?.UpdateTarget();
         }
     }
+
+    internal bool CyclePane() => Behaviors.WorkspaceNavigation.Cycle(WorkspaceScroll, SubjectsPane, MatrixPane);
+
+    private void GoToMatrix(object sender, RoutedEventArgs e) =>
+        Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, MatrixPane);
 }

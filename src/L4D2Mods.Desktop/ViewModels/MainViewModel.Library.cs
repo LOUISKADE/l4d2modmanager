@@ -19,6 +19,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _scopeFilter = "All";  // All | all | personal | review
     [ObservableProperty] private bool _onlyConflicts;
     [ObservableProperty] private bool _onlyHasUpdate;
+    [ObservableProperty] private bool _onlyModified;
+    [ObservableProperty] private bool _onlyUnlisted;
     [ObservableProperty] private bool _isLibraryDrawerOpen = true;
 
     public bool HasSelectedMod => SelectedMod is not null;
@@ -27,7 +29,7 @@ public sealed partial class MainViewModel
     public bool HasActiveExtraFilters =>
         !string.Equals(SourceFilter, "All", StringComparison.OrdinalIgnoreCase)
         || OnlyConflicts
-        || OnlyHasUpdate;
+        || OnlyHasUpdate || OnlyModified || OnlyUnlisted || ScopeFilter != "All";
 
     partial void OnSelectedModChanged(ModItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedMod));
 
@@ -353,8 +355,20 @@ public sealed partial class MainViewModel
         ApplyFilter();
     }
 
+    partial void OnOnlyModifiedChanged(bool value) => RefreshExtraFilters();
+    partial void OnOnlyUnlistedChanged(bool value) => RefreshExtraFilters();
+
+    private void RefreshExtraFilters()
+    {
+        OnPropertyChanged(nameof(HasActiveExtraFilters));
+        if (_suppressFilterRefresh) return;
+        _modSearchDebouncer.CancelPending();
+        ApplyFilter();
+    }
+
     partial void OnScopeFilterChanged(string value)
     {
+        OnPropertyChanged(nameof(HasActiveExtraFilters));
         if (_suppressFilterRefresh) return;
         _modSearchDebouncer.CancelPending();
         ApplyFilter();
@@ -394,6 +408,8 @@ public sealed partial class MainViewModel
             ScopeFilter = "All";
             OnlyConflicts = false;
             OnlyHasUpdate = false;
+            OnlyModified = false;
+            OnlyUnlisted = false;
         }
         finally
         {
@@ -418,6 +434,7 @@ public sealed partial class MainViewModel
 
         foreach (var mod in _allMods)
         {
+            if (OnlyModified && !mod.IsModified || OnlyUnlisted && mod.Mod.Enabled.HasValue) continue;
             var projection = new ModFilterProjection(
                 mod.StableKey,
                 mod.DisplayName,

@@ -118,6 +118,9 @@ public sealed partial class MainViewModel
     public bool IsCompactWindow => _viewportWidth < 1120.0 || EffectiveViewportWidth < 1040.0;
     public bool IsUltraCompactWindow => _viewportWidth < 940.0 || EffectiveViewportWidth < 880.0;
     public bool UseCompactWorkspace => IsCompactWindow || _viewportHeight < 650;
+    public double WorkspaceListMaxHeight => UseCompactWorkspace
+        ? Math.Clamp(Math.Round(_viewportHeight * 0.56), 250, 620)
+        : double.PositiveInfinity;
     public bool IsShortWindow => _viewportHeight < 660;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
     public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning;
@@ -233,6 +236,7 @@ public sealed partial class MainViewModel
             IsLibraryDrawerOpen = !_drawerCompact && _wideDrawerOpen;
         }
         OnPropertyChanged(nameof(UseCompactWorkspace));
+        OnPropertyChanged(nameof(WorkspaceListMaxHeight));
         OnPropertyChanged(nameof(IsShortWindow));
         OnPropertyChanged(nameof(StackModBadges));
         OnPropertyChanged(nameof(ViewportWidth));

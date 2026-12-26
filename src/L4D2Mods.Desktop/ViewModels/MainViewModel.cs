@@ -914,6 +914,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void StopBackgroundWork()
     {
+        ((System.Collections.Specialized.INotifyCollectionChanged)Activity.Items).CollectionChanged -= OnActivityItemsChanged;
+        PropertyChanged -= OnShellAndHomeDependencyChanged;
+        Confirm.OpenStateChanged -= OnShellChildModalStateChanged;
+        Palette.OpenStateChanged -= OnShellChildModalStateChanged;
         CancelAutomaticSync();
         StopGameMonitor();
         (Activity as ActivityLogService)?.Dispose();

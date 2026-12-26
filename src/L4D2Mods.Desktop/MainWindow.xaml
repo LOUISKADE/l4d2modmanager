@@ -134,6 +134,13 @@
                                             <DataTrigger Binding="{Binding ShouldShowPendingDock}" Value="True">
                                                 <Setter Property="Margin" Value="0,0,0,80" />
                                             </DataTrigger>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding ShouldShowPendingDock}" Value="True" />
+                                                    <Condition Binding="{Binding IsCompactWindow}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Margin" Value="0,0,0,91" />
+                                            </MultiDataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Grid.Style>
@@ -141,23 +148,33 @@
                                 <home:HomeView Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Home}" />
                                 <library:LibraryView x:Name="LibraryViewHost"
                                                      Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Mods}" />
-                                <conflicts:ConflictsView Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Conflicts}" />
-                                <share:ShareView Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Profiles}" />
-                                <diagnostics:DiagnosticsView Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Diagnostics}" />
+                                <conflicts:ConflictsView x:Name="ConflictWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Conflicts}" />
+                                <share:ShareView x:Name="ShareWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Profiles}" />
+                                <diagnostics:DiagnosticsView x:Name="SettingsWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Diagnostics}" />
                             </Grid>
                         </Grid>
 
                         <!-- Floating Pending Draft & Apply Receipt Dock (Elevation3, 0 Effect) -->
                         <shell:PendingDock Panel.ZIndex="20"
                                            HorizontalAlignment="Center"
-                                           VerticalAlignment="Bottom" />
+                                           VerticalAlignment="Bottom">
+                            <shell:PendingDock.Style>
+                                <Style TargetType="shell:PendingDock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                            <Setter Property="Margin" Value="0,0,0,17" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </shell:PendingDock.Style>
+                        </shell:PendingDock>
 
                         <!-- Subtle Non-Intrusive Workspace Attribution Watermark -->
                         <TextBlock x:Name="WorkspaceWatermarkText"
                                    Panel.ZIndex="18"
                                    HorizontalAlignment="Right"
                                    VerticalAlignment="Bottom"
-                                   Margin="0,0,18,10"
+                                   Margin="0,0,18,3"
                                    Text="{Binding WatermarkStampText}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{DynamicResource FontSize.Caption}"

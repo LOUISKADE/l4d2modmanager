@@ -353,4 +353,9 @@
     <sys:String x:Key="Str.Diag.AutoSync">自动同步工坊信息</sys:String>
     <sys:String x:Key="Str.Diag.AutoSyncDetail">开启后，扫描时会向 Steam 查询工坊编号和更新。关闭后仅使用本地缓存，仍可手动同步。</sys:String>
     <sys:String x:Key="Str.Diag.FullReport">完整报告（含日志）…</sys:String>
+    <sys:String x:Key="Str.Shortcuts.Matrix">查看矩阵  F6</sys:String>
+    <sys:String x:Key="Str.Shortcuts.Export">核对与导出  F6</sys:String>
+    <sys:String x:Key="Str.Lib.OnlyModified">仅显示本次更改</sys:String>
+    <sys:String x:Key="Str.Lib.OnlyUnlisted">尚未登记至游戏配置</sys:String>
+    <sys:String x:Key="Str.Share.ExcludeBroken">从本次分享排除异常项</sys:String>
 </ResourceDictionary>

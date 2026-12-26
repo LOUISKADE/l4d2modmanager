@@ -5,7 +5,7 @@
              xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
+    <ScrollViewer x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
         <ScrollViewer.Style>
             <Style TargetType="ScrollViewer">
                 <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
@@ -17,26 +17,6 @@
             </Style>
         </ScrollViewer.Style>
     <Grid Margin="24,20,24,16">
-        <Grid.Style>
-            <Style TargetType="Grid">
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
-                        <Setter Property="Height" Value="740" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding IsShareStacked}" Value="True">
-                        <Setter Property="Height" Value="1220" />
-                    </DataTrigger>
-                    <MultiDataTrigger>
-                        <MultiDataTrigger.Conditions>
-                            <Condition Binding="{Binding UseCompactWorkspace}" Value="True" />
-                            <Condition Binding="{Binding ShareSubTab}" Value="Import" />
-                        </MultiDataTrigger.Conditions>
-                        <Setter Property="Height" Value="Auto" />
-                        <Setter Property="MinHeight" Value="500" />
-                    </MultiDataTrigger>
-                </Style.Triggers>
-            </Style>
-        </Grid.Style>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -95,7 +75,7 @@
                             <Setter Property="Height" Value="0" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsShareStacked}" Value="True">
-                                    <Setter Property="Height" Value="*" />
+                                    <Setter Property="Height" Value="Auto" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -131,7 +111,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Step 1: 选定打包范围（左侧/顶部紧凑虚拟化选择器） -->
-            <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
+            <Border x:Name="SelectionPane" Grid.Row="0" Grid.Column="0" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
                 <Grid>
                     <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -139,6 +119,9 @@
                             IsHitTestVisible="False" />
                     <DockPanel Margin="16,14,16,14" LastChildFill="True">
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <Button x:Name="JumpExport" Click="GoToExport" Style="{StaticResource Style.Button}"
+                                    Content="{DynamicResource Str.Shortcuts.Export}" HorizontalAlignment="Left"
+                                    Visibility="{Binding IsShareStacked, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8" />
                             <!-- Step 1 Header -->
                             <DockPanel Margin="0,0,0,10">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -256,9 +239,11 @@
                             </DockPanel>
                         </StackPanel>
 
-                        <!-- Pixel-Virtualized Picker List (No Outer ScrollViewer) -->
+                        <!-- Keep the picker virtualized when the outer workspace scrolls. -->
                         <Border Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True">
-                            <ListBox Style="{StaticResource Style.ListBox.Flat}"
+                            <ListBox Style="{StaticResource Style.ListBox.Flat}" MinHeight="120"
+                                     MaxHeight="{Binding WorkspaceListMaxHeight}"
+                                     AutomationProperties.Name="{DynamicResource Str.Share.Step1Title}"
                                      ItemsSource="{Binding ProfilePickerMods}"
                                      ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
                                 <ListBox.ItemTemplate>
@@ -285,14 +270,12 @@
                                                             Source="{Binding PreviewPath}"
                                                             Margin="0,0,10,0" />
 
-                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                <TextBlock Text="{Binding DisplayName}"
-                                                           Style="{StaticResource Style.Text.Body}"
-                                                           TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding EffectSubtitle}"
-                                                           Style="{StaticResource Style.Text.Muted}"
-                                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                           TextWrapping="Wrap" />
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,5,10,5">
+                                                <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}"
+                                                           Style="{StaticResource Style.Text.Body}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding EffectSubtitle}" ToolTip="{Binding EffectSubtitle}"
+                                                           Style="{StaticResource Style.Text.Muted}" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource Brush.Text.Secondary}" />
                                             </StackPanel>
 
                                             <ctrl:Badge Grid.Column="3"
@@ -320,7 +303,7 @@
             </Border>
 
             <!-- Steps 2 & 3: 核对预估、打包方式与生成交付（窄屏自动折叠至下方） -->
-            <Border ClipToBounds="True">
+            <Border x:Name="ExportPane" ClipToBounds="True">
                 <Border.Style>
                     <Style TargetType="{x:Type Border}" BasedOn="{StaticResource Style.Border.Card}">
                         <Setter Property="Grid.Row" Value="0" />
@@ -441,6 +424,11 @@
                                     </Border>
                                 </StackPanel>
                             </Border>
+
+                            <Button Style="{StaticResource Style.Button}" Margin="0,0,0,12" HorizontalAlignment="Left"
+                                    Content="{DynamicResource Str.Share.ExcludeBroken}"
+                                    Visibility="{Binding HasPickedBrokenMods, Converter={StaticResource BoolToVis}}"
+                                    Command="{Binding UnpickBrokenForExportCommand}" />
 
                             <!-- Pack Name Input -->
                             <TextBlock Text="{DynamicResource Str.Share.PackNameLabel}" Style="{StaticResource Style.Text.Muted}" Margin="0,0,0,5" />
@@ -744,15 +732,6 @@
                 <DockPanel Margin="18,16,18,16"
                            LastChildFill="True"
                            Visibility="{Binding HasLoadedPack, Converter={StaticResource BoolToVis}}">
-                    <DockPanel.Style>
-                        <Style TargetType="DockPanel">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
-                                    <Setter Property="Height" Value="840" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DockPanel.Style>
                     <!-- Top Loaded Summary + Grouped Counters -->
                     <StackPanel DockPanel.Dock="Top">
                         <DockPanel Margin="0,0,0,8">
@@ -987,7 +966,8 @@
 
                     <!-- Pixel-Virtualized Import Items List -->
                     <Border Margin="0,12,0,0" Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True">
-                        <ListBox Style="{StaticResource Style.ListBox.Flat}"
+                        <ListBox Style="{StaticResource Style.ListBox.Flat}" MinHeight="110"
+                                 MaxHeight="{Binding WorkspaceListMaxHeight}" AutomationProperties.Name="{DynamicResource Str.Share.TabImport}"
                                  ItemsSource="{Binding ImportItems}"
                                  ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
                             <ListBox.ItemTemplate>

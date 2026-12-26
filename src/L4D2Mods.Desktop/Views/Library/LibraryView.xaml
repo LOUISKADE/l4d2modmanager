@@ -230,7 +230,8 @@
                        AllowsTransparency="True"
                        PopupAnimation="Fade">
                     <ContentControl Style="{StaticResource Style.Elevation2}" Margin="6">
-                        <StackPanel Width="244" Margin="14,12">
+                        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Width="284" Margin="14,12">
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
                                        Text="{DynamicResource Str.Lib.SourceLabel}"
                                        Margin="0,0,0,8" />
@@ -260,6 +261,12 @@
                                        Text="{DynamicResource Str.Lib.QuickConditions}"
                                        Margin="0,0,0,8" />
                             <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                      Content="{DynamicResource Str.Lib.OnlyModified}"
+                                      IsChecked="{Binding OnlyModified}" Margin="0,0,0,8" />
+                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
+                                      Content="{DynamicResource Str.Lib.OnlyUnlisted}"
+                                      IsChecked="{Binding OnlyUnlisted}" Margin="0,0,0,8" />
+                            <CheckBox Style="{StaticResource Style.CheckBox.Box}"
                                       Content="{DynamicResource Str.Lib.OnlyConflicts}"
                                       IsChecked="{Binding OnlyConflicts}"
                                       Margin="0,0,0,8" />
@@ -277,6 +284,7 @@
                                     Content="{DynamicResource Str.Lib.ClearFilters}"
                                     Command="{Binding ClearFiltersCommand}" />
                         </StackPanel>
+                        </ScrollViewer>
                     </ContentControl>
                 </Popup>
             </Grid>
@@ -344,7 +352,7 @@
                     </Border>
 
                     <!-- Virtualized Compact Mod Rows (Adaptive MinHeight + Clean Text Wrapping) -->
-                    <ListBox x:Name="ModListBox"
+                    <ListBox x:Name="ModListBox" AutomationProperties.Name="{DynamicResource Str.Lib.Title}"
                              Grid.Row="1"
                              Style="{StaticResource Style.ListBox.Flat}"
                              ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}"
@@ -493,7 +501,7 @@
             </Border>
 
             <!-- Right Collapsible Adaptive Inspector Drawer -->
-            <Border ClipToBounds="True"
+            <Border x:Name="InspectorPane" ClipToBounds="True"
                     Visibility="{Binding IsLibraryDrawerOpen, Converter={StaticResource BoolToVis}}">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource Style.Border.Card}">

@@ -33,6 +33,7 @@ public partial class MainWindow : Window
         DataContext = _vm;
 
         _dpiService.Attach(this);
+        PreviewMouseWheel += Behaviors.WorkspaceNavigation.ForwardWheel;
         _vm.PreviewModeService.AttachWindow(this);
 
         FitToWorkArea();
@@ -46,7 +47,7 @@ public partial class MainWindow : Window
         StateChanged += OnWindowStateChanged;
         DpiChanged += (_, _) => UpdateMaximizeStateVisual();
         _vm.PropertyChanged += OnViewModelPropertyChanged;
-        _vm.CrashPopupRequested += () => Dispatcher.Invoke(RestoreWindow);
+        _vm.CrashPopupRequested += OnCrashPopupRequested;
         Loaded += async (_, _) =>
         {
             _vm.UpdateViewportSize(ActualWidth, ActualHeight);
@@ -60,10 +61,18 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _vm.PropertyChanged -= OnViewModelPropertyChanged;
+            _vm.CrashPopupRequested -= OnCrashPopupRequested;
+            PreviewMouseWheel -= Behaviors.WorkspaceNavigation.ForwardWheel;
             (_vm.Activity as ActivityLogService)?.FlushNow();
             _vm.ShutdownOnExit();
             DisposeTrayIcon();
         };
+    }
+
+    private void OnCrashPopupRequested()
+    {
+        if (!Dispatcher.HasShutdownStarted) Dispatcher.Invoke(RestoreWindow);
     }
 
     private void VerifyAttributionAndWatermarks()
@@ -448,8 +457,43 @@ public partial class MainWindow : Window
         }
     }
 
+    internal bool TryNavigateWorkspace(Key key, ModifierKeys modifiers)
+    {
+        if (_vm.IsAnyModalOpen) return false;
+        if (modifiers == ModifierKeys.Control)
+        {
+            var page = key switch
+            {
+                Key.D1 or Key.NumPad1 => "Home",
+                Key.D2 or Key.NumPad2 => "Mods",
+                Key.D3 or Key.NumPad3 => "Conflicts",
+                Key.D4 or Key.NumPad4 => "Profiles",
+                Key.D5 or Key.NumPad5 => "Diagnostics",
+                _ => null,
+            };
+            if (page is null) return false;
+            _vm.ActiveSection = page;
+            return true;
+        }
+
+        if (key != Key.F6 || modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return false;
+        return _vm.ActiveSection switch
+        {
+            "Conflicts" => ConflictWorkspace.CyclePane(),
+            "Profiles" => ShareWorkspace.CyclePane(),
+            "Diagnostics" => SettingsWorkspace.CyclePane(),
+            "Mods" => LibraryViewHost.CyclePane(),
+            _ => false,
+        };
+    }
+
     private void OnWindowPreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
+        if (TryNavigateWorkspace(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (_vm.IsAnyModalOpen)
         {
             // 遮罩期间仅放行 Esc 逐层关模态（及命令面板开启时再次 Ctrl+K 收起），阻断其余全局快捷键

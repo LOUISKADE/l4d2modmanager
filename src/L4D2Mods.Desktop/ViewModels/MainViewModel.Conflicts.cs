@@ -185,6 +185,7 @@ public sealed partial class MainViewModel
         var presentation = _previewCoordinator.BuildBannerPresentation();
         IsDraftConflictPreview = _previewCoordinator.IsDraftPreviewActive;
         IsDraftConflictPreviewStale = presentation.IsStaleDraftPreview;
+        OnPropertyChanged(nameof(ConflictCountCaption));
         UncheckedConflictModCount = _previewCoordinator.UncheckedModCount;
         HasConflictReportBanner = presentation.IsVisible;
         ConflictReportBannerText = presentation.Text;
