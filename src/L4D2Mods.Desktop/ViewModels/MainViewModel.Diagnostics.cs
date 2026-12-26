@@ -866,7 +866,12 @@ public sealed partial class MainViewModel
     private void CloseCrashDialog() => IsCrashDialogOpen = false;
 
     [RelayCommand]
-    private async Task ExportLatestCrashReportAsync()
+    private Task ExportLatestCrashReportAsync() => ExportCrashAsync(false);
+
+    [RelayCommand]
+    private Task ExportFullCrashReportAsync() => ExportCrashAsync(true);
+
+    private async Task ExportCrashAsync(bool includePrivateDetails)
     {
         if (LatestCrashReport is null)
         {
@@ -879,17 +884,33 @@ public sealed partial class MainViewModel
         }
 
         var report = LatestCrashReport;
+        if (includePrivateDetails)
+        {
+            var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+            {
+                Title = Loc.Pick("导出含原始日志的完整报告？", "Export a report with raw logs?"),
+                Message = Loc.Pick("压缩包可能包含电脑用户名、本机路径、Steam 账号、MOD 名称和聊天内容。仅在本机排查时使用，分享前请检查。",
+                    "Raw logs can contain usernames, paths, Steam IDs, mod names and chat. Review the files before sharing."),
+                PrimaryButtonText = Loc.Pick("导出完整报告", "Export full report"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel,
+                Tone = Tone.Pending,
+            });
+            if (choice != ConfirmResult.Primary) return;
+        }
         var targetPath = _fileDialogService.PickSaveFile(
-            title: "导出 L4D2 崩溃诊断报告包 (.zip)",
-            defaultFileName: $"{report.ReportId}.zip",
+            title: includePrivateDetails ? Loc.Pick("导出完整报告", "Export full report") : Loc.Pick("导出脱敏报告", "Export redacted report"),
+            defaultFileName: includePrivateDetails ? "safehouse-full-private.zip" : "safehouse-diagnostic.zip",
             filter: "诊断报告压缩包 (*.zip)|*.zip");
 
         if (string.IsNullOrWhiteSpace(targetPath)) return;
 
         try
         {
-            await Task.Run(() => _crashAnalyzer.ExportReportZip(report, targetPath));
-            ShowToast($"报错诊断包已导出：{Path.GetFileName(targetPath)}（内含诊断摘要、console.log 与启用 MOD 清单）", "success");
+            await Task.Run(() => _crashAnalyzer.ExportReportZip(report, targetPath, includePrivateDetails));
+            ShowToast(includePrivateDetails
+                ? Loc.Pick("已导出含原始日志的报告，分享前请检查隐私。", "Full report saved. Check it for private information before sharing.")
+                : Loc.Pick("已导出脱敏报告，不含原始日志和文件路径。", "Redacted report saved without raw logs or file paths."), "success");
         }
         catch (Exception ex)
         {
@@ -905,7 +926,7 @@ public sealed partial class MainViewModel
         {
             var text = _crashAnalyzer.FormatPlainTextSummary(LatestCrashReport);
             _shellService.SetClipboardText(text);
-            ShowToast("已复制完整诊断摘要到剪贴板，可直接粘贴发给朋友或 AI 排查。", "success");
+            ShowToast(Loc.Pick("已复制脱敏摘要，不含日志、路径及 MOD 名称。", "Redacted summary copied without logs, paths or mod names."), "success");
         }
         catch (Exception ex)
         {

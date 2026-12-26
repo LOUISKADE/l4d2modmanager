@@ -155,6 +155,8 @@ public sealed partial class MainViewModel : ObservableObject
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
             : Path.GetFullPath(workDirectory);
+        _syncPreferences = new UiPreferencesStore(Path.Combine(_workDirectory, UiPreferencesStore.FileName));
+        _autoSyncWorkshop = _syncPreferences.Load().AutoSyncWorkshop;
         _pluginService = new SafehousePluginService(_workDirectory);
         _localStagingService = new LocalStagingService(_workDirectory);
         _vpkBundleService = new VpkBundleService(_workDirectory);
@@ -330,6 +332,7 @@ public sealed partial class MainViewModel : ObservableObject
         _previewCoordinator.CancelActivePreview();
         CancelActiveWhitelistRefresh();
         _conflictRebuildCoordinator.CancelActive();
+        CancelAutomaticSync();
         var lease = BeginBusy("load-index", "正在定位 Left 4 Dead 2 安装与索引库…");
         StatusLine = "正在扫描…";
 
@@ -703,7 +706,7 @@ public sealed partial class MainViewModel : ObservableObject
             // 后续外网工坊同步与 D 通道待预下载检测转入后台异步执行，避免弱网/无代理时卡住首屏转圈。
             EndBusy(ref lease);
 
-            if (triggerBackgroundWorkshopSync)
+            if (triggerBackgroundWorkshopSync && AutoSyncWorkshop)
             {
                 var missingMetaIds = _allMods
                     .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy)
@@ -876,18 +879,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        StopGameMonitor();
-        (Activity as ActivityLogService)?.Dispose();
-        CancelActiveWhitelistRefresh();
-        FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
-        BackgroundService.DetachThemeService();
-        LocalizationService.LanguageChanged -= OnLanguageChanged;
-        FontScaleService.FontScaleChanged -= OnFontScaleChanged;
-        _modSearchDebouncer.Dispose();
-        _conflictSearchDebouncer.Dispose();
-        _profilePickerSearchDebouncer.Dispose();
-        _conflictRebuildCoordinator.Dispose();
-        _watchController.BatchReady -= OnAddonWatchBatchReady;
+        StopBackgroundWork();
 
         try
         {
@@ -907,7 +899,23 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        StopBackgroundWork();
+
+        try
+        {
+            Task.Run(() => _watchController.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // 退出清理兜底
+        }
+    }
+
+    private void StopBackgroundWork()
+    {
+        CancelAutomaticSync();
         StopGameMonitor();
+        (Activity as ActivityLogService)?.Dispose();
         CancelActiveWhitelistRefresh();
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();
@@ -918,14 +926,5 @@ public sealed partial class MainViewModel : ObservableObject
         _profilePickerSearchDebouncer.Dispose();
         _conflictRebuildCoordinator.Dispose();
         _watchController.BatchReady -= OnAddonWatchBatchReady;
-
-        try
-        {
-            Task.Run(() => _watchController.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
-        }
-        catch
-        {
-            // 退出清理兜底
-        }
     }
 }

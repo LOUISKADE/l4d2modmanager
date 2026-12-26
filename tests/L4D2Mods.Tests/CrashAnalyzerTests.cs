@@ -77,7 +77,7 @@ public sealed class CrashAnalyzerTests : IDisposable
 
         // 导出 PCL2 风格诊断 ZIP 包
         var zipPath = Path.Combine(_root, "diag.zip");
-        analyzer.ExportReportZip(report, zipPath);
+        analyzer.ExportReportZip(report, zipPath, includePrivateDetails: true);
         Assert.True(File.Exists(zipPath));
 
         using var zip = ZipFile.OpenRead(zipPath);
@@ -132,5 +132,38 @@ public sealed class CrashAnalyzerTests : IDisposable
 
         Assert.Equal("engine.dll", parsed.Module);
         Assert.Equal("0xc0000005", parsed.ExceptionCode);
+    }
+
+    [Fact]
+    public void Default_export_and_clipboard_omit_private_values_even_in_derived_fields()
+    {
+        var analyzer = new CrashAnalyzer(Path.Combine(_root, "reports"));
+        const string sensitive = @"C:\Users\Example\steam\76561198000000123\notes";
+        var report = new CrashDiagnosisReport
+        {
+            ReportId = sensitive, CapturedUtc = DateTimeOffset.UtcNow, IsAbnormalExit = true,
+            PrimaryCauseTitle = sensitive, PrimaryCauseExplanation = sensitive, SuggestedAction = sensitive,
+            EnabledModNames = [sensitive], KeyErrorLines = [sensitive], ConsoleLogTail = [sensitive],
+            FaultingModule = sensitive, FaultingExceptionCode = sensitive, LatestMdmpPath = sensitive,
+            ConsoleLogPath = sensitive, PeakWorkingSetMb = double.NaN,
+            SuspectMods = [new CrashSuspectMod { StableKey = sensitive, DisplayName = sensitive,
+                Reason = sensitive, MatchedPaths = [sensitive] }],
+        };
+        var path = Path.Combine(_root, "share.zip");
+        analyzer.ExportReportZip(report, path);
+        using var zip = ZipFile.OpenRead(path);
+        Assert.Equal(2, zip.Entries.Count);
+        Assert.Null(zip.GetEntry("02-console-tail.log"));
+        Assert.Null(zip.GetEntry("03-enabled-mods.txt"));
+        var all = analyzer.FormatPlainTextSummary(report);
+        foreach (var entry in zip.Entries)
+        {
+            using var reader = new StreamReader(entry.Open());
+            all += reader.ReadToEnd();
+        }
+        Assert.Contains("脱敏", all);
+        foreach (var token in new[] { "Example", "76561198000000123", "notes", "Users", "ConsoleLog", "StableKey" })
+            Assert.DoesNotContain(token, all);
+        Assert.Throws<IOException>(() => analyzer.ExportReportZip(report, _installation.AddonListPath));
     }
 }

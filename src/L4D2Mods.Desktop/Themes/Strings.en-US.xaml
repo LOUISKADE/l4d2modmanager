@@ -269,8 +269,8 @@
     <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">Auto-enable official diagnostic logs on launch (-condebug -conclearlog)</sys:String>
     <sys:String x:Key="Str.Diag.ScanLogsBtn">Scan Logs</sys:String>
     <sys:String x:Key="Str.Diag.ViewReportBtn">Full Report</sys:String>
-    <sys:String x:Key="Str.Diag.ExportCrashZipBtn">Export Report (.zip)</sys:String>
-    <sys:String x:Key="Str.Diag.CopySummaryBtn">Copy Summary</sys:String>
+    <sys:String x:Key="Str.Diag.ExportCrashZipBtn">Export redacted report</sys:String>
+    <sys:String x:Key="Str.Diag.CopySummaryBtn">Copy redacted summary</sys:String>
     <sys:String x:Key="Str.Diag.CapabilitiesTitle">Runtime Environment Readiness</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">Live Diagnostic Logs</sys:String>
     <sys:String x:Key="Str.Diag.AttributionBadge">Free &amp; Open Source</sys:String>
@@ -309,12 +309,12 @@
     <sys:String x:Key="Str.Modal.CountSeparator" xml:space="preserve"> · </sys:String>
     <sys:String x:Key="Str.Modal.CrashTitle" xml:space="preserve">Crash &amp; runtime report</sys:String>
     <sys:String x:Key="Str.Modal.Id" xml:space="preserve">ID </sys:String>
-    <sys:String x:Key="Str.Modal.Export" xml:space="preserve">Export diagnostics (.zip)</sys:String>
-    <sys:String x:Key="Str.Modal.ExportInfo" xml:space="preserve">The archive includes a summary, the end of console.log, and your enabled mods.</sys:String>
+    <sys:String x:Key="Str.Modal.Export">Export redacted report</sys:String>
+    <sys:String x:Key="Str.Modal.ExportInfo">Redacted reports omit accounts, paths, mod names and logs. Check full reports before sharing.</sys:String>
     <sys:String x:Key="Str.Modal.Matched" xml:space="preserve">Mods matching the resource paths in the log</sys:String>
     <sys:String x:Key="Str.Modal.Required" xml:space="preserve">Name (required)</sys:String>
     <sys:String x:Key="Str.Modal.Purpose" xml:space="preserve">Use</sys:String>
-    <sys:String x:Key="Str.Modal.Copy" xml:space="preserve">Copy summary</sys:String>
+    <sys:String x:Key="Str.Modal.Copy">Copy redacted summary</sys:String>
     <sys:String x:Key="Str.Modal.Recover" xml:space="preserve">Recover eligible items</sys:String>
     <sys:String x:Key="Str.Modal.RecoveryHelp" xml:space="preserve">After confirmation, files are locked and checked again. Changed files are preserved. Cancel leaves files untouched.</sys:String>
     <sys:String x:Key="Str.Modal.RecoveryTitle" xml:space="preserve">Unfinished operations found</sys:String>
@@ -350,4 +350,7 @@
     <sys:String x:Key="Str.Action.Enter">Enter Run</sys:String>
     <sys:String x:Key="Str.Action.Escape">Esc Close</sys:String>
     <sys:String x:Key="Str.Action.Subscribe">Subscribe to missing items</sys:String>
+    <sys:String x:Key="Str.Diag.AutoSync">Automatic Workshop sync</sys:String>
+    <sys:String x:Key="Str.Diag.AutoSyncDetail">Allow scans to request mod details from Steam using Workshop IDs. When off, scans only read local data. Manual sync stays available.</sys:String>
+    <sys:String x:Key="Str.Diag.FullReport">Full report with logs…</sys:String>
 </ResourceDictionary>

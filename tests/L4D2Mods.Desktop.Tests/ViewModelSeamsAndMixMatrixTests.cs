@@ -442,7 +442,8 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         vm.LatestCrashReport = CreateDummyCrashReport();
         vm.CopyCrashSummaryCommand.Execute(null);
         Assert.Single(env.Shell.ClipboardTexts);
-        Assert.Contains("TEST-CRASH-001", env.Shell.ClipboardTexts[0]);
+        Assert.Contains("脱敏", env.Shell.ClipboardTexts[0]);
+        Assert.DoesNotContain("TEST-CRASH-001", env.Shell.ClipboardTexts[0]);
 
         // 3) IFileDialogService：ChooseGameFolder / PickPackToImport
         env.FileDialog.NextFolder = null;
@@ -520,6 +521,7 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         public required string ModCVpkPath { get; init; }
 
         public int WorkshopFetchCallCount;
+        public Func<CancellationToken, Task<WorkshopSyncResult>>? FetchOverride { get; set; }
 
         public WorkshopSyncResult NextWorkshopSyncResult { get; set; } = new()
         {
@@ -641,10 +643,10 @@ public sealed class ViewModelSeamsAndMixMatrixTests
                 recoveryService: null,
                 watchController: new NoOpWatchController(),
                 searchDebounceDelay: TimeSpan.Zero,
-                fetchWorkshopMetadata: (_, _) =>
+                fetchWorkshopMetadata: (_, ct) =>
                 {
                     Interlocked.Increment(ref envRef!.WorkshopFetchCallCount);
-                    return Task.FromResult(envRef.NextWorkshopSyncResult);
+                    return envRef.FetchOverride?.Invoke(ct) ?? Task.FromResult(envRef.NextWorkshopSyncResult);
                 },
                 scanCoordinator: new IsolatedScanCoordinator(dbPath),
                 profileStore: profileStore,
@@ -653,7 +655,8 @@ public sealed class ViewModelSeamsAndMixMatrixTests
                 shellService: shell,
                 fileDialogService: fileDialog,
                 activityLog: activity,
-                overrideService: overrideService);
+                overrideService: overrideService,
+                workDirectory: Path.Combine(root, "state"));
 
             envRef = new IsolatedTestEnv
             {
@@ -794,5 +797,92 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         public Task StopAsync() => Task.CompletedTask;
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Workshop_scans_are_local_until_enabled_and_manual_sync_still_works()
+    {
+        using var env = IsolatedTestEnv.CreateThreeWayAk47();
+        var vm = env.ViewModel;
+        try
+        {
+            Assert.False(vm.AutoSyncWorkshop);
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+            await vm.RefreshAllAsync();
+            Assert.Equal(0, env.WorkshopFetchCallCount);
+            var settings = new UiPreferencesStore(Path.Combine(env.RootDir, "state", UiPreferencesStore.FileName));
+            vm.AutoSyncWorkshop = true;
+            Assert.True(settings.Load().AutoSyncWorkshop);
+            await vm.RefreshAllAsync();
+            Assert.True(env.WorkshopFetchCallCount > 0);
+            vm.AutoSyncWorkshop = false;
+            Assert.False(settings.Load().AutoSyncWorkshop);
+            var calls = env.WorkshopFetchCallCount;
+            await vm.RefreshAllAsync();
+            Assert.Equal(calls, env.WorkshopFetchCallCount);
+            await vm.SyncWorkshopMetadataCommand.ExecuteAsync(null);
+            Assert.True(env.WorkshopFetchCallCount > calls);
+            var restarted = new MainViewModel(null, workDirectory: Path.Combine(env.RootDir, "state"));
+            try { Assert.False(restarted.AutoSyncWorkshop); }
+            finally { restarted.ShutdownOnExit(); }
+        }
+        finally { vm.ShutdownOnExit(); }
+    }
+
+    [Fact]
+    public async Task Export_full_report_requires_opt_in_for_each_file_and_redacted_export_does_not()
+    {
+        using var env = IsolatedTestEnv.CreateThreeWayAk47();
+        var vm = env.ViewModel;
+        try
+        {
+            vm.LatestCrashReport = CreateDummyCrashReport();
+            var safe = Path.Combine(env.RootDir, "safe.zip");
+            env.FileDialog.NextSaveFile = safe;
+            await vm.ExportLatestCrashReportCommand.ExecuteAsync(null);
+            Assert.Empty(env.Dialog.Requests);
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(safe)) Assert.Equal(2, zip.Entries.Count);
+            var full = Path.Combine(env.RootDir, "full.zip");
+            env.FileDialog.NextSaveFile = full;
+            env.Dialog.Responder = _ => ConfirmResult.Cancel;
+            await vm.ExportFullCrashReportCommand.ExecuteAsync(null);
+            Assert.False(File.Exists(full));
+            Assert.Equal(ConfirmDefaultFocus.Cancel, Assert.Single(env.Dialog.Requests).EffectiveDefaultFocus);
+            env.Dialog.Responder = _ => ConfirmResult.Primary;
+            await vm.ExportFullCrashReportCommand.ExecuteAsync(null);
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(full)) Assert.NotNull(zip.GetEntry("02-console-tail.log"));
+            Assert.Equal(2, env.Dialog.Requests.Count);
+        }
+        finally { vm.ShutdownOnExit(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disabling_or_exiting_cancels_running_automatic_sync(bool shutdown)
+    {
+        using var env = IsolatedTestEnv.CreateThreeWayAk47();
+        var vm = env.ViewModel;
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        env.FetchOverride = async token =>
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(20), token); }
+            finally { if (token.IsCancellationRequested) stopped.TrySetResult(); }
+            return env.NextWorkshopSyncResult;
+        };
+        try
+        {
+            vm.AutoSyncWorkshop = true;
+            var restarted = new MainViewModel(null, workDirectory: Path.Combine(env.RootDir, "state"));
+            try { Assert.True(restarted.AutoSyncWorkshop); }
+            finally { restarted.ShutdownOnExit(); }
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+            Assert.Equal(1, env.WorkshopFetchCallCount);
+            if (shutdown) vm.ShutdownOnExit();
+            else vm.AutoSyncWorkshop = false;
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            Assert.False(vm.HasBackgroundIssue);
+        }
+        finally { vm.ShutdownOnExit(); }
     }
 }

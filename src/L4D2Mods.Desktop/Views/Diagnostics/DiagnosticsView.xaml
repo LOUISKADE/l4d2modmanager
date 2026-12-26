@@ -86,6 +86,24 @@
                             </DockPanel>
                         </Border>
 
+                        <Border Padding="16,12"
+                                BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                BorderThickness="{DynamicResource Dpi.Hairline.Top}">
+                            <DockPanel>
+                                <CheckBox x:Name="AutoSyncSwitch" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                          Style="{StaticResource Style.CheckBox.Switch}"
+                                          AutomationProperties.Name="{DynamicResource Str.Diag.AutoSync}"
+                                          ToolTip="{DynamicResource Str.Diag.AutoSyncDetail}"
+                                          Margin="18,0,2,0" IsChecked="{Binding AutoSyncWorkshop, Mode=TwoWay}" />
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold"
+                                               Text="{DynamicResource Str.Diag.AutoSync}" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,4,0,0"
+                                               Text="{DynamicResource Str.Diag.AutoSyncDetail}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Row 0.5: Live Custom Font Size Scale (v3.5, 85%-140% + Presets + Live Typography Preview) -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                 BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -1324,6 +1342,12 @@
                                             </Button>
                                         </WrapPanel>
 
+                                        <TextBlock Text="{DynamicResource Str.Modal.ExportInfo}" Margin="0,0,0,6"
+                                                   TextWrapping="Wrap" Style="{StaticResource Style.Text.Caption}" />
+                                        <Button Style="{StaticResource Style.Button.Ghost}" HorizontalAlignment="Left"
+                                                Content="{DynamicResource Str.Diag.FullReport}"
+                                                Command="{Binding ExportFullCrashReportCommand}"
+                                                Visibility="{Binding HasLatestCrashReport, Converter={StaticResource BoolToVis}}" />
                                         <!-- Collapsible Raw Log -->
                                         <Border Margin="0,6,0,0"
                                                 Padding="10,8"

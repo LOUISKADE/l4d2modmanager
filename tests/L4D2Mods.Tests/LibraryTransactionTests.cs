@@ -196,4 +196,3 @@ public sealed class LibraryTransactionTests : IDisposable
         Assert.Null(new AddonListReader().Read(Config).Find("personal.vpk"));
     }
 }
-

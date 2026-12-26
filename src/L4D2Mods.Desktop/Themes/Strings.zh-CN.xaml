@@ -269,8 +269,8 @@
     <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">启动游戏时自动开启官方诊断日志 (-condebug -conclearlog +developer 1)</sys:String>
     <sys:String x:Key="Str.Diag.ScanLogsBtn">扫描当前日志</sys:String>
     <sys:String x:Key="Str.Diag.ViewReportBtn">查看完整报告</sys:String>
-    <sys:String x:Key="Str.Diag.ExportCrashZipBtn">导出诊断包 (.zip)</sys:String>
-    <sys:String x:Key="Str.Diag.CopySummaryBtn">复制摘要</sys:String>
+    <sys:String x:Key="Str.Diag.ExportCrashZipBtn">导出脱敏报告</sys:String>
+    <sys:String x:Key="Str.Diag.CopySummaryBtn">复制脱敏摘要</sys:String>
     <sys:String x:Key="Str.Diag.CapabilitiesTitle">运行环境就绪状态</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">实时诊断日志</sys:String>
     <sys:String x:Key="Str.Diag.AttributionBadge">正版免费</sys:String>
@@ -309,12 +309,12 @@
     <sys:String x:Key="Str.Modal.CountSeparator" xml:space="preserve"> 项 · </sys:String>
     <sys:String x:Key="Str.Modal.CrashTitle" xml:space="preserve">崩溃与运行诊断报告</sys:String>
     <sys:String x:Key="Str.Modal.Id" xml:space="preserve">编号 </sys:String>
-    <sys:String x:Key="Str.Modal.Export" xml:space="preserve">导出完整诊断包 (.zip)</sys:String>
-    <sys:String x:Key="Str.Modal.ExportInfo" xml:space="preserve">导出压缩包内含诊断摘要、console.log 尾部与启用 MOD 清单。</sys:String>
+    <sys:String x:Key="Str.Modal.Export">导出脱敏报告</sys:String>
+    <sys:String x:Key="Str.Modal.ExportInfo">默认省略账号、路径、MOD 名称和日志。完整报告仅供本机排查，分享前请检查内容。</sys:String>
     <sys:String x:Key="Str.Modal.Matched" xml:space="preserve">反查到的嫌疑 MOD（报错资源路径命中以下包内文件）</sys:String>
     <sys:String x:Key="Str.Modal.Required" xml:space="preserve">方案名称（必填）</sys:String>
     <sys:String x:Key="Str.Modal.Purpose" xml:space="preserve">方案用途</sys:String>
-    <sys:String x:Key="Str.Modal.Copy" xml:space="preserve">复制诊断摘要</sys:String>
+    <sys:String x:Key="Str.Modal.Copy">复制脱敏摘要</sys:String>
     <sys:String x:Key="Str.Modal.Recover" xml:space="preserve">恢复全部可安全恢复项</sys:String>
     <sys:String x:Key="Str.Modal.RecoveryHelp" xml:space="preserve">仅在您确认后重新加锁并实时复核 SHA-256；外部改动与损坏记录绝不自动覆盖，取消不会改动磁盘。</sys:String>
     <sys:String x:Key="Str.Modal.RecoveryTitle" xml:space="preserve">启动只读体检 · 发现未完成的操作记录</sys:String>
@@ -350,4 +350,7 @@
     <sys:String x:Key="Str.Action.Enter">Enter 执行</sys:String>
     <sys:String x:Key="Str.Action.Escape">Esc 关闭</sys:String>
     <sys:String x:Key="Str.Action.Subscribe">Steam 一键订阅缺失项</sys:String>
+    <sys:String x:Key="Str.Diag.AutoSync">自动同步工坊信息</sys:String>
+    <sys:String x:Key="Str.Diag.AutoSyncDetail">开启后，扫描时会向 Steam 查询工坊编号和更新。关闭后仅使用本地缓存，仍可手动同步。</sys:String>
+    <sys:String x:Key="Str.Diag.FullReport">完整报告（含日志）…</sys:String>
 </ResourceDictionary>

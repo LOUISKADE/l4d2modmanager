@@ -25,7 +25,8 @@ public sealed record UiPreferences(
     int BackgroundBlurRadius = 0,
     string BackgroundStretch = "UniformToFill",
     string Language = "zh-CN",
-    int FontScalePercent = FontScaleService.DefaultPercent);
+    int FontScalePercent = FontScaleService.DefaultPercent,
+    bool AutoSyncWorkshop = false);
 
 /// <summary>
 /// 本地界面偏好读写服务（复用 <see cref="AppDataPaths.AtomicWriteWithBackup"/> 与 <see cref="AppDataPaths.LoadJsonWithBackupFallback{T}"/>）。
@@ -125,7 +126,8 @@ public sealed class UiPreferencesStore
                 BackgroundBlurRadius: ReadInt(root, "backgroundBlurRadius", defaults.BackgroundBlurRadius),
                 BackgroundStretch: ReadString(root, "backgroundStretch", defaults.BackgroundStretch),
                 Language: ReadString(root, "language", defaults.Language),
-                FontScalePercent: ReadInt(root, "fontScalePercent", defaults.FontScalePercent));
+                FontScalePercent: ReadInt(root, "fontScalePercent", defaults.FontScalePercent),
+                AutoSyncWorkshop: ReadBool(root, "autoSyncWorkshop", defaults.AutoSyncWorkshop));
         }
     }
 
@@ -238,6 +240,7 @@ public sealed class UiPreferencesStore
             bgBlur,
             bgStretch,
             language,
-            fontScalePercent);
+            fontScalePercent,
+            prefs.AutoSyncWorkshop);
     }
 }

@@ -27,9 +27,37 @@ public sealed partial class MainViewModel
 
     // ==================== WORKSHOP METADATA & UPDATE CHECK ====================
     private int _workshopSyncGeneration;
+    private readonly UiPreferencesStore _syncPreferences;
+    private CancellationTokenSource? _autoSyncCts;
+    [ObservableProperty] private bool _autoSyncWorkshop;
+
+    partial void OnAutoSyncWorkshopChanged(bool value)
+    {
+        if (!value) CancelAutomaticSync();
+        var current = _syncPreferences.Load();
+        if (!_syncPreferences.Save(current with { AutoSyncWorkshop = value }))
+            ShowToast(Loc.Pick("工坊设置仅在本次运行生效，无法保存。", "Unable to save Workshop settings. This change is temporary."), "warning");
+        else
+            ShowToast(value
+                ? Loc.Pick("下次刷新时将自动查询缺失的工坊信息。", "Missing Workshop details will refresh on the next scan.")
+                : Loc.Pick("已停止自动查询。仍可手动同步工坊。", "Automatic lookups stopped. Manual sync is still available."), "info");
+    }
+
+    private void CancelAutomaticSync()
+    {
+        var active = Interlocked.Exchange(ref _autoSyncCts, null);
+        if (active is null) return;
+        Interlocked.Increment(ref _workshopSyncGeneration);
+        try { active.Cancel(); } catch (ObjectDisposedException) { }
+    }
 
     private async Task RunPostScanBackgroundWorkshopTasksAsync(GameInstallation installation, IReadOnlyList<string> missingMetaIds)
     {
+        if (!AutoSyncWorkshop) return;
+        CancelAutomaticSync();
+        using var source = new CancellationTokenSource();
+        _autoSyncCts = source;
+        var token = source.Token;
         try
         {
             if (Volatile.Read(ref _shutdownExecuted) != 0)
@@ -40,7 +68,7 @@ public sealed partial class MainViewModel
             // 1) 若还有未拉取过工坊名称且未处于 24h 下架冷却期的条目，先后台静默补全
             if (missingMetaIds.Count > 0)
             {
-                await SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot);
+                await SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot, token: token);
             }
 
             if (Volatile.Read(ref _shutdownExecuted) != 0)
@@ -49,23 +77,26 @@ public sealed partial class MainViewModel
             }
 
             // 2) 检测 Steam 本地 550_subscriptions.vdf 中的新订阅 / 待更新项（D 通道）
-            await RefreshPendingSubscriptionsAsync(installation);
+            token.ThrowIfCancellationRequested();
+            await RefreshPendingSubscriptionsAsync(installation, token);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             DiagnosticLogs.Add($"[workshop-sync] 后台巡检异常：{ex.GetType().Name}: {ex.Message}");
         }
+        finally { Interlocked.CompareExchange(ref _autoSyncCts, null, source); }
     }
 
     [RelayCommand]
     private async Task SyncWorkshopMetadataAsync()
     {
+        if (IsBusy) return;
+        CancelAutomaticSync();
         // 先重扫本地 addons / addons\workshop 目录，确保刚下载的新地图/新 VPK 立刻刷进列表；
         // 关闭内部自动后台同步，避免与下方手动全量同步并发触发两次重复请求。
-        if (!IsBusy)
-        {
-            await LoadAndIndexInternalAsync(_manualRootOverride, skipPreFlush: false, triggerBackgroundWorkshopSync: false);
-        }
+        await LoadAndIndexInternalAsync(_manualRootOverride, skipPreFlush: false, triggerBackgroundWorkshopSync: false);
+        if (_installation is null || !HasTrustedSnapshot) return;
 
         var ids = _allMods
             .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(m.WorkshopId))
@@ -82,7 +113,7 @@ public sealed partial class MainViewModel
         await SyncWorkshopMetadataInternalAsync(ids, silent: false, expectedInstallRoot: _installation?.InstallRoot);
     }
 
-    private async Task SyncWorkshopMetadataInternalAsync(IReadOnlyList<string> ids, bool silent, string? expectedInstallRoot = null)
+    private async Task SyncWorkshopMetadataInternalAsync(IReadOnlyList<string> ids, bool silent, string? expectedInstallRoot = null, CancellationToken token = default)
     {
         var generation = Interlocked.Increment(ref _workshopSyncGeneration);
 
@@ -93,7 +124,9 @@ public sealed partial class MainViewModel
 
         try
         {
-            var sync = await _fetchWorkshopMetadata(ids, CancellationToken.None);
+            var sync = await _fetchWorkshopMetadata(ids, token);
+            token.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _workshopSyncGeneration)) return;
 
             if (Volatile.Read(ref _shutdownExecuted) != 0)
             {
@@ -106,7 +139,6 @@ public sealed partial class MainViewModel
                 return;
             }
 
-            var isLatestSync = generation == Volatile.Read(ref _workshopSyncGeneration);
 
             var metadataUpdated = false;
             foreach (var mod in _allMods)
@@ -124,6 +156,8 @@ public sealed partial class MainViewModel
                 await RebuildConflictsFromActiveReportAsync();
             }
 
+            token.ThrowIfCancellationRequested();
+            if (generation != Volatile.Read(ref _workshopSyncGeneration)) return;
             UpdateStats();
 
             // C3：工坊元数据异步返回后立即刷新列表筛选（确保 OnlyHasUpdate 与按新标题搜索立刻生效）
@@ -137,10 +171,7 @@ public sealed partial class MainViewModel
 
             if (sync.NetworkSucceeded)
             {
-                if (isLatestSync)
-                {
-                    ClearBackgroundStatus();
-                }
+                ClearBackgroundStatus();
 
                 if (!string.IsNullOrWhiteSpace(sync.UsedEndpointHost))
                 {
@@ -150,10 +181,7 @@ public sealed partial class MainViewModel
             else
             {
                 // v3.0 B4：后台同步失败不再静默吞掉，统一挂到状态胶囊与诊断日志
-                if (isLatestSync)
-                {
-                    ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
-                }
+                ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
 
                 DiagnosticLogs.Add($"[workshop-sync] 同步失败：{sync.Error}");
             }
@@ -187,13 +215,12 @@ public sealed partial class MainViewModel
                 }
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (token.IsCancellationRequested || generation != Volatile.Read(ref _workshopSyncGeneration)) return;
             // v3.0 B4：后台异常显式进入状态胶囊与诊断日志，不静默吞掉
-            if (generation == Volatile.Read(ref _workshopSyncGeneration))
-            {
-                ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
-            }
+            ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
 
             DiagnosticLogs.Add($"[workshop-sync] 同步异常：{ex.GetType().Name}: {ex.Message}");
             if (!silent)
@@ -209,7 +236,7 @@ public sealed partial class MainViewModel
     /// D 通道：读取 Steam\userdata\&lt;uid&gt;\ugc\550_subscriptions.vdf，
     /// 找出「已订阅但 addons\workshop 里尚未下载」以及「远端有新版」的条目。
     /// </summary>
-    private async Task RefreshPendingSubscriptionsAsync(GameInstallation? targetInstallation = null)
+    private async Task RefreshPendingSubscriptionsAsync(GameInstallation? targetInstallation = null, CancellationToken token = default)
     {
         var installation = targetInstallation ?? _installation;
         if (installation is null || _lastDetection is null || !_targetGuard.HasTrustedSnapshot) return;
@@ -217,7 +244,8 @@ public sealed partial class MainViewModel
         var account = _lastDetection.Account;
 
         var snapshot = await Task.Run(() =>
-            _subscriptionReader.Read(steamRoot, account));
+            _subscriptionReader.Read(steamRoot, account), token);
+        token.ThrowIfCancellationRequested();
 
         if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
         {
@@ -257,7 +285,8 @@ public sealed partial class MainViewModel
         }
 
         // 拉取这些待同步条目的官方元数据（含 file_url 与 file_size）；统一走可注入委托避免测试期外网泄漏
-        var sync = await _fetchWorkshopMetadata(candidateIds, CancellationToken.None);
+        var sync = await _fetchWorkshopMetadata(candidateIds, token);
+        token.ThrowIfCancellationRequested();
         if (Volatile.Read(ref _shutdownExecuted) != 0
             || _installation is null
             || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))

@@ -180,8 +180,10 @@ public sealed class CrashAnalyzer
         }
     }
 
-    public string FormatPlainTextSummary(CrashDiagnosisReport r)
+    /// <summary>默认只包含由固定枚举和数值构成的诊断信息。原始日志、名称与路径不参与序列化。</summary>
+    public string FormatPlainTextSummary(CrashDiagnosisReport r, bool includePrivateDetails = false)
     {
+        if (!includePrivateDetails) return ShareableDiagnosis.From(r).AsText();
         var sb = new StringBuilder(2048);
         sb.AppendLine("================ L4D2 崩溃与运行诊断报告 ================");
         sb.AppendLine($"报告编号   : {r.ReportId}");
@@ -239,9 +241,11 @@ public sealed class CrashAnalyzer
         return sb.ToString();
     }
 
-    /// <summary>像 PCL2 一样一键导出完整报错诊断压缩包（.zip）。</summary>
-    public void ExportReportZip(CrashDiagnosisReport report, string outputZipPath)
+    /// <summary>仅显式选择完整模式时写出本机路径、MOD 名称及原始日志。</summary>
+    public void ExportReportZip(CrashDiagnosisReport report, string outputZipPath, bool includePrivateDetails = false)
     {
+        if (!string.Equals(Path.GetExtension(outputZipPath), ".zip", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("诊断文件只能另存为 ZIP。");
         var dir = Path.GetDirectoryName(Path.GetFullPath(outputZipPath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -250,13 +254,17 @@ public sealed class CrashAnalyzer
         {
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                WriteZipText(zip, "00-崩溃诊断摘要.txt", FormatPlainTextSummary(report));
-                WriteZipText(zip, "01-report.json", JsonSerializer.Serialize(report, JsonOptions));
-                WriteZipText(zip, "02-console-tail.log",
-                    report.ConsoleLogTail.Count > 0
-                        ? string.Join(System.Environment.NewLine, report.ConsoleLogTail)
-                        : "未检测到 console.log（建议在管理器中勾选「诊断模式启动」以自动捕获完整引擎日志）。");
-                WriteZipText(zip, "03-enabled-mods.txt", string.Join(System.Environment.NewLine, report.EnabledModNames));
+                WriteZipText(zip, "00-崩溃诊断摘要.txt", FormatPlainTextSummary(report, includePrivateDetails));
+                if (includePrivateDetails)
+                {
+                    WriteZipText(zip, "01-report.json", JsonSerializer.Serialize(report, JsonOptions));
+                    WriteZipText(zip, "02-console-tail.log", string.Join(System.Environment.NewLine, report.ConsoleLogTail));
+                    WriteZipText(zip, "03-enabled-mods.txt", string.Join(System.Environment.NewLine, report.EnabledModNames));
+                }
+                else
+                {
+                    WriteZipText(zip, "01-report.json", JsonSerializer.Serialize(ShareableDiagnosis.From(report), JsonOptions));
+                }
             }
 
             File.Move(temp, outputZipPath, overwrite: true);
