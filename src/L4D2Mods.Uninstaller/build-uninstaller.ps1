@@ -1,14 +1,21 @@
 ﻿param(
     [Parameter(Mandatory = $true)]
     [string]$OutputExe,
-    [string]$Version = '1.0.3',
-    [string]$FileVersion = '1.0.3.0',
-    [string]$InformationalVersion = '1.0.3'
+    [string]$Version,
+    [string]$FileVersion,
+    [string]$InformationalVersion
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Resolve-Path (Join-Path $scriptDir '..\..')
+[xml]$metadata = Get-Content -LiteralPath (Join-Path $repoRoot "Directory.Build.props") -Raw -Encoding UTF8
+if (!$Version) { $Version = [string]$metadata.Project.PropertyGroup[0].Version }
+if (!$FileVersion) { $FileVersion = [string]$metadata.Project.PropertyGroup[0].FileVersion }
+if (!$InformationalVersion) { $InformationalVersion = $Version }
+if ($FileVersion -notmatch '^\d+\.\d+\.\d+\.\d+$' -or $InformationalVersion -notmatch '^[a-zA-Z0-9.+-]+$') {
+    throw 'Invalid uninstaller version.'
+}
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) {
     throw "csc.exe not found at $csc"

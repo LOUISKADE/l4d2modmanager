@@ -4,28 +4,44 @@
 #define MyAppDisplayName "LEFT 4 DEAD 2 · 安全屋 MOD 管理器"
 #define MyAppPublisher "B站：Louizs（永久免费开源）"
 #define MyAppExeName "L4D2Mods.Desktop.exe"
-#define SourceDir "..\artifacts\publish-clean"
+#ifndef SourceDir
+  #define SourceDir "..\artifacts\publish-clean"
+#endif
 #define ExeFile SourceDir + "\" + MyAppExeName
 
 #define RawFileVer GetVersionNumbersString(ExeFile)
-#define MyAppVersion Copy(RawFileVer, 1, RPos(".", RawFileVer) - 1)
 #define MyAppProductVersion GetStringFileInfo(ExeFile, "ProductVersion")
+#if Pos("+", MyAppProductVersion) > 0
+  #define MyAppVersion Copy(MyAppProductVersion, 1, Pos("+", MyAppProductVersion) - 1)
+#else
+  #define MyAppVersion MyAppProductVersion
+#endif
 
 [Setup]
+#ifdef IsolatedSmoke
+AppId=SafehouseLocalFixture
+CreateUninstallRegKey=no
+UsePreviousAppDir=no
+UsePreviousTasks=no
+UsePreviousGroup=no
+#else
 AppId={{8E9D4F2A-4D2B-4B5A-9C3E-71F6A8C5D402}
+#endif
 AppName={#MyAppDisplayName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppDisplayName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#RawFileVer}
 VersionInfoProductName={#MyAppDisplayName}
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductVersion={#RawFileVer}
 VersionInfoProductTextVersion={#MyAppProductVersion}
 DefaultDirName={autopf}\L4D2ModManager
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+#ifndef IsolatedSmoke
 PrivilegesRequiredOverridesAllowed=dialog
+#endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\artifacts\release\v{#MyAppVersion}
@@ -33,10 +49,18 @@ OutputBaseFilename=L4D2ModManager-Setup-v{#MyAppVersion}-win-x64
 SetupIconFile=..\src\L4D2Mods.Desktop\Assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppDisplayName}
-Compression=lzma2/max
+#ifdef IsolatedSmoke
+Compression=none
+#else
+Compression=lzma2/fast
+#endif
 SolidCompression=yes
 WizardStyle=modern
+#ifdef IsolatedSmoke
+CloseApplications=no
+#else
 CloseApplications=yes
+#endif
 RestartApplications=no
 
 [Languages]
@@ -53,8 +77,15 @@ LaunchProgram=安装完成后立即启动 {#MyAppName}
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef IncludeSteamRuntime
+Source: "{#SourceDir}\steam_api64.dll"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
+#ifndef IsolatedSmoke
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "Left 4 Dead 2 安全屋 MOD 管理器"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{app}\Uninstall.exe"; Comment: "安全卸载 {#MyAppName}（绝不删除同目录无关文件）"
@@ -62,3 +93,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent
+#endif
