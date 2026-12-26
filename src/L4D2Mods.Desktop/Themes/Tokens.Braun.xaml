@@ -24,7 +24,7 @@
     <Color x:Key="Color.Stroke.Default">#FF7E7A71</Color>
     <Color x:Key="Color.Stroke.Strong">#FF333438</Color>
     <Color x:Key="Color.Stroke.Highlight">#FFF7F5F0</Color>
-    <Color x:Key="Color.Focus.Ring">#FFFF5A1F</Color>
+    <Color x:Key="Color.Focus.Ring">#FFB03E15</Color>
 
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FF1A1B1E</Color>
@@ -48,7 +48,7 @@
     <Color x:Key="Color.Signal.Neutral.Soft">#1742413C</Color>
     <Color x:Key="Color.Signal.Neutral.Line">#4D42413C</Color>
     <Color x:Key="Color.Signal.Pending">#FF9E520A</Color>
-    <Color x:Key="Color.Signal.Pending.Fg">#FF7A3E06</Color>
+    <Color x:Key="Color.Signal.Pending.Fg">#FF733A06</Color>
     <Color x:Key="Color.Signal.Pending.Soft">#1A9E520A</Color>
     <Color x:Key="Color.Signal.Pending.Line">#599E520A</Color>
     <Color x:Key="Color.Signal.Patched">#FF1E5C7A</Color>
@@ -60,7 +60,7 @@
     <Color x:Key="Color.Signal.Ok.Soft">#17246940</Color>
     <Color x:Key="Color.Signal.Ok.Line">#52246940</Color>
     <Color x:Key="Color.Signal.Danger">#FFB82E1E</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FF912215</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FF8B2114</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#17B82E1E</Color>
     <Color x:Key="Color.Signal.Danger.Line">#59B82E1E</Color>
 

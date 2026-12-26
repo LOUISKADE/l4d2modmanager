@@ -1104,12 +1104,28 @@ public sealed class ThemeAndDpiTests
                 Assert.True(Contrast(GetColor("Color.Text.OnAccent"), Blend(GetColor("Color.Accent.Primary"), raisedBg)) >= 4.5, $"{preset.Id} Text.OnAccent < 4.5");
                 Assert.True(Contrast(GetColor("Color.Text.OnBrand"), Blend(GetColor("Color.Brand"), raisedBg)) >= 4.5, $"{preset.Id} Text.OnBrand < 4.5");
 
-                foreach (var sig in new[] { "Ok", "Pending", "Danger", "Patched" })
+                void Check(string key, Color bg, string state, double minimum = 4.5)
                 {
-                    var sigBg = Blend(GetColor($"Color.Signal.{sig}.Soft"), raisedBg);
-                    var ratio = Contrast(GetColor($"Color.Signal.{sig}.Fg"), sigBg);
-                    Assert.True(ratio >= 4.5, $"{preset.Id} Signal.{sig}.Fg contrast {ratio:F2} < 4.5");
+                    var ratio = Contrast(GetColor($"Color.{key}"), bg);
+                    Assert.True(ratio >= minimum, $"{preset.Id} {state} {key} contrast {ratio:F3} < {minimum}");
                 }
+
+                foreach (var state in new[] { "Raised", "Hover", "Selected" })
+                {
+                    var row = state == "Raised" ? raisedBg : Blend(GetColor($"Color.Surface.{state}"), raisedBg);
+                    foreach (var level in new[] { "Primary", "Secondary", "Tertiary" })
+                        Check($"Text.{level}", row, state);
+                    foreach (var sig in new[] { "Neutral", "Ok", "Pending", "Danger", "Patched" })
+                        Check($"Signal.{sig}.Fg", Blend(GetColor($"Color.Signal.{sig}.Soft"), row), state);
+                }
+
+                foreach (var state in new[] { "Hover", "Pressed" })
+                    Check("Text.OnAccent", Blend(GetColor($"Color.Accent.Primary.{state}"), raisedBg), state);
+                var sunkenBg = Blend(GetColor("Color.Surface.Sunken"), baseBg);
+                Check("Chrome.NavActiveFg", Blend(GetColor("Color.Chrome.NavActiveBg"), sunkenBg), "Active");
+                Check("Focus.Ring", baseBg, "Base", 3.0);
+                Check("Focus.Ring", raisedBg, "Raised", 3.0);
+                Check("Focus.Ring", sunkenBg, "Sunken", 3.0);
             }
         });
     }

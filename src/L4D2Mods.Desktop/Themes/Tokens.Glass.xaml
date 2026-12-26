@@ -29,7 +29,7 @@
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FFF2F8FF</Color>
     <Color x:Key="Color.Text.Secondary">#FFB5C8E4</Color>
-    <Color x:Key="Color.Text.Tertiary">#FF95AED0</Color>
+    <Color x:Key="Color.Text.Tertiary">#FF9BB3D3</Color>
     <Color x:Key="Color.Text.OnAccent">#FF06101F</Color>
     <Color x:Key="Color.Text.OnBrand">#FF06101F</Color>
     <Color x:Key="Color.Text.Selection">#3D7DE3FF</Color>
@@ -60,7 +60,7 @@
     <Color x:Key="Color.Signal.Ok.Soft">#1F5CE0A8</Color>
     <Color x:Key="Color.Signal.Ok.Line">#665CE0A8</Color>
     <Color x:Key="Color.Signal.Danger">#FFFF6B7A</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FFFF8593</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FFFFA2AD</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#1FFF6B7A</Color>
     <Color x:Key="Color.Signal.Danger.Line">#6BFF6B7A</Color>
 

@@ -36,7 +36,7 @@
 
     <!-- Accent & Brand Colors -->
     <Color x:Key="Color.Accent.Primary">#FFD50000</Color>
-    <Color x:Key="Color.Accent.Primary.Hover">#FFEF1818</Color>
+    <Color x:Key="Color.Accent.Primary.Hover">#FFE11313</Color>
     <Color x:Key="Color.Accent.Primary.Pressed">#FFA80000</Color>
     <Color x:Key="Color.Brand">#FFD50000</Color>
     <Color x:Key="Color.Brand.Pressed">#FFA80000</Color>

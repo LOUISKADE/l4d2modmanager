@@ -52,7 +52,7 @@
     <Color x:Key="Color.Signal.Pending.Soft">#1FE8A33D</Color>
     <Color x:Key="Color.Signal.Pending.Line">#61E8A33D</Color>
     <Color x:Key="Color.Signal.Patched">#FF5E9ED6</Color>
-    <Color x:Key="Color.Signal.Patched.Fg">#FF5E9ED6</Color>
+    <Color x:Key="Color.Signal.Patched.Fg">#FF6CA7DA</Color>
     <Color x:Key="Color.Signal.Patched.Soft">#215E9ED6</Color>
     <Color x:Key="Color.Signal.Patched.Line">#735E9ED6</Color>
     <Color x:Key="Color.Signal.Ok">#FF68BD84</Color>

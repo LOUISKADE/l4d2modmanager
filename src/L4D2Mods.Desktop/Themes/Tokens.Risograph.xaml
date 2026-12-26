@@ -24,7 +24,7 @@
     <Color x:Key="Color.Stroke.Default">#FF1F3FA8</Color>
     <Color x:Key="Color.Stroke.Strong">#FF152D7E</Color>
     <Color x:Key="Color.Stroke.Highlight">#FFFFF9EC</Color>
-    <Color x:Key="Color.Focus.Ring">#FFFF5A4E</Color>
+    <Color x:Key="Color.Focus.Ring">#FFD64C42</Color>
 
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FF1B2A6B</Color>

@@ -56,11 +56,11 @@
     <Color x:Key="Color.Signal.Patched.Soft">#213FB6C9</Color>
     <Color x:Key="Color.Signal.Patched.Line">#733FB6C9</Color>
     <Color x:Key="Color.Signal.Ok">#FF4FA36B</Color>
-    <Color x:Key="Color.Signal.Ok.Fg">#FF4FA36B</Color>
+    <Color x:Key="Color.Signal.Ok.Fg">#FF6DB384</Color>
     <Color x:Key="Color.Signal.Ok.Soft">#1F4FA36B</Color>
     <Color x:Key="Color.Signal.Ok.Line">#664FA36B</Color>
     <Color x:Key="Color.Signal.Danger">#FFE5534B</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FFFF6B63</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FFFF726B</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#1FE5534B</Color>
     <Color x:Key="Color.Signal.Danger.Line">#6BE5534B</Color>
 

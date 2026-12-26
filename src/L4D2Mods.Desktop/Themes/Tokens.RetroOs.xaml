@@ -48,7 +48,7 @@
     <Color x:Key="Color.Signal.Neutral.Soft">#174A4A4A</Color>
     <Color x:Key="Color.Signal.Neutral.Line">#4D4A4A4A</Color>
     <Color x:Key="Color.Signal.Pending">#FF9E4B00</Color>
-    <Color x:Key="Color.Signal.Pending.Fg">#FF7A3A00</Color>
+    <Color x:Key="Color.Signal.Pending.Fg">#FF653000</Color>
     <Color x:Key="Color.Signal.Pending.Soft">#1A9E4B00</Color>
     <Color x:Key="Color.Signal.Pending.Line">#599E4B00</Color>
     <Color x:Key="Color.Signal.Patched">#FF005C5C</Color>
@@ -56,11 +56,11 @@
     <Color x:Key="Color.Signal.Patched.Soft">#1A005C5C</Color>
     <Color x:Key="Color.Signal.Patched.Line">#59005C5C</Color>
     <Color x:Key="Color.Signal.Ok">#FF106B2E</Color>
-    <Color x:Key="Color.Signal.Ok.Fg">#FF0D5725</Color>
+    <Color x:Key="Color.Signal.Ok.Fg">#FF0B491F</Color>
     <Color x:Key="Color.Signal.Ok.Soft">#17106B2E</Color>
     <Color x:Key="Color.Signal.Ok.Line">#52106B2E</Color>
     <Color x:Key="Color.Signal.Danger">#FFBE1818</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FF941010</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FF7E0E0E</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#17BE1818</Color>
     <Color x:Key="Color.Signal.Danger.Line">#59BE1818</Color>
 
