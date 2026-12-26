@@ -74,9 +74,12 @@ public sealed class ProfileCardViewModel
         }
     }
 
-    public string DiffBadgeText => DiffCountFromDisk == 0
+    public string DiffBadgeText => !HasDiskSnapshot ? Loc.Pick("先完成扫描再核对差异", "Scan the library to compare changes")
+        : MissingCount > 0 ? Loc.Pick($"本机缺少 {MissingCount} 项，请先核对来源", $"{MissingCount} mods missing locally")
+        : DiffCountFromDisk == 0
         ? Loc.Pick("当前正在使用", "Active on disk")
-        : Loc.Pick($"需切换 {DiffCountFromDisk} 项", $"{DiffCountFromDisk} changes");
+        : Loc.Pick($"应用后启用 {EnableDiffCount} 项，停用 {DisableDiffCount} 项",
+            $"Applying enables {EnableDiffCount} and disables {DisableDiffCount} mods");
 
     public string UpdatedText => Loc.Pick(
         $"更新于 {Profile.UpdatedUtc.ToLocalTime():MM-dd HH:mm}",

@@ -77,12 +77,12 @@
         <!-- Page Header -->
         <DockPanel Grid.Row="0" Margin="0,0,0,6" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
             <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
+                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding CanChangeVisibleMods}"
                         ToolTip="{DynamicResource Str.Hint.EnableFiltered}"
                         Command="{Binding EnableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.EnableFiltered}"
                         Margin="0,0,4,4" />
-                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
+                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding CanChangeVisibleMods}"
                         ToolTip="{DynamicResource Str.Hint.DisableFiltered}"
                         Command="{Binding DisableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.DisableFiltered}"
@@ -91,7 +91,7 @@
                         ToolTip="{DynamicResource Str.Hint.Drawer}"
                         AutomationProperties.Name="{DynamicResource Str.A11y.Drawer}"
                         AutomationProperties.AcceleratorKey="F6"
-                        IsEnabled="{Binding HasSelectedMod}" Command="{Binding ToggleLibraryDrawerCommand}">
+                        Visibility="{Binding HasSelectedMod, Converter={StaticResource BoolToVis}}" Command="{Binding ToggleLibraryDrawerCommand}">
                     <StackPanel Orientation="Horizontal">
                         <ctrl:Icon Data="{StaticResource Icon.Info}" Size="14" Margin="0,0,6,0" />
                         <TextBlock VerticalAlignment="Center">
@@ -128,7 +128,7 @@
                                Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
                 </DockPanel>
                 <WrapPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}">
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalSizeText}" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding LibrarySizeText}" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}"
                                Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}" TextWrapping="Wrap" />
                 </WrapPanel>
@@ -351,7 +351,7 @@
                             <MultiDataTrigger>
                                 <MultiDataTrigger.Conditions>
                                     <Condition Binding="{Binding IsCompactWindow}" Value="True" />
-                                    <Condition Binding="{Binding IsLibraryDrawerOpen}" Value="True" />
+                                    <Condition Binding="{Binding ShowLibraryInspector}" Value="True" />
                                 </MultiDataTrigger.Conditions>
                                 <Setter Property="Visibility" Value="Collapsed" />
                             </MultiDataTrigger>
@@ -548,7 +548,7 @@
 
             <!-- Right Collapsible Adaptive Inspector Drawer -->
             <Border x:Name="InspectorPane" ClipToBounds="True"
-                    Visibility="{Binding IsLibraryDrawerOpen, Converter={StaticResource BoolToVis}}">
+                    Visibility="{Binding ShowLibraryInspector, Converter={StaticResource BoolToVis}}">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource Style.Border.Card}">
                         <Setter Property="Grid.Column" Value="1" />
@@ -603,46 +603,45 @@
                                      Visibility="{Binding HasSelectedMod, Converter={StaticResource InvBoolToVis}}" />
 
                     <!-- Selected Mod Dossier -->
-                    <ScrollViewer Grid.Row="1"
+                    <ScrollViewer Grid.Row="1" x:Name="InspectorScroller"
                                   VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled"
                                   Visibility="{Binding HasSelectedMod, Converter={StaticResource BoolToVis}}">
-                        <StackPanel DataContext="{Binding SelectedMod}" Margin="14,14,14,18">
-                            <!-- Full-Color Hero Preview (Privacy mode uses 8px blur + Alt hint) -->
-                            <ctrl:Thumbnail
-                                            BucketWidth="512"
-                                            AlwaysFull="True"
-                                            ShowPrivacyHint="True"
-                                            CornerRadius="{DynamicResource Theme.Radius.M}"
-                                            Source="{Binding PreviewPath}">
-                                <ctrl:Thumbnail.Style>
-                                    <Style TargetType="ctrl:Thumbnail">
-                                        <Setter Property="Height" Value="174" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding DataContext.IsShortWindow, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
-                                                <Setter Property="Height" Value="62" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ctrl:Thumbnail.Style>
-                            </ctrl:Thumbnail>
-
-                            <!-- Plugin Badge -->
-                            <ctrl:Badge Tone="Patched"
-                                        IconData="{StaticResource Icon.Plug}"
-                                        Text="{Binding SafehousePluginBadgeText}"
-                                        Margin="0,12,0,0"
-                                        Visibility="{Binding IsSafehousePlugin, Converter={StaticResource BoolToVis}}" />
-
-                            <!-- Title & Effect Summary -->
-                            <TextBlock Style="{StaticResource Style.Text.TitleS}"
-                                       Text="{Binding DisplayName}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,10,0,0" />
-                            <TextBlock Style="{StaticResource Style.Text.Muted}"
-                                       Text="{Binding EffectSubtitle}"
-                                       TextWrapping="Wrap"
-                                       Margin="0,4,0,0" />
+                        <StackPanel DataContext="{Binding SelectedMod}" DataContextChanged="OnInspectedModChanged" Margin="14,14,14,18">
+                            <DockPanel LastChildFill="True">
+                                <ctrl:Thumbnail BucketWidth="512" AlwaysFull="True" Stretch="Uniform"
+                                                x:Name="InspectorCover" CornerRadius="{DynamicResource Theme.Radius.M}"
+                                                Visibility="{Binding PreviewPath, Converter={StaticResource NullToVis}}"
+                                                Source="{Binding PreviewPath}">
+                                    <ctrl:Thumbnail.Style>
+                                        <Style TargetType="ctrl:Thumbnail">
+                                            <Setter Property="DockPanel.Dock" Value="Top" />
+                                            <Setter Property="Height" Value="174" />
+                                            <Setter Property="Margin" Value="0,0,0,12" />
+                                            <Setter Property="ShowPrivacyHint" Value="True" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.IsShortWindow, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                    <Setter Property="DockPanel.Dock" Value="Left" />
+                                                    <Setter Property="Margin" Value="0,0,12,0" />
+                                                    <Setter Property="Height" Value="88" />
+                                                    <Setter Property="Width" Value="114" />
+                                                    <Setter Property="VerticalAlignment" Value="Top" />
+                                                    <Setter Property="ShowPrivacyHint" Value="False" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ctrl:Thumbnail.Style>
+                                </ctrl:Thumbnail>
+                                <StackPanel>
+                                    <ctrl:Badge Tone="Patched" IconData="{StaticResource Icon.Plug}"
+                                                Text="{Binding SafehousePluginBadgeText}" Margin="0,0,0,6"
+                                                Visibility="{Binding IsSafehousePlugin, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Style="{StaticResource Style.Text.TitleS}" Text="{Binding DisplayName}"
+                                               ToolTip="{Binding DisplayName}" TextWrapping="Wrap" />
+                                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding EffectSubtitle}"
+                                               TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </DockPanel>
 
                             <!-- Action Row -->
                             <WrapPanel Margin="0,12,0,0">

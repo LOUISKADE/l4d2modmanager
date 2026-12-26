@@ -42,6 +42,8 @@ public sealed partial class MainViewModel
         }
     }
 
+    public bool IsLightPalette => !ThemeService.CurrentPreset.IsDark;
+
     public string CurrentThemeSummary
     {
         get
@@ -521,7 +523,7 @@ public sealed partial class MainViewModel
 
     private void EnsureAppearanceSubscriptions()
     {
-        if (_appearanceEventsSubscribed)
+        if (_appearanceEventsSubscribed || Volatile.Read(ref _shutdownExecuted) != 0)
         {
             return;
         }
@@ -532,13 +534,27 @@ public sealed partial class MainViewModel
         }
 
         _appearanceEventsSubscribed = true;
-        ThemeService.ThemeChanged += _ =>
-        {
-            SyncThemePresetSelection();
-            OnPropertyChanged(nameof(CurrentTheme));
-            OnPropertyChanged(nameof(CurrentThemeSummary));
-        };
-        PreviewModeService.ModeChanged += _ => OnPropertyChanged(nameof(CurrentPreviewMode));
+        ThemeService.ThemeChanged += OnPaletteChanged;
+        PreviewModeService.ModeChanged += OnPreviewChanged;
         BackgroundService.BackgroundStateChanged += NotifyBackgroundPropertiesChanged;
+    }
+
+    private void OnPaletteChanged(string theme)
+    {
+        SyncThemePresetSelection();
+        OnPropertyChanged(nameof(CurrentTheme));
+        OnPropertyChanged(nameof(IsLightPalette));
+        OnPropertyChanged(nameof(CurrentThemeSummary));
+    }
+
+    private void OnPreviewChanged(PreviewDisplayMode mode) => OnPropertyChanged(nameof(CurrentPreviewMode));
+
+    private void DetachAppearanceSubscriptions()
+    {
+        if (!_appearanceEventsSubscribed) return;
+        ThemeService.ThemeChanged -= OnPaletteChanged;
+        PreviewModeService.ModeChanged -= OnPreviewChanged;
+        BackgroundService.BackgroundStateChanged -= NotifyBackgroundPropertiesChanged;
+        _appearanceEventsSubscribed = false;
     }
 }

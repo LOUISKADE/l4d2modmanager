@@ -62,6 +62,11 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                    <Setter Property="Padding" Value="8,6,8,4" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- Timeline Clickable Row Button -->
@@ -209,7 +214,17 @@
 
             <!-- Typographic Hero Card (6-layer theme-driven architectural surface, 0 Effect) -->
             <ContentControl Style="{StaticResource Style.Surface.HeroCard}">
-                <StackPanel Margin="22,18,22,16">
+                <StackPanel>
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Margin" Value="22,18,22,16" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                                    <Setter Property="Margin" Value="14,10,14,8" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
                         <!-- Hero Top Meta + Actions -->
                         <DockPanel Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center"
@@ -291,14 +306,25 @@
                                           Data="M39 109 L62 102 62 97 77 97 77 82 90 82 90 68 104 68 104 62 111 62 111 74 124 74 124 85 137 85 137 46 141 46 141 39 159 39 159 45 165 45 165 80 173 80 173 67 184 67 184 57 187 57 187 53 198 53 198 78 210 78 210 38 215 38 215 34 220 34 220 25 225 25 225 34 230 34 230 39 234 39 234 65 251 65 251 83 276 83 276 74 297 74 297 68 310 68 310 63 317 63 317 67 323 67 323 81 338 81 338 88 360 88 360 63 372 63 372 59 383 59 383 79 400 79 400 83 435 83 435 58 455 58 455 66 470 66 470 40 482 40 482 84 512 84 512 116 39 116 Z" />
                                     <Path Stroke="{DynamicResource Brush.Text.Tertiary}" StrokeThickness="1.6" Opacity="0.6"
                                           Data="M148 39 L149 27 M153 39 V32 M222 26 V10 M216 22 H228 M219 16 H225 M90 77 H103 M90 81 H103 M158 55 H166 M158 59 H166" />
-                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="2.2" Fill="{DynamicResource Brush.Surface.Sunken}"
-                                          Data="M0 115 L31 111 54 107 71 107 71 101 83 101 83 93 97 93 100 96 111 96 111 85 121 85 121 89 133 89 133 96 144 96 148 91 175 91 175 84 183 84 183 88 205 88 205 76 224 76 224 83 236 83 236 90 248 90 248 86 271 86 271 96 290 96 290 91 309 91 309 84 325 84 325 76 349 76 349 81 356 81 356 85 365 85 365 78 380 78 384 82 404 82 404 70 420 70 420 63 434 63 434 67 449 67 449 71 473 71 473 96 490 96 490 100 512 103 512 116 0 116 Z" />
-                                    <Path Fill="{DynamicResource Brush.Surface.Sunken}" Data="M238 46 L262 35 286 46 Z M241 47 H283 V66 Q261 74 241 66 Z" />
-                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="2.4"
+                                    <Path x:Name="Quayside" Stroke="{Binding Fill, RelativeSource={RelativeSource Self}}" StrokeThickness="2.2"
+                                          Data="M0 115 L31 111 54 107 71 107 71 101 83 101 83 93 97 93 100 96 111 96 111 85 121 85 121 89 133 89 133 96 144 96 148 91 175 91 175 84 183 84 183 88 205 88 205 76 224 76 224 83 236 83 236 90 248 90 248 86 271 86 271 96 290 96 290 91 309 91 309 84 325 84 325 76 349 76 349 81 356 81 356 85 365 85 365 78 380 78 384 82 404 82 404 70 420 70 420 63 434 63 434 67 449 67 449 71 473 71 473 96 490 96 490 100 512 103 512 116 0 116 Z" >
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Fill" Value="{DynamicResource Brush.Surface.Sunken}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLightPalette}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource Brush.Text.Primary}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <Path Fill="{Binding Fill, ElementName=Quayside}" Data="M238 46 L262 35 286 46 Z M241 47 H283 V66 Q261 74 241 66 Z" />
+                                    <Path Stroke="{Binding Fill, ElementName=Quayside}" StrokeThickness="2.4"
                                           Data="M262 34 V27 M245 64 L243 88 M279 64 L281 95 M246 70 L279 90 M279 69 L246 87 M239 68 H285 M243 80 H280 M196 87 V44 M188 51 H204 M191 46 H201 M395 83 V28 M383 36 H407 M387 30 H403 M387 33 V38 M403 33 V38 M454 70 V22 M447 26 H461 M440 43 L469 33 M444 39 L447 24 460 22 464 35 M413 72 Q421 51 454 29 M395 36 Q421 62 454 26 M454 26 Q476 55 515 49 M280 52 Q330 80 395 36 M196 51 Q214 69 245 57 M85 84 Q148 104 196 51" />
                                     <Path Stroke="{DynamicResource Brush.Text.Tertiary}" StrokeThickness="1.2" Opacity="0.48"
                                           Data="M249 48 V65 M253 48 V65 M243 61 H281 M243 51 H281 M273 70 V90 M270 75 H277 M270 79 H277 M270 83 H277" />
-                                    <Path Stroke="{DynamicResource Brush.Signal.Pending.Fg}" StrokeThickness="2.5" Opacity="0.9"
+                                    <Path Stroke="{DynamicResource Brush.Signal.Pending}" StrokeThickness="2.5" Opacity="0.9"
                                           Data="M112 97 h4 M125 97 h4 M180 96 h4 M189 96 h4 M213 82 h4 M213 87 h4 M218 87 h4 M297 96 h4 M312 90 h4 M329 82 h5 M336 82 h4 M336 89 h4 M347 89 h5 M361 92 h5 M408 79 h4 M415 79 h4 M424 74 h4 M459 83 h5 M459 88 h5 M222 11 h2" />
                                     <Path Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5" Opacity="0.8"
                                           Data="M115 30 Q121 28 124 33 Q128 28 134 29 M163 18 Q169 17 173 22 Q176 16 184 15 M182 8 Q186 7 189 10 Q191 5 198 6 M292 22 Q296 22 298 24 Q300 21 304 21" />
@@ -308,8 +334,23 @@
                                           Data="M321 104 H369 M316 108 H357 M350 111 H382 M339 114 H354" />
                                 </Canvas>
                             </Viewbox>
-                            <TextBlock Text="{Binding HeroProfileTitle}" ToolTip="{Binding HeroProfileTitle}" Style="{StaticResource Style.Text.Display}"
-                                       FontWeight="Bold" Margin="0,6,10,14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ActiveSetup" Text="{Binding HeroProfileTitle}" ToolTip="{Binding HeroProfileTitle}"
+                                       FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.Display}">
+                                        <Setter Property="MaxHeight" Value="104" />
+                                        <Setter Property="TextWrapping" Value="Wrap" />
+                                        <Setter Property="Margin" Value="0,6,10,14" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                                                <Setter Property="FontSize" Value="{DynamicResource FontSize.Title}" />
+                                                <Setter Property="TextWrapping" Value="NoWrap" />
+                                                <Setter Property="Margin" Value="0,2,8,8" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </DockPanel>
 
                         <StackPanel x:Name="LocateGamePane" Margin="0,2,0,4"
@@ -334,7 +375,7 @@
                             <UniformGrid Columns="{Binding HomeMetricsColumns}">
                                 <!-- Metric 1: Enabled Mods -> Mods -->
                                 <Button Style="{StaticResource Style.Home.StatButton}"
-                                        Padding="0,14,14,4"
+                                        Padding="0,6,8,4"
                                         Command="{Binding ViewEnabledModsCommand}"
                                         AutomationProperties.Name="{Binding EnabledComparisonCaption}">
                                     <StackPanel>
@@ -479,7 +520,7 @@
             <Border x:Name="ReviewFiles" Visibility="{Binding HasLibraryIssues, Converter={StaticResource BoolToVis}}"
                     Background="{DynamicResource Brush.Signal.Pending.Soft}" CornerRadius="{DynamicResource Theme.Radius.M}"
                     BorderThickness="{DynamicResource Dpi.Hairline}" BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
-                    Margin="0,14,0,0" Padding="14,9">
+                    Margin="0,10,0,0" Padding="14,8">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Style.Button}"
                             Command="{Binding ViewProblemModsCommand}" Content="{DynamicResource Str.Home.ReviewFiles}" />
@@ -569,9 +610,9 @@
                                                         Text="{Binding RoleLabel}"
                                                         Margin="8,0,0,0"
                                                         VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Name}"
+                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}"
                                                    Style="{StaticResource Style.Text.TitleS}"
-                                                   TextWrapping="Wrap"
+                                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="64"
                                                    VerticalAlignment="Center" />
                                     </DockPanel>
 
@@ -590,7 +631,7 @@
                                                             Margin="0,0,6,2"
                                                             Visibility="{Binding IsPendingTarget, Converter={StaticResource BoolToVis}}" />
                                             <controls:Badge Tone="{Binding DiffTone}"
-                                                            Text="{Binding DiffCompactText}"
+                                                            Text="{Binding DiffCompactText}" ToolTip="{Binding DiffBadgeText}" AutomationProperties.Name="{Binding DiffBadgeText}"
                                                             ShowDot="True"
                                                             Margin="0,0,0,2" />
                                         </WrapPanel>
@@ -623,7 +664,7 @@
                                                 AutomationProperties.HelpText="{Binding Name}"
                                                 Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 Click="OnCardMoreButtonClick">
-                                            <controls:Icon Data="{StaticResource Icon.More}" Size="15" />
+                                            <controls:Icon Data="{StaticResource Icon.More}" Size="19" IsFilled="True" />
                                             <Button.ContextMenu>
                                                 <ContextMenu>
                                                     <MenuItem Header="{DynamicResource Str.Home.MenuApplyNow}"
@@ -675,7 +716,7 @@
 
             <StackPanel Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
             <!-- Recent Activity Timeline Section (§6.10) -->
-            <WrapPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom" Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
+            <WrapPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom">
                 <TextBlock Text="{DynamicResource Str.Home.ActivityTitle}" Style="{StaticResource Style.Text.TitleS}" Margin="0,0,12,2" VerticalAlignment="Center" />
                 <TextBlock Text="{DynamicResource Str.Home.ActivityHint}"
                            Style="{StaticResource Style.Text.Muted}"

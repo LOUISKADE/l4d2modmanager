@@ -230,7 +230,7 @@
             <!-- Search + Show Same-Content Toggle -->
             <StackPanel Grid.Row="2" Margin="0,0,0,8">
                 <Grid>
-                    <TextBox Style="{StaticResource Style.TextBox.Search}"
+                    <TextBox x:Name="ConflictSearchInput" AutomationProperties.Name="{DynamicResource Str.Hint.ConflictSearch}" Style="{StaticResource Style.TextBox.Search}"
                              Padding="28,0,8,0"
                              Text="{Binding ConflictSearchText, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="{DynamicResource Str.Hint.ConflictSearch}" />

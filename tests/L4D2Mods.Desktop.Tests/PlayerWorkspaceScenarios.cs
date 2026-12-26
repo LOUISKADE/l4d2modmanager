@@ -1,4 +1,6 @@
 using System.IO;
+using System.Text.Json;
+using L4D2Mods.Core.Packing;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
@@ -224,6 +226,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 await CaptureCaseAsync(w, "empty-filter");
                 var empty = Visuals<L4D2Mods.Desktop.Controls.EmptyState>(w).Single(x => x.Name == "EmptyLibrary");
                 Assert.True(empty.IsVisible);
+                Assert.False(vm.ShowLibraryInspector);
+                Assert.False(vm.CanChangeVisibleMods);
                 Assert.Same(vm.ClearFiltersCommand, empty.ActionCommand);
                 vm.ClearFiltersCommand.Execute(null);
                 Assert.Equal(vm.TotalModCount, vm.FilteredModCount);
@@ -262,6 +266,109 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.False(vm.ShowFirstLoadout);
             }
             finally { window.Close(); }
+        });
+    }
+
+    private sealed class ReviewImportDecision : IDialogService
+    {
+        public bool Approve { get; set; }
+        public int Prompts { get; private set; }
+        public Task<ConfirmResult> ConfirmAsync(ConfirmRequest request, CancellationToken cancellationToken = default)
+        {
+            Prompts++;
+            Assert.Equal(ConfirmDefaultFocus.Cancel, request.EffectiveDefaultFocus);
+            Assert.Contains("1", request.Message);
+            Assert.Contains("2", request.Message);
+            return Task.FromResult(Approve ? ConfirmResult.Primary : ConfirmResult.Cancel);
+        }
+    }
+
+    [Fact]
+    public void Search_scope_follows_the_active_page_and_hidden_pack_items_require_confirmation()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var choice = new ReviewImportDecision();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: choice);
+            var vm = env.ViewModel;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                window.Show();
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                await SelectPage(window, "Conflicts");
+                Assert.Equal("ConflictSearchInput", window.ResolveWorkspaceSearch().Name);
+                Assert.Equal("Conflicts", vm.ActiveSection);
+                await SelectPage(window, "Profiles");
+                vm.ShareSubTab = "Export";
+                Assert.Equal("ExportSearchBox", window.ResolveWorkspaceSearch().Name);
+                vm.ShareSubTab = "Import";
+                Assert.Equal("QuickImportInput", window.ResolveWorkspaceSearch().Name);
+                var config = env.Installation.AddonListPath;
+                var bytes = File.ReadAllBytes(config);
+                var pack = Path.Combine(env.RootDir, "filtered.l4d2mods.json");
+                var manifest = new ModPackManifest
+                {
+                    Name = "合作战役 · 两项联机示例", SchemaVersion = 2, PackId = "test-review-filter",
+                    Items = [
+                        MakeWorkshopItem("8100001", "已安装的外观替换", env.ModAVpkPath) with { Enabled = false },
+                        MakeWorkshopItem("8100003", "缺少的战役地图", env.ModBVpkPath) with
+                        {
+                            Members = [new ModPackMember
+                            {
+                                Name = "8100003.vpk", Role = "vpk", Bytes = 31832784, Sha256 = new string('5', 64)
+                            }]
+                        }
+                    ],
+                };
+                File.WriteAllText(pack, JsonSerializer.Serialize(manifest, ManifestJson));
+                await vm.LoadPackForImportAsync(pack);
+                vm.DismissToastCommand.Execute(null);
+                Assert.Equal("ImportSearchBox", window.ResolveWorkspaceSearch().Name);
+                Assert.Equal(2, vm.VisibleImportItems.Count);
+                vm.OnlyImportIssues = true;
+                Assert.Equal("8100003", Assert.Single(vm.VisibleImportItems).WorkshopId);
+                vm.ImportSearch = "8100001";
+                Assert.Empty(vm.VisibleImportItems);
+                vm.ImportSearch = "战役";
+                Assert.Single(vm.VisibleImportItems);
+                Assert.Equal(2, vm.ImportItems.Count);
+                await CaptureCaseAsync(window, "filtered-pack");
+                await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+                Assert.Equal(1, choice.Prompts);
+                Assert.Equal(bytes, File.ReadAllBytes(config));
+                choice.Approve = true;
+                await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+                Assert.Equal(2, choice.Prompts);
+                Assert.Equal(1, vm.LastImportReceipt!.UnresolvedItems);
+                Assert.True(vm.LastImportReceipt.RequiresAttention);
+                Assert.NotEqual(bytes, File.ReadAllBytes(config));
+                Assert.False(vm.HasImportFilter);
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.Equal(bytes, File.ReadAllBytes(config));
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public void Inspector_returns_to_top_and_missing_covers_do_not_leave_empty_frames()
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            await SelectPage(window, "Mods");
+            vm.IsLibraryDrawerOpen = true;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var scroll = Visuals<ScrollViewer>(window).Single(s => s.Name == "InspectorScroller");
+            scroll.ScrollToBottom();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.True(scroll.VerticalOffset > 10);
+            vm.SelectedMod = vm.FilteredMods.First(m => m.ShowDangerProblemBanner);
+            await CaptureCaseAsync(window, "missing-cover");
+            Assert.Equal(0, scroll.VerticalOffset);
+            Assert.False(Visuals<L4D2Mods.Desktop.Controls.Thumbnail>(window).Single(t => t.Name == "InspectorCover").IsVisible);
+            Assert.True(window.LibraryViewHost.CloseInspector());
+            Assert.False(vm.IsLibraryDrawerOpen);
         });
     }
 }

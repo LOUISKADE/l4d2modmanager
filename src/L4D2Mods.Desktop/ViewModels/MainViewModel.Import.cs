@@ -85,6 +85,41 @@ public sealed partial class MainViewModel
     }
 
     public ObservableCollection<ImportItemViewModel> ImportItems { get; } = new();
+    [ObservableProperty] private string _importSearch = string.Empty;
+    [ObservableProperty] private bool _onlyImportIssues;
+    public IReadOnlyList<ImportItemViewModel> VisibleImportItems { get; private set; } = [];
+    public bool HasImportItems => ImportItems.Count > 0;
+    public bool HasMatchingImportItems => VisibleImportItems.Count > 0;
+    public bool HasImportFilter => OnlyImportIssues || !string.IsNullOrWhiteSpace(ImportSearch);
+    public string ImportFilterSummary => Loc.Pick(
+        $"显示 {VisibleImportItems.Count}/{ImportItems.Count} 项。筛选仅用于核对，提交范围仍是整份清单。",
+        $"Showing {VisibleImportItems.Count} of {ImportItems.Count}. Filtering only changes this view. Actions still use the full pack.");
+
+    partial void OnImportSearchChanged(string value) => UpdateImportFilter();
+    partial void OnOnlyImportIssuesChanged(bool value) => UpdateImportFilter();
+
+    private void UpdateImportFilter()
+    {
+        var query = ImportSearch.Trim();
+        VisibleImportItems = ImportItems.Where(item =>
+            (!OnlyImportIssues || item.Action is ImportAction.NeedDownload or ImportAction.VersionDiffers or ImportAction.Blocked)
+            && (query.Length == 0 || item.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.WorkshopId?.Contains(query, StringComparison.Ordinal) == true)).ToArray();
+        OnPropertyChanged(nameof(VisibleImportItems));
+        OnPropertyChanged(nameof(HasImportItems));
+        OnPropertyChanged(nameof(HasMatchingImportItems));
+        OnPropertyChanged(nameof(HasImportFilter));
+        OnPropertyChanged(nameof(ImportFilterSummary));
+    }
+
+    [RelayCommand]
+    private void ResetImportFilter()
+    {
+        ImportSearch = string.Empty;
+        OnlyImportIssues = false;
+        UpdateImportFilter();
+    }
 
     [RelayCommand]
     private void ClearLoadedPack()
@@ -111,6 +146,7 @@ public sealed partial class MainViewModel
         _confirmedCurrentPlan = false;
         _targetGuard.ClearLoadedPack();
         ImportItems.Clear();
+        ResetImportFilter();
         ClearSubscriptionState();
     }
 
@@ -177,6 +213,7 @@ public sealed partial class MainViewModel
             _verifiedImportPlan = null;
             _targetGuard.ClearLoadedPack();
             ImportItems.Clear();
+            ResetImportFilter();
             ClearSubscriptionState();
 
             if (!inspection.Ok || inspection.Manifest is null)
@@ -217,6 +254,7 @@ public sealed partial class MainViewModel
                     ImportItems.Add(new ImportItemViewModel(item, mItem?.WorkshopId, mItem?.Scope ?? "review"));
                 }
 
+                UpdateImportFilter();
                 ImportReuseCount = plan.ReuseCount;
                 ImportCopyCount = plan.ImportCount;
                 ImportNeedDownloadCount = plan.NeedDownloadCount;
@@ -247,6 +285,7 @@ public sealed partial class MainViewModel
 
     private void RefreshImportPreviewText(bool announce = false)
     {
+        OnPropertyChanged(nameof(ImportFilterSummary));
         OnPropertyChanged(nameof(DownloadMissingLabel));
         OnPropertyChanged(nameof(ImportUnverifiedBadgeText));
         foreach (var item in ImportItems) item.RefreshLabels();
@@ -301,6 +340,22 @@ public sealed partial class MainViewModel
         var preview = _verifiedImportPlan;
         var loadedManifest = preview.Manifest;
         var asLocalProxy = ImportWorkshopAsLocalProxy;
+        if (HasImportFilter && VisibleImportItems.Count < ImportItems.Count)
+        {
+            var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+            {
+                Title = Loc.Pick("核对整份清单", "Review the full pack"),
+                Message = Loc.Pick($"当前只显示 {VisibleImportItems.Count}/{ImportItems.Count} 项。继续处理整份清单？",
+                    $"Only {VisibleImportItems.Count} of {ImportItems.Count} items are shown. Apply the full pack?"),
+                DetailText = Loc.Pick("隐藏的条目也会按预检结果处理。取消后可清除筛选，查看全部条目。",
+                    "Hidden items are included. Cancel and clear the filters to review all items."),
+                PrimaryButtonText = Loc.Pick("处理整份清单", "Apply full pack"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
+                Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
+            });
+            if (choice != ConfirmResult.Primary || IsBusy || !ReferenceEquals(preview, _verifiedImportPlan)
+                || !ReferenceEquals(installation, _installation) || asLocalProxy != ImportWorkshopAsLocalProxy) return;
+        }
         LastImportReceipt = null;
         var lease = BeginBusy("commit-pack", Loc.Pick("正在解包并保存配置快照…", "Installing files and saving a configuration backup…"));
 

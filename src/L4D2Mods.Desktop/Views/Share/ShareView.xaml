@@ -157,7 +157,7 @@
                             <!-- Quick Scope Pick Row + Search (wraps cleanly when compact or large font) -->
                             <StackPanel Margin="0,0,0,8">
                                 <Grid Margin="0,0,0,8">
-                                    <TextBox Style="{StaticResource Style.TextBox.Search}"
+                                    <TextBox x:Name="ExportSearchBox" AutomationProperties.Name="{DynamicResource Str.Share.SearchPlaceholder}" Style="{StaticResource Style.TextBox.Search}"
                                              Padding="28,4,8,4"
                                              Text="{Binding ProfilePickerSearch, UpdateSourceTrigger=PropertyChanged}" />
                                     <ctrl:Icon Data="{StaticResource Icon.Search}"
@@ -720,7 +720,7 @@
                                             Margin="8,0,0,0"
                                             IsEnabled="{Binding IsNotBusy}"
                                             Command="{Binding ImportFromShareCodeOrCollectionCommand}" />
-                                    <TextBox Style="{StaticResource Style.TextBox}"
+                                    <TextBox x:Name="QuickImportInput" AutomationProperties.Name="{DynamicResource Str.Action.Paste}" Style="{StaticResource Style.TextBox}"
                                              Text="{Binding ShareQuickInputText, UpdateSourceTrigger=PropertyChanged}"
                                              ToolTip="{DynamicResource Str.Hint.PasteCode}" />
                                 </DockPanel>
@@ -1006,11 +1006,41 @@
                         </StackPanel>
                     </Border>
 
+                    <StackPanel DockPanel.Dock="Top" Margin="0,12,0,0"
+                                Visibility="{Binding HasImportItems, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Ghost}" Margin="8,0,0,0"
+                                    Command="{Binding ResetImportFilterCommand}" Content="{DynamicResource Str.Lib.ClearFilters}"
+                                    Visibility="{Binding HasImportFilter, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox DockPanel.Dock="Right" Margin="12,0,0,0" Style="{StaticResource Style.CheckBox.Box}"
+                                      Content="{DynamicResource Str.Import.NeedsReview}" IsChecked="{Binding OnlyImportIssues, Mode=TwoWay}" />
+                            <Grid>
+                                <TextBox x:Name="ImportSearchBox" Style="{StaticResource Style.TextBox.Search}" Padding="28,4,8,4"
+                                         AutomationProperties.Name="{DynamicResource Str.Import.Find}"
+                                         Text="{Binding ImportSearch, UpdateSourceTrigger=PropertyChanged, Delay=100}" />
+                                <ctrl:Icon Data="{StaticResource Icon.Search}" Size="13" Margin="8,0,0,0"
+                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
+                                           HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
+                                <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Import.Find}"
+                                           Visibility="{Binding Text, ElementName=ImportSearchBox, Converter={StaticResource InvNullToVis}}"
+                                           Margin="28,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           IsHitTestVisible="False" />
+                            </Grid>
+                        </DockPanel>
+                        <TextBlock Text="{Binding ImportFilterSummary}" Style="{StaticResource Style.Text.Muted}" Margin="0,5,0,0"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                                   Visibility="{Binding HasImportFilter, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{DynamicResource Str.Import.NoResults}" Style="{StaticResource Style.Text.BodyS}"
+                                   TextWrapping="Wrap" Margin="0,12,0,0" HorizontalAlignment="Center"
+                                   Visibility="{Binding HasMatchingImportItems, Converter={StaticResource InvBoolToVis}}" />
+                    </StackPanel>
+
                     <!-- Pixel-Virtualized Import Items List -->
-                    <Border Margin="0,12,0,0" Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True">
-                        <ListBox Style="{StaticResource Style.ListBox.Flat}" MinHeight="110"
+                    <Border Margin="0,8,0,0" Style="{StaticResource Style.Border.Sunken}" ClipToBounds="True"
+                            Visibility="{Binding HasMatchingImportItems, Converter={StaticResource BoolToVis}}">
+                        <ListBox x:Name="ImportResults" Style="{StaticResource Style.ListBox.Flat}" MinHeight="110"
                                  MaxHeight="{Binding WorkspaceListMaxHeight}" AutomationProperties.Name="{DynamicResource Str.Share.TabImport}"
-                                 ItemsSource="{Binding ImportItems}"
+                                 ItemsSource="{Binding VisibleImportItems}"
                                  ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
                             <ListBox.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:ImportItemViewModel}">

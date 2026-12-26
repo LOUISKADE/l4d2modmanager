@@ -154,7 +154,7 @@
     <sys:String x:Key="Str.Conflicts.MatrixHeader">类别 \ MOD</sys:String>
     <sys:String x:Key="Str.Conflicts.KeepOnly">只留这个</sys:String>
     <sys:String x:Key="Str.Conflicts.BlockedSplit">不可拆分</sys:String>
-    <sys:String x:Key="Str.Conflicts.ModelCautionHint">模型替换：骨骼不匹配时可能出现手臂错位，选择后会先确认一次（自动打包整套关联模型文件）</sys:String>
+    <sys:String x:Key="Str.Conflicts.ModelCautionHint">模型骨骼不匹配可能导致手臂错位。应用前可核对关联文件。</sys:String>
     <sys:String x:Key="Str.Conflicts.GameRunningLock">游戏运行中，补丁写入已锁定。退出 Left 4 Dead 2 后再调整混搭。</sys:String>
     <sys:String x:Key="Str.Conflicts.UndoThis">撤销此项</sys:String>
     <sys:String x:Key="Str.Conflicts.ClearAllPatches">清除全部补丁</sys:String>
@@ -441,4 +441,7 @@
     <sys:String x:Key="Str.Diag.QuickPlugins">插件设置</sys:String>
     <sys:String x:Key="Str.Lib.CheckFile">文件需要核对</sys:String>
     <sys:String x:Key="Str.Lib.StageOff">在草稿中停用</sys:String>
+    <sys:String x:Key="Str.Import.NeedsReview">只看待处理</sys:String>
+    <sys:String x:Key="Str.Import.Find">在清单中搜索名称或编号</sys:String>
+    <sys:String x:Key="Str.Import.NoResults">没有符合条件的条目。清除筛选可查看整份清单。</sys:String>
 </ResourceDictionary>

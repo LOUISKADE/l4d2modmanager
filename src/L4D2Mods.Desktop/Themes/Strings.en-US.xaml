@@ -60,7 +60,7 @@
     <sys:String x:Key="Str.Home.MetricEnabled">Enabled Mods</sys:String>
     <sys:String x:Key="Str.Home.MetricConflicts">Open Conflicts</sys:String>
     <sys:String x:Key="Str.Home.MetricPlugins">Active Plugins</sys:String>
-    <sys:String x:Key="Str.Home.MetricLobbyAll">Lobby-All Mods</sys:String>
+    <sys:String x:Key="Str.Home.MetricLobbyAll">Needed by all</sys:String>
     <sys:String x:Key="Str.Home.PartialSuffix"> · Partial</sys:String>
     <sys:String x:Key="Str.Home.LoadoutsTitle">Loadouts</sys:String>
     <sys:String x:Key="Str.Home.LoadoutsHint">Preview changes before applying them to the game.</sys:String>
@@ -154,7 +154,7 @@
     <sys:String x:Key="Str.Conflicts.MatrixHeader">TYPE \ MOD</sys:String>
     <sys:String x:Key="Str.Conflicts.KeepOnly">Keep Only</sys:String>
     <sys:String x:Key="Str.Conflicts.BlockedSplit">Locked</sys:String>
-    <sys:String x:Key="Str.Conflicts.ModelCautionHint">Model swap: mismatched skeletons may deform arms; prompts once and bundles companion model files.</sys:String>
+    <sys:String x:Key="Str.Conflicts.ModelCautionHint">Incompatible models can distort arms. Review the model and its related files before applying.</sys:String>
     <sys:String x:Key="Str.Conflicts.GameRunningLock">L4D2 is running — patch writes are locked. Exit the game to adjust mix overrides.</sys:String>
     <sys:String x:Key="Str.Conflicts.UndoThis">Undo Rule</sys:String>
     <sys:String x:Key="Str.Conflicts.ClearAllPatches">Clear All Patches</sys:String>
@@ -441,4 +441,7 @@
     <sys:String x:Key="Str.Diag.QuickPlugins">Plugin settings</sys:String>
     <sys:String x:Key="Str.Lib.CheckFile">Check this file</sys:String>
     <sys:String x:Key="Str.Lib.StageOff">Disable in draft</sys:String>
+    <sys:String x:Key="Str.Import.NeedsReview">Needs review</sys:String>
+    <sys:String x:Key="Str.Import.Find">Search this pack by name or ID</sys:String>
+    <sys:String x:Key="Str.Import.NoResults">No matching items. Clear the filters to see the complete pack.</sys:String>
 </ResourceDictionary>

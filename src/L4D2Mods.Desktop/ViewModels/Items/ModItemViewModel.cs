@@ -402,7 +402,7 @@ public sealed partial class ModItemViewModel : ObservableObject
         return remote > localLastWriteUtc.AddMinutes(5);
     }
 
-    private static string FormatBytes(long bytes)
+    internal static string FormatBytes(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
         if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";

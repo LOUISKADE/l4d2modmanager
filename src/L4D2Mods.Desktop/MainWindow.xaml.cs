@@ -487,6 +487,20 @@ public partial class MainWindow : Window
         };
     }
 
+    internal System.Windows.Controls.TextBox ResolveWorkspaceSearch()
+    {
+        if (_vm.ActiveSection == "Conflicts") return ConflictWorkspace.ConflictSearchInput;
+        if (_vm.ActiveSection == "Profiles")
+        {
+            if (_vm.ShareSubTab == "Export") return ShareWorkspace.ExportSearchBox;
+            if (_vm.HasImportItems) return ShareWorkspace.ImportSearchBox;
+            if (!_vm.HasLoadedPack) return ShareWorkspace.QuickImportInput;
+        }
+        _vm.ActiveSection = "Mods";
+        if (_vm.IsCompactWindow) _vm.IsLibraryDrawerOpen = false;
+        return LibraryViewHost.SearchBox;
+    }
+
     private void OnWindowPreviewKeyDown(object sender, WpfKeyEventArgs e)
     {
         if (TryNavigateWorkspace(e.Key, Keyboard.Modifiers))
@@ -527,9 +541,13 @@ public partial class MainWindow : Window
             {
                 e.Handled = LibraryViewHost.CloseInspector();
             }
-            else if (_vm.ActiveSection == "Mods" && LibraryViewHost.IsSearchBoxFocused && _vm.SearchText.Length > 0)
+            else if (Keyboard.FocusedElement is System.Windows.Controls.TextBox search &&
+                     (search == LibraryViewHost.SearchBox || search == ConflictWorkspace.ConflictSearchInput ||
+                      search == ShareWorkspace.ExportSearchBox || search == ShareWorkspace.ImportSearchBox) &&
+                     search.Text.Length > 0)
             {
-                _vm.SearchText = string.Empty;
+                search.SetCurrentValue(System.Windows.Controls.TextBox.TextProperty, string.Empty);
+                search.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
                 e.Handled = true;
             }
 
@@ -577,9 +595,14 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            _vm.ActiveSection = "Mods";
-            if (_vm.IsCompactWindow) _vm.IsLibraryDrawerOpen = false;
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => LibraryViewHost?.FocusSearch()));
+            var search = ResolveWorkspaceSearch();
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (_vm.IsAnyModalOpen || !search.IsVisible) return;
+                search.BringIntoView();
+                search.Focus();
+                search.SelectAll();
+            }));
             e.Handled = true;
             return;
         }

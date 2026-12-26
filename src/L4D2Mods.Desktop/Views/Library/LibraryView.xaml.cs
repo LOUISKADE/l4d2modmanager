@@ -7,6 +7,11 @@ public partial class LibraryView : System.Windows.Controls.UserControl
         InitializeComponent();
     }
 
+    private void OnInspectedModChanged(object sender, System.Windows.DependencyPropertyChangedEventArgs args)
+    {
+        InspectorScroller?.ScrollToTop();
+    }
+
     public bool IsSearchBoxFocused => SearchBox is not null && SearchBox.IsKeyboardFocusWithin;
 
     public void FocusSearch()

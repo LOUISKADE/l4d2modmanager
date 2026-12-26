@@ -68,6 +68,7 @@ public sealed partial class MainViewModel
     partial void OnIsBusyChanged(bool value)
     {
         OnPropertyChanged(nameof(IsNotBusy));
+        OnPropertyChanged(nameof(CanChangeVisibleMods));
         if (!HasInstallation) OnPropertyChanged(nameof(HeroProfileTitle));
         OnPropertyChanged(nameof(CanExportNow));
     }
@@ -123,7 +124,8 @@ public sealed partial class MainViewModel
         ? Math.Clamp(Math.Round(_viewportHeight * 0.56), 250, 620)
         : double.PositiveInfinity;
     public bool IsShortWindow => _viewportHeight < 660;
-    public bool ShowLibraryControls => !IsCompactWindow || !IsLibraryDrawerOpen;
+    public bool ShowLibraryControls => !IsCompactWindow || !ShowLibraryInspector;
+    public bool ShowNavSummary => HasTrustedSnapshot && !IsShortWindow;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
     public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending;
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
@@ -241,6 +243,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(UseCompactWorkspace));
         OnPropertyChanged(nameof(WorkspaceListMaxHeight));
         OnPropertyChanged(nameof(IsShortWindow));
+        OnPropertyChanged(nameof(ShowNavSummary));
         OnPropertyChanged(nameof(StackModBadges));
         OnPropertyChanged(nameof(ViewportWidth));
         OnPropertyChanged(nameof(ViewportHeight));
@@ -521,6 +524,7 @@ public sealed partial class MainViewModel
         switch (e.PropertyName)
         {
             case nameof(IsLibraryDrawerOpen):
+                OnPropertyChanged(nameof(ShowLibraryInspector));
                 OnPropertyChanged(nameof(ShowLibraryControls));
                 OnPropertyChanged(nameof(StackModBadges));
                 break;
@@ -558,10 +562,14 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(RemoteUpdatesBadgeText));
                 break;
 
+            case nameof(TotalSizeText):
+                OnPropertyChanged(nameof(LibrarySizeText));
+                break;
             case nameof(HasTrustedSnapshot):
             case nameof(HasInstallation):
             case nameof(TotalModCount):
                 NotifyLibraryZeroState();
+                OnPropertyChanged(nameof(ShowNavSummary));
                 OnPropertyChanged(nameof(CanLaunchGame));
                 NotifyHomeHeroPropertiesChanged();
                 break;

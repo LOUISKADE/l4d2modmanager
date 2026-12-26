@@ -37,6 +37,7 @@ public sealed partial class MainViewModel
     private void NotifyLibraryZeroState()
     {
         OnPropertyChanged(nameof(LibraryCountText));
+        OnPropertyChanged(nameof(LibrarySizeText));
         OnPropertyChanged(nameof(LibraryEmptyTitle));
         OnPropertyChanged(nameof(LibraryEmptyHint));
         OnPropertyChanged(nameof(LibraryEmptyActionText));
@@ -45,6 +46,12 @@ public sealed partial class MainViewModel
 
     public bool HasSelectedMod => SelectedMod is not null;
     public bool HasFilteredMods => FilteredMods.Count > 0;
+    public bool ShowLibraryInspector => IsLibraryDrawerOpen && HasSelectedMod;
+    public bool CanChangeVisibleMods => HasFilteredMods && !IsBusy;
+    private long _filteredBytes;
+    public string LibrarySizeText => FilteredModCount == TotalModCount ? TotalSizeText :
+        Loc.Pick($"当前 {ModItemViewModel.FormatBytes(_filteredBytes)} · 全库 {TotalSizeText}",
+            $"{ModItemViewModel.FormatBytes(_filteredBytes)} shown · {TotalSizeText} total");
     public int FilteredModCount => FilteredMods.Count;
     public string LibraryCountText => FilteredModCount == TotalModCount
         ? TotalModCount.ToString(System.Globalization.CultureInfo.CurrentCulture)
@@ -54,7 +61,12 @@ public sealed partial class MainViewModel
         || OnlyConflicts
         || OnlyHasUpdate || OnlyModified || OnlyUnlisted || ScopeFilter != "All";
 
-    partial void OnSelectedModChanged(ModItemViewModel? value) => OnPropertyChanged(nameof(HasSelectedMod));
+    partial void OnSelectedModChanged(ModItemViewModel? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedMod));
+        OnPropertyChanged(nameof(ShowLibraryInspector));
+        OnPropertyChanged(nameof(ShowLibraryControls));
+    }
 
     [RelayCommand]
     private async Task MoveSelectedModUpAsync() => await ReorderSelectedModAsync(-1);
@@ -487,6 +499,9 @@ public sealed partial class MainViewModel
         var prior = SelectedMod;
         FilteredMods.SyncWith(matches);
         SelectedMod = prior is not null && matches.Contains(prior) ? prior : matches.FirstOrDefault();
+        _filteredBytes = matches.Sum(m => m.Mod.TotalBytes);
+        OnPropertyChanged(nameof(LibrarySizeText));
+        OnPropertyChanged(nameof(CanChangeVisibleMods));
         OnPropertyChanged(nameof(HasFilteredMods));
         OnPropertyChanged(nameof(FilteredModCount));
         OnPropertyChanged(nameof(LibraryCountText));

@@ -807,6 +807,7 @@ public sealed partial class MainViewModel : ObservableObject
             ProfilePickerMods.Clear();
             PendingSyncItems.Clear();
             ImportItems.Clear();
+            ResetImportFilter();
 
             SelectedMod = null;
             SelectedConflict = null;
@@ -891,10 +892,7 @@ public sealed partial class MainViewModel : ObservableObject
         BrokenModCount = _allMods.Count(m => m.HasEffectiveProblem);
         RemoteUpdateCount = _allMods.Count(m => m.HasRemoteUpdate);
 
-        var bytes = _allMods.Sum(m => m.Mod.TotalBytes);
-        TotalSizeText = bytes >= 1024L * 1024 * 1024
-            ? $"{bytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
-            : $"{bytes / 1024.0 / 1024.0:F1} MB";
+        TotalSizeText = ModItemViewModel.FormatBytes(_allMods.Sum(m => m.Mod.TotalBytes));
     }
 
     /// <summary>异步释放文件监听与后台协调器（供自动化测试或异步生命周期调用）。</summary>
@@ -950,6 +948,7 @@ public sealed partial class MainViewModel : ObservableObject
         (Activity as ActivityLogService)?.Dispose();
         CancelActiveWhitelistRefresh();
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
+        DetachAppearanceSubscriptions();
         BackgroundService.DetachThemeService();
         LocalizationService.LanguageChanged -= OnLanguageChanged;
         FontScaleService.FontScaleChanged -= OnFontScaleChanged;
