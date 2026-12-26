@@ -424,4 +424,11 @@
     <sys:String x:Key="Str.Diag.VerifyIndexHint">Reread the VPK directory if a file changed without a size or timestamp change. This updates the local index only. Resource contents are not checked byte by byte.</sys:String>
     <sys:String x:Key="Str.Diag.CancelIndex">Cancel check</sys:String>
     <sys:String x:Key="Str.Share.StopSubscription">Stop remaining requests</sys:String>
+    <sys:String x:Key="Str.Nav.WaitForLaunch">Starting…</sys:String>
+    <sys:String x:Key="Str.Lib.ShowDetails">Details F6</sys:String>
+    <sys:String x:Key="Str.Lib.CloseDetails">Hide details</sys:String>
+    <sys:String x:Key="Str.Lib.ClearQuery">Clear search</sys:String>
+    <sys:String x:Key="Str.Lib.BackToList">Back to list  Esc</sys:String>
+    <sys:String x:Key="Str.Lib.ReviewSync">Review pending updates</sys:String>
+    <sys:String x:Key="Str.Lib.HideSync">Hide pending updates</sys:String>
 </ResourceDictionary>

@@ -9,8 +9,8 @@
              UseLayoutRounding="True"
              Visibility="{Binding IsConfirmOpen, Converter={StaticResource BoolToVis}}">
     <Grid Background="{DynamicResource Brush.Surface.Scrim}">
-        <Grid Width="476"
-              HorizontalAlignment="Center"
+        <Grid MaxWidth="580" MaxHeight="660"
+              HorizontalAlignment="Stretch"
               VerticalAlignment="Center"
               Margin="24"
               DataContext="{Binding Confirm}">
@@ -42,10 +42,15 @@
                 </Style>
             </Grid.Style>
 
-            <ContentControl Style="{StaticResource Style.Elevation3}">
-                <StackPanel Margin="20,18,20,18">
-                    <!-- Header -->
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <ContentControl Style="{StaticResource Style.Elevation3}" HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch">
+                <Grid Margin="22,20,22,18">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" VerticalAlignment="Center" Margin="0,0,0,14">
                         <controls:Icon Size="17" Margin="0,0,9,0">
                             <controls:Icon.Style>
                                 <Style TargetType="{x:Type controls:Icon}">
@@ -76,15 +81,16 @@
                                    Style="{StaticResource Style.Text.TitleS}"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
-                    </StackPanel>
+                    </DockPanel>
 
-                    <!-- Body Message -->
+                    <!-- Keep the decision and the way out visible, even for very long filenames. -->
+                    <ScrollViewer x:Name="MessageScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                    <StackPanel Margin="0,0,6,0">
                     <TextBlock Text="{Binding Message}"
                                Style="{StaticResource Style.Text.Body}"
                                Foreground="{DynamicResource Brush.Text.Secondary}"
-                               LineHeight="20"
-                               TextWrapping="Wrap"
-                               Margin="0,12,0,0" />
+                               TextWrapping="Wrap" />
 
                     <!-- Optional Monospace Detail Box -->
                     <Border Margin="0,12,0,0"
@@ -94,30 +100,27 @@
                             BorderThickness="{DynamicResource Dpi.Hairline}"
                             CornerRadius="{DynamicResource Theme.Radius.S}"
                             Visibility="{Binding HasDetailText, Converter={StaticResource BoolToVis}}">
-                        <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
-                            <TextBlock Text="{Binding DetailText}"
-                                       Style="{StaticResource Style.Text.Mono}"
-                                       TextWrapping="Wrap" />
-                        </ScrollViewer>
+                        <TextBlock Text="{Binding DetailText}" Style="{StaticResource Style.Text.BodyS}" TextWrapping="Wrap" />
                     </Border>
+                    </StackPanel>
+                    </ScrollViewer>
 
                     <!-- Action Footer (DefaultFocus explicitly assigned via code-behind per §6.6) -->
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                Margin="0,18,0,0">
+                    <WrapPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"
+                               Margin="0,10,0,0">
                         <Button x:Name="CancelButton"
                                 Style="{StaticResource Style.Button}"
-                                Height="30"
-                                Padding="14,0"
-                                Margin="0,0,8,0"
+                                MinHeight="36"
+                                Padding="14,4"
+                                Margin="0,6,8,0"
                                 Content="{Binding CancelButtonText}"
                                 Command="{Binding CancelCommand}" />
 
                         <Button x:Name="SecondaryButton"
                                 Style="{StaticResource Style.Button}"
-                                Height="30"
-                                Padding="14,0"
-                                Margin="0,0,8,0"
+                                MinHeight="36"
+                                Padding="14,4"
+                                Margin="0,6,8,0"
                                 Content="{Binding SecondaryButtonText}"
                                 Visibility="{Binding HasSecondaryButton, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ConfirmSecondaryCommand}" />
@@ -125,21 +128,21 @@
                         <!-- Non-destructive: bone-white Primary; Destructive: canonical Style.Button.Danger -->
                         <Button x:Name="PrimaryButton"
                                 Style="{StaticResource Style.Button.Primary}"
-                                Height="30"
-                                Padding="16,0"
+                                MinHeight="36"
+                                Padding="16,4" Margin="0,6,0,0"
                                 Content="{Binding PrimaryButtonText}"
                                 Visibility="{Binding IsDestructive, Converter={StaticResource InvBoolToVis}}"
                                 Command="{Binding ConfirmPrimaryCommand}" />
 
                         <Button x:Name="DestructivePrimaryButton"
                                 Style="{StaticResource Style.Button.Danger}"
-                                Height="30"
-                                Padding="16,0"
+                                MinHeight="36"
+                                Padding="16,4" Margin="0,6,0,0"
                                 Content="{Binding PrimaryButtonText}"
                                 Visibility="{Binding IsDestructive, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ConfirmPrimaryCommand}" />
-                    </StackPanel>
-                </StackPanel>
+                    </WrapPanel>
+                </Grid>
             </ContentControl>
         </Grid>
     </Grid>

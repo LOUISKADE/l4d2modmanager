@@ -10,6 +10,7 @@ public partial class ConfirmDialog : System.Windows.Controls.UserControl
     public ConfirmDialog()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (IsVisible) MessageScroller.ScrollToHome(); };
     }
 
     /// <summary>

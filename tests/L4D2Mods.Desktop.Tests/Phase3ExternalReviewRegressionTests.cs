@@ -39,7 +39,7 @@ namespace L4D2Mods.Desktop.Tests;
 /// AutoResolveSafeConflictsCommand、MoveSelectedModToTopCommand、CopyShareCodeCommand、BuildGameLaunchUri 默认值。
 /// 全程使用隔离临时目录与注入 workDirectory，绝不写入真实 L4D2 或 %LocalAppData%\L4D2ModManager。
 /// </summary>
-public sealed class Phase3ExternalReviewRegressionTests
+public sealed partial class Phase3ExternalReviewRegressionTests
 {
     private static readonly JsonSerializerOptions ManifestJson = new()
     {
@@ -546,7 +546,8 @@ public sealed class Phase3ExternalReviewRegressionTests
     private sealed class RecordingShellService : IShellService
     {
         public List<string> ClipboardTexts { get; } = new();
-        public void OpenUri(string uri) { }
+        public List<string> Opened { get; } = [];
+        public void OpenUri(string uri) => Opened.Add(uri);
         public void RevealInExplorer(string path) { }
         public void SetClipboardText(string text) => ClipboardTexts.Add(text);
     }
@@ -1342,6 +1343,39 @@ public sealed class Phase3ExternalReviewRegressionTests
                 vm.ClearLoadedPackCommand.Execute(null);
                 Assert.Null(vm.SubscriptionNotice);
                 Assert.False(vm.IsBusy);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Launch_waits_for_a_real_process_and_allows_retry_only_after_timeout()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Empty(env.Shell.Opened);
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.True(vm.IsLaunchPending);
+                Assert.NotEqual(Tone.Ok, vm.ToastTone);
+                Assert.False(vm.CanLaunchGame);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Single(env.Shell.Opened);
+                vm.ObserveGameLaunch(System.Environment.TickCount64 + 46000);
+                Assert.False(vm.IsLaunchPending);
+                Assert.True(vm.CanLaunchGame);
+                Assert.Equal(Tone.Pending, vm.ToastTone);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Equal(2, env.Shell.Opened.Count);
+                vm.IsGameRunning = true;
+                Assert.False(vm.IsLaunchPending);
+                Assert.False(vm.CanLaunchGame);
+                Assert.Equal(Tone.Ok, vm.ToastTone);
             }
             finally { vm.ShutdownOnExit(); }
         });

@@ -110,9 +110,60 @@ public sealed partial class MainViewModel
     }
 
     // ==================== GAME LAUNCH (F12) ====================
+    private long _launchRequestedAt;
+    [ObservableProperty] private bool _isLaunchPending;
+    public string DisplayGameStatus => IsLaunchPending ? Loc.Pick("等待游戏进程", "Waiting for game") : GameRunStatusText;
+
+    partial void OnIsLaunchPendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanLaunchGame));
+        OnPropertyChanged(nameof(DisplayGameStatus));
+    }
+
+    partial void OnGameRunStatusTextChanged(string value) => OnPropertyChanged(nameof(DisplayGameStatus));
+
+    internal void ObserveGameLaunch(long now)
+    {
+        if (!IsLaunchPending) return;
+        if (IsGameRunning)
+        {
+            IsLaunchPending = false;
+            ShowToast(Loc.Pick("检测到游戏进程，已开始监控。", "Game process detected. Monitoring started."), "success");
+        }
+        else if (now - _launchRequestedAt >= 45000)
+        {
+            IsLaunchPending = false;
+            ShowToast(Loc.Pick("尚未检测到游戏进程。请检查 Steam 登录、启动确认或下载队列后重试。",
+                "Game process not detected. Check Steam sign-in, launch prompts and downloads before retrying."), "warning");
+        }
+    }
+
+    private void RequestGameLaunch()
+    {
+        if (!CanLaunchGame) return;
+        try
+        {
+            _shellService.OpenUri(BuildGameLaunchUri());
+            _launchRequestedAt = System.Environment.TickCount64;
+            IsLaunchPending = true;
+            ShowToast(Loc.Pick("已发送启动请求，正在等待 Steam 启动游戏。", "Launch requested. Waiting for Steam to start the game."), "info");
+        }
+        catch (Exception ex)
+        {
+            IsLaunchPending = false;
+            ShowToast(Loc.Pick($"无法向 Steam 发送请求。{ex.Message}", $"Could not contact Steam. {ex.Message}"), "error");
+        }
+    }
+
     [RelayCommand]
     private async Task LaunchGameAsync()
     {
+        if (IsLaunchPending) return;
+        if (!HasInstallation)
+        {
+            ShowToast(Loc.Pick("请先在插件与诊断中定位游戏目录。", "Select the game folder in Diagnostics first."), "warning");
+            return;
+        }
         if (IsBusy || IsGameRunning)
         {
             ShowToast(IsBusy ? "正在处理任务，请稍后再启动游戏。" : "游戏已在运行。", "info");
@@ -143,18 +194,7 @@ public sealed partial class MainViewModel
             }
         }
 
-        try
-        {
-            var uri = BuildGameLaunchUri();
-            _shellService.OpenUri(uri);
-            ShowToast(LaunchInDebugMode
-                ? "已向 Steam 发送诊断启动请求（-condebug -conclearlog），等待游戏进程。"
-                : "已调用 Steam 启动 Left 4 Dead 2（AppID 550）。", "success");
-        }
-        catch (Exception ex)
-        {
-            ShowToast($"无法启动 Steam：{ex.Message}", "error");
-        }
+        RequestGameLaunch();
     }
 
     internal string BuildGameLaunchUri()
@@ -208,6 +248,7 @@ public sealed partial class MainViewModel
     private async Task RunGameMonitorLoopAsync(CancellationToken ct)
     {
         Process? trackedProc = null;
+        L4D2Mods.Core.Environment.GameInstallation? trackedGame = null;
         CrashAnalyzer.ConsoleCheckpoint? consoleCheckpoint = null;
         DateTimeOffset sessionStart = DateTimeOffset.UtcNow;
         double peakWsMb = 0;
@@ -249,6 +290,12 @@ public sealed partial class MainViewModel
                         return ((Process?)null, DateTimeOffset.UtcNow, cp, zombies);
                     }, ct);
 
+                    if (ct.IsCancellationRequested || !string.Equals(_installation?.InstallRoot, installRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        foundProc?.Dispose();
+                        continue;
+                    }
+
                     var zombieKey = zombiePids.Count > 0
                         ? string.Join(",", zombiePids.OrderBy(p => p))
                         : string.Empty;
@@ -269,6 +316,7 @@ public sealed partial class MainViewModel
                     if (foundProc is not null)
                     {
                         trackedProc = foundProc;
+                        trackedGame = _installation;
                         sessionStart = procStartUtc;
                         peakWsMb = 0;
                         peakVirtMb = 0;
@@ -331,16 +379,23 @@ public sealed partial class MainViewModel
                         IsGameRunning = false;
                         GameRunStatusText = Loc.Get("Status.GameNotRunning");
 
-                        if (_installation is not null)
+                        if (trackedGame is not null && _installation is not null &&
+                            string.Equals(_installation.InstallRoot, trackedGame.InstallRoot, StringComparison.OrdinalIgnoreCase))
                         {
                             // 给 Windows 事件日志与 .mdmp 留 1.2 秒落盘时间
                             await Task.Delay(1200, ct);
-                            var inst = _installation;
+                            var inst = trackedGame;
+                            if (!string.Equals(_installation?.InstallRoot, inst.InstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                             var titles = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
                             var report = await Task.Run(() =>
                                 _crashAnalyzer.Analyze(inst, exitCode, peakWsMb, peakVirtMb, sessionStart, duration, titles, consoleCheckpoint), ct);
 
+                            if (ct.IsCancellationRequested ||
+                                !string.Equals(_installation?.InstallRoot, inst.InstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                             LatestCrashReport = report;
+                            if (!report.IsAbnormalExit && duration.TotalSeconds < 15)
+                                ShowToast(Loc.Pick("游戏进程很快退出。请核对 Steam 登录和启动选项。",
+                                    "Game process exited quickly. Check Steam sign-in and launch options."), "warning");
                             if (report.IsAbnormalExit)
                             {
                                 IsCrashDialogOpen = true;
@@ -350,10 +405,12 @@ public sealed partial class MainViewModel
                     }
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch
             {
                 // 单轮监控异常不影响后台轮询
             }
+            if (!ct.IsCancellationRequested) ObserveGameLaunch(System.Environment.TickCount64);
         }
 
         trackedProc?.Dispose();

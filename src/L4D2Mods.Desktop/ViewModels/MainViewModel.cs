@@ -288,6 +288,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnIsGameRunningChanged(bool value)
     {
+        if (value) ObserveGameLaunch(System.Environment.TickCount64);
         OnPropertyChanged(nameof(PendingSummaryText));
         // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态
         RebuildConflictSubjectsIfNonEmpty(allowReorder: false);
@@ -822,6 +823,7 @@ public sealed partial class MainViewModel : ObservableObject
             PendingProfileDiverged = false;
             LastJournalPath = null;
             LastImportReceipt = null;
+            IsLaunchPending = false;
             LoadedPackPath = null;
             LoadedPackSummary = null;
             LoadedPackSpaceSummary = null;

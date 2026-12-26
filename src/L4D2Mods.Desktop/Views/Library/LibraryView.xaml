@@ -56,7 +56,17 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="20,16,20,14">
+    <Grid>
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Setter Property="Margin" Value="20,16,20,14" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                        <Setter Property="Margin" Value="16,8,16,6" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -65,7 +75,7 @@
         </Grid.RowDefinitions>
 
         <!-- Page Header -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+        <DockPanel Grid.Row="0" Margin="0,0,0,6" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
             <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
                         ToolTip="{DynamicResource Str.Hint.EnableFiltered}"
@@ -77,42 +87,59 @@
                         Command="{Binding DisableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.DisableFiltered}"
                         Margin="0,0,6,4" />
-                <Button Style="{StaticResource Style.Button.Icon}"
-                        Margin="0,0,0,4"
+                <Button Style="{StaticResource Style.Button}" Margin="0,0,0,4" Padding="9,3"
                         ToolTip="{DynamicResource Str.Hint.Drawer}"
                         AutomationProperties.Name="{DynamicResource Str.A11y.Drawer}"
-                        Command="{Binding ToggleLibraryDrawerCommand}">
-                    <ctrl:Icon Size="15">
-                        <ctrl:Icon.Style>
-                            <Style TargetType="{x:Type ctrl:Icon}">
-                                <Setter Property="Data" Value="{StaticResource Icon.Chevron.Right}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsLibraryDrawerOpen}" Value="False">
-                                        <Setter Property="Data" Value="{StaticResource Icon.Info}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ctrl:Icon.Style>
-                    </ctrl:Icon>
+                        AutomationProperties.AcceleratorKey="F6"
+                        IsEnabled="{Binding HasSelectedMod}" Command="{Binding ToggleLibraryDrawerCommand}">
+                    <StackPanel Orientation="Horizontal">
+                        <ctrl:Icon Data="{StaticResource Icon.Info}" Size="14" Margin="0,0,6,0" />
+                        <TextBlock VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="{DynamicResource Str.Lib.ShowDetails}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsLibraryDrawerOpen}" Value="True">
+                                            <Setter Property="Text" Value="{DynamicResource Str.Lib.CloseDetails}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
                 </Button>
             </WrapPanel>
 
             <StackPanel VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Lib.Title}" TextWrapping="Wrap" />
-                <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalModCount}" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.ItemsDot}" Margin="4,0,4,0" />
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str.Lib.Title}" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.Title}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                                        <Setter Property="FontSize" Value="{DynamicResource FontSize.TitleS}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding LibraryCountText}" AutomationProperties.LiveSetting="Polite"
+                               FontFamily="{DynamicResource Theme.Font.Mono}" TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center" />
+                </DockPanel>
+                <WrapPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}">
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalSizeText}" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}" Margin="6,0,0,0" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}"
+                               Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}" TextWrapping="Wrap" />
                 </WrapPanel>
             </StackPanel>
         </DockPanel>
 
-        <!-- Pre-Sync Queue Banner -->
-        <ctrl:PendingSyncBanner Grid.Row="1" Margin="0,0,0,12" />
+        <Grid Grid.Row="1" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
+            <ctrl:PendingSyncBanner Margin="0,0,0,6" />
+        </Grid>
 
-        <!-- Responsive Toolbar (Search stretches; Status/Filter/Refresh wrap cleanly below on compact windows) -->
-        <Grid Grid.Row="2" Margin="0,0,0,12">
+        <Grid Grid.Row="2" Margin="0,0,0,6" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -158,6 +185,13 @@
                                FontFamily="{DynamicResource Theme.Font.Mono}"
                                Text="Ctrl+F" />
                 </Border>
+                <Button x:Name="ClearSearch" Style="{StaticResource Style.Button.Icon}"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0"
+                        Visibility="{Binding SearchText, Converter={StaticResource NullToVis}}"
+                        AutomationProperties.Name="{DynamicResource Str.Lib.ClearQuery}"
+                        ToolTip="{DynamicResource Str.Lib.ClearQuery}" Click="ClearSearchClick">
+                    <ctrl:Icon Data="{StaticResource Icon.Close}" Size="14" />
+                </Button>
             </Grid>
 
             <!-- Controls cluster: sits right of Search when wide, wraps cleanly to Row 1 when compact -->
@@ -331,7 +365,7 @@
                     </Grid.RowDefinitions>
 
                     <!-- Table Column Header -->
-                    <Border Grid.Row="0"
+                    <Border Grid.Row="0" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}"
                             MinHeight="30"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
@@ -427,12 +461,20 @@
                                                         Margin="0,0,6,0"
                                                         VerticalAlignment="Center"
                                                         Visibility="{Binding IsSafehousePlugin, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Style="{StaticResource Style.Text.Body}"
-                                                       FontWeight="Medium"
-                                                       Text="{Binding DisplayName}"
-                                                       ToolTip="{Binding DisplayName}"
-                                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="54"
-                                                       VerticalAlignment="Center" />
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}"
+                                                       ToolTip="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                                       MaxHeight="54" VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.Body}">
+                                                        <Setter Property="TextWrapping" Value="Wrap" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding DataContext.IsShortWindow, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                                                <Setter Property="TextWrapping" Value="NoWrap" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </DockPanel>
                                         <TextBlock Style="{StaticResource Style.Text.Muted}"
                                                    Text="{Binding EffectSubtitle}" ToolTip="{Binding EffectSubtitle}"
@@ -535,13 +577,16 @@
                             BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
                             Padding="14,5,8,5">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right"
-                                    Style="{StaticResource Style.Button.Icon}"
-                                    Width="26"
-                                    Height="26"
+                            <Button x:Name="CloseInspectorButton" DockPanel.Dock="Right" Style="{StaticResource Style.Button.Ghost}"
                                     ToolTip="{DynamicResource Str.Hint.CollapseDetails}"
-                                    Command="{Binding ToggleLibraryDrawerCommand}">
-                                <ctrl:Icon Data="{StaticResource Icon.Chevron.Right}" Size="14" />
+                                    AutomationProperties.Name="{DynamicResource Str.Hint.CollapseDetails}"
+                                    AutomationProperties.AcceleratorKey="Esc"
+                                    Padding="8,3" Click="CloseInspectorClick">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{DynamicResource Str.Lib.BackToList}" VerticalAlignment="Center" Margin="0,0,8,0"
+                                               Visibility="{Binding IsCompactWindow, Converter={StaticResource BoolToVis}}" />
+                                    <ctrl:Icon Data="{StaticResource Icon.Close}" Size="14" />
+                                </StackPanel>
                             </Button>
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
                                        Text="{DynamicResource Str.Lib.DetailTitle}"

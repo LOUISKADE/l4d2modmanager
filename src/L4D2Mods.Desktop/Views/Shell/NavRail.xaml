@@ -120,6 +120,9 @@
                                         <DataTrigger Binding="{Binding IsGameRunning}" Value="True">
                                             <Setter Property="Text" Value="{DynamicResource Str.Nav.GameRunning}" />
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsLaunchPending}" Value="True">
+                                            <Setter Property="Text" Value="{DynamicResource Str.Nav.WaitForLaunch}" />
+                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </TextBlock.Style>

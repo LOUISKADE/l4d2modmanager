@@ -122,8 +122,9 @@ public sealed partial class MainViewModel
         ? Math.Clamp(Math.Round(_viewportHeight * 0.56), 250, 620)
         : double.PositiveInfinity;
     public bool IsShortWindow => _viewportHeight < 660;
+    public bool ShowLibraryControls => !IsCompactWindow || !IsLibraryDrawerOpen;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
-    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning;
+    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending;
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
     public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
     public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;
@@ -248,6 +249,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsBackgroundPanelStacked));
         OnPropertyChanged(nameof(TitleBarHeight));
         OnPropertyChanged(nameof(NavRailWidth));
+        OnPropertyChanged(nameof(ShowLibraryControls));
         OnPropertyChanged(nameof(StackHomeMetrics));
         OnPropertyChanged(nameof(HomeMetricsColumns));
         OnPropertyChanged(nameof(ProfileCardWidth));
@@ -312,6 +314,7 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        OnPropertyChanged(nameof(DisplayGameStatus));
         OnPropertyChanged(nameof(IsEnglishUi));
         OnPropertyChanged(nameof(LastImportReceipt));
         RefreshImportPreviewText();
@@ -491,6 +494,7 @@ public sealed partial class MainViewModel
         switch (e.PropertyName)
         {
             case nameof(IsLibraryDrawerOpen):
+                OnPropertyChanged(nameof(ShowLibraryControls));
                 OnPropertyChanged(nameof(StackModBadges));
                 break;
             case nameof(PendingChangeCount):

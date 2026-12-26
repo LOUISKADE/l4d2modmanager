@@ -170,7 +170,7 @@
             <!-- Header -->
             <StackPanel Grid.Row="0" Margin="0,0,0,10">
                 <DockPanel>
-                    <Button x:Name="JumpMatrix" Style="{StaticResource Style.Button}" DockPanel.Dock="Right"
+                    <Button x:Name="JumpMatrix" IsEnabled="{Binding HasSelectedConflictSubject}" Style="{StaticResource Style.Button}" DockPanel.Dock="Right"
                             Visibility="{Binding IsCompactWindow, Converter={StaticResource BoolToVis}}"
                             Content="{DynamicResource Str.Shortcuts.Matrix}" Click="GoToMatrix" Margin="8,0,0,0" />
                     <TextBlock Style="{StaticResource Style.Text.Title}" Text="{DynamicResource Str.Conflicts.Title}" TextWrapping="Wrap" />
@@ -807,7 +807,8 @@
                         Style="{StaticResource Style.Border.Card}"
                         ClipToBounds="True">
                     <Grid>
-                        <ScrollViewer VerticalScrollBarVisibility="Disabled"
+                        <ScrollViewer x:Name="MatrixColumns" VerticalScrollBarVisibility="Disabled"
+                                      AutomationProperties.Name="{DynamicResource Str.Conflicts.MatrixHeader}"
                                       HorizontalScrollBarVisibility="Auto">
                             <StackPanel DataContext="{Binding SelectedConflictSubject}">
                                 <!-- Matrix Header Row (Category Label + N Provider Columns) -->

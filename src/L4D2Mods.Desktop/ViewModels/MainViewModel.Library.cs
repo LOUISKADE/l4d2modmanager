@@ -26,6 +26,9 @@ public sealed partial class MainViewModel
     public bool HasSelectedMod => SelectedMod is not null;
     public bool HasFilteredMods => FilteredMods.Count > 0;
     public int FilteredModCount => FilteredMods.Count;
+    public string LibraryCountText => FilteredModCount == TotalModCount
+        ? TotalModCount.ToString(System.Globalization.CultureInfo.CurrentCulture)
+        : $"{FilteredModCount} / {TotalModCount}";
     public bool HasActiveExtraFilters =>
         !string.Equals(SourceFilter, "All", StringComparison.OrdinalIgnoreCase)
         || OnlyConflicts
@@ -455,6 +458,7 @@ public sealed partial class MainViewModel
         SelectedMod = prior is not null && matches.Contains(prior) ? prior : matches.FirstOrDefault();
         OnPropertyChanged(nameof(HasFilteredMods));
         OnPropertyChanged(nameof(FilteredModCount));
+        OnPropertyChanged(nameof(LibraryCountText));
     }
 
     // ==================== BATCH DRAFT ACTIONS ====================

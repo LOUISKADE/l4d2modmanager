@@ -20,6 +20,27 @@ public partial class LibraryView : System.Windows.Controls.UserControl
         SearchBox.SelectAll();
     }
 
+    private void ClearSearchClick(object sender, System.Windows.RoutedEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm) vm.SearchText = string.Empty;
+        FocusSearch();
+    }
+
+    private void CloseInspectorClick(object sender, System.Windows.RoutedEventArgs e) => CloseInspector();
+
+    internal bool CloseInspector()
+    {
+        if (DataContext is not ViewModels.MainViewModel { IsLibraryDrawerOpen: true } vm) return false;
+        vm.IsLibraryDrawerOpen = false;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+        {
+            if (!ModListBox.IsVisible) return;
+            ModListBox.Focus();
+            if (ModListBox.SelectedItem is { } selected) ModListBox.ScrollIntoView(selected);
+        }));
+        return true;
+    }
+
     internal bool CyclePane()
     {
         if (DataContext is not ViewModels.MainViewModel vm || !vm.HasSelectedMod) return false;

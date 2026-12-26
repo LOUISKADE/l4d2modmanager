@@ -771,7 +771,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task PlayWithProfileAsync(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (profile is null || IsLaunchPending) return;
         if (IsBusy)
         {
             ShowToast("当前有扫描/写入操作正在进行，请稍候再启动游戏。", "warning");
@@ -805,16 +805,7 @@ public sealed partial class MainViewModel
             PendingProfile = null;
         }
 
-        try
-        {
-            var uri = BuildGameLaunchUri();
-            _shellService.OpenUri(uri);
-            ShowToast($"已切换至方案「{profile.Name}」并正在启动 Left 4 Dead 2！", "success");
-        }
-        catch (Exception ex)
-        {
-            ShowToast($"无法启动 Steam：{ex.Message}", "error");
-        }
+        RequestGameLaunch();
     }
 
     [RelayCommand]

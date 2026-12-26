@@ -523,6 +523,15 @@ public partial class MainWindow : Window
                 _vm.PendingChanges.CollapseCommand.Execute(null);
                 e.Handled = true;
             }
+            else if (_vm.ActiveSection == "Mods" && _vm.IsCompactWindow && _vm.IsLibraryDrawerOpen)
+            {
+                e.Handled = LibraryViewHost.CloseInspector();
+            }
+            else if (_vm.ActiveSection == "Mods" && LibraryViewHost.IsSearchBoxFocused && _vm.SearchText.Length > 0)
+            {
+                _vm.SearchText = string.Empty;
+                e.Handled = true;
+            }
 
             return;
         }

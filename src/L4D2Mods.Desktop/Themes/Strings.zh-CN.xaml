@@ -424,4 +424,11 @@
     <sys:String x:Key="Str.Diag.VerifyIndexHint">文件被替换但大小和修改时间没变时，重新读取 VPK 目录并刷新本机索引，不修改游戏文件。此操作不逐字节校验资源内容。</sys:String>
     <sys:String x:Key="Str.Diag.CancelIndex">取消复核</sys:String>
     <sys:String x:Key="Str.Share.StopSubscription">停止后续订阅</sys:String>
+    <sys:String x:Key="Str.Nav.WaitForLaunch">等待启动…</sys:String>
+    <sys:String x:Key="Str.Lib.ShowDetails">详情 F6</sys:String>
+    <sys:String x:Key="Str.Lib.CloseDetails">收起详情</sys:String>
+    <sys:String x:Key="Str.Lib.ClearQuery">清除关键词</sys:String>
+    <sys:String x:Key="Str.Lib.BackToList">返回列表 Esc</sys:String>
+    <sys:String x:Key="Str.Lib.ReviewSync">查看待处理更新</sys:String>
+    <sys:String x:Key="Str.Lib.HideSync">收起更新列表</sys:String>
 </ResourceDictionary>

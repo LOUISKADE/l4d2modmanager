@@ -204,6 +204,9 @@
                                 <Style TargetType="{x:Type Ellipse}">
                                     <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Ok}" />
                                     <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsLaunchPending}" Value="True">
+                                            <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Pending}" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding IsGameRunning}" Value="True">
                                             <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Pending}" />
                                         </DataTrigger>
@@ -211,7 +214,7 @@
                                 </Style>
                             </Ellipse.Style>
                         </Ellipse>
-                        <TextBlock Text="{Binding GameRunStatusText}"
+                        <TextBlock Text="{Binding DisplayGameStatus}" AutomationProperties.LiveSetting="Polite"
                                    FontFamily="{DynamicResource Theme.Font.Ui}"
                                    FontSize="{DynamicResource FontSize.BodyS}"
                                    Foreground="{DynamicResource Brush.Text.Secondary}"

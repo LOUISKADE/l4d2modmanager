@@ -23,8 +23,27 @@ public partial class ConflictsView : System.Windows.Controls.UserControl
         }
     }
 
-    internal bool CyclePane() => Behaviors.WorkspaceNavigation.Cycle(WorkspaceScroll, SubjectsPane, MatrixPane);
+    // The summary can be taller than the entire viewport at 140%. Jump to the
+    // interactive grid itself, keeping the summary available by scrolling up.
+    private FrameworkElement MatrixTarget => WorkspaceScroll.ScrollableHeight > 0 && MatrixColumns.IsVisible
+        ? MatrixColumns : MatrixPane;
 
-    private void GoToMatrix(object sender, RoutedEventArgs e) =>
-        Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, MatrixPane);
+    internal bool CyclePane()
+    {
+        if (!MatrixColumns.IsVisible) return false;
+        var target = MatrixTarget;
+        if (WorkspaceScroll.ScrollableHeight > 0 && !SubjectsPane.IsKeyboardFocusWithin &&
+            (MatrixPane.IsKeyboardFocusWithin || target.TranslatePoint(new System.Windows.Point(), WorkspaceScroll).Y <= 20))
+        {
+            Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, SubjectsPane);
+            WorkspaceScroll.ScrollToTop();
+            return true;
+        }
+        return Behaviors.WorkspaceNavigation.Cycle(WorkspaceScroll, SubjectsPane, target);
+    }
+
+    private void GoToMatrix(object sender, RoutedEventArgs e)
+    {
+        if (MatrixColumns.IsVisible) Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, MatrixTarget);
+    }
 }

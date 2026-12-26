@@ -11,86 +11,96 @@
             ClipToBounds="True"
             SnapsToDevicePixels="True">
         <Grid>
-            <!-- Left 2px Pending Signal Accent Bar -->
-            <Border Width="2"
-                    HorizontalAlignment="Left"
-                    Background="{DynamicResource Brush.Signal.Pending}"
-                    IsHitTestVisible="False" />
-
-            <StackPanel Margin="14,10,12,10">
+            <StackPanel Margin="10,6,10,6">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Right"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Margin="12,0,0,0">
-                        <Button Style="{StaticResource Style.Button.Primary}"
-                                Command="{Binding PrefetchAllPendingCommand}"
-                                IsEnabled="{Binding IsNotBusy}"
-                                Visibility="{Binding IsNotPrefetching, Converter={StaticResource BoolToVis}}">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ctrl:Icon Data="{StaticResource Icon.Download}"
-                                           Size="14"
-                                           Margin="0,0,6,0" />
-                                <TextBlock Text="{DynamicResource Str.Sync.Fetch}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource Style.Button.Danger}"
-                                Content="{DynamicResource Str.Sync.Cancel}"
-                                Command="{Binding CancelPrefetchCommand}"
-                                Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}" />
-                    </StackPanel>
-
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ctrl:Icon Data="{StaticResource Icon.Cloud}"
-                                   Size="16"
-                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                   Margin="0,0,8,0"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Style="{StaticResource Style.Text.Body}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                   Text="{Binding PendingSyncBannerText}"
-                                   TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button}"
+                            Padding="9,3" Margin="10,0,0,0"
+                            Command="{Binding PrefetchAllPendingCommand}" IsEnabled="{Binding IsNotBusy}"
+                            Visibility="{Binding IsNotPrefetching, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <ctrl:Icon Data="{StaticResource Icon.Download}" Size="14" Margin="0,0,6,0" />
+                            <TextBlock Text="{DynamicResource Str.Sync.Fetch}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Danger}"
+                            Content="{DynamicResource Str.Sync.Cancel}" Command="{Binding CancelPrefetchCommand}"
+                            Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}" />
+                    <ToggleButton x:Name="ReviewQueue" HorizontalContentAlignment="Stretch"
+                                  ToolTip="{Binding PendingSyncBannerText}"
+                                  IsEnabled="{Binding IsNotPrefetching}">
+                        <ToggleButton.Style>
+                            <Style TargetType="ToggleButton">
+                                <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str.Lib.ReviewSync}" />
+                                <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Surface" Padding="5,3" Background="Transparent"
+                                                    CornerRadius="{DynamicResource Theme.Radius.S}">
+                                                <DockPanel VerticalAlignment="Center">
+                                                    <ctrl:Icon DockPanel.Dock="Left" Size="15" Margin="0,0,8,0"
+                                                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                                               Data="{StaticResource Icon.Cloud}" />
+                                                    <ctrl:Icon x:Name="Caret" DockPanel.Dock="Right" Size="13" Margin="8,0,0,0"
+                                                               Foreground="{DynamicResource Brush.Text.Secondary}"
+                                                               Data="{StaticResource Icon.Chevron.Right}" />
+                                                    <TextBlock Style="{StaticResource Style.Text.BodyS}" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                                               Text="{Binding PendingSyncBannerText}" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Brush.Surface.Hover}" />
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Caret" Property="Data" Value="{StaticResource Icon.Chevron.Down}" />
+                                                    <Setter Property="AutomationProperties.Name" Value="{DynamicResource Str.Lib.HideSync}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ToggleButton.Style>
+                    </ToggleButton>
                 </DockPanel>
-
-                <!-- Pending Item Chips -->
-                <ItemsControl ItemsSource="{Binding PendingSyncItems}"
-                              Margin="0,8,0,0"
-                              Visibility="{Binding IsNotPrefetching, Converter={StaticResource BoolToVis}}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
+                <ListBox x:Name="QueuedUpdates" ItemsSource="{Binding PendingSyncItems}" Margin="0,6,0,0"
+                         AutomationProperties.Name="{DynamicResource Str.Lib.ReviewSync}"
+                         IsTabStop="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}">
+                    <ListBox.Style>
+                        <Style TargetType="ListBox" BasedOn="{StaticResource Style.ListBox.Flat}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Setter Property="Height" Value="136" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsNotPrefetching}" Value="True" />
+                                        <Condition Binding="{Binding IsChecked, ElementName=ReviewQueue}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                                <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                                    <Setter Property="Height" Value="56" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ListBox.Style>
+                    <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:PendingSyncItemViewModel}">
-                            <Border Background="{DynamicResource Brush.Surface.Sunken}"
-                                    BorderBrush="{DynamicResource Brush.Stroke.Default}"
-                                    BorderThickness="{DynamicResource Dpi.Hairline}"
-                                    CornerRadius="{DynamicResource Theme.Radius.S}"
-                                    Padding="8,3"
-                                    Margin="0,0,6,4">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <ctrl:Badge Tone="{Binding KindTone}"
-                                                Text="{Binding KindText}"
-                                                ShowDot="True"
-                                                Padding="5,1"
-                                                Margin="0,0,6,0" />
-                                    <TextBlock Style="{StaticResource Style.Text.BodyS}"
-                                               Text="{Binding Title}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                               FontSize="{DynamicResource FontSize.Caption}"
-                                               Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                               Text="{Binding SizeText, StringFormat='  {0}'}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
+                            <DockPanel Margin="8,5" ToolTip="{Binding Title}">
+                                <ctrl:Badge DockPanel.Dock="Left" Tone="{Binding KindTone}" Text="{Binding KindText}"
+                                            ShowDot="True" Padding="5,1" Margin="0,0,8,0" />
+                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Style.Text.Mono}" Margin="10,0,0,0"
+                                           Text="{Binding SizeText}" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource Style.Text.BodyS}" Text="{Binding Title}"
+                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center" />
+                            </DockPanel>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                    </ListBox.ItemTemplate>
+                </ListBox>
 
                 <!-- In-Place Prefetch Progress -->
                 <StackPanel Margin="0,8,0,0"
