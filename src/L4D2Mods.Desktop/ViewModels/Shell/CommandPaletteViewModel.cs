@@ -79,6 +79,10 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         if (IsOpen)
         {
             IsOpen = false;
+            _allEntries.Clear();
+            FilteredEntries.Clear();
+            SelectedEntry = null;
+            OnPropertyChanged(nameof(HasResults));
         }
     }
 
@@ -86,7 +90,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     public void ExecuteEntry(PaletteEntry? entry)
     {
         var target = entry ?? SelectedEntry;
-        if (target is null)
+        if (!IsOpen || target is null || !FilteredEntries.Contains(target))
         {
             return;
         }

@@ -1110,4 +1110,47 @@ public sealed class Phase3ExternalReviewRegressionTests
             finally { vm.ShutdownOnExit(); }
         });
     }
+
+    [Fact]
+    public void Palette_hit_scrolls_to_last_virtualized_mod_and_keeps_compatible_filters()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
+            using var data = scope;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                window.Show();
+                await SelectPage(window, "Mods");
+                var last = vm.FilteredMods[^1];
+                vm.SearchText = "should not match any demo item";
+                vm.OnlyModified = true;
+                Assert.Empty(vm.FilteredMods);
+                vm.OpenCommandPaletteCommand.Execute(null);
+                vm.Palette.Query = last.StableKey;
+                var hit = Assert.Single(vm.Palette.FilteredEntries, e => e.Id == $"mod:{last.StableKey}");
+                vm.Palette.ExecuteEntryCommand.Execute(hit);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                var list = Visuals<ListBox>(window).Single(l => l.Name == "ModListBox");
+                Assert.Same(last, list.SelectedItem);
+                Assert.Empty(vm.Palette.FilteredEntries);
+                var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromItem(last));
+                var pos = row.TranslatePoint(new Point(0, 0), list);
+                Assert.True(pos.Y < list.ActualHeight && pos.Y + row.ActualHeight > 0, $"row {pos.Y}, viewport {list.ActualHeight}");
+
+                vm.OnlyHasUpdate = true;
+                var updated = vm.FilteredMods.Last();
+                vm.OpenCommandPaletteCommand.Execute(null);
+                vm.Palette.Query = updated.StableKey;
+                vm.Palette.ExecuteEntryCommand.Execute(vm.Palette.FilteredEntries.Single(e => e.Id == $"mod:{updated.StableKey}"));
+                Assert.True(vm.OnlyHasUpdate);
+                Assert.Same(updated, vm.SelectedMod);
+                vm.Palette.ExecuteEntryCommand.Execute(hit);
+                Assert.Same(updated, vm.SelectedMod);
+            }
+            finally { window.Close(); }
+        });
+    }
 }

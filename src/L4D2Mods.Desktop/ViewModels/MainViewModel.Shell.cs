@@ -647,7 +647,7 @@ public sealed partial class MainViewModel
             new() { Id = "act:launch", Kind = PaletteItemKind.Action, Title = Loc.Pick("启动 Left 4 Dead 2", "Launch Left 4 Dead 2"), Subtitle = Loc.Pick("调用 Steam 启动游戏（AppID 550）", "Launch via Steam (AppID 550)"), ShortcutHint = "F9", Tone = Tone.Ok, SearchKeywords = "launch play game steam 启动 游戏", Execute = () => { if (LaunchGameCommand.CanExecute(null)) LaunchGameCommand.Execute(null); } },
             new() { Id = "act:sync", Kind = PaletteItemKind.Action, Title = Loc.Pick("同步工坊名称与查更新", "Sync Workshop Names & Check Updates"), Subtitle = Loc.Pick("拉取创意工坊真实名称与远端更新时间", "Fetch titles and check remote Workshop updates"), SearchKeywords = "workshop sync update 工坊 同步", Execute = () => { if (SyncWorkshopMetadataCommand.CanExecute(null)) SyncWorkshopMetadataCommand.Execute(null); } },
             new() { Id = "act:new-profile", Kind = PaletteItemKind.Action, Title = Loc.Pick("新建配装方案", "New Loadout Profile"), Subtitle = Loc.Pick("打开自由挑选器创建本地方案", "Create a new saved loadout"), SearchKeywords = "profile new create 方案 新建", Execute = () => OpenNewProfileEditorCommand.Execute(null) },
-            new() { Id = "act:choose-bg", Kind = PaletteItemKind.Action, Title = Loc.Pick("设置自定义背景图片…", "Choose Custom Wallpaper…"), Subtitle = Loc.Pick("选择本地图片作为跨全主题自定义背景壁纸", "Pick a local image works across all 16 themes"), SearchKeywords = "background wallpaper image 背景 壁纸 图片", Execute = () => ChooseBackgroundImageCommand.Execute(null) },
+            new() { Id = "act:choose-bg", Kind = PaletteItemKind.Action, Title = Loc.Pick("设置自定义背景图片…", "Choose Custom Wallpaper…"), Subtitle = Loc.Pick("选择本地图片作为跨全主题自定义背景壁纸", "Choose a local image for all 16 themes"), SearchKeywords = "background wallpaper image 背景 壁纸 图片", Execute = () => ChooseBackgroundImageCommand.Execute(null) },
         };
 
         if (HasCustomBackground)
@@ -656,8 +656,8 @@ public sealed partial class MainViewModel
             {
                 Id = "act:clear-bg",
                 Kind = PaletteItemKind.Action,
-                Title = "清除自定义背景图片",
-                Subtitle = "恢复当前主题纯色表面",
+                Title = Loc.Pick("清除自定义背景图片", "Remove custom wallpaper"),
+                Subtitle = Loc.Pick("恢复当前主题纯色表面", "Restore the default theme background"),
                 SearchKeywords = "background clear remove wallpaper 清除 背景 壁纸",
                 Execute = () => ClearBackgroundImageCommand.Execute(null),
             });
@@ -670,8 +670,9 @@ public sealed partial class MainViewModel
             {
                 Id = $"theme:{capturedPreset.Id}",
                 Kind = PaletteItemKind.Action,
-                Title = $"切换主题：{capturedPreset.DisplayName}（{capturedPreset.EnglishTag}）",
-                Subtitle = $"{capturedPreset.PolarityLabel} · {capturedPreset.Description}",
+                Title = Loc.Pick($"切换主题：{capturedPreset.DisplayName}（{capturedPreset.EnglishTag}）", $"Theme · {capturedPreset.EnglishTitle ?? capturedPreset.EnglishTag}"),
+                Subtitle = Loc.Pick($"{capturedPreset.PolarityLabel} · {capturedPreset.Description}",
+                    $"{(capturedPreset.IsDark ? "Dark" : "Light")} · {capturedPreset.StyleCueEn}"),
                 SearchKeywords = $"theme style 主题 风格 {capturedPreset.Id} {capturedPreset.DisplayName} {capturedPreset.EnglishTag} {capturedPreset.PolarityLabel}",
                 Tone = string.Equals(CurrentTheme, capturedPreset.Id, StringComparison.OrdinalIgnoreCase) ? Tone.Ok : Tone.Neutral,
                 Execute = () => SelectThemeCommand.Execute(capturedPreset.Id),
@@ -684,7 +685,7 @@ public sealed partial class MainViewModel
             {
                 Id = "act:apply",
                 Kind = PaletteItemKind.Action,
-                Title = "应用待提交草稿更改",
+                Title = Loc.Pick("应用待提交草稿更改", "Apply draft changes"),
                 Subtitle = PendingSummaryText,
                 ShortcutHint = "Ctrl+S",
                 Tone = Tone.Pending,
@@ -699,8 +700,8 @@ public sealed partial class MainViewModel
             {
                 Id = "act:revert",
                 Kind = PaletteItemKind.Action,
-                Title = "撤销上次写入",
-                Subtitle = "从最近一次操作快照恢复 addonlist.txt",
+                Title = Loc.Pick("撤销上次写入", "Undo the last configuration change"),
+                Subtitle = Loc.Pick("从最近一次操作快照恢复 addonlist.txt", "Restore addonlist.txt from the latest snapshot"),
                 Tone = Tone.Pending,
                 SearchKeywords = "undo revert rollback",
                 Execute = () => { if (RevertLastApplyCommand.CanExecute(null)) RevertLastApplyCommand.Execute(null); },
@@ -714,8 +715,8 @@ public sealed partial class MainViewModel
             {
                 Id = $"profile:{capturedProfile.Id}",
                 Kind = PaletteItemKind.Action,
-                Title = $"切换方案：{capturedProfile.Name}",
-                Subtitle = $"载入草稿（包含 {capturedProfile.EnabledCount} 项启用 MOD）",
+                Title = Loc.Pick($"切换方案：{capturedProfile.Name}", $"Loadout · {capturedProfile.Name}"),
+                Subtitle = Loc.Pick($"载入草稿（包含 {capturedProfile.EnabledCount} 项启用 MOD）", $"Load into draft · {capturedProfile.EnabledCount} enabled"),
                 SearchKeywords = $"profile loadout switch {capturedProfile.Role}",
                 Tone = Tone.Neutral,
                 Execute = () => SwitchProfileToDraftCommand.Execute(capturedProfile),
@@ -735,8 +736,18 @@ public sealed partial class MainViewModel
                 Tone = captured.StatusTone,
                 Execute = () =>
                 {
+                    // The palette searches the whole catalog, even if the library currently
+                    // has no visible rows. Resolve against the latest snapshot after a refresh.
+                    var target = _allMods.FirstOrDefault(m => m.StableKey == captured.StableKey);
+                    if (target is null)
+                    {
+                        ShowToast(Loc.Pick("该 MOD 已从列表移除，请重新搜索。", "This mod is no longer available. Search again."), "warning");
+                        return;
+                    }
+                    _modSearchDebouncer.FlushNow();
+                    if (!FilteredMods.Contains(target)) ClearFilters();
                     ActiveSection = "Mods";
-                    SelectedMod = captured;
+                    SelectedMod = target;
                 },
             });
         }

@@ -359,6 +359,9 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
 
         // 1) 命令面板检索并执行跳转到目标 MOD
+        vm.SearchText = "definitely-no-match";
+        vm.OnlyModified = true;
+        Assert.Empty(vm.FilteredMods);
         vm.OpenCommandPaletteCommand.Execute(null);
         Assert.True(vm.IsCommandPaletteOpen);
         Assert.True(vm.IsAnyModalOpen);
@@ -371,6 +374,9 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         Assert.False(vm.IsCommandPaletteOpen);
         Assert.Equal("Mods", vm.ActiveSection);
         Assert.Equal(env.ModCKey, vm.SelectedMod?.StableKey);
+        Assert.Contains(vm.SelectedMod, vm.FilteredMods);
+        Assert.False(vm.OnlyModified);
+        Assert.Empty(vm.SearchText);
 
         // 2) CloseTopModal 优先级：Confirm > Palette > CrashDialog
         vm.LatestCrashReport = CreateDummyCrashReport();
