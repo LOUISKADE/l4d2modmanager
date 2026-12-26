@@ -25,6 +25,7 @@ public sealed record VpkBundleManifest
     public Dictionary<string, string> SourceDigests { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> BundleDigests { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> BundleIdentities { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> InsertedConfigLines { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public int TotalEntryCount { get; init; }
     public long TotalBundleBytes { get; init; }
 }
@@ -562,8 +563,12 @@ public sealed class VpkBundleService
             }
             foreach (var key in bundledKeys) desired[key] = false;
             foreach (var bName in bundleFileNames) desired[bName] = true;
+            var oldLines = OwnedConfigLines(existing);
+            var edit = new AddonListEditor().ComputeManagedRestore(config, desired, oldLines);
+            foreach (var name in bundleFileNames)
+                if (edit.InsertedLines.TryGetValue(name, out var line) || oldLines.TryGetValue(name, out line))
+                    manifest.InsertedConfigLines[name] = line;
             transaction.ReplaceManifest(manifest, manifestBefore, JsonOptions);
-            var edit = new AddonListEditor().Compute(config, desired);
             transaction.Commit(edit, cancellationToken, () =>
             {
                 beforeSaveManifest?.Invoke();
@@ -597,6 +602,16 @@ public sealed class VpkBundleService
         {
             foreach (var p in openedPackages) p.Dispose();
         }
+    }
+
+    private static Dictionary<string, string> OwnedConfigLines(VpkBundleManifest? manifest)
+    {
+        var rows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (manifest?.InsertedConfigLines is null) return rows;
+        foreach (var name in manifest.BundleFileNames)
+            if (manifest.InsertedConfigLines.TryGetValue(name, out var line) && !string.IsNullOrEmpty(line))
+                rows[name] = line;
+        return rows;
     }
 
     private static LibraryStamp? OwnedOutput(VpkBundleManifest? manifest, string path, bool allowLegacyCompare = false)
@@ -713,7 +728,7 @@ public sealed class VpkBundleService
             foreach (var path in toDelete)
                 if (OwnedOutput(manifest, path) is { } stamp) transaction.Remove(path, stamp);
             transaction.Remove(manifestPath, manifestBefore ?? throw new IOException("未能核对合包清单。"));
-            transaction.Commit(new AddonListEditor().Compute(config, desired));
+            transaction.Commit(new AddonListEditor().ComputeManagedRestore(config, desired, OwnedConfigLines(manifest)));
 
             return new VpkBundleOperationResult
             {

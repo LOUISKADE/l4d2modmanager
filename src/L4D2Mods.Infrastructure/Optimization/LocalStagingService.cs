@@ -23,6 +23,7 @@ public sealed record StagedWorkshopRecord
     public string? CopyDigest { get; init; }
     public string? PreviewDigest { get; init; }
     public string? PreviewIdentity { get; init; }
+    public string? InsertedConfigLine { get; init; }
     public required string LinkKind { get; init; } // HardLink | Copy
     public required long SourceBytes { get; init; }
     public required DateTimeOffset SourceLastWriteUtc { get; init; }
@@ -365,6 +366,7 @@ public sealed class LocalStagingService
                     CopyDigest = copyDigest,
                     PreviewDigest = previewDigest,
                     PreviewIdentity = previewIdentity,
+                    InsertedConfigLine = tracked?.InsertedConfigLine,
                     LinkKind = linkKind,
                     SourceBytes = srcInfo.Length,
                     SourceLastWriteUtc = srcInfo.LastWriteTimeUtc,
@@ -385,8 +387,11 @@ public sealed class LocalStagingService
 
             if (desiredChanges.Count == 0)
                 throw new IOException("没有可同步的有效工坊文件，保留现有清单。");
-            transaction.ReplaceManifest(finalRecords, previousManifest, JsonOptions);
             var edit = new AddonListEditor().Compute(config, desiredChanges);
+            for (var i = 0; i < finalRecords.Count; i++)
+                if (edit.InsertedLines.TryGetValue(finalRecords[i].StagedFileName, out var line))
+                    finalRecords[i] = finalRecords[i] with { InsertedConfigLine = line };
+            transaction.ReplaceManifest(finalRecords, previousManifest, JsonOptions);
             transaction.Commit(edit, beforeManifest: beforeSaveManifest);
             if (transaction.CleanupWarning is { } note) warnings.Add(note);
 
@@ -508,7 +513,9 @@ public sealed class LocalStagingService
                 transaction.Remove(file, stamp);
             }
             transaction.Remove(path, manifestStamp);
-            transaction.Commit(new AddonListEditor().Compute(config, desiredChanges));
+            var addedRows = manifest.Where(r => !string.IsNullOrEmpty(r.InsertedConfigLine))
+                .ToDictionary(r => r.StagedFileName, r => r.InsertedConfigLine!, StringComparer.OrdinalIgnoreCase);
+            transaction.Commit(new AddonListEditor().ComputeManagedRestore(config, desiredChanges, addedRows));
 
             return new LocalStagingOperationResult
             {

@@ -319,7 +319,8 @@ public sealed class AddonListApplier
             var stagedDocument = new AddonListReader().Read(stagedPath);
             var stagedSha = stagedDocument.Sha256;
             if (!stagedDocument.Exists || stagedDocument.Problem is not null ||
-                edit.Changes.Any(change => stagedDocument.Find(change.Key)?.Enabled != change.To))
+                edit.Changes.Any(change => stagedDocument.Find(change.Key)?.Enabled != change.To) ||
+                edit.RemovedKeys.Any(key => stagedDocument.Find(key) is not null))
             {
                 return FailWithRollback(ApplyStage.Staged, stagedDocument.Problem ?? "暂存配置未包含预期的启停状态。",
                     log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);

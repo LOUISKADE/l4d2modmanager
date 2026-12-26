@@ -44,6 +44,9 @@ public sealed record AddonEditResult
 
     public required IReadOnlyList<AddonChange> Changes { get; init; }
 
+    // Exact lines written by this edit, retained only for managed plugin entries.
+    internal IReadOnlyDictionary<string, string> InsertedLines { get; init; } = new Dictionary<string, string>();
+    internal IReadOnlyList<string> RemovedKeys { get; init; } = [];
     public string? BaselineSha256 { get; init; }
     public required string NewSha256 { get; init; }
 
@@ -74,7 +77,18 @@ public sealed class AddonListEditor
         AddonListDocument document,
         IReadOnlyDictionary<string, bool> desired,
         string? newline = null,
-        bool insertAtTop = false)
+        bool insertAtTop = false) =>
+        ComputeCore(document, desired, newline, insertAtTop, null);
+
+    internal AddonEditResult ComputeManagedRestore(
+        AddonListDocument document,
+        IReadOnlyDictionary<string, bool> desired,
+        IReadOnlyDictionary<string, string> insertedLines) =>
+        ComputeCore(document, desired, null, false, insertedLines);
+
+    private static AddonEditResult ComputeCore(
+        AddonListDocument document, IReadOnlyDictionary<string, bool> desired,
+        string? newline, bool insertAtTop, IReadOnlyDictionary<string, string>? managedLines)
     {
         var warnings = new List<string>();
         var changes = new List<AddonChange>();
@@ -128,6 +142,8 @@ public sealed class AddonListEditor
 
         var replacement = new Dictionary<int, string>();
         var toAdd = new List<(string Key, bool Enabled)>();
+        var insertedLines = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var removeLines = new Dictionary<int, string>();
 
         // 校验整批请求。大小写及路径分隔符别名不得产生重复行或相互覆盖。
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -164,6 +180,15 @@ public sealed class AddonListEditor
             }
 
             var entry = document.Entries[entryIndex];
+            // Never remove pre-existing entries, or entries the player annotated or rewrote.
+            if (!want && managedLines is not null && managedLines.TryGetValue(key, out var insertedLine)
+                && entry.LineNumber > 0 && entry.LineNumber <= lines.Length
+                && string.Equals(lines[entry.LineNumber - 1], insertedLine, StringComparison.Ordinal)
+                && !insertedLine.Contains("//", StringComparison.Ordinal))
+            {
+                removeLines.Add(entry.LineNumber - 1, entry.Key);
+                continue;
+            }
             if (entry.Enabled == want)
             {
                 changes.Add(new AddonChange
@@ -203,7 +228,7 @@ public sealed class AddonListEditor
             });
         }
 
-        if (toAdd.Count == 0 && replacement.Count == 0)
+        if (toAdd.Count == 0 && replacement.Count == 0 && removeLines.Count == 0)
         {
             return new AddonEditResult
             {
@@ -220,6 +245,7 @@ public sealed class AddonListEditor
 
         for (var i = 0; i < lines.Length; i++)
         {
+            if (removeLines.ContainsKey(i)) continue;
             var line = replacement.TryGetValue(i, out var patched) ? patched : lines[i];
             sb.Append(line);
             if (i < lines.Length - 1)
@@ -233,7 +259,7 @@ public sealed class AddonListEditor
         if (toAdd.Count > 0)
         {
             var warningCountBeforeInsert = warnings.Count;
-            var inserted = InsertEntries(text, toAdd, document, nl, warnings, insertAtTop);
+            var inserted = InsertEntries(text, toAdd, document, nl, warnings, insertedLines, insertAtTop);
             if (warnings.Count > warningCountBeforeInsert)
             {
                 // 内联/缺右花括号等紧凑 KV 无法安全追加时，不能返回「Changed=true」却把新键丢掉。
@@ -260,6 +286,8 @@ public sealed class AddonListEditor
             Text = text,
             Bytes = bytes,
             Changes = changes,
+            InsertedLines = insertedLines,
+            RemovedKeys = removeLines.Values.ToArray(),
             BaselineSha256 = document.Sha256,
             NewSha256 = Convert.ToHexString(SHA256.HashData(bytes)),
             Warnings = warnings,
@@ -395,6 +423,7 @@ public sealed class AddonListEditor
         AddonListDocument document,
         string newline,
         List<string> warnings,
+        Dictionary<string, string> insertedLines,
         bool insertAtTop = false)
     {
         var lines = text.Split('\n').ToList();
@@ -474,6 +503,7 @@ public sealed class AddonListEditor
         {
             var written = escapeBackslash ? key.Replace("\\", "\\\\") : key;
             additions.Add($"{indent}\"{written}\"{separator}\"{(enabled ? 1 : 0)}\"{cr}");
+            insertedLines[key] = additions[^1];
         }
 
         lines.InsertRange(insertIndex, additions);

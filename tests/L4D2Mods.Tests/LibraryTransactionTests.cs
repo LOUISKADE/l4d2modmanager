@@ -227,4 +227,58 @@ public sealed class LibraryTransactionTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(Config));
         Assert.False(File.Exists(Manifest));
     }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16")]
+    [InlineData("utf-16BE")]
+    public void Bundle_rebuild_and_remove_restore_exact_configuration_when_unedited(string encoding)
+    {
+        var token = TestContext.Current.CancellationToken;
+        File.WriteAllText(Config, "\"AddonList\"\r\n{\r\n\t\"a.vpk\" \"1\" // a\r\n\t\"b.vpk\" \"1\"\r\n}\r\n", Encoding.GetEncoding(encoding));
+        var original = File.ReadAllBytes(Config);
+        Assert.True(_service.BuildBundles(_game, false, cancellationToken: token).Success);
+        Assert.True(_service.BuildBundles(_game, false, cancellationToken: token).Success);
+        Assert.True(_service.RemoveBundles(_game, false).Success);
+        Assert.Equal(original, File.ReadAllBytes(Config));
+    }
+
+    [Fact]
+    public void Removing_bundle_preserves_an_unrelated_edit_and_disables_user_owned_lines()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var name = Path.GetFileName(Output);
+        var text = File.ReadAllText(Config);
+        Assert.True(_service.BuildBundles(_game, false, cancellationToken: token).Success);
+        File.AppendAllText(Config, "// unrelated change\n");
+        Assert.True(_service.RemoveBundles(_game, false).Success);
+        Assert.Equal(text + "// unrelated change\n", File.ReadAllText(Config));
+
+        var manual = text.Replace("}", $"\"{name}\" \"0\" // pre-existing\r\n}}");
+        File.WriteAllText(Config, manual);
+        Assert.True(_service.BuildBundles(_game, false, cancellationToken: token).Success);
+        Assert.True(_service.RemoveBundles(_game, false).Success);
+        Assert.Equal(manual, File.ReadAllText(Config));
+
+        File.WriteAllText(Config, text);
+        Assert.True(_service.BuildBundles(_game, false, cancellationToken: token).Success);
+        File.WriteAllText(Config, File.ReadAllText(Config).Replace("\"\r\n}", "\" // personal note\r\n}"));
+        Assert.True(_service.RemoveBundles(_game, false).Success);
+        Assert.Contains("personal note", File.ReadAllText(Config));
+        Assert.False(new AddonListReader().Read(Config).Find(name)!.Enabled);
+    }
+
+    [Fact]
+    public void Successful_proxy_sync_and_removal_restore_original_bytes()
+    {
+        var svc = new LocalStagingService(_work);
+        WriteVpk(Path.Combine(_game.WorkshopAddonsRoot, "333.vpk"), "test", "payload");
+        File.WriteAllText(Config, "\"AddonList\"\n{\n\"workshop\\333.vpk\" \"1\" // preserve this\n}\n");
+        var original = File.ReadAllBytes(Config);
+        Assert.True(svc.EnableAndSync(_game, false).Success);
+        Assert.True(svc.EnableAndSync(_game, false).Success);
+        var removed = svc.DisableAndRestore(_game, false);
+        Assert.True(removed.Success, removed.Error);
+        Assert.Equal(original, File.ReadAllBytes(Config));
+    }
 }
