@@ -255,6 +255,17 @@ internal sealed class LibraryFileTransaction : IDisposable
             foreach (var change in _changes.Where(c => c.Key == Manifest)) Place(change);
             Record(LibraryStep.ManifestApplied);
             token.ThrowIfCancellationRequested();
+            // A different process may replace an earlier output while later volumes,
+            // the config or the manifest are being installed. Keep backups until all
+            // destinations match the plan, even if the config itself is unchanged.
+            foreach (var change in journal.Changes)
+            {
+                token.ThrowIfCancellationRequested();
+                if (LibraryStamp.Read(Resolve(change.Key)) != change.After)
+                    throw new IOException($"提交前文件已变化，保留备份和恢复记录：{change.Key}");
+            }
+            token.ThrowIfCancellationRequested();
+            EnsureStopped();
             if (LibraryStamp.Read(_game.AddonListPath)?.Digest != edit.NewSha256)
                 throw new IOException("配置在清单保存期间发生变化。");
             Record(LibraryStep.Committed);

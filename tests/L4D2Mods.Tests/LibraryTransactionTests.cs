@@ -195,4 +195,36 @@ public sealed class LibraryTransactionTests : IDisposable
         Assert.Equal("personal", File.ReadAllText(path));
         Assert.Null(new AddonListReader().Read(Config).Find("personal.vpk"));
     }
+
+    [Fact]
+    public void Modified_output_before_commit_preserves_old_backup_and_blocks_cleanup()
+    {
+        var before = File.ReadAllBytes(Config);
+        File.WriteAllText(Output, "previous");
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config),
+            new Dictionary<string, bool> { ["a.vpk"] = false });
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Bundle, false);
+        tx.Stage(Output, p => File.WriteAllText(p, "generated"), LibraryStamp.Read(Output));
+        tx.ReplaceManifest(new { SchemaVersion = 2 }, null, new JsonSerializerOptions());
+        Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken,
+            checkpoint: step =>
+            {
+                if (step == LibraryStep.ManifestApplied) File.AppendAllText(Output, "-external");
+            }));
+
+        Assert.Equal("generated-external", File.ReadAllText(Output));
+        var backup = Assert.Single(Directory.EnumerateFiles(_game.AddonsRoot, "*-old.tmp"));
+        Assert.Equal("previous", File.ReadAllText(backup));
+        var service = new OperationRecoveryService(_work);
+        var item = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.ExternalModified, item.Status);
+        Assert.False(service.Recover(_game, item, false).Success);
+        // After the operator has saved and reverted the external edit, normal recovery is safe.
+        File.WriteAllText(Output, "generated");
+        item = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.True(service.Recover(_game, item, false).Success);
+        Assert.Equal("previous", File.ReadAllText(Output));
+        Assert.Equal(before, File.ReadAllBytes(Config));
+        Assert.False(File.Exists(Manifest));
+    }
 }
