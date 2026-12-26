@@ -264,6 +264,8 @@ public sealed class SafehousePluginService
             }
 
             // 严格遵守「先落盘 VPK，后更新 addonlist.txt」：防止移包失败留下悬空配置条目
+            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                throw new IOException("游戏已启动，未替换材质补丁。");
             if (File.Exists(patchPath))
             {
                 File.Replace(staged, patchPath, backup);
@@ -277,6 +279,7 @@ public sealed class SafehousePluginService
             // 新条目置顶插入，确保 _01_l4d2mods_vmt_fix.vpk 立即具备高优先级
             var editor = new AddonListEditor();
             var edit = editor.Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = true }, insertAtTop: true);
+            if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
             if (edit.Changed)
             {
                 var applyRes = applier.Apply(installation, edit, requireGameStopped);
@@ -371,7 +374,9 @@ public sealed class SafehousePluginService
         {
             var reader = new AddonListReader();
             var config = reader.Read(installation.AddonListPath);
-            if (config.Exists && config.Problem is null && config.Find(VmtFixPatchFileName)?.Enabled == true)
+            if (!config.Exists || config.Problem is not null)
+                throw new IOException(config.Problem ?? "找不到 addonlist.txt，已保留材质补丁。");
+            if (config.Find(VmtFixPatchFileName)?.Enabled == true)
             {
                 var edit = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = false });
                 if (edit.Changed)

@@ -161,7 +161,7 @@ public static class VpkPatchWriter
     public static void WriteVpk1Streaming(
         string outputPath,
         IReadOnlyList<VpkStreamingSource> sources,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool overwrite = true)
     {
         if (sources.Count == 0)
         {
@@ -300,7 +300,7 @@ public static class VpkPatchWriter
                 }
             }
 
-            File.Move(tempPath, outputPath, overwrite: true);
+            File.Move(tempPath, outputPath, overwrite);
         }
         catch
         {

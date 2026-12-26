@@ -18,6 +18,9 @@ public sealed record StagedWorkshopRecord
     public required string WorkshopId { get; init; }
     public required string SourceRelativeKey { get; init; }
     public required string StagedFileName { get; init; }
+    // 旧版记录没有文件标识。不可凭文件名前缀认领用户自己的图片。
+    public string? FileIdentity { get; init; }
+    public string? PreviewIdentity { get; init; }
     public required string LinkKind { get; init; } // HardLink | Copy
     public required long SourceBytes { get; init; }
     public required DateTimeOffset SourceLastWriteUtc { get; init; }
@@ -239,8 +242,10 @@ public sealed class LocalStagingService
         }
 
         Directory.CreateDirectory(installation.AddonsRoot);
-        var existingManifest = LoadManifest(installation)
-            .ToDictionary(r => r.WorkshopId, StringComparer.Ordinal);
+        var records = LoadManifest(installation, out var manifestError);
+        if (manifestError is not null)
+            return new LocalStagingOperationResult { Success = false, Error = manifestError };
+        var existingManifest = records.ToDictionary(r => r.WorkshopId, StringComparer.Ordinal);
         var warnings = new List<string>();
         var desiredChanges = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var createdFiles = new List<string>();
@@ -308,6 +313,9 @@ public sealed class LocalStagingService
                 }
 
                 var alreadyExists = File.Exists(stagedVpk);
+                existingManifest.TryGetValue(wid, out var tracked);
+                if (alreadyExists && (tracked is null || !IsOwned(stagedVpk, tracked)))
+                    throw new IOException($"无法确认 {stagedFileName} 属于本次代理，请先移走该文件再重试。");
                 var needsRefresh = !alreadyExists
                     || !existingManifest.TryGetValue(wid, out var prevRec)
                     || IsSourceNewerOrDetached(sourceVpk, stagedVpk, prevRec);
@@ -335,12 +343,17 @@ public sealed class LocalStagingService
                 // 同步预览缩略图硬链接，保证游戏与管理器都能显示封面
                 var sourceJpg = Path.Combine(installation.WorkshopAddonsRoot, $"{wid}.jpg");
                 var stagedJpg = Path.Combine(installation.AddonsRoot, $"{StagedFilePrefix}{wid}.jpg");
+                var previewIdentity = tracked?.PreviewIdentity;
                 if (File.Exists(sourceJpg) && !File.Exists(stagedJpg))
                 {
                     try
                     {
                         CreateOrRefreshLink(sourceJpg, stagedJpg, out var jpgCreated);
-                        if (jpgCreated) createdFiles.Add(stagedJpg);
+                        if (jpgCreated)
+                        {
+                            createdFiles.Add(stagedJpg);
+                            previewIdentity = IdentityOf(stagedJpg);
+                        }
                     }
                     catch
                     {
@@ -356,6 +369,8 @@ public sealed class LocalStagingService
                     WorkshopId = wid,
                     SourceRelativeKey = workshopKey,
                     StagedFileName = stagedFileName,
+                    FileIdentity = IdentityOf(stagedVpk),
+                    PreviewIdentity = previewIdentity,
                     LinkKind = linkKind,
                     SourceBytes = srcInfo.Length,
                     SourceLastWriteUtc = srcInfo.LastWriteTimeUtc,
@@ -407,6 +422,12 @@ public sealed class LocalStagingService
 
             beforeSaveManifest?.Invoke();
             SaveManifest(installation, finalRecords);
+            foreach (var (_, bak) in overwrittenBackups)
+            {
+                try { File.Delete(bak); }
+                catch (IOException) { warnings.Add($"旧代理备份被占用，已保留：{bak}"); }
+                catch (UnauthorizedAccessException) { warnings.Add($"旧代理备份未删除：{bak}"); }
+            }
 
             var hlCount = finalRecords.Count(r => string.Equals(r.LinkKind, "HardLink", StringComparison.OrdinalIgnoreCase));
             var cpCount = finalRecords.Count - hlCount;
@@ -458,11 +479,6 @@ public sealed class LocalStagingService
         }
         finally
         {
-            foreach (var (_, bak) in overwrittenBackups)
-            {
-                try { if (File.Exists(bak)) File.Delete(bak); } catch { }
-            }
-
             if (stagedManifestPath is not null)
             {
                 try { if (File.Exists(stagedManifestPath)) File.Delete(stagedManifestPath); } catch { }
@@ -505,7 +521,10 @@ public sealed class LocalStagingService
             };
         }
 
-        var manifest = LoadManifest(installation);
+        var manifest = LoadManifest(installation, out var manifestError);
+        if (manifestError is not null)
+            return new LocalStagingOperationResult { Success = false, Error = manifestError };
+
         var desiredChanges = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var filesToDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -513,6 +532,14 @@ public sealed class LocalStagingService
         {
             var stagedVpk = Path.Combine(installation.AddonsRoot, rec.StagedFileName);
             var stagedJpg = Path.Combine(installation.AddonsRoot, $"{StagedFilePrefix}{rec.WorkshopId}.jpg");
+            if (!File.Exists(Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk"))
+                && File.Exists(stagedVpk))
+                return new LocalStagingOperationResult { Success = false,
+                    Error = $"工坊原件 {rec.WorkshopId}.vpk 缺失，已保留代理和配置。请先恢复原件。" };
+            if (File.Exists(stagedVpk) && !IsOwned(stagedVpk, rec))
+                return new LocalStagingOperationResult { Success = false,
+                    Error = $"代理 {rec.StagedFileName} 已被替换，保留文件和配置。" };
+
             var wasEnabled = config.Find(rec.StagedFileName)?.Enabled == true;
             if (config.Find(rec.StagedFileName) is not null)
             {
@@ -525,27 +552,8 @@ public sealed class LocalStagingService
             }
 
             filesToDelete.Add(stagedVpk);
-            filesToDelete.Add(stagedJpg);
-        }
-
-        // 同时兜底扫描 addons 目录中可能遗留的 _lm_*.vpk
-        if (Directory.Exists(installation.AddonsRoot))
-        {
-            foreach (var file in Directory.EnumerateFiles(installation.AddonsRoot, $"{StagedFilePrefix}*.vpk", SearchOption.TopDirectoryOnly))
-            {
-                var name = Path.GetFileName(file);
-                var wid = TryExtractWorkshopId(name);
-                if (wid is null) continue;
-                var wasEnabled = config.Find(name)?.Enabled == true;
-                if (config.Find(name) is not null) desiredChanges[name] = false;
-                if (wasEnabled && File.Exists(Path.Combine(installation.WorkshopAddonsRoot, $"{wid}.vpk")))
-                {
-                    desiredChanges[$"workshop\\{wid}.vpk"] = true;
-                }
-
-                filesToDelete.Add(file);
-                filesToDelete.Add(Path.Combine(installation.AddonsRoot, $"{StagedFilePrefix}{wid}.jpg"));
-            }
+            if (rec.PreviewIdentity is not null && IdentityOf(stagedJpg) == rec.PreviewIdentity)
+                filesToDelete.Add(stagedJpg);
         }
 
         try
@@ -554,6 +562,7 @@ public sealed class LocalStagingService
             if (desiredChanges.Count > 0)
             {
                 var edit = new AddonListEditor().Compute(config, desiredChanges);
+                if (edit.Warnings.Count != 0) throw new IOException(string.Join("；", edit.Warnings));
                 if (edit.Changed)
                 {
                     var applyRes = new AddonListApplier(_workRoot).Apply(installation, edit, requireGameStopped);
@@ -564,13 +573,9 @@ public sealed class LocalStagingService
                 }
             }
 
-            foreach (var f in filesToDelete)
-            {
-                try { if (File.Exists(f)) File.Delete(f); } catch { }
-            }
-
-            var manifestPath = ResolveManifestPath(installation);
-            try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+            // 清理失败时保留清单，用户解除占用后仍可重试。
+            foreach (var f in filesToDelete) File.Delete(f);
+            File.Delete(ResolveManifestPath(installation));
 
             return new LocalStagingOperationResult
             {
@@ -589,18 +594,40 @@ public sealed class LocalStagingService
         }
     }
 
-    private List<StagedWorkshopRecord> LoadManifest(GameInstallation installation)
+    private static string? IdentityOf(string path) => TryGetFileIdentity(path, out var id)
+        ? $"{id.VolumeSerial:X8}-{id.IndexHigh:X8}-{id.IndexLow:X8}" : null;
+
+    private static bool IsOwned(string path, StagedWorkshopRecord record)
     {
+        if (record.FileIdentity is not null) return record.FileIdentity == IdentityOf(path);
+        var file = new FileInfo(path);
+        return file.Exists && file.Length == record.SourceBytes &&
+               Math.Abs((file.LastWriteTimeUtc - record.SourceLastWriteUtc.UtcDateTime).TotalSeconds) <= 2;
+    }
+
+    private List<StagedWorkshopRecord> LoadManifest(GameInstallation installation) =>
+        LoadManifest(installation, out _);
+
+    private List<StagedWorkshopRecord> LoadManifest(GameInstallation installation, out string? error)
+    {
+        error = null;
         var path = ResolveManifestPath(installation);
-        if (!File.Exists(path)) return new List<StagedWorkshopRecord>();
+        if (!File.Exists(path)) return [];
         try
         {
-            var json = File.ReadAllText(path, Encoding.UTF8);
-            return JsonSerializer.Deserialize<List<StagedWorkshopRecord>>(json, JsonOptions) ?? new List<StagedWorkshopRecord>();
+            var records = JsonSerializer.Deserialize<List<StagedWorkshopRecord>>(File.ReadAllText(path, Encoding.UTF8), JsonOptions);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (records is null || records.Any(r => r is null || string.IsNullOrEmpty(r.WorkshopId)
+                || !r.WorkshopId.All(char.IsAsciiDigit) || !seen.Add(r.WorkshopId)
+                || !string.Equals(r.StagedFileName, $"{StagedFilePrefix}{r.WorkshopId}.vpk", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(r.SourceRelativeKey?.Replace('\\','/'), $"workshop/{r.WorkshopId}.vpk", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("代理清单存在重复项或文件名不匹配。");
+            return records;
         }
-        catch
+        catch (Exception ex)
         {
-            return new List<StagedWorkshopRecord>();
+            error = $"代理清单读取失败，未改动文件。请检查 {path} 及备份。{ex.Message}";
+            return [];
         }
     }
 
@@ -647,7 +674,7 @@ public sealed class LocalStagingService
                 kind = "Copy";
             }
 
-            File.Move(tempLink, targetPath, overwrite: true);
+            File.Move(tempLink, targetPath, overwrite: false);
             return kind;
         }
         catch

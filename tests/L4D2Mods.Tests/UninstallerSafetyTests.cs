@@ -217,4 +217,27 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.Contains("L4D2MODS_CLEANUP_EXE", codeOnly, StringComparison.Ordinal);
         Assert.Contains("-EncodedCommand", codeOnly, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Custom_data_location_is_never_recursively_purged()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "app")).FullName;
+        var shared = Directory.CreateDirectory(Path.Combine(_root, "shared")).FullName;
+        var sentinel = Path.Combine(shared, "notes.txt");
+        File.WriteAllText(sentinel, "keep");
+        var exe = Path.Combine(dir, "Uninstall.exe");
+        File.Copy(_builtUninstaller, exe);
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        File.WriteAllText(app, "fixture");
+        var psi = new ProcessStartInfo(exe, "--silent --purge-data")
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root,
+        };
+        psi.Environment["L4D2MODS_DATA_DIR"] = shared;
+        using var process = Process.Start(psi)!;
+        Assert.True(process.WaitForExit(15000));
+        Assert.Equal(5, process.ExitCode);
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+        Assert.True(File.Exists(app));
+    }
 }

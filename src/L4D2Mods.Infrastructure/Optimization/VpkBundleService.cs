@@ -133,7 +133,7 @@ public sealed class VpkBundleService
         {
             var entry = config.Entries[i];
             if (!entry.Enabled) continue;
-            if (SafehousePluginService.IsManagedPluginFileName(entry.Key)) continue;
+            if (!IsSourceKey(entry.Key)) continue;
 
             var fullPath = Path.GetFullPath(Path.Combine(installation.AddonsRoot, entry.Key.Replace('/', '\\')));
             if (!File.Exists(fullPath)) continue;
@@ -346,6 +346,9 @@ public sealed class VpkBundleService
         }
 
         var existing = LoadManifest(installation);
+        if (existing is null && File.Exists(manifestPath))
+            return new VpkBundleOperationResult { Success = false, Error = "合包清单异常，请先恢复清单备份。" };
+
         if (existing is not null && existing.BundleFileNames.Count > 0)
         {
             var restoreRes = RemoveBundlesCore(installation, requireGameStopped);
@@ -485,7 +488,9 @@ public sealed class VpkBundleService
                 });
                 chunkSources.AddRange(chunks[i]);
 
-                VpkPatchWriter.WriteVpk1Streaming(outPath, chunkSources, cancellationToken);
+                if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                    throw new IOException("游戏已经启动，未继续合包。");
+                VpkPatchWriter.WriteVpk1Streaming(outPath, chunkSources, cancellationToken, overwrite: false);
                 createdBundlePaths.Add(outPath);
 
                 var verify = new ValvePakVpkReader().Read(outPath, cancellationToken);
@@ -670,14 +675,14 @@ public sealed class VpkBundleService
             }
         }
 
-        if (Directory.Exists(installation.AddonsRoot))
+        if (manifest is null || restored != manifest.BundledSourceAddonKeys.Count)
         {
-            foreach (var f in Directory.EnumerateFiles(installation.AddonsRoot, $"{SafehousePluginService.VpkBundlePrefix}*.vpk", SearchOption.TopDirectoryOnly))
+            return new VpkBundleOperationResult
             {
-                var name = Path.GetFileName(f);
-                if (config.Find(name) is not null) desired[name] = false;
-                toDelete.Add(f);
-            }
+                Success = false,
+                Error = manifest is null ? "没有可验证的合包清单，未删除任何文件。"
+                    : $"缺少 {manifest.BundledSourceAddonKeys.Count - restored} 个原始 MOD，保留合包和配置。请先恢复原件。",
+            };
         }
 
         try
@@ -685,6 +690,7 @@ public sealed class VpkBundleService
             if (desired.Count > 0)
             {
                 var edit = new AddonListEditor().Compute(config, desired);
+                if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
                 if (edit.Changed)
                 {
                     var applyRes = new AddonListApplier(_workRoot).Apply(installation, edit, requireGameStopped);
@@ -695,13 +701,8 @@ public sealed class VpkBundleService
                 }
             }
 
-            foreach (var f in toDelete)
-            {
-                try { if (File.Exists(f)) File.Delete(f); } catch { }
-            }
-
-            var manifestPath = ResolveManifestPath(installation);
-            try { if (File.Exists(manifestPath)) File.Delete(manifestPath); } catch { }
+            foreach (var f in toDelete) File.Delete(f);
+            File.Delete(ResolveManifestPath(installation));
 
             return new VpkBundleOperationResult
             {
@@ -735,12 +736,28 @@ public sealed class VpkBundleService
         if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<VpkBundleManifest>(File.ReadAllText(path, Encoding.UTF8), JsonOptions);
+            var data = JsonSerializer.Deserialize<VpkBundleManifest>(File.ReadAllText(path, Encoding.UTF8), JsonOptions);
+            if (data is not { SchemaVersion: 1, BundleFileNames.Count: > 0, BundledSourceAddonKeys.Count: > 0 })
+                return null;
+            if (data.BundleFileNames.Where((name, i) => !string.Equals(name,
+                $"{SafehousePluginService.VpkBundlePrefix}{i + 1:D2}.vpk", StringComparison.OrdinalIgnoreCase)).Any())
+                return null;
+            if (data.BundledSourceAddonKeys.Any(k => !IsSourceKey(k))) return null;
+            return data;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static bool IsSourceKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || !key.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = key.Replace('\\', '/').Split('/');
+        return (parts.Length == 1 || (parts.Length == 2 && parts[0].Equals("workshop", StringComparison.OrdinalIgnoreCase)))
+            && parts[^1].IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+            && !SafehousePluginService.IsManagedPluginFileName(parts[^1]);
     }
 
     private void SaveManifest(GameInstallation installation, VpkBundleManifest manifest)

@@ -1117,4 +1117,69 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(recvInstall.AddonsRoot, "*.vpk"));
         Assert.Equal(recvOrigAddonList, File.ReadAllBytes(recvInstall.AddonListPath));
     }
+
+    [Fact]
+    public void Cleanup_preserves_untracked_files_even_when_names_look_managed()
+    {
+        var proxy = Path.Combine(_install.AddonsRoot, "_lm_48271.vpk");
+        var bundle = Path.Combine(_install.AddonsRoot, SafehousePluginService.VpkBundlePrefix + "01.vpk");
+        var jpg = Path.ChangeExtension(proxy, ".jpg");
+        foreach (var file in new[] { proxy, bundle, jpg }) File.WriteAllText(file, "user");
+        var before = File.ReadAllBytes(_install.AddonListPath);
+        new LocalStagingService(_root).DisableAndRestore(_install, false);
+        new VpkBundleService(_root).RemoveBundles(_install, false);
+        foreach (var file in new[] { proxy, bundle, jpg }) Assert.Equal("user", File.ReadAllText(file));
+        Assert.Equal(before, File.ReadAllBytes(_install.AddonListPath));
+    }
+
+    [Fact]
+    public void Restore_never_deletes_last_local_copy_after_workshop_source_disappears()
+    {
+        var src = Path.Combine(_install.WorkshopAddonsRoot, "12345.vpk");
+        var staged = Path.Combine(_install.AddonsRoot, "_lm_12345.vpk");
+        VpkPatchWriter.WriteVpk1(src, new Dictionary<string, byte[]> { ["sound/test.wav"] = "abc"u8.ToArray() });
+        File.WriteAllText(_install.AddonListPath, "\"AddonList\"\n{\n\"workshop\\12345.vpk\" \"1\"\n}\n");
+        var service = new LocalStagingService(_root);
+        Assert.True(service.EnableAndSync(_install, false).Success);
+        var before = File.ReadAllBytes(_install.AddonListPath);
+        File.Delete(src);
+        Assert.False(service.DisableAndRestore(_install, false).Success);
+        Assert.True(File.Exists(staged));
+        Assert.True(File.Exists(service.ResolveManifestPath(_install)));
+        Assert.Equal(before, File.ReadAllBytes(_install.AddonListPath));
+    }
+
+    [Fact]
+    public void Stage_does_not_adopt_or_overwrite_an_untracked_proxy()
+    {
+        var src = Path.Combine(_install.WorkshopAddonsRoot, "12345.vpk");
+        var staged = Path.Combine(_install.AddonsRoot, "_lm_12345.vpk");
+        VpkPatchWriter.WriteVpk1(src, new Dictionary<string, byte[]> { ["sound/test.wav"] = "abc"u8.ToArray() });
+        File.WriteAllText(_install.AddonListPath, "\"AddonList\"\n{\n\"workshop\\12345.vpk\" \"1\"\n}\n");
+        File.WriteAllText(staged, "personal");
+        var before = File.ReadAllBytes(_install.AddonListPath);
+        Assert.False(new LocalStagingService(_root).EnableAndSync(_install, false).Success);
+        Assert.Equal("personal", File.ReadAllText(staged));
+        Assert.Equal(before, File.ReadAllBytes(_install.AddonListPath));
+    }
+
+    [Fact]
+    public void Unbundle_requires_all_originals_and_keeps_manifest_for_retry()
+    {
+        var service = new VpkBundleService(_root);
+        var a = Path.Combine(_install.AddonsRoot, "aa.vpk");
+        var b = Path.Combine(_install.AddonsRoot, "bb.vpk");
+        VpkPatchWriter.WriteVpk1(a, new Dictionary<string, byte[]> { ["sound/a.wav"] = "abc"u8.ToArray() });
+        VpkPatchWriter.WriteVpk1(b, new Dictionary<string, byte[]> { ["sound/b.wav"] = "def"u8.ToArray() });
+        File.WriteAllText(_install.AddonListPath, "\"AddonList\"\n{\n\"aa.vpk\" \"1\"\n\"bb.vpk\" \"1\"\n}\n");
+        var build = service.BuildBundles(_install, false);
+        Assert.True(build.Success, build.Error);
+        var before = File.ReadAllBytes(_install.AddonListPath);
+        File.Move(b, b + ".bak");
+        Assert.False(service.RemoveBundles(_install, false).Success);
+        Assert.True(File.Exists(service.ResolveManifestPath(_install)));
+        Assert.Equal(before, File.ReadAllBytes(_install.AddonListPath));
+        File.Move(b + ".bak", b);
+        Assert.True(service.RemoveBundles(_install, false).Success);
+    }
 }

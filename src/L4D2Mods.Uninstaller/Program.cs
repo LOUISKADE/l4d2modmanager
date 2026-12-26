@@ -153,10 +153,12 @@ namespace L4D2Mods.Uninstaller
             {
                 try
                 {
-                    if (IsSafeDataDirForInstance(activeDataDir, installDir, dataDirMode))
+                    if (!IsSafeDataDirForInstance(activeDataDir, installDir, dataDirMode))
                     {
-                        Directory.Delete(activeDataDir, true);
+                        ReportError(silent, "无法确认数据目录只属于本实例。已保留目录并中止清理，请取消清除数据选项。");
+                        return 5;
                     }
+                    Directory.Delete(activeDataDir, true);
                 }
                 catch (Exception ex)
                 {
@@ -577,6 +579,7 @@ namespace L4D2Mods.Uninstaller
             if (string.IsNullOrWhiteSpace(dir)) return false;
             string normDir = NormalizeDir(dir);
             if (IsProtectedDirectory(normDir)) return false;
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return false;
 
             if (mode == "portable")
             {
@@ -586,9 +589,8 @@ namespace L4D2Mods.Uninstaller
 
             if (mode == "env-override")
             {
-                string envOverride = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
-                return !string.IsNullOrWhiteSpace(envOverride)
-                       && string.Equals(normDir, NormalizeDir(envOverride.Trim()), StringComparison.OrdinalIgnoreCase);
+                // 自定义位置可能与其他应用或个人文件共用，不允许递归移除。
+                return false;
             }
 
             string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
@@ -662,10 +664,10 @@ namespace L4D2Mods.Uninstaller
                 try
                 {
                     p.CloseMainWindow();
-                    if (!p.WaitForExit(3000))
+                    if (!p.WaitForExit(10000))
                     {
-                        p.Kill();
-                        p.WaitForExit(3000);
+                        ReportError(silent, "管理器仍在运行，可能正在保存配置。请正常退出程序后再卸载。");
+                        return false;
                     }
                 }
                 catch (Exception ex)
@@ -835,11 +837,12 @@ namespace L4D2Mods.Uninstaller
 
             _chkPurge = new CheckBox
             {
-                Text = hasActiveData
+                Text = dataDirMode == "env-override" ? "自定义数据目录将保留，请自行管理。"
+                    : hasActiveData
                     ? "同时清理当前实例数据目录（" + activeDataDir + "）"
                     : "同时清理当前实例数据目录（当前不存在）",
-                Checked = initialPurge && hasActiveData,
-                Enabled = hasActiveData,
+                Checked = initialPurge && hasActiveData && dataDirMode != "env-override",
+                Enabled = hasActiveData && dataDirMode != "env-override",
                 Location = new Point(22, 272),
                 Size = new Size(506, 24),
                 ForeColor = Color.FromArgb(251, 191, 36)

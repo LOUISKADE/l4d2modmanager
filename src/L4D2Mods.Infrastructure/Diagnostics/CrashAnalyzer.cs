@@ -608,8 +608,16 @@ public sealed class CrashAnalyzer
             using var proc = Process.Start(psi);
             if (proc is null) return (null, null);
 
-            var output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(3000);
+            // 同时排空两个管道，避免阻塞在 ReadToEnd 导致超时保护失效。
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(3000))
+            {
+                try { proc.Kill(); } catch (InvalidOperationException) { }
+                return (null, null);
+            }
+            if (!Task.WaitAll([stdout, stderr], 1000) || proc.ExitCode != 0) return (null, null);
+            var output = stdout.GetAwaiter().GetResult();
 
             if (string.IsNullOrWhiteSpace(output)) return (null, null);
 
