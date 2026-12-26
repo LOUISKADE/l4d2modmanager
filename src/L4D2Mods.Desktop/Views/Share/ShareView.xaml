@@ -747,7 +747,7 @@
                                 <Button Style="{StaticResource Style.Button.Ghost}"
                                         Content="{DynamicResource Str.Action.Clear}"
                                         Margin="6,0,0,0"
-                                        Command="{Binding ClearLoadedPackCommand}" />
+                                        IsEnabled="{Binding IsNotBusy}" Command="{Binding ClearLoadedPackCommand}" />
                             </StackPanel>
 
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -763,6 +763,24 @@
                             </StackPanel>
                         </DockPanel>
 
+                        <Border Visibility="{Binding HasImportReceipt, Converter={StaticResource BoolToVis}}"
+                                Style="{StaticResource Style.Border.Sunken}" Margin="0,0,0,10" Padding="12,9">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Icon}" VerticalAlignment="Top"
+                                        ToolTip="{DynamicResource Str.Modal.Close}" AutomationProperties.Name="{DynamicResource Str.Modal.Close}"
+                                        Command="{Binding DismissImportReceiptCommand}">
+                                    <ctrl:Icon Data="{StaticResource Icon.Close}" Size="14" />
+                                </Button>
+                                <StackPanel>
+                                    <ctrl:Badge Text="{Binding LastImportReceipt.Title}" HorizontalAlignment="Left"
+                                                Tone="{Binding LastImportReceipt.Tone}" ShowDot="True" />
+                                    <TextBlock Text="{Binding LastImportReceipt.Summary}" TextWrapping="Wrap" Margin="0,4,0,2"
+                                               Style="{StaticResource Style.Text.Body}" />
+                                    <TextBlock Text="{Binding LastImportReceipt.Scope}" TextWrapping="Wrap"
+                                               Style="{StaticResource Style.Text.Muted}" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                         <TextBlock Text="{Binding LoadedPackSummary}"
                                    Style="{StaticResource Style.Text.Body}"
                                    FontWeight="SemiBold"

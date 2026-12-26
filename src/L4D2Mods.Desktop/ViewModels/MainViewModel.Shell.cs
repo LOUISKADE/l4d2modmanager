@@ -312,6 +312,7 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(CurrentLanguage));
         OnPropertyChanged(nameof(IsEnglishUi));
+        OnPropertyChanged(nameof(LastImportReceipt));
         OnPropertyChanged(nameof(TitleBarSubText));
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(AttributionVersionBadgeText));

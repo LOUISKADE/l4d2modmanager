@@ -123,6 +123,12 @@ public sealed class Phase3ExternalReviewRegressionTests
             Assert.Contains("v2", vm.CommitImportButtonLabel, StringComparison.OrdinalIgnoreCase);
 
             await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+            Assert.True(vm.HasImportReceipt);
+            Assert.True(vm.LastImportReceipt!.Committed);
+            Assert.True(vm.LastImportReceipt.OrderApplied);
+            Assert.Equal(1, vm.LastImportReceipt.RulesApplied);
+            Assert.Equal(2, vm.LastImportReceipt.ReusedItems);
+            Assert.Equal(0, vm.LastImportReceipt.CreatedFiles);
 
             // 校验加载顺序已生效（_00_l4d2mods_override.vpk 置顶，且 8100002 排在 8100001 之前）
             var doc = new AddonListReader().Read(env.Installation.AddonListPath);
@@ -196,6 +202,8 @@ public sealed class Phase3ExternalReviewRegressionTests
 
             Assert.NotEqual(Tone.Ok, vm.ToastTone);
             Assert.Contains("v2 附加还原失败", vm.ToastMessage);
+            Assert.True(vm.LastImportReceipt!.RequiresAttention);
+            Assert.Equal(0, vm.LastImportReceipt.RulesApplied);
             Assert.Contains("共享依赖冲突", vm.ToastMessage);
             Assert.Contains(vm.DiagnosticLogs, l => l.Contains("[import-v2-error]", StringComparison.Ordinal));
             Assert.False(File.Exists(Path.Combine(env.Installation.AddonsRoot, ConflictOverrideService.PatchFileName)));
@@ -998,6 +1006,41 @@ public sealed class Phase3ExternalReviewRegressionTests
                 Assert.Equal(disk.ToString(), vm.EnabledComparison);
                 vm.ClearFiltersCommand.Execute(null);
                 Assert.Equal(120, vm.FilteredMods.Count);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Unresolved_or_updated_sources_cannot_be_used_by_imported_order_and_patches()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var before = File.ReadAllBytes(env.Installation.AddonListPath);
+                var a = MakeWorkshopItem("8100001", "A", env.ModAVpkPath);
+                var b = MakeWorkshopItem("8100002", "B", env.ModBVpkPath);
+                var manifest = new ModPackManifest
+                {
+                    SchemaVersion = 2, Items = [a, b], LoadOrder = [b.Key, a.Key],
+                    OverrideRules = [new ModPackOverrideRule { WinnerKey = b.Key,
+                        ConflictPaths = ["materials/weapons/skin.vmt"] }],
+                };
+                var partial = vm.ApplyImportedV2OrderAndOverrides(env.Installation, manifest, false, false,
+                    new Dictionary<string, string> { [a.Key] = @"workshop\8100001.vpk" });
+                Assert.False(partial.OrderApplied);
+                Assert.Equal(1, partial.SkippedOverrideRuleCount);
+                Assert.Equal(0, partial.AppliedOverrideRuleCount);
+                Assert.Equal(before, File.ReadAllBytes(env.Installation.AddonListPath));
+                File.AppendAllText(env.ModBVpkPath, "external change");
+                var different = vm.ApplyImportedV2OrderAndOverrides(env.Installation, manifest with { LoadOrder = null }, false, false);
+                Assert.Equal(1, different.SkippedOverrideRuleCount);
+                Assert.Equal(0, different.AppliedOverrideRuleCount);
+                Assert.False(File.Exists(Path.Combine(env.Installation.AddonsRoot, ConflictOverrideService.PatchFileName)));
             }
             finally { vm.ShutdownOnExit(); }
         });

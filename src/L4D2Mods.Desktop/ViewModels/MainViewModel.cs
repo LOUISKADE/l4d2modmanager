@@ -802,6 +802,7 @@ public sealed partial class MainViewModel : ObservableObject
             PendingProfile = null;
             PendingProfileDiverged = false;
             LastJournalPath = null;
+            LastImportReceipt = null;
             LoadedPackPath = null;
             LoadedPackSummary = null;
             LoadedPackSpaceSummary = null;

@@ -33,6 +33,8 @@ public sealed record InstallResult
     public string? Error { get; init; }
 
     public int FilesCopied { get; init; }
+    public int ItemsReused { get; init; }
+    public IReadOnlyDictionary<string, string> AppliedAddonKeys { get; init; } = new Dictionary<string, string>();
 
     public long BytesCopied { get; init; }
 
@@ -142,13 +144,25 @@ public sealed class ModPackInstaller
 
         // 按条目归集待复制目标与目标配置键（只有全部成员就位后才写入 desired，防止半拆卷/冲突项误写 addonlist.txt）
         var importWorkItems = new List<InstallItemWork>();
+        var definitions = plan.Manifest.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
+        var accepted = new Dictionary<string, string>(StringComparer.Ordinal);
+        var reused = 0;
         var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Items)
         {
-            var definition = plan.Manifest.Items.First(m => m.Key == item.Key);
+            var definition = definitions[item.Key];
             if (item.Action == ImportAction.Reuse && item.LocalPath is not null)
             {
-                desired[Path.GetRelativePath(installation.AddonsRoot, item.LocalPath)] = definition.Enabled;
+                var key = Path.GetRelativePath(installation.AddonsRoot, item.LocalPath);
+                if (desired.TryGetValue(key, out var earlier) && earlier != definition.Enabled)
+                {
+                    unresolvedCount++;
+                    steps.Add(new InstallStep { Kind = "skip", Target = key, Success = false, Note = "复用同一文件的启停要求冲突。" });
+                    continue;
+                }
+                accepted[item.Key] = key;
+                reused++;
+                desired[key] = definition.Enabled;
                 continue;
             }
             if (item.Action != ImportAction.ImportFile) continue;
@@ -191,7 +205,7 @@ public sealed class ModPackInstaller
             {
                 Kind = "skip",
                 Target = item.Key,
-                Success = item.Action is ImportAction.Reuse,
+                Success = item.Action is ImportAction.Reuse && accepted.ContainsKey(item.Key),
                 Note = $"{item.Action}：{item.Reason}",
             });
         }
@@ -361,6 +375,7 @@ public sealed class ModPackInstaller
                 }
 
                 copiedBytes += itemCopiedBytes;
+                accepted[workItem.ItemKey] = workItem.ConfigRelKey;
                 desired[workItem.ConfigRelKey] = workItem.DesiredEnabled;
             }
 
@@ -375,6 +390,7 @@ public sealed class ModPackInstaller
                 {
                     Success = true,
                     Stage = "files-placed",
+                    ItemsReused = reused,
                     FilesCopied = stagedFiles.Count,
                     BytesCopied = copiedBytes,
                     ConfigChanges = 0,
@@ -409,8 +425,10 @@ public sealed class ModPackInstaller
             {
                 Success = true,
                 Stage = "verified",
+                AppliedAddonKeys = accepted,
                 TransactionId = transaction.Id,
                 CleanupWarning = transaction.CleanupWarning,
+                ItemsReused = reused,
                 FilesCopied = stagedFiles.Count,
                 BytesCopied = copiedBytes,
                 ConfigChanges = merge.ChangeCount,
