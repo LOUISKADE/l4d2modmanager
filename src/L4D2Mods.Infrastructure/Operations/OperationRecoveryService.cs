@@ -11,6 +11,7 @@ public enum RecoveryItemKind
     OverridePatchTransaction = 0,
     AddonListOperation = 1,
     LibraryTransaction = 2,
+    InspectionFailure = 3,
 }
 
 public enum RecoveryItemStatus
@@ -44,6 +45,13 @@ public sealed record RecoveryCandidate
         or RecoveryItemStatus.ExternalModified
         or RecoveryItemStatus.IncompleteOrCorrupted
         or RecoveryItemStatus.ActiveInOtherProcess;
+
+    public bool MatchesReview(RecoveryCandidate previous) =>
+        Kind == previous.Kind && OperationId == previous.OperationId && Status == previous.Status &&
+        Stage == previous.Stage && StartedUtc == previous.StartedUtc &&
+        ChildConfigOperationId == previous.ChildConfigOperationId &&
+        string.Equals(JournalPath, previous.JournalPath, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(ChildConfigJournalPath, previous.ChildConfigJournalPath, StringComparison.OrdinalIgnoreCase);
 
     public bool CanAutoRecover => Status is RecoveryItemStatus.Recoverable or RecoveryItemStatus.CleanupOnly;
 }
@@ -96,7 +104,8 @@ public interface IOperationRecoveryService
 
     BatchRecoveryResult RecoverAllSafe(
         GameInstallation installation,
-        bool requireGameStopped = true);
+        bool requireGameStopped = true,
+        IReadOnlyList<RecoveryCandidate>? reviewed = null);
 }
 
 /// <summary>
@@ -138,6 +147,26 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
     {
         ArgumentNullException.ThrowIfNull(installation);
 
+        try { return InspectJournals(installation); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // If a parent journal directory could not be inspected, child configuration
+            // records must not be offered as standalone rollback operations.
+            return new StartupRecoveryReport
+            {
+                NormalizedInstallRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot),
+                AllInspected = [new RecoveryCandidate
+                {
+                    OperationId = "inspection", JournalPath = _workDir, Kind = RecoveryItemKind.InspectionFailure,
+                    Status = RecoveryItemStatus.IncompleteOrCorrupted, Summary = "恢复检查未完成",
+                    Detail = $"无法完整读取恢复记录。请核对数据目录和访问权限后重新检查。{ex.Message}",
+                }],
+            };
+        }
+    }
+
+    private StartupRecoveryReport InspectJournals(GameInstallation installation)
+    {
         var normalizedRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
         var normalizedAddonListPath = GameInstallation.NormalizeInstallRoot(installation.AddonListPath);
         var inspected = new List<RecoveryCandidate>();
@@ -147,9 +176,9 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
         // 1. 先只读扫描父补丁操作日志（override-journal\*.json），认领关联的 addonlist 子日志避免重复展示与重复撤销
         var overrideDir = _overrideService.OverrideJournalDirectory;
-        if (Directory.Exists(overrideDir))
+        if (HasJournalDirectory(overrideDir))
         {
-            foreach (var file in SafeEnumerateJsonFiles(overrideDir))
+            foreach (var file in EnumerateJsonFiles(overrideDir))
             {
                 var candidate = InspectOverrideJournalFile(
                     installation,
@@ -172,9 +201,9 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
         // 2. 再只读扫描独立的 addonlist 配置操作日志（journal\*.json）
         var configJournalDir = Path.Combine(_workDir, "journal");
-        if (Directory.Exists(configJournalDir))
+        if (HasJournalDirectory(configJournalDir))
         {
-            foreach (var file in SafeEnumerateJsonFiles(configJournalDir))
+            foreach (var file in EnumerateJsonFiles(configJournalDir))
             {
                 var fullFile = Path.GetFullPath(file);
                 if (claimedChildPaths.Contains(fullFile))
@@ -219,6 +248,12 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         ArgumentNullException.ThrowIfNull(installation);
         ArgumentNullException.ThrowIfNull(candidate);
 
+        if (candidate.Kind == RecoveryItemKind.InspectionFailure)
+            return new RecoveryExecutionResult
+            {
+                Success = false, FinalStatus = RecoveryItemStatus.IncompleteOrCorrupted, ChangedTargetFiles = false,
+                CleanedUpArtifacts = false, RequiresRefresh = false, Message = "请先重新检查恢复记录。",
+            };
         if (candidate.Kind == RecoveryItemKind.LibraryTransaction)
             return LibraryFileTransaction.Recover(_workDir, installation, candidate, requireGameStopped);
 
@@ -244,7 +279,8 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
     public BatchRecoveryResult RecoverAllSafe(
         GameInstallation installation,
-        bool requireGameStopped = true)
+        bool requireGameStopped = true,
+        IReadOnlyList<RecoveryCandidate>? reviewed = null)
     {
         var report = InspectReadOnly(installation);
         var actionable = report.ActionableItems;
@@ -257,7 +293,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
         foreach (var item in actionable)
         {
-            if (!item.CanAutoRecover)
+            if (!item.CanAutoRecover || (reviewed is not null && !reviewed.Any(item.MatchesReview)))
             {
                 skipped++;
                 continue;
@@ -266,7 +302,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             attempted++;
             var res = Recover(installation, item, requireGameStopped);
             results.Add(res);
-            requiresRefresh |= res.RequiresRefresh;
+            requiresRefresh |= res.RequiresRefresh || res.ChangedTargetFiles;
             if (res.Success)
             {
                 succeeded++;
@@ -1002,17 +1038,19 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         _ => RecoveryItemStatus.IncompleteOrCorrupted,
     };
 
-    private static IEnumerable<string> SafeEnumerateJsonFiles(string directory)
+    internal static bool HasJournalDirectory(string path)
     {
         try
         {
-            return Directory.GetFiles(directory, "*.json", SearchOption.TopDirectoryOnly)
-                .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            if ((File.GetAttributes(path) & FileAttributes.Directory) == 0)
+                throw new IOException($"恢复目录被文件占用：{Path.GetFileName(path)}");
+            return true;
         }
-        catch
-        {
-            return Array.Empty<string>();
-        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
+
+    private static IEnumerable<string> EnumerateJsonFiles(string directory) =>
+        Directory.GetFiles(directory, "*.json", SearchOption.TopDirectoryOnly)
+            .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase);
 }

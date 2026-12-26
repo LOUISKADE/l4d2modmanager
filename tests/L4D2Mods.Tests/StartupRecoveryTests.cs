@@ -198,6 +198,13 @@ public sealed class StartupRecoveryTests : IDisposable
         Assert.True(recItem.CanAutoRecover);
 
         // 场景 B：恢复 config-written → 精确回到原配置
+        var unchanged = File.ReadAllBytes(_installA.AddonListPath);
+        var newSinceReview = recovery.RecoverAllSafe(_installA, requireGameStopped: false, reviewed: []);
+        Assert.Equal(0, newSinceReview.Attempted);
+        var moreThanReviewed = recovery.RecoverAllSafe(_installA, requireGameStopped: false,
+            reviewed: [recItem with { Status = RecoveryItemStatus.CleanupOnly }]);
+        Assert.Equal(0, moreThanReviewed.Attempted);
+        Assert.Equal(unchanged, File.ReadAllBytes(_installA.AddonListPath));
         var recExec = recovery.Recover(_installA, recItem, requireGameStopped: false);
         Assert.True(recExec.Success, recExec.Message);
         Assert.True(recExec.ChangedTargetFiles);
@@ -352,5 +359,26 @@ public sealed class StartupRecoveryTests : IDisposable
         Assert.False(rec2.CleanedUpArtifacts);
         Assert.False(rec2.RequiresRefresh);
         Assert.Equal(configBefore, File.ReadAllBytes(_installA.AddonListPath));
+    }
+
+    [Theory]
+    [InlineData("journal")]
+    [InlineData("override-journal")]
+    [InlineData("library-journal")]
+    public void Blocked_journal_directory_is_never_reported_as_a_clean_inspection(string name)
+    {
+        Directory.CreateDirectory(_workDir);
+        var occupied = Path.Combine(_workDir, name);
+        File.WriteAllText(occupied, "keep me");
+        var service = new OperationRecoveryService(_workDir);
+        var pending = Assert.Single(service.InspectReadOnly(_installA).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.IncompleteOrCorrupted, pending.Status);
+        Assert.False(pending.CanAutoRecover);
+        Assert.Contains("未完成", pending.Summary);
+        Assert.False(service.Recover(_installA, pending, requireGameStopped: false).Success);
+        Assert.Equal(0, service.RecoverAllSafe(_installA, requireGameStopped: false).Attempted);
+        Assert.Equal("keep me", File.ReadAllText(occupied));
+        File.Move(occupied, occupied + ".saved");
+        Assert.False(service.InspectReadOnly(_installA).HasActionableItems);
     }
 }

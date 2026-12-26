@@ -406,7 +406,8 @@ internal sealed class LibraryFileTransaction : IDisposable
     internal static IEnumerable<RecoveryCandidate> Inspect(string work, GameInstallation game)
     {
         var dir = JournalDirectory(work, game);
-        if (!Directory.Exists(dir)) yield break;
+        if (!OperationRecoveryService.HasJournalDirectory(Path.Combine(work, "library-journal")) ||
+            !OperationRecoveryService.HasJournalDirectory(dir)) yield break;
         foreach (var path in Directory.GetFiles(dir, "*.json"))
         {
             var id = Path.GetFileNameWithoutExtension(path);
@@ -423,7 +424,7 @@ internal sealed class LibraryFileTransaction : IDisposable
                 candidate = candidate with
                 {
                     StartedUtc = journal.Started, Stage = journal.Step.ToString(),
-                    ChildConfigJournalPath = tx.ChildPath,
+                    ChildConfigJournalPath = journal.BeforeConfig != journal.AfterConfig ? tx.ChildPath : null,
                     ChildConfigOperationId = journal.BeforeConfig != journal.AfterConfig ? tx.ChildId : null,
                     Summary = journal.Kind switch
                     {

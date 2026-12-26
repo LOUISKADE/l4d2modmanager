@@ -336,6 +336,7 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
     private sealed class FakeOperationRecoveryService : IOperationRecoveryService
     {
         public List<RecoveryCandidate> CurrentItems { get; } = new();
+        public bool SimulatePartialFailure { get; init; }
         public int RecoverCalls { get; private set; }
         public int RecoverAllSafeCalls { get; private set; }
 
@@ -348,6 +349,12 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
         public RecoveryExecutionResult Recover(GameInstallation installation, RecoveryCandidate candidate, bool requireGameStopped = true)
         {
             RecoverCalls++;
+            if (SimulatePartialFailure) return new RecoveryExecutionResult
+            {
+                Success = false, ChangedTargetFiles = true, CleanedUpArtifacts = false, RequiresRefresh = true,
+                FinalStatus = RecoveryItemStatus.ExternalModified, OperationId = candidate.OperationId,
+                Message = "state changed during recovery",
+            };
             CurrentItems.RemoveAll(i => i.OperationId == candidate.OperationId);
             return new RecoveryExecutionResult
             {
@@ -361,10 +368,11 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
             };
         }
 
-        public BatchRecoveryResult RecoverAllSafe(GameInstallation installation, bool requireGameStopped = true)
+        public BatchRecoveryResult RecoverAllSafe(GameInstallation installation, bool requireGameStopped = true,
+            IReadOnlyList<RecoveryCandidate>? reviewed = null)
         {
             RecoverAllSafeCalls++;
-            var auto = CurrentItems.Where(i => i.CanAutoRecover).ToList();
+            var auto = CurrentItems.Where(i => i.CanAutoRecover && (reviewed is null || reviewed.Any(i.MatchesReview))).ToList();
             var manual = CurrentItems.Count - auto.Count;
             foreach (var item in auto)
             {
@@ -389,5 +397,49 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
                 }).ToList(),
             };
         }
+    }
+
+    [Fact]
+    public void Failed_recovery_that_changed_files_still_refreshes_the_loaded_library()
+    {
+        var game = CreateInstallation("mixed");
+        var fake = new FakeOperationRecoveryService { SimulatePartialFailure = true };
+        var item = new RecoveryCandidate
+        {
+            OperationId = "partial", Kind = RecoveryItemKind.LibraryTransaction,
+            Status = RecoveryItemStatus.Recoverable, JournalPath = Path.Combine(_root, "partial.json"),
+            Summary = "library",
+        };
+        fake.CurrentItems.Add(item);
+        var coordinator = new StartupRecoveryCoordinator(fake);
+        coordinator.InspectForInstallation(game);
+        var outcome = coordinator.RecoverCandidate(game, item);
+        Assert.False(outcome.Succeeded);
+        Assert.True(outcome.ShouldRefreshLibraryAndBaseline);
+        Assert.NotEqual("success", outcome.ToastSeverity);
+        Assert.Equal(1, outcome.RemainingActionableCount);
+    }
+
+    [Fact]
+    public void Batch_confirmation_never_includes_new_or_changed_recovery_items()
+    {
+        var game = CreateInstallation("batch-scope");
+        var service = new FakeOperationRecoveryService();
+        var original = new RecoveryCandidate
+        {
+            OperationId = "first", Kind = RecoveryItemKind.LibraryTransaction, Status = RecoveryItemStatus.CleanupOnly,
+            JournalPath = Path.Combine(_root, "first.json"), Summary = "earlier",
+        };
+        service.CurrentItems.Add(original);
+        var coordinator = new StartupRecoveryCoordinator(service);
+        coordinator.InspectForInstallation(game);
+        service.CurrentItems[0] = original with { Status = RecoveryItemStatus.Recoverable };
+        service.CurrentItems.Add(original with { OperationId = "later", JournalPath = Path.Combine(_root, "later.json") });
+        var result = coordinator.RecoverAllSafe(game);
+        Assert.False(result.Succeeded);
+        Assert.Equal(2, result.RemainingActionableCount);
+        Assert.True(coordinator.IsDialogOpen);
+        Assert.True(coordinator.RecoverAllSafe(game).Succeeded);
+        Assert.Empty(service.CurrentItems);
     }
 }

@@ -185,6 +185,13 @@ public sealed class StartupRecoveryCoordinator
             };
         }
 
+        if (!ActionableItems.Any(i => candidate.MatchesReview(i.Candidate)))
+            return new RecoveryActionOutcome
+            {
+                Succeeded = false, ShouldRefreshLibraryAndBaseline = false, ShouldCloseDialog = false,
+                RemainingActionableCount = ActionableItems.Count, ToastSeverity = "warning",
+                ToastMessage = "恢复记录已更新，请重新检查后确认。",
+            };
         if (!candidate.CanAutoRecover)
         {
             var reason = DescribeCandidate(candidate).DetailText;
@@ -233,8 +240,8 @@ public sealed class StartupRecoveryCoordinator
         return new RecoveryActionOutcome
         {
             Succeeded = false,
-            ShouldRefreshLibraryAndBaseline = false,
-            ShouldCloseDialog = false,
+            ShouldRefreshLibraryAndBaseline = exec.RequiresRefresh || exec.ChangedTargetFiles,
+            ShouldCloseDialog = shouldClose,
             RemainingActionableCount = refreshed.ActionableItems.Count,
             ToastMessage = failMsg,
             ToastSeverity = severity,
@@ -264,7 +271,10 @@ public sealed class StartupRecoveryCoordinator
         }
 
         var wasOpen = IsDialogOpen;
-        var batch = _recoveryService.RecoverAllSafe(installation, requireGameStopped);
+        // Only the operations visible at confirmation are in scope. Newly discovered
+        // records and operations whose stage changed stay for the next review.
+        var reviewed = ActionableItems.Where(i => i.CanConfirmAction).Select(i => i.Candidate).ToArray();
+        var batch = _recoveryService.RecoverAllSafe(installation, requireGameStopped, reviewed);
         var refreshed = InspectForInstallation(installation, forceOpenIfActionable: wasOpen);
         var shouldClose = !refreshed.HasActionableItems;
         IsDialogOpen = !shouldClose && wasOpen;
@@ -278,7 +288,7 @@ public sealed class StartupRecoveryCoordinator
                 ShouldCloseDialog = shouldClose,
                 RemainingActionableCount = refreshed.ActionableItems.Count,
                 ToastMessage = batch.SkippedManual > 0
-                    ? $"没有可自动恢复的条目（{batch.SkippedManual} 项需人工核对或等待其他进程释放锁，已保留现场）。"
+                    ? $"没有可自动恢复的条目（{batch.SkippedManual} 项需要重新核对或等待其他进程释放锁，已保留现场）。"
                     : "当前没有待恢复的未完成操作。",
                 ToastSeverity = "info",
             };
@@ -286,7 +296,7 @@ public sealed class StartupRecoveryCoordinator
 
         var parts = new List<string> { $"已安全恢复/清理 {batch.Succeeded} 项" };
         if (batch.Failed > 0) parts.Add($"失败 {batch.Failed} 项");
-        if (batch.SkippedManual > 0) parts.Add($"保留 {batch.SkippedManual} 项人工/持锁记录未改动");
+        if (batch.SkippedManual > 0) parts.Add($"保留 {batch.SkippedManual} 项待核对记录未改动");
         var message = string.Join("，", parts) + "。";
 
         return new RecoveryActionOutcome
@@ -308,6 +318,7 @@ public sealed class StartupRecoveryCoordinator
         {
             RecoveryItemKind.OverridePatchTransaction => "覆盖补丁事务",
             RecoveryItemKind.LibraryTransaction => "库文件与配置",
+            RecoveryItemKind.InspectionFailure => "读取恢复记录",
             _ => "addonlist 配置",
         };
 
