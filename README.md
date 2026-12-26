@@ -2,17 +2,16 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.1「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.2「Safehouse Ops」</h1>
 
 <p align="center">
-  面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
+  面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
   <strong>由 B站：Louizs 永久免费开源发布</strong>——集全局实时自定义字体缩放（85%–140%）、窗口拉伸自适应与自动换行、实时中英双语切换、僵尸进程免疫检测、多 Part 战役地图分 P 折叠、非 VPK 压缩包智能识别与白名单、16 套结构级独立设计风格主题、跨主题自定义背景图、工坊本地化硬链接免热加载、外观/音效 VPK 合包加速、对象中心 3 方冲突混搭与联机分享短码/合集导入于一体。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.1-C8372D?style=flat-square" alt="v3.5.1-rc.1" />
+  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.2-C8372D?style=flat-square" alt="v3.5.1-rc.2" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
-  <img src="https://img.shields.io/badge/Tests-531%20Passed-4FA36B?style=flat-square" alt="531 Tests Passed" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
   <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-B%E7%AB%99%EF%BC%9ALouizs-ECE9E3?style=flat-square" alt="Free and Open Source" />
@@ -22,15 +21,15 @@
 
 ---
 
-## 3.5.1-rc.1 候选版
+## 3.5.1-rc.2 本地试用版
 
-当前 dev 为本地试用候选，未发布到 Releases。使用独立目录测试，便携数据目录隔离管理器偏好和备份，点击“应用到游戏”仍会写入所选游戏。详见 [接续记录](STATUS.md) 与 [审查及下一步](docs/REVIEW-3.5.1-rc.1.md)。
+RC2 在本地分支 `work/rc2` 上开发。GitHub 的 `dev` 保留 RC1，`master` 保留原有稳定版。没有发布新的 Release。查看 [试用结果和限制](docs/REVIEW-3.5.1-rc.2.md)、[工程接续](STATUS.md) 和 [上一轮审查](docs/REVIEW-3.5.1-rc.1.md)。
 
-- 显式路径错误时停止，代理与合包还原前核对来源。CFG 保留既有字节，遇到外部编辑的插件块暂停处理。
-- 分清草稿、实际写入和撤销。缺件方案提示缺失数量，点击工坊更新数查看需要更新的条目。
-- 紧凑窗口优先显示 MOD 列表，切换详情时单独占用内容区。冲突和分享可以纵向滚动查看后续步骤。
-- 诊断页提供目录、插件、启动、崩溃和日志直达入口。未进行写权限测试时不宣称可写。
-- 真实订阅和退订取决于 Steamworks 组件与登录状态。源码构建测试使用模拟接口。
+1. 把便携包解压到新目录，保留同级 `portable_data`，启动 `L4D2Mods.Desktop.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
+2. 在“插件与诊断”核对游戏目录。工坊自动查询默认关闭，手动同步仍可用。默认导出的诊断摘要和 ZIP 不含原始日志、个人路径、账号和 MOD 名称。完整报告需要另行确认。
+3. 用 `Ctrl+1` 至 `Ctrl+5` 切换页面，`Ctrl+K` 查找 MOD 或命令。`F6` 可切换列表与详情，在窄屏上可跳转到冲突矩阵、导出选项。首页分别显示磁盘与草稿启用量，底部可检查本次变更。
+4. 导入前核对缺件、版本差异和受阻项。导入后查看文件、启停、顺序及规则回执。加载顺序与规则是后续步骤，撤销最近一次配置写入不会删除 MOD 或补丁。
+5. 遇到中断先退出游戏，在诊断页检查恢复记录。若文件已由外部编辑，程序保留现场。不要在恢复前删除备份、快照或程序数据目录。
 
 ## 界面实机预览
 
@@ -53,6 +52,12 @@
 | ![联机分享](docs/screenshots/04-safehouse-share.png) | ![命令面板](docs/screenshots/08-safehouse-command-palette.png) |
 
 ---
+
+### 导入结果
+
+回执单独列出本轮真实写入、复用和后续规则处理结果。关闭回执不重新执行导入。
+
+![导入回执](docs/screenshots/09-import-receipt.png)
 
 ## 核心特性
 
@@ -90,8 +95,8 @@
 - **优先级守恒 VPK 智能合包 + 32 位内存体检**：按 `addonlist.txt` 优先级将纯外观/音效/模型小包流式合并为顺序大包 `_02_l4d2mods_bundle_*.vpk`（硬排除地图/脚本，且自动跳过与未合包 MOD 共享路径的小包以严格保持优先级）；零额外 I/O 评估 L4D2 32 位地址空间风险与超大贴图。
 - **一键智能解决安全冲突 + 加载顺序管理**：支持按「加载顺序高位优先 / 专项小包优先」单次原子打包全部安全贴图/音效冲突（共享依赖字节冲突自动拦截并告警），并支持列表直接上移/下移/置顶调整 `addonlist.txt` 顺序。
 - **联机配置分享 v2 / 短分享码 / Steam 合集导入**：支持 `L4D2M1:...` 紧凑短分享码（含工坊 ID、加载顺序与混搭规则，编解码对称安全上限校验）、粘贴 Steam 创意工坊合集链接一键解析、Steamworks 批量订阅与「免订阅本地即玩（`_share_` 代理）」。
-- **SQLite Schema v4 热缓存与全隔离卸载器**：热刷新零物理 VPK 重开；零 `cmd.exe` 字符串拼接白名单独立卸载器 `Uninstall.exe`；启动参数管理器（`-novid` / `-console` / `-high` / `-lv` / 诊断日志）与 PCL2 风格崩溃诊断。
-- **工坊元数据同步容灾升级（v3.2.1）**：内置官方双 HTTPS 节点自动容灾（`api.steampowered.com` 无代理直连超时时自动切换蒸汽平台官方 HTTPS 节点 `api.steamchina.com` 并会话级记住可用节点，同时覆盖合集解析）、连接池自动刷新、单批缩小重试、已下架条目 24h 负缓存及首屏扫描非阻塞后台同步。
+- **SQLite Schema v4 热缓存与全隔离卸载器**：未变化且缓存有效的项目可复用扫描索引；零 `cmd.exe` 字符串拼接白名单独立卸载器 `Uninstall.exe`；启动参数管理器（`-novid` / `-console` / `-high` / `-lv` / 诊断日志）与 PCL2 风格崩溃诊断。
+- **工坊元数据同步容灾升级（v3.2.1）**：内置官方双 HTTPS 节点自动容灾（`api.steampowered.com` 无代理直连超时时自动切换蒸汽平台官方 HTTPS 节点 `api.steamchina.com` 并会话级记住可用节点，同时覆盖合集解析）、连接池自动刷新、单批缩小重试、已下架条目 24h 负缓存及用户可选的后台同步。
 
 ### 5. 草稿优先、操作快照与崩溃诊断
 - **悬浮 Pending Dock（`Ctrl+S`）**：方案切换与 MOD 启停先进入草稿，展开清单逐项审阅，确认后原子写入 `addonlist.txt` 并保留操作日志与快照，支持**一键撤销上次写入**与启动异常恢复体检。
@@ -127,7 +132,7 @@
 ## 安全边界与非官方声明
 
 - **实际操作范围**　管理器通过系统接口检查游戏进程，不向游戏进程注入代码。启停与排序会修改 addonlist.txt，插件可修改 CFG、创建补丁 VPK、硬链接或副本。确认退订后可能删除对应工坊文件。请先备份，不对第三方 MOD、服务器策略或反作弊结果作保证。
-- **网络与隐私**　启动后会按需连接 Steam 查询缺失的工坊名称。工坊同步、合集、下载和账号操作会访问对应服务。导出诊断包前请检查日志、路径和 MOD 名称。
+- **网络与隐私**　自动同步默认关闭。主动同步、读取合集、下载、账号操作和开启自动同步会向相应服务发起请求。完整诊断包可能包含日志、路径和 MOD 名称，请先核对。
 - **只读扫描保护**：目录发现、增量索引与冲突分析路径对游戏目录严格零写入。
 - **非官方声明**：本项目为独立社区开源工具，与 Valve Corporation 无任何官方隶属、背书或合作关系；*Left 4 Dead 2* 与 *Steam* 商标归 Valve Corporation 所有。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
@@ -137,6 +142,7 @@
 
 ### 环境要求
 - Windows 10 / 11 (x64)
+- PowerShell 7（测试和打包脚本使用 `pwsh.exe`）
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（`global.json` 锁定 `10.0.405`，与锁文件中的 ILLink 10.0.16 对齐）
 - 可选：[Inno Setup 6](https://jrsoftware.org/isinfo.php)（仅用于打包 `Setup.exe` 安装程序）
 
@@ -149,20 +155,24 @@ dotnet restore L4D2Mods.sln --locked-mode
 # 2. UI 静态规范严检（Token 同构、0 Effect、0 硬编码色值、0 Emoji、命令契约）
 pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
-# 3. Release 构建与全部 531 项隔离自动化测试（写入使用隔离目录，发现路径测试可能只读枚举本机 Steam 安装）
+# 3. Release 构建与隔离自动化测试（写入使用隔离目录，发现路径测试可能只读枚举本机 Steam 安装）
 dotnet build L4D2Mods.sln -c Release --no-restore
-dotnet test --solution L4D2Mods.sln -c Release --no-build
+dotnet test --project tests/L4D2Mods.Tests -c Release --no-build
+dotnet test --project tests/L4D2Mods.Desktop.Tests -c Release --no-build
 ```
 
-### 可选：为发布版启用 `steam_api64.dll`
-出于开源合规，Valve 闭源组件 `steam_api64.dll` **未随本仓库源码分发**。上述编译与全部 531 项测试在缺少该文件时均可直接通过；如果你希望自行打包带「Steam 工坊云端一键退订」能力的发布版：
+### 生成本地候选程序
 
-1. 从官方 [Steamworks SDK](https://partner.steamgames.com/)（或本机合法 Steam 客户端目录）获取 64 位 `steam_api64.dll`；
-2. 放置于 `src\L4D2Mods.Desktop\Native\win-x64\steam_api64.dll`（已被 `.gitignore` 忽略，不会被误提交）；
-3. 执行单文件发布（勿额外传 `-r win-x64`，项目文件已内置 `RuntimeIdentifier=win-x64`）：
-   ```powershell
-   dotnet publish src\L4D2Mods.Desktop\L4D2Mods.Desktop.csproj -c Release --no-restore -p:DebugType=none -p:DebugSymbols=false -o artifacts\publish-clean
-   ```
+在新的输出目录执行。项目已指定 Windows x64 自包含模式。
+
+~~~powershell
+dotnet publish src/L4D2Mods.Desktop/L4D2Mods.Desktop.csproj -c Release --no-restore -p:DebugType=none -p:DebugSymbols=false -o artifacts/publish-clean
+pwsh -NoProfile -File src/L4D2Mods.Uninstaller/build-uninstaller.ps1 -OutputExe "$PWD/artifacts/publish-clean/Uninstall.exe"
+# 可选，使用带中文语言文件的 Inno Setup 6
+ISCC.exe installer/L4D2ModManager.iss
+~~~
+
+安装包使用主程序版本号，只打包主程序、独立卸载器、许可和第三方声明。发布前请核对发布目录、安装器输入和实际归档内容。当前候选不含 Valve 的 `steam_api64.dll`。使用真实 Steamworks 账号操作需要已获授权的兼容运行库和已登录的客户端。可参考 [Steamworks SDK](https://partner.steamgames.com/)。源工程检测到本地原生 DLL 时可能随发布嵌入。分发前须另行核对授权。
 
 ---
 
@@ -179,8 +189,8 @@ tools/
   verify-ui.ps1            UI 静态门禁检查脚本（Draft / Strict）
 installer/                 Inno Setup 6 安装包脚本
 tests/
-  L4D2Mods.Tests           Core + Infrastructure + 协调器测试（446 项）
-  L4D2Mods.Desktop.Tests   WPF STA、字体缩放/自适应排版、双语切换、16 主题结构差异/WCAG/内存回归、防篡改水印、自定义背景、焦点样式热切、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试（85 项）
+  L4D2Mods.Tests           Core + Infrastructure + 协调器测试
+  L4D2Mods.Desktop.Tests   WPF STA、字体缩放/自适应排版、双语切换、16 主题结构差异/WCAG/内存回归、防篡改水印、自定义背景、焦点样式热切、DPI、缩略图 LRU、混搭矩阵与离屏渲染测试
 ```
 
 ---
