@@ -10,6 +10,7 @@ public enum RecoveryItemKind
 {
     OverridePatchTransaction = 0,
     AddonListOperation = 1,
+    LibraryTransaction = 2,
 }
 
 public enum RecoveryItemStatus
@@ -162,6 +163,13 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             }
         }
 
+        foreach (var item in LibraryFileTransaction.Inspect(_workDir, installation))
+        {
+            inspected.Add(item);
+            claimedChildOpIds.Add("library-" + item.OperationId);
+            claimedChildPaths.Add(Path.Combine(_workDir, "journal", "library-" + item.OperationId + ".json"));
+        }
+
         // 2. 再只读扫描独立的 addonlist 配置操作日志（journal\*.json）
         var configJournalDir = Path.Combine(_workDir, "journal");
         if (Directory.Exists(configJournalDir))
@@ -211,6 +219,9 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         ArgumentNullException.ThrowIfNull(installation);
         ArgumentNullException.ThrowIfNull(candidate);
 
+        if (candidate.Kind == RecoveryItemKind.LibraryTransaction)
+            return LibraryFileTransaction.Recover(_workDir, installation, candidate, requireGameStopped);
+
         if (candidate.Kind == RecoveryItemKind.OverridePatchTransaction)
         {
             var res = _overrideService.RecoverJournal(installation, candidate.JournalPath, requireGameStopped);
@@ -255,13 +266,10 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             attempted++;
             var res = Recover(installation, item, requireGameStopped);
             results.Add(res);
+            requiresRefresh |= res.RequiresRefresh;
             if (res.Success)
             {
                 succeeded++;
-                if (res.RequiresRefresh)
-                {
-                    requiresRefresh = true;
-                }
             }
             else
             {

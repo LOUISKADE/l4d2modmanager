@@ -199,7 +199,7 @@ public sealed partial class MainViewModel : ObservableObject
         _detectGame = detectGame ?? (manualPath => new GameProbe().Detect(manualPath, probeWriteCapability: false));
         _workspaceAutoSave = new WorkspaceAutoSaveCoordinator(_workspaceStateStore);
         _busyCoordinator = new BusyOperationCoordinator(OnBusyCoordinatorStateChanged);
-        _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService());
+        _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService(_workDirectory));
         _fetchWorkshopMetadata = fetchWorkshopMetadata ?? ((ids, ct) => _workshopClient.FetchAndCacheAsync(ids, ct));
         _prefetcher = new WorkshopPrefetcher(workDirectory: _workDirectory, diskSpaceProbe: _diskSpaceProbe);
         _uiSyncContext = SynchronizationContext.Current;
@@ -403,7 +403,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (!_hasInjectedOverrideService)
             {
                 _overrideService = new ConflictOverrideService(
-                    ConflictOverrideService.ResolveManifestPathForInstallation(installation));
+                    ConflictOverrideService.ResolveManifestPathForInstallation(installation, _workDirectory), _workDirectory);
             }
             HasInstallation = true;
             _manualRootOverride = installation.InstallRoot;

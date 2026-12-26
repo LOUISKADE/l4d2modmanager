@@ -19,6 +19,9 @@ public sealed record VpkBundleManifest
     public DateTimeOffset CreatedUtc { get; init; } = DateTimeOffset.UtcNow;
     public required IReadOnlyList<string> BundleFileNames { get; init; }
     public required IReadOnlyList<string> BundledSourceAddonKeys { get; init; }
+    public Dictionary<string, string> SourceDigests { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> BundleDigests { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> BundleIdentities { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public int TotalEntryCount { get; init; }
     public long TotalBundleBytes { get; init; }
 }
@@ -117,9 +120,9 @@ public sealed class VpkBundleService
 
     private (List<VpkBundleCandidate> Candidates, int SkippedStagedProxyCount, int SkippedPriorityConflictCount) AnalyzeEligibleCandidates(
         GameInstallation installation,
-        long maxSingleSourceBytes)
+        long maxSingleSourceBytes, IReadOnlySet<string>? previousSources = null, AddonListDocument? captured = null)
     {
-        var config = new AddonListReader().Read(installation.AddonListPath);
+        var config = captured ?? new AddonListReader().Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
         {
             return (new List<VpkBundleCandidate>(), 0, 0);
@@ -132,7 +135,7 @@ public sealed class VpkBundleService
         for (var i = 0; i < config.Entries.Count; i++)
         {
             var entry = config.Entries[i];
-            if (!entry.Enabled) continue;
+            if (!entry.Enabled && previousSources?.Contains(entry.NormalizedKey) != true) continue;
             if (!IsSourceKey(entry.Key)) continue;
 
             var fullPath = Path.GetFullPath(Path.Combine(installation.AddonsRoot, entry.Key.Replace('/', '\\')));
@@ -297,7 +300,7 @@ public sealed class VpkBundleService
 
     /// <summary>
     /// 按 <c>addonlist.txt</c> 优先级流式合并所有安全的外观/音效小包。
-    /// 若已有合包，会先安全还原再重新合包；绝不修改任何原 VPK。
+    /// 重建时先生成并验证新包，旧包和清单在提交完成前始终可还原。
     /// </summary>
     public VpkBundleOperationResult BuildBundles(
         GameInstallation installation,
@@ -345,20 +348,24 @@ public sealed class VpkBundleService
             };
         }
 
+        var config = new AddonListReader().Read(installation.AddonListPath);
+        if (!config.Exists || config.Problem is not null)
+            return new VpkBundleOperationResult { Success = false, Error = config.Problem ?? "缺少 addonlist.txt。" };
+        LibraryStamp? manifestBefore;
+        try { manifestBefore = LibraryStamp.Read(manifestPath); }
+        catch (Exception ex) { return new VpkBundleOperationResult { Success = false, Error = ex.Message }; }
         var existing = LoadManifest(installation);
-        if (existing is null && File.Exists(manifestPath))
+        if (existing is null && manifestBefore is not null)
             return new VpkBundleOperationResult { Success = false, Error = "合包清单异常，请先恢复清单备份。" };
 
-        if (existing is not null && existing.BundleFileNames.Count > 0)
-        {
-            var restoreRes = RemoveBundlesCore(installation, requireGameStopped);
-            if (!restoreRes.Success)
-            {
-                return restoreRes;
-            }
-        }
+        var previous = existing?.BundledSourceAddonKeys.Select(AddonListDocument.Normalize)
+            .ToHashSet(StringComparer.Ordinal);
+        if (previous?.Any(key => !File.Exists(Path.Combine(installation.AddonsRoot, key))
+            || config.Find(key) is null) == true)
+            return new VpkBundleOperationResult { Success = false, Error = "部分原始 MOD 或配置条目已缺失，已保留旧合包。" };
 
-        var (candidates, skippedStaged, skippedPriority) = AnalyzeEligibleCandidates(installation, maxSingleSourceBytes);
+        var (candidates, skippedStaged, skippedPriority) =
+            AnalyzeEligibleCandidates(installation, maxSingleSourceBytes, previous, config);
         if (candidates.Count < 2)
         {
             var reasons = new List<string>();
@@ -372,21 +379,11 @@ public sealed class VpkBundleService
             };
         }
 
-        var config = new AddonListReader().Read(installation.AddonListPath);
-        if (!config.Exists || config.Problem is not null)
-        {
-            return new VpkBundleOperationResult
-            {
-                Success = false,
-                Error = config.Problem ?? "缺少 addonlist.txt。",
-            };
-        }
-
-        var createdBundlePaths = new List<string>();
+        using var transaction = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.Bundle, requireGameStopped);
         var openedPackages = new List<Package>();
-        string? appliedJournalPath = null;
-        string? stagedManifestPath = null;
-
+        var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var outputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var identities = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             // 按优先级高→低遍历候选包，去重合并条目（高优先级胜出），跳过包级元数据 addoninfo/addonimage
@@ -442,6 +439,8 @@ public sealed class VpkBundleService
                 if (addedFromThisMod > 0)
                 {
                     bundledKeys.Add(cand.AddonListKey);
+                    sources[cand.AddonListKey] = LibraryStamp.Read(cand.VpkPath)?.Digest
+                        ?? throw new IOException($"合包源文件已移除：{cand.AddonListKey}");
                 }
             }
 
@@ -490,17 +489,22 @@ public sealed class VpkBundleService
 
                 if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
                     throw new IOException("游戏已经启动，未继续合包。");
-                VpkPatchWriter.WriteVpk1Streaming(outPath, chunkSources, cancellationToken, overwrite: false);
-                createdBundlePaths.Add(outPath);
-
-                var verify = new ValvePakVpkReader().Read(outPath, cancellationToken);
-                if (!verify.Succeeded || verify.EntryCount != chunkSources.Count)
+                var existingOutput = OwnedOutput(existing, outPath, allowLegacyCompare: true);
+                long generatedBytes = 0;
+                var stamp = transaction.Stage(outPath, staged =>
                 {
-                    throw new IOException($"合包文件 {fileName} 读回校验失败：{verify.Error}");
-                }
-
+                    VpkPatchWriter.WriteVpk1Streaming(staged, chunkSources, cancellationToken, overwrite: false);
+                    var verify = new ValvePakVpkReader().Read(staged, cancellationToken);
+                    if (!verify.Succeeded || verify.EntryCount != chunkSources.Count)
+                        throw new IOException($"合包文件 {fileName} 读回校验失败：{verify.Error}");
+                    generatedBytes = new FileInfo(staged).Length;
+                }, existingOutput);
+                if (existingOutput is not null && existing?.SchemaVersion == 1 && stamp.Digest != existingOutput.Digest)
+                    throw new IOException($"旧清单没有身份信息，重建结果不同，已保留 {fileName}。请先移走该文件核对。");
+                outputs[fileName] = stamp.Digest;
+                if (stamp.Identity is not null) identities[fileName] = stamp.Identity;
                 bundleFileNames.Add(fileName);
-                totalWrittenBytes += new FileInfo(outPath).Length;
+                totalWrittenBytes += generatedBytes;
                 totalEntryCount += chunks[i].Count;
             }
 
@@ -510,6 +514,10 @@ public sealed class VpkBundleService
 
             var manifest = new VpkBundleManifest
             {
+                SchemaVersion = 2,
+                SourceDigests = sources,
+                BundleDigests = outputs,
+                BundleIdentities = identities,
                 BundleFileNames = bundleFileNames,
                 BundledSourceAddonKeys = bundledKeys,
                 TotalEntryCount = totalEntryCount,
@@ -523,39 +531,32 @@ public sealed class VpkBundleService
                 throw new IOException($"无法写入合包清单：目标路径被目录占用（{manifestPath}）。");
             }
 
-            var manifestDir = Path.GetDirectoryName(Path.GetFullPath(manifestPath));
-            if (!string.IsNullOrEmpty(manifestDir))
-            {
-                Directory.CreateDirectory(manifestDir);
-            }
-
-            var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
-            stagedManifestPath = manifestPath + $".{Guid.NewGuid():N}.stage";
-            File.WriteAllText(stagedManifestPath, manifestJson, new UTF8Encoding(false));
-
             var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            if (existing is not null)
+            {
+                foreach (var key in existing.BundledSourceAddonKeys)
+                    desired[config.Find(key)!.Key] = true;
+                foreach (var old in existing.BundleFileNames.Except(bundleFileNames, StringComparer.OrdinalIgnoreCase))
+                {
+                    var oldPath = Path.Combine(installation.AddonsRoot, old);
+                    if (OwnedOutput(existing, oldPath) is { } stamp) transaction.Remove(oldPath, stamp);
+                    if (config.Find(old) is not null) desired[old] = false;
+                }
+            }
             foreach (var key in bundledKeys) desired[key] = false;
             foreach (var bName in bundleFileNames) desired[bName] = true;
-
+            transaction.ReplaceManifest(manifest, manifestBefore, JsonOptions);
             var edit = new AddonListEditor().Compute(config, desired);
-            if (edit.Warnings.Count > 0)
+            transaction.Commit(edit, cancellationToken, () =>
             {
-                throw new IOException("addonlist.txt 无法安全更新：" + string.Join("；", edit.Warnings));
-            }
-
-            if (edit.Changed)
-            {
-                var applyRes = new AddonListApplier(_workRoot).Apply(installation, edit, requireGameStopped, cancellationToken);
-                if (!applyRes.Success)
+                beforeSaveManifest?.Invoke();
+                foreach (var (key, digest) in sources)
                 {
-                    throw new IOException(applyRes.Error ?? "更新 addonlist.txt 失败。");
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (LibraryStamp.Read(Path.Combine(installation.AddonsRoot, key))?.Digest != digest)
+                        throw new IOException($"合包期间原件已变化，已停止替换：{key}");
                 }
-
-                appliedJournalPath = applyRes.JournalPath;
-            }
-
-            beforeSaveManifest?.Invoke();
-            SaveManifest(installation, manifest);
+            });
 
             var skippedHint = skippedPriority > 0
                 ? $"（另保留 {skippedPriority} 个与未合包 MOD 共享路径的小包以防优先级变化）"
@@ -568,42 +569,37 @@ public sealed class VpkBundleService
                 ConsolidatedModCount = bundledKeys.Count,
                 TotalEntryCount = totalEntryCount,
                 TotalBundleBytes = totalWrittenBytes,
-                Message = $"合包加速完成！已将 {bundledKeys.Count} 个小包（{totalEntryCount} 个资源）无损合并为 {bundleFileNames.Count} 个大包（{totalWrittenBytes / 1024.0 / 1024.0:F1} MB）{skippedHint}，原 MOD 零修改，随时可一键拆包还原。",
+                Message = transaction.CleanupWarning ?? $"合包加速完成！已将 {bundledKeys.Count} 个小包（{totalEntryCount} 个资源）无损合并为 {bundleFileNames.Count} 个大包（{totalWrittenBytes / 1024.0 / 1024.0:F1} MB）{skippedHint}，原 MOD 零修改，随时可一键拆包还原。",
             };
         }
         catch (Exception ex)
         {
-            foreach (var p in openedPackages)
-            {
-                try { p.Dispose(); } catch { }
-            }
-
-            if (appliedJournalPath is not null)
-            {
-                try { new AddonListApplier(_workRoot).Revert(appliedJournalPath); } catch { }
-            }
-
-            foreach (var f in createdBundlePaths)
-            {
-                try { if (File.Exists(f)) File.Delete(f); } catch { }
-            }
-
-            return new VpkBundleOperationResult
-            {
-                Success = false,
-                Error = $"{ex.GetType().Name}: {ex.Message}",
-            };
+            return new VpkBundleOperationResult { Success = false, Error = ex.Message };
         }
         finally
         {
-            if (stagedManifestPath is not null)
-            {
-                try { if (File.Exists(stagedManifestPath)) File.Delete(stagedManifestPath); } catch { }
-            }
+            foreach (var p in openedPackages) p.Dispose();
         }
     }
 
-    /// <summary>一键拆包还原：恢复所有被合入的原始 MOD 启用状态并清理合包 VPK。</summary>
+    private static LibraryStamp? OwnedOutput(VpkBundleManifest? manifest, string path, bool allowLegacyCompare = false)
+    {
+        var current = LibraryStamp.Read(path);
+        if (current is null) return null;
+        var name = Path.GetFileName(path);
+        if (manifest is null || !manifest.BundleFileNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+            throw new IOException($"已有同名文件，不会覆盖：{name}");
+        if (manifest.SchemaVersion == 1)
+        {
+            if (allowLegacyCompare) return current;
+            throw new IOException($"旧清单没有文件身份。请先重建以核对，或移走 {name} 再还原。");
+        }
+        if (!manifest.BundleDigests.TryGetValue(name, out var digest) || digest != current.Digest ||
+            (manifest.BundleIdentities.TryGetValue(name, out var identity) && identity != current.Identity))
+            throw new IOException($"合包文件已被替换或编辑，已保留：{name}");
+        return current;
+    }
+
     public VpkBundleOperationResult RemoveBundles(GameInstallation installation, bool requireGameStopped = true)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
@@ -625,11 +621,17 @@ public sealed class VpkBundleService
             };
         }
 
-        return RemoveBundlesCore(installation, requireGameStopped);
+        try { return RemoveBundlesCore(installation, requireGameStopped); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new VpkBundleOperationResult { Success = false, Error = ex.Message };
+        }
     }
 
     private VpkBundleOperationResult RemoveBundlesCore(GameInstallation installation, bool requireGameStopped)
     {
+        var manifestPath = ResolveManifestPath(installation);
+        var manifestBefore = LibraryStamp.Read(manifestPath);
         var manifest = LoadManifest(installation);
         var config = new AddonListReader().Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
@@ -658,6 +660,9 @@ public sealed class VpkBundleService
                 var srcPath = Path.Combine(installation.AddonsRoot, srcKey.Replace('/', '\\'));
                 if (File.Exists(srcPath))
                 {
+                    if (manifest.SchemaVersion == 2 && (!manifest.SourceDigests.TryGetValue(srcKey, out var digest)
+                        || digest != LibraryStamp.Read(srcPath)?.Digest))
+                        throw new IOException($"原件已更新：{srcKey}。请重新合包核对后再还原。");
                     desired[srcKey] = true;
                     restored++;
                 }
@@ -687,28 +692,17 @@ public sealed class VpkBundleService
 
         try
         {
-            if (desired.Count > 0)
-            {
-                var edit = new AddonListEditor().Compute(config, desired);
-                if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
-                if (edit.Changed)
-                {
-                    var applyRes = new AddonListApplier(_workRoot).Apply(installation, edit, requireGameStopped);
-                    if (!applyRes.Success)
-                    {
-                        throw new IOException(applyRes.Error ?? "还原 addonlist.txt 失败。");
-                    }
-                }
-            }
-
-            foreach (var f in toDelete) File.Delete(f);
-            File.Delete(ResolveManifestPath(installation));
+            using var transaction = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.Bundle, requireGameStopped);
+            foreach (var path in toDelete)
+                if (OwnedOutput(manifest, path) is { } stamp) transaction.Remove(path, stamp);
+            transaction.Remove(manifestPath, manifestBefore ?? throw new IOException("未能核对合包清单。"));
+            transaction.Commit(new AddonListEditor().Compute(config, desired));
 
             return new VpkBundleOperationResult
             {
                 Success = true,
                 ConsolidatedModCount = restored,
-                Message = $"已一键拆包并还原 {restored} 个原始外观/音效 MOD 的启用状态。",
+                Message = transaction.CleanupWarning ?? $"已一键拆包并还原 {restored} 个原始外观/音效 MOD 的启用状态。",
             };
         }
         catch (Exception ex)
@@ -737,12 +731,15 @@ public sealed class VpkBundleService
         try
         {
             var data = JsonSerializer.Deserialize<VpkBundleManifest>(File.ReadAllText(path, Encoding.UTF8), JsonOptions);
-            if (data is not { SchemaVersion: 1, BundleFileNames.Count: > 0, BundledSourceAddonKeys.Count: > 0 })
+            if (data is not { SchemaVersion: 1 or 2, BundleFileNames.Count: > 0, BundledSourceAddonKeys.Count: > 0 })
                 return null;
             if (data.BundleFileNames.Where((name, i) => !string.Equals(name,
                 $"{SafehousePluginService.VpkBundlePrefix}{i + 1:D2}.vpk", StringComparison.OrdinalIgnoreCase)).Any())
                 return null;
             if (data.BundledSourceAddonKeys.Any(k => !IsSourceKey(k))) return null;
+            if (data.SourceDigests is null || data.BundleDigests is null || data.BundleIdentities is null) return null;
+            if (data.SchemaVersion == 2 && (data.BundleFileNames.Any(n => !data.BundleDigests.ContainsKey(n))
+                || data.BundledSourceAddonKeys.Any(k => !data.SourceDigests.ContainsKey(k)))) return null;
             return data;
         }
         catch
@@ -760,10 +757,4 @@ public sealed class VpkBundleService
             && !SafehousePluginService.IsManagedPluginFileName(parts[^1]);
     }
 
-    private void SaveManifest(GameInstallation installation, VpkBundleManifest manifest)
-    {
-        var path = ResolveManifestPath(installation);
-        var json = JsonSerializer.Serialize(manifest, JsonOptions);
-        Persistence.AppDataPaths.AtomicWriteWithBackup(path, json, maxRollingBackups: 3);
-    }
 }

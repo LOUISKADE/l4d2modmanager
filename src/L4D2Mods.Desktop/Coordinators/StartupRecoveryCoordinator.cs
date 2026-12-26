@@ -304,9 +304,12 @@ public sealed class StartupRecoveryCoordinator
     {
         ArgumentNullException.ThrowIfNull(candidate);
 
-        var kindBadge = candidate.Kind == RecoveryItemKind.OverridePatchTransaction
-            ? "覆盖补丁事务"
-            : "addonlist 配置";
+        var kindBadge = candidate.Kind switch
+        {
+            RecoveryItemKind.OverridePatchTransaction => "覆盖补丁事务",
+            RecoveryItemKind.LibraryTransaction => "库文件与配置",
+            _ => "addonlist 配置",
+        };
 
         var (statusLabel, bg, fg, actionLabel) = candidate.Status switch
         {

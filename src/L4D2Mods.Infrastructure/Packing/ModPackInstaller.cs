@@ -45,6 +45,8 @@ public sealed record InstallResult
     public int UnresolvedCount { get; init; }
 
     public bool RolledBack { get; init; }
+    public string? TransactionId { get; init; }
+    public string? CleanupWarning { get; init; }
 
     public string? JournalPath { get; init; }
 
@@ -243,13 +245,8 @@ public sealed class ModPackInstaller
         }
 
         var createdFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void CheckBeforePlacement()
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (requireGameStopped && Steam.SteamLocator.IsProcessRunning("left4dead2"))
-                throw new IOException("游戏已启动，已停止导入。");
-        }
-
+        using var transaction = new LibraryFileTransaction(installation, _applier.WorkDirectory,
+            LibraryOperation.Import, requireGameStopped);
         var copiedBytes = 0L;
 
         try
@@ -306,44 +303,22 @@ public sealed class ModPackInstaller
                         break;
                     }
 
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    var temp = target + $".l4d2mods-{Guid.NewGuid():N}.tmp";
-
                     try
                     {
-                        // 流式解包 + 边读边限制字节数（单成员上限 + 全局累计上限，双重防 Zip Bomb）+ 流式计算 SHA-256
                         var remainingTotal = Math.Max(0L, effectiveTotalMax - cumulativeExtractedBytes);
                         var memberCap = member.Bytes > 0 ? member.Bytes : remainingTotal;
                         var hardLimit = Math.Min(memberCap, remainingTotal);
-                        var (written, hash, exceeded) = ExtractAndHashStream(entry, temp, hardLimit, cancellationToken);
-                        cumulativeExtractedBytes += written;
-
-                        if (exceeded || (member.Bytes > 0 && written != member.Bytes))
+                        long written = 0;
+                        transaction.Stage(target, temp =>
                         {
-                            File.Delete(temp);
-                            steps.Add(new InstallStep
-                            {
-                                Kind = "copy",
-                                Target = target,
-                                Success = false,
-                                Note = exceeded ? $"解压字节超过声明上限 {hardLimit}，已中止并丢弃" : $"大小不符：{written} != {member.Bytes}",
-                            });
-                            itemCopyFailed = true;
-                            break;
-                        }
-
-                        if (!string.IsNullOrEmpty(member.Sha256) &&
-                            !string.Equals(hash, member.Sha256, StringComparison.OrdinalIgnoreCase))
-                        {
-                            File.Delete(temp);
-                            steps.Add(new InstallStep { Kind = "copy", Target = target, Success = false, Note = "摘要不符，已丢弃" });
-                            itemCopyFailed = true;
-                            break;
-                        }
-
-                        CheckBeforePlacement();
-                        File.Move(temp, target);
-                        // 立即登记，确保下一分卷取消或读取失败时也能撤回这一卷。
+                            var payload = ExtractAndHashStream(entry, temp, hardLimit, cancellationToken);
+                            written = payload.Bytes;
+                            cumulativeExtractedBytes += written;
+                            if (payload.Exceeded || written != member.Bytes)
+                                throw new InvalidDataException($"载荷大小不符或超过上限：{written} / {member.Bytes}");
+                            if (!string.Equals(payload.Sha256, member.Sha256, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException("载荷摘要不符。");
+                        });
                         createdFiles.Add(target);
                         itemCreatedFiles.Add(target);
                         itemCopiedBytes += written;
@@ -354,63 +329,26 @@ public sealed class ModPackInstaller
                             Target = target,
                             Source = member.Payload,
                             Success = true,
-                            Note = $"写入 {written / 1024} KB，摘要校验通过",
+                            Note = $"暂存 {written / 1024} KB，摘要校验通过",
                         });
-                        log.Add($"已写入 {Path.GetFileName(target)}");
+                        log.Add($"已暂存 {Path.GetFileName(target)}");
                     }
                     catch (Exception ex)
                     {
-                        try
-                        {
-                            if (File.Exists(temp))
-                            {
-                                File.Delete(temp);
-                            }
-                        }
-                        catch
-                        {
-                        }
-
                         steps.Add(new InstallStep { Kind = "copy", Target = target, Success = false, Note = $"{ex.GetType().Name}: {ex.Message}" });
                         itemCopyFailed = true;
                         break;
                     }
                 }
 
-                if (itemConflict)
-                {
-                    // 该条目（含拆卷场景）遇到不同内容冲突：清理该条目已部分落盘的分卷，不纳入 addonlist.txt 并计入未决项
-                    foreach (var partial in itemCreatedFiles)
-                    {
-                        try
-                        {
-                            if (File.Exists(partial)) File.Delete(partial);
-                            createdFiles.Remove(partial);
-                            log.Add($"已清理冲突条目的部分文件 {Path.GetFileName(partial)}");
-                        }
-                        catch
-                        {
-                        }
-                    }
-
-                    unresolvedCount++;
-                    continue;
-                }
-
-                if (itemCopyFailed)
+                if (itemConflict || itemCopyFailed)
                 {
                     foreach (var partial in itemCreatedFiles)
                     {
-                        try
-                        {
-                            if (File.Exists(partial)) File.Delete(partial);
-                            createdFiles.Remove(partial);
-                        }
-                        catch
-                        {
-                        }
+                        transaction.DropStaged(partial);
+                        createdFiles.Remove(partial);
                     }
-
+                    if (itemConflict) unresolvedCount++;
                     continue;
                 }
 
@@ -445,8 +383,9 @@ public sealed class ModPackInstaller
             var edit = new AddonListEditor().Compute(current, merge.Effective);
 
             if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
-            CheckBeforePlacement();
-            var applied = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
+            var applied = transaction.Commit(edit, cancellationToken);
+            log.Add($"操作 {transaction.Id} 已提交，共 {createdFiles.Count} 份文件。");
+            if (transaction.CleanupWarning is { } warning) log.Add(warning);
 
             steps.Add(new InstallStep
             {
@@ -458,42 +397,12 @@ public sealed class ModPackInstaller
                     : applied.Error,
             });
 
-            if (!applied.Success)
-            {
-                // 配置没写成功：把本轮新建的文件撤掉
-                foreach (var path in createdFiles)
-                {
-                    try
-                    {
-                        File.Delete(path);
-                        log.Add($"已回滚文件 {Path.GetFileName(path)}");
-                    }
-                    catch
-                    {
-                    }
-                }
-
-                return new InstallResult
-                {
-                    Success = false,
-                    Stage = applied.Stage,
-                    Error = applied.Error,
-                    FilesCopied = 0,
-                    BytesCopied = 0,
-                    ConfigChanges = 0,
-                    UnresolvedCount = unresolvedCount,
-                    RolledBack = true,
-                    JournalPath = applied.JournalPath,
-                    DiskSpaceEstimate = spaceEstimate,
-                    Steps = steps,
-                    Log = log,
-                };
-            }
-
             return new InstallResult
             {
                 Success = true,
                 Stage = "verified",
+                TransactionId = transaction.Id,
+                CleanupWarning = transaction.CleanupWarning,
                 FilesCopied = createdFiles.Count,
                 BytesCopied = copiedBytes,
                 ConfigChanges = merge.ChangeCount,
@@ -506,19 +415,8 @@ public sealed class ModPackInstaller
         }
         catch (Exception ex)
         {
-            // 兜底：删掉本轮新建的文件
-            foreach (var path in createdFiles)
-            {
-                try
-                {
-                    File.Delete(path);
-                }
-                catch
-                {
-                }
-            }
-
-            return Fail("install", $"{ex.GetType().Name}: {ex.Message}", steps, log, spaceEstimate);
+            return Fail("install", $"{ex.GetType().Name}: {ex.Message}", steps, log, spaceEstimate)
+                with { TransactionId = transaction.Id, RolledBack = transaction.WasRolledBack };
         }
     }
 

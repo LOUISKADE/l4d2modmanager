@@ -785,6 +785,11 @@ public sealed partial class MainViewModel
 
                 var messageParts = new List<string> { commitFeedback.Message };
                 var finalSeverity = commitFeedback.Severity;
+                if (!string.IsNullOrWhiteSpace(result.CleanupWarning))
+                {
+                    finalSeverity = "warning";
+                    messageParts.Add(result.CleanupWarning);
+                }
 
                 if (v2Outcome is not null)
                 {

@@ -1,0 +1,481 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Optimization;
+using L4D2Mods.Infrastructure.Steam;
+
+namespace L4D2Mods.Infrastructure.Operations;
+
+// Stable identifiers and content digests serve different purposes. A user can replace a
+// file with an identical copy or edit it in place. Neither case authorizes removing it.
+internal sealed record LibraryStamp(string Digest, string? Identity)
+{
+    internal static LibraryStamp? Read(string path)
+    {
+        if (Directory.Exists(path)) throw new IOException($"目标被目录占用：{Path.GetFileName(path)}");
+        try
+        {
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException($"不自动修改链接文件：{Path.GetFileName(path)}");
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                128 * 1024, FileOptions.SequentialScan);
+            return new LibraryStamp(Convert.ToHexString(SHA256.HashData(stream)), LocalStagingService.IdentityOf(path));
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+}
+
+internal enum LibraryOperation { Import, Bundle, Staging }
+internal enum LibraryStep { Prepared, FilesPlaced, ConfigApplied, ManifestApplied, Committed }
+internal sealed record LibraryChange(string Key, LibraryStamp? Before, LibraryStamp? After);
+internal sealed record LibraryJournal(
+    string Id, string Root, DateTimeOffset Started, LibraryOperation Kind,
+    LibraryStep Step, string BeforeConfig, string AfterConfig, List<LibraryChange> Changes);
+
+/// <summary>
+/// Stage on the destination volume. Only the commit routine mutates live files. Before
+/// the first move, publish a flushed plan including the id of the child config operation.
+/// On restart never reuse paths supplied by a log: derive them from the current installation.
+/// </summary>
+internal sealed class LibraryFileTransaction : IDisposable
+{
+    private readonly GameInstallation _game;
+    private readonly string _work;
+    private readonly bool _requireStopped;
+    private readonly List<LibraryChange> _changes = [];
+    private readonly string _id = Guid.NewGuid().ToString("N");
+    private readonly LibraryOperation _kind;
+    private readonly HashSet<string> _staged = new(StringComparer.OrdinalIgnoreCase);
+    private bool _planned;
+
+    private const string Manifest = "@manifest";
+    private string PathOfJournal => Path.Combine(JournalDirectory(_work, _game), _id + ".json");
+    private string ChildId => "library-" + _id;
+    private string ChildPath => Path.Combine(_work, "journal", ChildId + ".json");
+    private string LockTarget => AddonListApplier.ConfigLockTargetPath(_work);
+    private string Root => GameInstallation.NormalizeInstallRoot(_game.InstallRoot);
+    internal string Id => _id;
+    internal bool WasRolledBack { get; private set; }
+    internal string? CleanupWarning { get; private set; }
+    private static string JournalDirectory(string work, GameInstallation game)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            GameInstallation.NormalizeInstallRoot(game.InstallRoot))));
+        return Path.Combine(work, "library-journal", key);
+    }
+
+    internal LibraryFileTransaction(GameInstallation game, string work, LibraryOperation kind, bool requireStopped)
+    {
+        _game = game;
+        _work = Path.GetFullPath(work);
+        _kind = kind;
+        _requireStopped = requireStopped;
+    }
+
+    private LibraryFileTransaction(GameInstallation game, string work, LibraryJournal journal, bool requireStopped)
+        : this(game, work, journal.Kind, requireStopped)
+    {
+        _id = journal.Id;
+        _changes = journal.Changes;
+        _planned = true;
+    }
+
+    private string Resolve(string key)
+    {
+        if (key == Manifest)
+            return _kind switch
+            {
+                LibraryOperation.Bundle => new VpkBundleService(_work).ResolveManifestPath(_game),
+                LibraryOperation.Staging => new LocalStagingService(_work).ResolveManifestPath(_game),
+                _ => throw new InvalidDataException("导入记录不能指定管理清单。"),
+            };
+
+        var segments = key.Split('/');
+        var name = segments[^1];
+        if (segments.Length > 2 || (segments.Length == 2 && (segments[0] != "workshop" || _kind != LibraryOperation.Import))
+            || name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("..", StringComparison.Ordinal))
+            throw new InvalidDataException("文件记录超出当前游戏库。");
+        bool vpk = name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
+        bool valid = _kind switch
+        {
+            LibraryOperation.Import => vpk && !SafehousePluginService.IsManagedPluginFileName(name),
+            LibraryOperation.Staging => (vpk || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+                && LocalStagingService.TryExtractWorkshopId(Path.ChangeExtension(name, ".vpk")) is not null,
+            LibraryOperation.Bundle => vpk && name.StartsWith(SafehousePluginService.VpkBundlePrefix, StringComparison.OrdinalIgnoreCase)
+                && name.Length > SafehousePluginService.VpkBundlePrefix.Length + 4
+                && name[SafehousePluginService.VpkBundlePrefix.Length..^4].All(char.IsAsciiDigit),
+            _ => false,
+        };
+        if (!valid) throw new InvalidDataException($"文件不属于当前操作：{name}");
+        var dir = segments.Length == 2 ? _game.WorkshopAddonsRoot : _game.AddonsRoot;
+        foreach (var parent in new[] { _game.AddonsRoot, dir })
+            if (Directory.Exists(parent) && File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("不自动改动重定向的 addons 或 workshop 目录。");
+        return Path.Combine(dir, name);
+    }
+
+    private string SidePath(string key, string role) =>
+        Path.Combine(Path.GetDirectoryName(Resolve(key))!, $".l4d2mods-{_id}-{Convert.ToHexString(
+            SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..16]}-{role}.tmp");
+
+    private string KeyFor(string target)
+    {
+        string key = _kind != LibraryOperation.Import &&
+            string.Equals(Path.GetFullPath(target), Resolve(Manifest), StringComparison.OrdinalIgnoreCase)
+            ? Manifest : Path.GetRelativePath(_game.AddonsRoot, target).Replace('\\', '/');
+        if (!string.Equals(Path.GetFullPath(target), Resolve(key), StringComparison.OrdinalIgnoreCase)
+            || _changes.Any(c => c.Key.Equals(key, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException($"目标文件重复或位置无效：{Path.GetFileName(target)}");
+        return key;
+    }
+
+    internal LibraryStamp Stage(string target, Action<string> write, LibraryStamp? expected = null)
+    {
+        var key = KeyFor(target);
+        var staged = SidePath(key, "new");
+        Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
+        if (File.Exists(staged) || File.Exists(SidePath(key, "old")))
+            throw new IOException("暂存路径已存在，已中止。");
+        _staged.Add(staged);
+        LibraryStamp after;
+        try
+        {
+            write(staged);
+            after = LibraryStamp.Read(staged) ?? throw new IOException("未创建暂存文件。");
+        }
+        catch
+        {
+            // 预览图是可选项。即使调用方选择继续，也不留下失败的半份文件。
+            try { File.Delete(staged); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+        _changes.Add(new LibraryChange(key, expected, after));
+        return after;
+    }
+
+    internal void Remove(string target, LibraryStamp expected) =>
+        _changes.Add(new LibraryChange(KeyFor(target), expected, null));
+
+    internal void ReplaceManifest<T>(T data, LibraryStamp? expected, JsonSerializerOptions options) =>
+        Stage(Resolve(Manifest), path => File.WriteAllText(path, JsonSerializer.Serialize(data, options)), expected);
+
+    internal void DropStaged(string target)
+    {
+        var change = _changes.Single(c => string.Equals(Resolve(c.Key), target, StringComparison.OrdinalIgnoreCase));
+        if (change.Before is not null || _planned) throw new InvalidOperationException();
+        File.Delete(SidePath(change.Key, "new"));
+        _changes.Remove(change);
+    }
+
+    private static void Save(string path, LibraryJournal journal)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, journal);
+                stream.Flush(true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private void EnsureStopped()
+    {
+        if (_requireStopped && SteamLocator.IsProcessRunning("left4dead2"))
+            throw new IOException("游戏正在运行。请退出游戏后再处理文件。");
+    }
+
+    private void Place(LibraryChange change)
+    {
+        var target = Resolve(change.Key);
+        var old = SidePath(change.Key, "old");
+        var staged = SidePath(change.Key, "new");
+        if (File.Exists(old) || LibraryStamp.Read(target) != change.Before || LibraryStamp.Read(staged) != change.After)
+            throw new IOException($"操作期间文件已变化，未覆盖：{Path.GetFileName(target)}");
+        if (change.After is null) File.Move(target, old);
+        else if (change.Before is null) File.Move(staged, target);
+        else File.Replace(staged, target, old, ignoreMetadataErrors: true);
+    }
+
+    internal ApplyResult Commit(AddonEditResult edit, CancellationToken token = default,
+        Action? beforeManifest = null, Action<LibraryStep>? checkpoint = null)
+    {
+        if (edit.Warnings.Count != 0) throw new IOException(string.Join("；", edit.Warnings));
+        token.ThrowIfCancellationRequested();
+        using var gate = WriteLock.TryAcquire(LockTarget, "library-" + _kind);
+        if (!gate.IsHeld) throw new IOException("其他操作正在更新游戏配置，请稍后重试。");
+        var dir = JournalDirectory(_work, _game);
+        if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.json").Any())
+            throw new IOException("发现未完成的库操作，请先到「插件与诊断」检查恢复记录。");
+
+        var baseline = edit.BaselineSha256 ?? edit.NewSha256;
+        if (string.IsNullOrEmpty(baseline) || LibraryStamp.Read(_game.AddonListPath)?.Digest != baseline)
+            throw new IOException("操作期间配置已变化，请刷新后重试。");
+        EnsureStopped();
+        foreach (var change in _changes)
+        {
+            if (LibraryStamp.Read(Resolve(change.Key)) != change.Before)
+                throw new IOException($"文件已被替换或占用，已保留：{change.Key}");
+        }
+        var journal = new LibraryJournal(_id, Root, DateTimeOffset.UtcNow, _kind,
+            LibraryStep.Prepared, baseline, edit.NewSha256, _changes);
+        void Record(LibraryStep step)
+        {
+            var next = journal with { Step = step };
+            Save(PathOfJournal, next);
+            journal = next;
+            checkpoint?.Invoke(step);
+        }
+
+        Save(PathOfJournal, journal);
+        _planned = true;
+        checkpoint?.Invoke(LibraryStep.Prepared);
+        try
+        {
+            foreach (var change in _changes.Where(c => c.Key != Manifest))
+            {
+                token.ThrowIfCancellationRequested();
+                Place(change);
+            }
+            Record(LibraryStep.FilesPlaced);
+            token.ThrowIfCancellationRequested();
+            var result = new AddonListApplier(_work).ApplyWithLockHeld(_game, edit, _requireStopped, token, ChildId);
+            if (!result.Success) throw new IOException(result.Error ?? "配置提交失败。");
+            Record(LibraryStep.ConfigApplied);
+            token.ThrowIfCancellationRequested();
+            beforeManifest?.Invoke();
+            EnsureStopped();
+            foreach (var change in _changes.Where(c => c.Key == Manifest)) Place(change);
+            Record(LibraryStep.ManifestApplied);
+            token.ThrowIfCancellationRequested();
+            if (LibraryStamp.Read(_game.AddonListPath)?.Digest != edit.NewSha256)
+                throw new IOException("配置在清单保存期间发生变化。");
+            Record(LibraryStep.Committed);
+            try { Cleanup(journal); }
+            catch (Exception ex) { CleanupWarning = $"配置已提交，暂存备份待确认清理：{ex.Message}"; }
+            return result;
+        }
+        catch (Exception ex) when (journal.Step != LibraryStep.Committed)
+        {
+            try { Restore(journal); WasRolledBack = true; }
+            catch (Exception recovery)
+            {
+                throw new IOException($"{ex.Message}。已保留恢复记录 {_id}：{recovery.Message}", ex);
+            }
+            throw;
+        }
+    }
+
+    // For an unfinished transaction every destination must still be either the original
+    // or our exact replacement. Check the entire set before touching the first file.
+    private bool CheckOne(LibraryChange change, bool committed)
+    {
+        var target = Resolve(change.Key);
+        var old = LibraryStamp.Read(SidePath(change.Key, "old"));
+        var staged = LibraryStamp.Read(SidePath(change.Key, "new"));
+        if (old is not null && old != change.Before || staged is not null && staged != change.After)
+            throw new IOException($"备份或暂存文件被修改：{change.Key}");
+        var current = LibraryStamp.Read(target);
+        if (committed)
+        {
+            if (current != change.After) throw new IOException($"提交后文件已由外部更改：{change.Key}");
+            return false;
+        }
+        if (current == change.Before && old is null) return false;
+        if (current == change.After && staged is null && old == change.Before) return true;
+        throw new IOException($"文件已改变或缺少备份，保留现场：{change.Key}");
+    }
+
+    private bool Verify(LibraryJournal journal)
+    {
+        var committed = journal.Step == LibraryStep.Committed;
+        bool restoreFiles = false;
+        foreach (var file in journal.Changes) restoreFiles |= CheckOne(file, committed);
+        var current = LibraryStamp.Read(_game.AddonListPath)?.Digest;
+        if (current == journal.BeforeConfig && !committed) return restoreFiles;
+        if (current != journal.AfterConfig) throw new IOException("addonlist.txt 有外部改动。");
+        if (committed || journal.BeforeConfig == journal.AfterConfig) return restoreFiles;
+
+        var child = AddonListApplier.ReadJournal(ChildPath);
+        var expectedSnapshot = Path.Combine(_work, "snapshots", ChildId + ".addonlist.txt");
+        if (child is null || child.OperationId != ChildId || !child.BeforeExists
+            || !string.Equals(child.TargetPath, _game.AddonListPath, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(child.SnapshotPath, expectedSnapshot, StringComparison.OrdinalIgnoreCase)
+            || child.BeforeSha256 != journal.BeforeConfig || child.AfterSha256 != journal.AfterConfig
+            || LibraryStamp.Read(expectedSnapshot)?.Digest != journal.BeforeConfig)
+            throw new InvalidDataException("关联配置快照缺失或与操作记录不符。");
+        return true;
+    }
+
+    private void Restore(LibraryJournal journal)
+    {
+        EnsureStopped();
+        Verify(journal);
+        if (journal.Step != LibraryStep.Committed)
+        {
+            if (journal.BeforeConfig != journal.AfterConfig && File.Exists(ChildPath))
+            {
+                var child = AddonListApplier.ReadJournal(ChildPath);
+                if (child is null || child.OperationId != ChildId || child.BeforeSha256 != journal.BeforeConfig
+                    || child.AfterSha256 != journal.AfterConfig)
+                    throw new InvalidDataException("关联配置记录无法核对。");
+                var config = LibraryStamp.Read(_game.AddonListPath)?.Digest;
+                if (config == journal.AfterConfig || (config == journal.BeforeConfig &&
+                    child.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed))
+                {
+                    var revert = new AddonListApplier(_work).RevertWithLockHeld(ChildPath, _game.AddonListPath);
+                    if (!revert.Success) throw new IOException(revert.Error);
+                }
+            }
+            if (LibraryStamp.Read(_game.AddonListPath)?.Digest != journal.BeforeConfig)
+                throw new IOException("配置无法还原，已保留其余文件。");
+            foreach (var change in journal.Changes.AsEnumerable().Reverse())
+            {
+                if (!CheckOne(change, false)) continue;
+                var target = Resolve(change.Key);
+                var backup = SidePath(change.Key, "old");
+                if (change.Before is null) File.Delete(target);
+                else if (change.After is null) File.Move(backup, target);
+                else File.Replace(backup, target, null, ignoreMetadataErrors: true);
+                if (LibraryStamp.Read(target) != change.Before) throw new IOException($"还原校验失败：{change.Key}");
+            }
+        }
+        Cleanup(journal);
+    }
+
+    private void Cleanup(LibraryJournal journal)
+    {
+        foreach (var change in journal.Changes)
+        {
+            var staged = SidePath(change.Key, "new");
+            var backup = SidePath(change.Key, "old");
+            if (File.Exists(staged))
+            {
+                if (LibraryStamp.Read(staged) != change.After) throw new IOException($"暂存文件已变化：{change.Key}");
+                File.Delete(staged);
+            }
+            if (File.Exists(backup))
+            {
+                if (journal.Step != LibraryStep.Committed || LibraryStamp.Read(backup) != change.Before)
+                    throw new IOException($"保留未验证的备份：{change.Key}");
+                File.Delete(backup);
+            }
+        }
+        File.Delete(PathOfJournal);
+    }
+
+    private static LibraryJournal Read(string path, string work, GameInstallation game)
+    {
+        var dir = JournalDirectory(work, game);
+        if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), dir, StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id)
+            || Path.GetFileName(path) != id.ToString("N") + ".json"
+            || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("恢复记录路径无效。");
+        var journal = JsonSerializer.Deserialize<LibraryJournal>(File.ReadAllBytes(path));
+        if (journal is null || journal.Id != id.ToString("N") ||
+            !string.Equals(journal.Root, GameInstallation.NormalizeInstallRoot(game.InstallRoot), StringComparison.OrdinalIgnoreCase)
+            || !Enum.IsDefined(journal.Kind) || !Enum.IsDefined(journal.Step)
+            || journal.BeforeConfig is not { Length: 64 } || journal.AfterConfig is not { Length: 64 }
+            || journal.Changes is null || journal.Changes.Any(c => c is null || string.IsNullOrEmpty(c.Key)
+                || (c.Before is null && c.After is null)
+                || (journal.Kind == LibraryOperation.Import && c.Before is not null))
+            || journal.Changes.Select(c => c.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() != journal.Changes.Count)
+            throw new InvalidDataException("跨文件操作记录已损坏，无法安全恢复。");
+        return journal;
+    }
+
+    internal static IEnumerable<RecoveryCandidate> Inspect(string work, GameInstallation game)
+    {
+        var dir = JournalDirectory(work, game);
+        if (!Directory.Exists(dir)) yield break;
+        foreach (var path in Directory.GetFiles(dir, "*.json"))
+        {
+            var id = Path.GetFileNameWithoutExtension(path);
+            var candidate = new RecoveryCandidate
+            {
+                OperationId = id, JournalPath = path, Kind = RecoveryItemKind.LibraryTransaction,
+                Status = RecoveryItemStatus.IncompleteOrCorrupted, Summary = "未完成的库操作",
+                ChildConfigOperationId = "library-" + id,
+            };
+            try
+            {
+                var journal = Read(path, work, game);
+                using var tx = new LibraryFileTransaction(game, work, journal, false);
+                candidate = candidate with
+                {
+                    StartedUtc = journal.Started, Stage = journal.Step.ToString(),
+                    ChildConfigJournalPath = tx.ChildPath,
+                    ChildConfigOperationId = journal.BeforeConfig != journal.AfterConfig ? tx.ChildId : null,
+                    Summary = journal.Kind switch
+                    {
+                        LibraryOperation.Staging => "本地工坊代理", LibraryOperation.Bundle => "外观与音效合包",
+                        _ => "联机包导入",
+                    },
+                };
+                if (WriteLock.TryInspectHolder(tx.LockTarget, out var owner))
+                    candidate = candidate with { Status = RecoveryItemStatus.ActiveInOtherProcess, LockOwner = owner };
+                else
+                {
+                    var needsRestore = tx.Verify(journal);
+                    var status = needsRestore ? RecoveryItemStatus.Recoverable : RecoveryItemStatus.CleanupOnly;
+                    var action = needsRestore ? "确认后恢复操作前的文件与配置" : "确认后仅清理暂存和备份";
+                    candidate = candidate with { Status = status,
+                        Detail = $"{journal.Step} · 涉及 {journal.Changes.Count} 个文件。{action}。" };
+                }
+            }
+            catch (Exception ex)
+            {
+                candidate = candidate with { Detail = ex.Message, Status = ex is IOException or UnauthorizedAccessException
+                    ? RecoveryItemStatus.ExternalModified : RecoveryItemStatus.IncompleteOrCorrupted };
+            }
+            yield return candidate;
+        }
+    }
+
+    internal static RecoveryExecutionResult Recover(string work, GameInstallation game, RecoveryCandidate candidate, bool requireStopped)
+    {
+        var failure = new RecoveryExecutionResult { Success = false, ChangedTargetFiles = false, CleanedUpArtifacts = false,
+            RequiresRefresh = false, OperationId = candidate.OperationId, FinalStatus = RecoveryItemStatus.IncompleteOrCorrupted };
+        try
+        {
+            using var gate = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(work), "library-recovery");
+            if (!gate.IsHeld) return failure with { FinalStatus = RecoveryItemStatus.ActiveInOtherProcess, Message = "文件操作进行中。" };
+            var journal = Read(candidate.JournalPath, work, game);
+            if (journal.Id != candidate.OperationId || journal.Step.ToString() != candidate.Stage || !candidate.CanAutoRecover)
+                return failure with { Message = "记录已变化，请重新检查。" };
+            using var tx = new LibraryFileTransaction(game, work, journal, requireStopped);
+            tx.EnsureStopped();
+            var changed = tx.Verify(journal);
+            if (changed && candidate.Status != RecoveryItemStatus.Recoverable)
+                return failure with { Message = "恢复范围发生变化，请重新检查。" };
+            tx.Restore(journal);
+            return new RecoveryExecutionResult
+            {
+                Success = true, OperationId = journal.Id, ChangedTargetFiles = changed, CleanedUpArtifacts = true,
+                RequiresRefresh = changed, Message = changed ? "已恢复到操作前。" : "已清理残留文件。",
+                FinalStatus = journal.Step == LibraryStep.Committed ? RecoveryItemStatus.Completed : RecoveryItemStatus.RolledBack,
+            };
+        }
+        catch (Exception ex)
+        {
+            return failure with { Message = ex.Message, RequiresRefresh = true, FinalStatus = ex is IOException
+                ? RecoveryItemStatus.ExternalModified : RecoveryItemStatus.IncompleteOrCorrupted };
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_planned) return;
+        foreach (var path in _staged)
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+}
+
