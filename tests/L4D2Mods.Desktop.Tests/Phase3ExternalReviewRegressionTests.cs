@@ -389,7 +389,7 @@ public sealed class Phase3ExternalReviewRegressionTests
         public required string ModAVpkPath { get; init; }
         public required string ModBVpkPath { get; init; }
 
-        public static DesktopTestEnv CreateTwoWorkshopMods()
+        public static DesktopTestEnv CreateTwoWorkshopMods(ILibraryScanCoordinator? scanner = null)
         {
             var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-{Guid.NewGuid():N}");
             var gameData = Path.Combine(root, "left4dead2");
@@ -413,7 +413,7 @@ public sealed class Phase3ExternalReviewRegressionTests
                 ["materials/weapons/skin_b.vtf"] = Encoding.UTF8.GetBytes("SKIN-B"),
             });
 
-            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002");
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner);
         }
 
         public static DesktopTestEnv CreateConflictingSharedDependencyMods()
@@ -452,7 +452,8 @@ public sealed class Phase3ExternalReviewRegressionTests
             string modA,
             string modB,
             string widA,
-            string widB)
+            string widB,
+            ILibraryScanCoordinator? scanner = null)
         {
             var installation = new GameInstallation
             {
@@ -497,7 +498,7 @@ public sealed class Phase3ExternalReviewRegressionTests
                     UpdatedCount = 0,
                     Items = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal),
                 }),
-                scanCoordinator: new IsolatedScanCoordinator(Path.Combine(dataDir, "catalog.db")),
+                scanCoordinator: scanner ?? new IsolatedScanCoordinator(Path.Combine(dataDir, "catalog.db")),
                 profileStore: new ProfileStore(Path.Combine(dataDir, "profiles.json")),
                 diskSpaceProbe: null,
                 dialogService: new AutoConfirmDialogService(),
@@ -1153,6 +1154,124 @@ public sealed class Phase3ExternalReviewRegressionTests
                 Assert.Same(updated, vm.SelectedMod);
             }
             finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public void Manual_recovery_check_explains_unreadable_records_and_can_be_retried()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var root = Path.Combine(env.RootDir, "appdata", "work");
+            await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+            var before = File.ReadAllBytes(env.Installation.AddonListPath);
+            var blocked = Path.Combine(root, "library-journal");
+            Directory.CreateDirectory(root);
+            File.WriteAllText(blocked, "player file");
+            try
+            {
+                await vm.InspectStartupRecoveryNowCommand.ExecuteAsync(null);
+                Assert.True(vm.IsStartupRecoveryDialogOpen);
+                Assert.False(vm.HasAutoRecoverableStartupItems);
+                Assert.Contains("未完成", Assert.Single(vm.StartupRecoveryItems).Summary);
+                Assert.Equal("player file", File.ReadAllText(blocked));
+                vm.DismissStartupRecoveryDialogCommand.Execute(null);
+                File.Move(blocked, blocked + ".saved");
+                await vm.InspectStartupRecoveryNowCommand.ExecuteAsync(null);
+                Assert.False(vm.HasPendingStartupRecovery);
+                Assert.False(vm.IsStartupRecoveryDialogOpen);
+                Assert.Equal(Tone.Ok, vm.ToastTone);
+                Assert.Equal(before, File.ReadAllBytes(env.Installation.AddonListPath));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Diagnostics_index_check_rereads_unchanged_timestamps_without_editing_game_files()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                VpkPatchWriter.WriteVpk1(env.ModAVpkPath, new Dictionary<string, byte[]> { ["sound/old.wav"] = "old"u8.ToArray() });
+                var stamp = File.GetLastWriteTimeUtc(env.ModAVpkPath);
+                var size = new FileInfo(env.ModAVpkPath).Length;
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var baseline = File.ReadAllBytes(env.Installation.AddonListPath);
+                VpkPatchWriter.WriteVpk1(env.ModAVpkPath, new Dictionary<string, byte[]> { ["sound/new.wav"] = "new"u8.ToArray() });
+                File.SetLastWriteTimeUtc(env.ModAVpkPath, stamp);
+                Assert.Equal(size, new FileInfo(env.ModAVpkPath).Length);
+                var payload = File.ReadAllBytes(env.ModAVpkPath);
+                window.Show();
+                await SelectPage(window, "Diagnostics");
+                var button = Visuals<Button>(window).Single(b => b.Name == "VerifyIndexButton");
+                Assert.True(button.IsEnabled && button.IsVisible);
+                ((IInvokeProvider)new ButtonAutomationPeer(button)).Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await Assert.IsAssignableFrom<Task>(vm.VerifyLibraryIndexCommand.ExecutionTask);
+                Assert.Equal(1, vm.LatestScanTelemetry!.DigestMismatched);
+                Assert.True(vm.LatestScanTelemetry.DigestVerified >= 2);
+                Assert.False(vm.IsBusy);
+                Assert.False(vm.IsVerifyingIndex);
+                await vm.RefreshAllAsync();
+                Assert.Equal(0, vm.LatestScanTelemetry.PhysicalVpkOpens);
+                Assert.Equal(baseline, File.ReadAllBytes(env.Installation.AddonListPath));
+                Assert.Equal(payload, File.ReadAllBytes(env.ModAVpkPath));
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    private sealed class PausedVerificationScanner : ILibraryScanCoordinator
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default)
+        {
+            if (request.VerifyDigests)
+            {
+                Started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            return await new LibraryScanCoordinator().ScanAsync(request with
+            {
+                DatabasePath = Path.Combine(request.Installation.InstallRoot, "isolated.db"),
+            }, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public void Canceling_an_index_check_preserves_selection_and_the_pending_draft()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var scanner = new PausedVerificationScanner();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(scanner);
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var baseline = File.ReadAllBytes(env.Installation.AddonListPath);
+                var item = vm.SelectedMod!;
+                item.DraftEnabled = !item.DiskEnabled;
+                var checking = vm.VerifyLibraryIndexCommand.ExecuteAsync(null);
+                await scanner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                Assert.True(vm.IsVerifyingIndex);
+                vm.VerifyLibraryIndexCancelCommand.Execute(null);
+                await checking;
+                Assert.False(vm.IsBusy);
+                Assert.False(vm.IsVerifyingIndex);
+                Assert.Same(item, vm.SelectedMod);
+                Assert.True(item.IsModified);
+                Assert.True(vm.HasPendingChanges);
+                Assert.Equal(baseline, File.ReadAllBytes(env.Installation.AddonListPath));
+            }
+            finally { vm.ShutdownOnExit(); }
         });
     }
 }

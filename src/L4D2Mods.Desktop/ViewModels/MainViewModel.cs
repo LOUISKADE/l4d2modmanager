@@ -314,7 +314,8 @@ public sealed partial class MainViewModel : ObservableObject
         await LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
     }
 
-    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true)
+    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true,
+        bool verifyDigests = false, CancellationToken cancellationToken = default)
     {
         // 若仅有草稿预检在途，允许切目录或刷新取消旧预检并接管；若已有其他扫描/写入在途则互斥。
         if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
@@ -341,7 +342,8 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var swProbe = Stopwatch.StartNew();
-            var detection = await Task.Run(() => _detectGame(manualPath));
+            var detection = await Task.Run(() => _detectGame(manualPath), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             swProbe.Stop();
             var probeMs = swProbe.Elapsed.TotalMilliseconds;
             _lastDetection = detection;
@@ -412,7 +414,9 @@ public sealed partial class MainViewModel : ObservableObject
             GameDataText = installation.GameDataRoot;
             BuildIdText = installation.BuildId ?? "未知（手工路径）";
 
-            UpdateBusy(lease, "正在执行单轮目录发现、SQLite 增量索引与 VPK 冲突分析…");
+            UpdateBusy(lease, verifyDigests
+                ? Loc.Pick("正在重新读取 VPK 资源目录…", "Rechecking VPK directories…")
+                : Loc.Pick("正在更新本机索引并分析冲突…", "Updating the local index and checking conflicts…"));
 
             var cachedWorkshopMeta = _workshopClient.LoadCache();
             // 预读该安装目录的白名单非 VPK 集合，使本轮冲突分析直接安全跳过白名单工坊包（不报未检查坏包警告）
@@ -437,10 +441,10 @@ public sealed partial class MainViewModel : ObservableObject
                 BundleWorkDirectory = _workDirectory,
                 CachedWorkshopMetadata = cachedWorkshopMeta,
                 ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
-                VerifyDigests = false,
+                VerifyDigests = verifyDigests,
                 MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4),
                 WhitelistedNonVpkKeys = preloadedWhitelist.Count > 0 ? preloadedWhitelist : null,
-            });
+            }, cancellationToken);
 
             var indexResult = scanOutcome.IndexResult;
             var mods = scanOutcome.Mods;
@@ -697,6 +701,15 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
 
+            if (verifyDigests && !isIndexReadOnly && indexResult is not null)
+            {
+                var problems = mods.Count(m => m.IsBroken);
+                StatusLine = Loc.Pick(
+                    $"目录复核结束 · 对比 {indexResult.DigestVerified} 项 · 发现变化 {indexResult.DigestMismatched} 项 · 异常 {problems} 项",
+                    $"Directory check finished · {indexResult.DigestVerified} compared · {indexResult.DigestMismatched} changed · {problems} issues");
+                DiagnosticLogs.Add(StatusLine);
+                ShowToast(StatusLine, problems > 0 || indexResult.RejectedStaleWrites > 0 ? "warning" : "info");
+            }
             LoadCapabilities();
 
             // 0) B2 启动/切目录只读自检（绝不自动回滚；无未完成操作时零弹窗、零干扰）
@@ -719,6 +732,11 @@ public sealed partial class MainViewModel : ObservableObject
 
                 _ = RunPostScanBackgroundWorkshopTasksAsync(installation, missingMetaIds);
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            StatusLine = Loc.Pick("已取消 VPK 目录复核。", "Directory check canceled.");
+            ShowToast(StatusLine, "info");
         }
         catch (Exception ex)
         {
@@ -921,6 +939,7 @@ public sealed partial class MainViewModel : ObservableObject
         Confirm.OpenStateChanged -= OnShellChildModalStateChanged;
         Palette.OpenStateChanged -= OnShellChildModalStateChanged;
         CancelAutomaticSync();
+        if (IsVerifyingIndex) VerifyLibraryIndexCommand.Cancel();
         StopGameMonitor();
         (Activity as ActivityLogService)?.Dispose();
         CancelActiveWhitelistRefresh();

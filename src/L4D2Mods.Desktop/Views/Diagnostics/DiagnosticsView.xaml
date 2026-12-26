@@ -1068,6 +1068,17 @@
                                                 Padding="10,2"
                                                 Margin="0,0,6,4"
                                                 Command="{Binding InspectStartupRecoveryNowCommand}" />
+                                        <Button x:Name="VerifyIndexButton" Style="{StaticResource Style.Button}"
+                                                Content="{DynamicResource Str.Diag.VerifyIndex}" ToolTip="{DynamicResource Str.Diag.VerifyIndexHint}"
+                                                AutomationProperties.HelpText="{DynamicResource Str.Diag.VerifyIndexHint}"
+                                                Padding="10,2" Margin="0,0,6,4" IsEnabled="{Binding IsNotBusy}"
+                                                Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding VerifyLibraryIndexCommand}" />
+                                        <Button x:Name="CancelIndexButton" Style="{StaticResource Style.Button}"
+                                                Content="{DynamicResource Str.Diag.CancelIndex}"
+                                                Padding="10,2" Margin="0,0,6,4"
+                                                Visibility="{Binding IsVerifyingIndex, Converter={StaticResource BoolToVis}}"
+                                                Command="{Binding VerifyLibraryIndexCancelCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.TestWriteBtn}"
                                                 Padding="10,2"

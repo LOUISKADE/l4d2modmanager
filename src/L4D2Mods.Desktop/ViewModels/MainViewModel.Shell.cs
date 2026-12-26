@@ -317,6 +317,7 @@ public sealed partial class MainViewModel
         RefreshImportPreviewText();
         OnPropertyChanged(nameof(TitleBarSubText));
         OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(StartupRecoveryBadgeText));
         OnPropertyChanged(nameof(AttributionVersionBadgeText));
         OnPropertyChanged(nameof(FontScaleSummaryText));
         LoadCapabilities();

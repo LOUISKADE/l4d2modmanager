@@ -420,4 +420,7 @@
     <sys:String x:Key="Str.A11y.Toggle">启用或停用此项</sys:String>
     <sys:String x:Key="Str.A11y.Share">加入本次分享</sys:String>
     <sys:String x:Key="Str.A11y.Loadout">选入方案</sys:String>
+    <sys:String x:Key="Str.Diag.VerifyIndex">复核 VPK 索引</sys:String>
+    <sys:String x:Key="Str.Diag.VerifyIndexHint">文件被替换但大小和修改时间没变时，重新读取 VPK 目录并刷新本机索引，不修改游戏文件。此操作不逐字节校验资源内容。</sys:String>
+    <sys:String x:Key="Str.Diag.CancelIndex">取消复核</sys:String>
 </ResourceDictionary>

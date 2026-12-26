@@ -357,6 +357,9 @@ foreach ($vf in $vmFiles) {
             $methodName = $methodName.Substring(0, $methodName.Length - 5)
         }
         [void]$vmCommandSet.Add("${methodName}Command")
+        if ($cm.Value -match 'IncludeCancelCommand\s*=\s*true') {
+            [void]$vmCommandSet.Add("${methodName}CancelCommand")
+        }
     }
     # Match explicit ICommand / IRelayCommand properties
     $propCmdMatches = [System.Text.RegularExpressions.Regex]::Matches(

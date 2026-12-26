@@ -420,4 +420,7 @@
     <sys:String x:Key="Str.A11y.Toggle">Enable or disable this mod</sys:String>
     <sys:String x:Key="Str.A11y.Share">Include in this share</sys:String>
     <sys:String x:Key="Str.A11y.Loadout">Include in loadout</sys:String>
+    <sys:String x:Key="Str.Diag.VerifyIndex">Recheck VPK index</sys:String>
+    <sys:String x:Key="Str.Diag.VerifyIndexHint">Reread the VPK directory if a file changed without a size or timestamp change. This updates the local index only. Resource contents are not checked byte by byte.</sys:String>
+    <sys:String x:Key="Str.Diag.CancelIndex">Cancel check</sys:String>
 </ResourceDictionary>
