@@ -147,11 +147,13 @@ internal static class StaTestRunner
 
         if (Application.Current is null)
         {
-            var app = new L4D2Mods.Desktop.App
+            var app = new L4D2Mods.Desktop.App(launchMainWindow: false)
             {
                 ShutdownMode = ShutdownMode.OnExplicitShutdown,
             };
             app.InitializeComponent();
+            Assert.Null(app.StartupUri);
+            Assert.Empty(app.Windows.Cast<Window>());
         }
 
         _appLoaded = true;

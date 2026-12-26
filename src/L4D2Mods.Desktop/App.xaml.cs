@@ -9,6 +9,15 @@ namespace L4D2Mods.Desktop;
 
 public partial class App : System.Windows.Application
 {
+    public App() : this(launchMainWindow: true) { }
+
+    // WPF queues the StartupUri as soon as the Application dispatcher starts pumping,
+    // even when a host only needs the resource dictionaries and never calls Run().
+    internal App(bool launchMainWindow)
+    {
+        if (launchMainWindow) StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
+    }
+
     public const int MetricsSlot = 0;
     private const long MaxUnhandledLogBytes = 2L * 1024 * 1024;
     private static readonly object UnhandledLogLock = new();
@@ -37,6 +46,8 @@ public partial class App : System.Windows.Application
             // 字体缩放偏好异常时安全保持默认 100%
         }
 
+        // A resource-only host must surface test failures, never open an interactive error dialog.
+        if (StartupUri is null) return;
         DispatcherUnhandledException += (_, args) =>
         {
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);
