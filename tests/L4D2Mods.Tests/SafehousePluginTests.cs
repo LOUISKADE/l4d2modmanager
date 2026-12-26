@@ -167,4 +167,39 @@ public sealed class SafehousePluginTests : IDisposable
         File.WriteAllText(listen, "// stripped\r\n");
         Assert.Equal(CoopFastJoinState.PartiallyInstalled, svc.GetCoopFastJoinState(_installation));
     }
+
+    [Theory]
+    [InlineData("// cfg")]
+    [InlineData("// cfg\n\n\n")]
+    [InlineData("// cfg\r\n\r\n")]
+    [InlineData("中文注释\nbind a b")]
+    [InlineData("legacy")]
+    public void Coop_toggle_preserves_original_bytes_and_line_endings(string text)
+    {
+        var path = Path.Combine(_installation.GameDataRoot, "cfg", "autoexec.cfg");
+        var bytes = text == "legacy" ? new byte[] { 47, 47, 32, 0xd6, 0xd0, 0xce, 0xc4 } : Encoding.UTF8.GetBytes(text);
+        File.WriteAllBytes(path, bytes);
+        var svc = new SafehousePluginService(_root);
+        Assert.True(svc.InstallCoopFastJoin(_installation, false).Success);
+        var once = File.ReadAllBytes(path);
+        Assert.True(svc.InstallCoopFastJoin(_installation, false).Success);
+        Assert.Equal(once, File.ReadAllBytes(path));
+        Assert.True(svc.RemoveCoopFastJoin(_installation, false).Success);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void Coop_keeps_user_edits_inside_marker_block_and_leaves_both_files_intact()
+    {
+        var svc = new SafehousePluginService(_root);
+        Assert.True(svc.InstallCoopFastJoin(_installation, false).Success);
+        var path = Path.Combine(_installation.GameDataRoot, "cfg", "listenserver.cfg");
+        var other = Path.Combine(_installation.GameDataRoot, "cfg", "autoexec.cfg");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("sv_consistency 0", "custom_setting 1"));
+        var a = File.ReadAllBytes(path);
+        var b = File.ReadAllBytes(other);
+        Assert.False(svc.RemoveCoopFastJoin(_installation, false).Success);
+        Assert.Equal(a, File.ReadAllBytes(path));
+        Assert.Equal(b, File.ReadAllBytes(other));
+    }
 }

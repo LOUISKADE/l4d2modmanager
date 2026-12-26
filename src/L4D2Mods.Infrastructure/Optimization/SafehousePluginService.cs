@@ -417,7 +417,7 @@ public sealed class SafehousePluginService
     public bool IsCoopFastJoinInstalled(GameInstallation installation) =>
         GetCoopFastJoinState(installation) == CoopFastJoinState.Installed;
 
-    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = false)
+    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -441,7 +441,7 @@ public sealed class SafehousePluginService
             "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0）。");
     }
 
-    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = false)
+    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -473,12 +473,12 @@ public sealed class SafehousePluginService
         (string Path, Func<byte[]?, byte[]?> Transform) file2,
         string successMessage)
     {
-        Directory.CreateDirectory(cfgDir);
 
         CfgFileSnapshot snap1, snap2;
         byte[]? target1, target2;
         try
         {
+            Directory.CreateDirectory(cfgDir);
             snap1 = CaptureCfgSnapshot(file1.Path);
             snap2 = CaptureCfgSnapshot(file2.Path);
             target1 = file1.Transform(snap1.OriginalBytes);
@@ -513,7 +513,7 @@ public sealed class SafehousePluginService
             // 提交文件 1
             if (staged1 is not null)
             {
-                CommitStagedFile(staged1, file1.Path);
+                CommitStagedFile(staged1, snap1);
                 staged1 = null;
                 committed1 = true;
                 written1Sha = Sha256Hex(target1!);
@@ -522,7 +522,7 @@ public sealed class SafehousePluginService
             // 提交文件 2
             if (staged2 is not null)
             {
-                CommitStagedFile(staged2, file2.Path);
+                CommitStagedFile(staged2, snap2);
                 staged2 = null;
             }
 
@@ -568,26 +568,30 @@ public sealed class SafehousePluginService
     private static string StageAndVerify(string targetPath, byte[] bytes)
     {
         var staged = targetPath + $".l4d2mods-{Guid.NewGuid():N}.tmp";
-        File.WriteAllBytes(staged, bytes);
-        var actual = File.ReadAllBytes(staged);
-        if (!actual.AsSpan().SequenceEqual(bytes))
+        try
         {
-            throw new IOException($"暂存文件校验不一致：{Path.GetFileName(targetPath)}");
+            File.WriteAllBytes(staged, bytes);
+            if (!File.ReadAllBytes(staged).AsSpan().SequenceEqual(bytes))
+                throw new IOException($"暂存文件校验不一致：{Path.GetFileName(targetPath)}");
+            return staged;
         }
-        return staged;
+        catch
+        {
+            try { File.Delete(staged); } catch (IOException) { }
+            throw;
+        }
     }
 
-    private static void CommitStagedFile(string stagedPath, string targetPath)
+    private static void CommitStagedFile(string stagedPath, CfgFileSnapshot original)
     {
-        // 若目标已被外部进程独占锁住，先以写入探测或直接 Replace/Move，会立刻抛 IOException 触发回滚
-        if (File.Exists(targetPath))
+        if (original.Existed)
         {
-            using (var probe = new FileStream(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            {
-                // 确认无独占锁
-            }
+            using var probe = new FileStream(original.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var current = Convert.ToHexString(SHA256.HashData(probe));
+            if (!string.Equals(current, original.OriginalSha256, StringComparison.OrdinalIgnoreCase))
+                throw new IOException($"文件已被其他程序修改：{Path.GetFileName(original.Path)}");
         }
-        File.Move(stagedPath, targetPath, overwrite: true);
+        File.Move(stagedPath, original.Path, overwrite: original.Existed);
     }
 
     private static string RollbackCfgFile(CfgFileSnapshot snap, string? writtenSha)
@@ -660,42 +664,42 @@ public sealed class SafehousePluginService
         }
     }
 
+    private const string InsertedNewline = " [added-newline]";
+
     private static byte[] ComputeUpsertedCfgBytes(byte[]? raw, IReadOnlyList<string> lines)
     {
         var (existing, encoding) = DecodePreservingBom(raw);
-        var nl = existing.Contains("\r\n", StringComparison.Ordinal) || string.IsNullOrEmpty(existing) ? "\r\n" : "\n";
-        var cleaned = StripMarkerBlock(existing).TrimEnd('\r', '\n');
-
-        var block = string.Join(nl, new[] { CoopMarkerStart }.Concat(lines).Concat(new[] { CoopMarkerEnd }));
-        var finalContent = string.IsNullOrEmpty(cleaned)
-            ? block + nl
-            : cleaned + nl + nl + block + nl;
-
-        return EncodePreservingBom(finalContent, encoding);
+        var cleaned = StripMarkerBlock(existing);
+        var nl = cleaned.Contains("\r\n", StringComparison.Ordinal) || cleaned.Length == 0 ? "\r\n" : "\n";
+        var needsSeparator = cleaned.Length > 0 && !cleaned.EndsWith('\n');
+        var start = CoopMarkerStart + (needsSeparator ? InsertedNewline : "");
+        var block = string.Join(nl, new[] { start }.Concat(lines).Append(CoopMarkerEnd));
+        return EncodePreservingBom(cleaned + (needsSeparator ? nl : "") + block + nl, encoding);
     }
 
     private static byte[]? ComputeRemovedCfgBytes(byte[]? raw)
     {
-        if (raw is null) return null; // 原先不存在，无需操作
+        if (raw is null) return null;
         var (existing, encoding) = DecodePreservingBom(raw);
-        if (!existing.Contains(CoopMarkerStart, StringComparison.Ordinal)) return null;
-
-        var nl = existing.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var cleaned = StripMarkerBlock(existing).TrimEnd('\r', '\n');
-        var finalContent = string.IsNullOrEmpty(cleaned) ? string.Empty : cleaned + nl;
-        return EncodePreservingBom(finalContent, encoding);
+        var cleaned = StripMarkerBlock(existing);
+        return existing == cleaned ? null : EncodePreservingBom(cleaned, encoding);
     }
 
     private static (string Text, Encoding Encoding) DecodePreservingBom(byte[]? raw)
     {
-        if (raw is null || raw.Length == 0) return (string.Empty, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
-            return (Encoding.UTF8.GetString(raw, 3, raw.Length - 3), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-        if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
-            return (Encoding.Unicode.GetString(raw, 2, raw.Length - 2), new UnicodeEncoding(bigEndian: false, byteOrderMark: true));
-        if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
-            return (Encoding.BigEndianUnicode.GetString(raw, 2, raw.Length - 2), new UnicodeEncoding(bigEndian: true, byteOrderMark: true));
-        return (Encoding.UTF8.GetString(raw), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        if (raw is null || raw.Length == 0) return (string.Empty, new UTF8Encoding(false));
+        var bytes = raw.AsSpan();
+        if (bytes.StartsWith(Encoding.UTF32.Preamble) || bytes.StartsWith(new UTF32Encoding(true, true).Preamble))
+            throw new InvalidDataException("CFG 为 UTF-32，未自动修改。");
+
+        Encoding encoding = bytes.StartsWith(Encoding.UTF8.Preamble) ? new UTF8Encoding(true, true)
+            : bytes.StartsWith(Encoding.Unicode.Preamble) ? new UnicodeEncoding(false, true, true)
+            : bytes.StartsWith(Encoding.BigEndianUnicode.Preamble) ? new UnicodeEncoding(true, true, true)
+            // 标记和新增命令均为 ASCII。无 BOM 时使用单字节映射，原样保留 UTF-8、GBK 等字节。
+            : Encoding.Latin1;
+        var text = encoding.GetString(bytes[encoding.Preamble.Length..]);
+        if (text.Contains('\0')) throw new InvalidDataException("CFG 含空字符，无法确认编码。");
+        return (text, encoding);
     }
 
     private static byte[] EncodePreservingBom(string text, Encoding encoding)
@@ -711,18 +715,31 @@ public sealed class SafehousePluginService
 
     private static string StripMarkerBlock(string text)
     {
-        var startIdx = text.IndexOf(CoopMarkerStart, StringComparison.Ordinal);
-        if (startIdx < 0) return text;
-        var endIdx = text.IndexOf(CoopMarkerEnd, startIdx, StringComparison.Ordinal);
-        if (endIdx < 0) return text;
-        endIdx += CoopMarkerEnd.Length;
-        while (endIdx < text.Length && (text[endIdx] == '\r' || text[endIdx] == '\n')) endIdx++;
+        var start = text.IndexOf(CoopMarkerStart, StringComparison.Ordinal);
+        var end = text.IndexOf(CoopMarkerEnd, StringComparison.Ordinal);
+        if (start < 0 && end < 0) return text;
+        if (start < 0 || end <= start || (start > 0 && text[start - 1] != '\n')
+            || text.LastIndexOf(CoopMarkerStart, StringComparison.Ordinal) != start
+            || text.LastIndexOf(CoopMarkerEnd, StringComparison.Ordinal) != end)
+            throw new InvalidDataException("联机配置标记不完整或重复，请先检查 CFG。");
 
-        var before = text[..startIdx].TrimEnd('\r', '\n');
-        var after = text[endIdx..].TrimStart('\r', '\n');
-        if (string.IsNullOrEmpty(before)) return after;
-        if (string.IsNullOrEmpty(after)) return before;
-        var nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        return before + nl + after;
+        var block = text[start..end].Replace("\r\n", "\n", StringComparison.Ordinal);
+        var added = block.StartsWith(CoopMarkerStart + InsertedNewline + "\n", StringComparison.Ordinal);
+        var marker = CoopMarkerStart + (added ? InsertedNewline : "");
+        if (block != marker + "\nsv_consistency 0\n"
+            && block != marker + "\ncl_downloadfilter none\nsv_consistency 0\n")
+            throw new InvalidDataException("联机配置块已由外部编辑，已保留原文。");
+
+        end += CoopMarkerEnd.Length;
+        if (end < text.Length && text[end] == '\r') end++;
+        if (end < text.Length && text[end] != '\n')
+            throw new InvalidDataException("联机配置结束标记异常，已保留原文。");
+        if (end < text.Length) end++;
+        if (added && start > 0 && (end == text.Length || text.AsSpan(end).Trim().IsEmpty))
+        {
+            start--;
+            if (start > 0 && text[start - 1] == '\r') start--;
+        }
+        return text[..start] + text[end..];
     }
 }
