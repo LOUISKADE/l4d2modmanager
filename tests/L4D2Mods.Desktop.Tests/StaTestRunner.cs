@@ -39,16 +39,11 @@ internal static class StaTestRunner
                 return _isolatedRoot;
             }
 
-            var existingData = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
+            // Never reuse an inherited data path, even if the user's portable copy
+            // lives under TEMP. Workshop HTTP must also be inert in resource-only tests.
+            // Injected handlers still work and no system or user proxy settings change.
+            System.Net.Http.HttpClient.DefaultProxy = new System.Net.WebProxy("http://127.0.0.1:1");
             var tempRoot = Path.GetFullPath(Path.GetTempPath());
-            if (!string.IsNullOrWhiteSpace(existingData)
-                && Path.GetFullPath(existingData).StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                Directory.CreateDirectory(existingData);
-                _isolatedRoot = existingData;
-                return _isolatedRoot;
-            }
-
             var root = Path.Combine(tempRoot, $"l4d2mods-desktop-tests-{Guid.NewGuid():N}");
             var dataDir = Path.Combine(root, "data");
             var localAppData = Path.Combine(root, "local");
@@ -153,6 +148,10 @@ internal static class StaTestRunner
             };
             app.InitializeComponent();
             Assert.Null(app.StartupUri);
+            var workshop = new Uri("https://api.steampowered.com/");
+            var proxy = System.Net.Http.HttpClient.DefaultProxy;
+            Assert.False(proxy.IsBypassed(workshop));
+            Assert.True(proxy.GetProxy(workshop)?.IsLoopback);
             Assert.Empty(app.Windows.Cast<Window>());
         }
 
