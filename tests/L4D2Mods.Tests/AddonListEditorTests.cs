@@ -501,7 +501,7 @@ public sealed class AddonListEditorSafetyTests
                 Assert.Equal(raw, edit.Bytes);
 
                 var applier = new L4D2Mods.Infrastructure.Operations.AddonListApplier(workDir);
-                var applyResult = applier.Apply(install, edit, requireGameStopped: false);
+                var applyResult = applier.Apply(install, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
                 Assert.False(applyResult.Success);
                 Assert.Equal(raw, File.ReadAllBytes(install.AddonListPath));
             }

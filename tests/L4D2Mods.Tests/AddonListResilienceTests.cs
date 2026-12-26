@@ -67,14 +67,14 @@ public sealed class AddonListResilienceTests : IDisposable
         var indexer = new IncrementalIndexer(store);
         var installId = store.EnsureInstallation(_installation);
 
-        Assert.True(indexer.Index(_installation).Inspected == 1);
+        Assert.True(indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken).Inspected == 1);
         Assert.True(Assert.Single(store.Query(installId)).Enabled);
 
         // 游戏正在写：文件瞬间变空（半写）
         WriteAddonList(string.Empty);
         File.SetLastWriteTimeUtc(_installation.AddonListPath, DateTime.UtcNow.AddSeconds(10));
 
-        var result = indexer.Index(_installation);
+        var result = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         // 不解析、不覆盖，并明确报告本轮不可信
         Assert.Equal(0, result.Inspected);
@@ -85,7 +85,7 @@ public sealed class AddonListResilienceTests : IDisposable
         WriteAddonList("\"AddonList\"\n{\n\t\"keepon.vpk\"\t\t\"0\"\n}\n");
         File.SetLastWriteTimeUtc(_installation.AddonListPath, DateTime.UtcNow.AddSeconds(20));
 
-        indexer.Index(_installation);
+        indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(Assert.Single(store.Query(installId)).Enabled);
     }
 
@@ -99,11 +99,11 @@ public sealed class AddonListResilienceTests : IDisposable
         store.Initialize();
         var indexer = new IncrementalIndexer(store);
         var installId = store.EnsureInstallation(_installation);
-        indexer.Index(_installation);
+        indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         File.Delete(_installation.AddonListPath);
 
-        var result = indexer.Index(_installation);
+        var result = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, result.Inspected);
         Assert.Contains(result.Diagnostics, d => d.Contains("本轮不可信"));
@@ -122,14 +122,14 @@ public sealed class AddonListResilienceTests : IDisposable
         var installId = store.EnsureInstallation(_installation);
 
         // 先正常建库
-        indexer.Index(_installation);
+        indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, store.Summarize(installId).Broken);
 
         // 再让 addonlist 变空，同时新增一个包：新包仍要入库，只是不开写 enabled
         WriteAddonList(string.Empty);
         WriteVpk(Path.Combine(AddonsRoot, "fresh.vpk"), "Fresh");
 
-        var result = indexer.Index(_installation);
+        var result = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(1, result.Inspected);
         Assert.Equal(1, result.ParseSucceeded);
@@ -147,13 +147,13 @@ public sealed class AddonListResilienceTests : IDisposable
         store.Initialize();
         var indexer = new IncrementalIndexer(store);
         var installId = store.EnsureInstallation(_installation);
-        indexer.Index(_installation);
+        indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         // a 行仍完整可解析，b 行缺右引号（半写/截断）。
         WriteAddonList("\"AddonList\"\n{\n\t\"a.vpk\"\t\t\"1\"\n\t\"b.vpk\"\t\t\"1\n}\n");
         File.SetLastWriteTimeUtc(_installation.AddonListPath, DateTime.UtcNow.AddSeconds(10));
 
-        var result = indexer.Index(_installation);
+        var result = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains(result.Diagnostics, d => d.Contains("本轮不可信"));
         var rows = store.Query(installId).ToDictionary(m => m.StableKey);
@@ -172,12 +172,12 @@ public sealed class AddonListResilienceTests : IDisposable
         store.Initialize();
         var indexer = new IncrementalIndexer(store);
         var installId = store.EnsureInstallation(_installation);
-        indexer.Index(_installation);
+        indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(2, store.Summarize(installId).Total);
 
         var moved = _installation.WorkshopAddonsRoot + "-offline";
         Directory.Move(_installation.WorkshopAddonsRoot, moved);
-        var offline = indexer.Index(_installation);
+        var offline = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, offline.Removed);
         Assert.Equal(2, store.Summarize(installId).Total);
@@ -185,7 +185,7 @@ public sealed class AddonListResilienceTests : IDisposable
 
         Directory.Move(moved, _installation.WorkshopAddonsRoot);
         File.Delete(Path.Combine(_installation.WorkshopAddonsRoot, "999.vpk"));
-        var afterRealDelete = indexer.Index(_installation);
+        var afterRealDelete = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, afterRealDelete.Removed);
         Assert.Equal(1, store.Summarize(installId).Total);
     }

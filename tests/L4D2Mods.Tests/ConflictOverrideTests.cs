@@ -55,7 +55,7 @@ public sealed class ConflictOverrideTests : IDisposable
 
         VpkPatchWriter.WriteVpk1(outVpk, files);
 
-        var summary = new ValvePakVpkReader().Read(outVpk);
+        var summary = new ValvePakVpkReader().Read(outVpk, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(summary.Succeeded, summary.Error);
         Assert.Equal(2, summary.EntryCount);
     }

@@ -54,11 +54,11 @@ public sealed class AuditRegressionTests : IDisposable
         var applier = new L4D2Mods.Infrastructure.Operations.AddonListApplier(_root);
         var edit = new AddonListEditor().Compute(reader.Read(_installation.AddonListPath),
             new Dictionary<string, bool> { ["a.vpk"] = false });
-        var result = applier.Apply(_installation, edit, requireGameStopped: false);
+        var result = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success, result.Error);
         File.AppendAllText(_installation.AddonListPath, "// external change\r\n");
         var expected = File.ReadAllBytes(_installation.AddonListPath);
-        Assert.False(applier.Revert(result.JournalPath!).Success);
+        Assert.False(applier.Revert(result.JournalPath!, cancellationToken: TestContext.Current.CancellationToken).Success);
         Assert.Equal(expected, File.ReadAllBytes(_installation.AddonListPath));
     }
 
@@ -100,7 +100,7 @@ public sealed class AuditRegressionTests : IDisposable
             writer.Write(ModPackExporter.SerializeManifest(manifest));
         }
         File.WriteAllText(Path.Combine(_installation.AddonsRoot, "demo_dir.vpk"), "demo_dir.vpk");
-        var result = new ModPackInstaller(_root).Install(pack, _installation, true, requireGameStopped: false);
+        var result = new ModPackInstaller(_root).Install(pack, _installation, true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success, result.Error);
         Assert.Equal(1, result.FilesCopied);
         Assert.Equal("demo_000.vpk", File.ReadAllText(Path.Combine(_installation.AddonsRoot, "demo_000.vpk")));
@@ -217,7 +217,7 @@ public sealed class AuditRegressionTests : IDisposable
         }
 
         var result = new ModPackInstaller(Path.Combine(_root, "work"))
-            .Install(packPath, _installation, commit: true, requireGameStopped: false);
+            .Install(packPath, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.False(File.Exists(Path.Combine(_installation.WorkshopAddonsRoot, "777.vpk")));

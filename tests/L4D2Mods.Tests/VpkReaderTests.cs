@@ -38,7 +38,7 @@ public sealed class VpkReaderTests
 
         try
         {
-            var summary = new ValvePakVpkReader().Read(path);
+            var summary = new ValvePakVpkReader().Read(path, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(summary.Succeeded, summary.Error);
             Assert.Equal(3, summary.EntryCount);
@@ -63,7 +63,7 @@ public sealed class VpkReaderTests
 
         try
         {
-            var summary = new ValvePakVpkReader().Read(path);
+            var summary = new ValvePakVpkReader().Read(path, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(summary.Succeeded, summary.Error);
             Assert.True(summary.HasMissions);
@@ -85,7 +85,7 @@ public sealed class VpkReaderTests
 
         try
         {
-            var summary = new ValvePakVpkReader().Read(path);
+            var summary = new ValvePakVpkReader().Read(path, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.False(summary.Succeeded);
             Assert.NotNull(summary.Error);
@@ -102,7 +102,7 @@ public sealed class VpkReaderTests
     {
         var path = Path.Combine(Path.GetTempPath(), $"l4d2mods-nothere-{Guid.NewGuid():N}.vpk");
 
-        var summary = new ValvePakVpkReader().Read(path);
+        var summary = new ValvePakVpkReader().Read(path, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(summary.Succeeded);
         Assert.Contains("不存在", summary.Error);

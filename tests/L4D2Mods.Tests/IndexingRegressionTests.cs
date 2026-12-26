@@ -91,7 +91,7 @@ public sealed class IndexingRegressionTests : IDisposable
         store.Initialize();
         var indexer = new IncrementalIndexer(store);
 
-        var first = indexer.Index(_installation);
+        var first = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, first.Inspected);
 
         // 用等长的另一个版本覆盖，并把 mtime 改回原值
@@ -103,7 +103,7 @@ public sealed class IndexingRegressionTests : IDisposable
         Assert.Equal(originalMtime, File.GetLastWriteTimeUtc(target));
 
         // ① 只看元数据：正确漏判。这是已知边界，必须诚实记录，而不是假装没问题。
-        var withoutVerify = indexer.Index(_installation);
+        var withoutVerify = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(0, withoutVerify.Inspected);
         Assert.Equal(1, withoutVerify.Reused);
 
@@ -111,7 +111,7 @@ public sealed class IndexingRegressionTests : IDisposable
         Assert.Equal("AAAAA", ExtractTitle(Assert.Single(stale).DisplayName));
 
         // ② 加目录复核：抓到，并重写索引
-        var withVerify = indexer.Index(_installation, verifyDigests: true);
+        var withVerify = indexer.Index(_installation, verifyDigests: true, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, withVerify.DigestVerified);
         Assert.Equal(1, withVerify.DigestMismatched);
         Assert.Equal(1, withVerify.Inspected);
@@ -137,7 +137,7 @@ public sealed class IndexingRegressionTests : IDisposable
         using var store = new IndexStore(_dbPath);
         store.Initialize();
         var indexer = new IncrementalIndexer(store);
-        Assert.Equal(1, indexer.Index(_installation).Inspected);
+        Assert.Equal(1, indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken).Inspected);
 
         // 模拟「下载暂停后又续写」：追加 512 字节并更新 mtime
         using (var fs = new FileStream(target, FileMode.Append, FileAccess.Write))
@@ -147,7 +147,7 @@ public sealed class IndexingRegressionTests : IDisposable
 
         File.SetLastWriteTimeUtc(target, DateTime.UtcNow.AddSeconds(5));
 
-        var resumed = indexer.Index(_installation);
+        var resumed = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, resumed.Inspected);
         Assert.Equal(1, resumed.Updated);
     }
@@ -163,7 +163,7 @@ public sealed class IndexingRegressionTests : IDisposable
         var indexer = new IncrementalIndexer(store);
         var installId = store.EnsureInstallation(_installation);
 
-        var broken = indexer.Index(_installation);
+        var broken = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, broken.Inspected);
         Assert.Equal(0, broken.ParseSucceeded);
         Assert.Equal(1, broken.ParseFailed);
@@ -173,7 +173,7 @@ public sealed class IndexingRegressionTests : IDisposable
         WriteVpk(target, PayloadA);
         File.SetLastWriteTimeUtc(target, DateTime.UtcNow.AddSeconds(60));
 
-        var repaired = indexer.Index(_installation);
+        var repaired = indexer.Index(_installation, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, repaired.Inspected);
         Assert.Equal(1, repaired.ParseSucceeded);
         Assert.Equal(0, repaired.ParseFailed);

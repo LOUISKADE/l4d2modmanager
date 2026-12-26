@@ -71,11 +71,11 @@ public sealed class DiscoveryTrialTests : IDisposable
             _root,
             jsonl,
             duration: TimeSpan.FromSeconds(7),
-            pollInterval: TimeSpan.FromSeconds(2));
+            pollInterval: TimeSpan.FromSeconds(2), externalToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(1500);
+        await Task.Delay(1500, cancellationToken: TestContext.Current.CancellationToken);
         AppendChange(91);
-        await File.WriteAllBytesAsync(Path.Combine(_installation.WorkshopAddonsRoot, "400000001.vpk"), new byte[256]);
+        await File.WriteAllBytesAsync(Path.Combine(_installation.WorkshopAddonsRoot, "400000001.vpk"), new byte[256], cancellationToken: TestContext.Current.CancellationToken);
 
         var result = await run;
 
@@ -99,9 +99,9 @@ public sealed class DiscoveryTrialTests : IDisposable
             _root,
             jsonl,
             duration: TimeSpan.FromSeconds(6),
-            pollInterval: TimeSpan.FromSeconds(2));
+            pollInterval: TimeSpan.FromSeconds(2), externalToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(1500);
+        await Task.Delay(1500, cancellationToken: TestContext.Current.CancellationToken);
         AppendChange(91);
 
         var result = await run;
@@ -123,10 +123,10 @@ public sealed class DiscoveryTrialTests : IDisposable
             _root,
             jsonl,
             duration: TimeSpan.FromSeconds(6),
-            pollInterval: TimeSpan.FromSeconds(2));
+            pollInterval: TimeSpan.FromSeconds(2), externalToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(1500);
-        await File.WriteAllBytesAsync(Path.Combine(_installation.WorkshopAddonsRoot, "400000002.vpk"), new byte[128]);
+        await Task.Delay(1500, cancellationToken: TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(_installation.WorkshopAddonsRoot, "400000002.vpk"), new byte[128], cancellationToken: TestContext.Current.CancellationToken);
 
         var result = await run;
 
@@ -147,7 +147,7 @@ public sealed class DiscoveryTrialTests : IDisposable
             _root,
             jsonl,
             duration: TimeSpan.FromSeconds(5),
-            pollInterval: TimeSpan.FromSeconds(2));
+            pollInterval: TimeSpan.FromSeconds(2), externalToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(DiscoveryVerdict.NotObserved, result.Verdict);
         Assert.Equal(0, result.SubscriptionChangeCount);
@@ -167,7 +167,7 @@ public sealed class DiscoveryTrialTests : IDisposable
             _root,
             jsonl,
             duration: TimeSpan.FromSeconds(4),
-            pollInterval: TimeSpan.FromSeconds(2));
+            pollInterval: TimeSpan.FromSeconds(2), externalToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(DiscoveryVerdict.Inconclusive, result.Verdict);
         Assert.Contains(result.Diagnostics, d => d.Contains("L1 观测缺席"));

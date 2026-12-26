@@ -73,7 +73,7 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.True(edit.Changed);
 
         var applier = new AddonListApplier(_workDir);
-        var result = applier.Apply(_installation, edit, requireGameStopped: false);
+        var result = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(ApplyStage.Verified, result.Stage);
@@ -90,7 +90,7 @@ public sealed class AddonListApplierTests : IDisposable
     public void Apply_creates_journal_and_snapshot()
     {
         var edit = MakeEdit(("a.vpk", true));
-        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false);
+        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(result.JournalPath));
         Assert.NotNull(result.SnapshotPath);
@@ -110,10 +110,10 @@ public sealed class AddonListApplierTests : IDisposable
         var edit = MakeEdit(("a.vpk", true));
 
         var applier = new AddonListApplier(_workDir);
-        var applied = applier.Apply(_installation, edit, requireGameStopped: false);
+        var applied = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(applied.Success);
 
-        var reverted = applier.Revert(applied.JournalPath!);
+        var reverted = applier.Revert(applied.JournalPath!, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(reverted.Success, reverted.Error);
         Assert.Equal(ApplyStage.RolledBack, reverted.Stage);
@@ -126,7 +126,7 @@ public sealed class AddonListApplierTests : IDisposable
         var edit = MakeEdit(("a.vpk", false));   // 已经是 0
         Assert.False(edit.Changed);
 
-        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false);
+        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Contains(result.Log, l => l.Contains("没有变化"));
@@ -145,7 +145,7 @@ public sealed class AddonListApplierTests : IDisposable
                    FileAccess.Read,
                    FileShare.Read))
         {
-            var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false);
+            var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.False(result.Success);
             Assert.NotNull(result.Error);
@@ -169,7 +169,7 @@ public sealed class AddonListApplierTests : IDisposable
                    FileAccess.Read,
                    FileShare.None))
         {
-            var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false);
+            var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.False(result.Success);
             Assert.Equal(ApplyStage.Prepared, result.Stage);
@@ -195,7 +195,7 @@ public sealed class AddonListApplierTests : IDisposable
         };
 
         var applier = new AddonListApplier(_workDir);
-        var result = applier.Apply(_installation, edit, requireGameStopped: false);
+        var result = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.True(File.Exists(_installation.AddonListPath));
@@ -203,7 +203,7 @@ public sealed class AddonListApplierTests : IDisposable
         var journal = AddonListApplier.ReadJournal(result.JournalPath!);
         Assert.False(journal!.BeforeExists);
 
-        var reverted = applier.Revert(result.JournalPath!);
+        var reverted = applier.Revert(result.JournalPath!, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(reverted.Success);
         Assert.False(File.Exists(_installation.AddonListPath));
     }
@@ -217,7 +217,7 @@ public sealed class AddonListApplierTests : IDisposable
         var applier = new AddonListApplier(_workDir);
 
         var gameRunning = L4D2Mods.Infrastructure.Steam.SteamLocator.IsProcessRunning("left4dead2");
-        var result = applier.Apply(_installation, edit, requireGameStopped: true);
+        var result = applier.Apply(_installation, edit, requireGameStopped: true, cancellationToken: TestContext.Current.CancellationToken);
 
         if (gameRunning)
         {
@@ -233,7 +233,7 @@ public sealed class AddonListApplierTests : IDisposable
     [Fact]
     public void Journal_of_missing_file_fails_cleanly()
     {
-        var result = new AddonListApplier(_workDir).Revert(Path.Combine(_workDir, "nope.json"));
+        var result = new AddonListApplier(_workDir).Revert(Path.Combine(_workDir, "nope.json"), cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("journal 不存在", result.Error);
@@ -247,14 +247,14 @@ public sealed class AddonListApplierTests : IDisposable
         using (var other = WriteLock.TryAcquire(Path.Combine(_workDir, "addonlist"), "another-manager"))
         {
             Assert.True(other.IsHeld);
-            var blocked = applier.Apply(_installation, edit, requireGameStopped: false);
+            var blocked = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.False(blocked.Success);
             Assert.Equal(ApplyStage.Prepared, blocked.Stage);
             Assert.Contains("另一个进程", blocked.Error);
         }
 
-        var afterLock = applier.Apply(_installation, edit, requireGameStopped: false);
+        var afterLock = applier.Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(afterLock.Success, afterLock.Error);
     }
 
@@ -274,7 +274,7 @@ public sealed class AddonListApplierTests : IDisposable
             Warnings = new[] { "配置文件存在未解决的解析问题，拒绝自动改写" },
         };
 
-        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false);
+        var result = new AddonListApplier(_workDir).Apply(_installation, edit, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Success);
         Assert.Contains("无法安全编辑", result.Error);
@@ -286,7 +286,7 @@ public sealed class AddonListApplierTests : IDisposable
     {
         var original = File.ReadAllBytes(_installation.AddonListPath);
         var applier = new AddonListApplier(_workDir);
-        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), requireGameStopped: false);
+        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(applied.Success, applied.Error);
 
         var journalPath = applied.JournalPath!;
@@ -295,7 +295,7 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.NotEqual(journalText, changed);
         File.WriteAllText(journalPath, changed);
 
-        var reverted = applier.Revert(journalPath);
+        var reverted = applier.Revert(journalPath, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(reverted.Success, reverted.Error);
         Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
@@ -304,7 +304,7 @@ public sealed class AddonListApplierTests : IDisposable
     [Fact]
     public void No_op_does_not_offer_a_nonexistent_undo_journal()
     {
-        var result = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", false)), false);
+        var result = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", false)), false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success);
         Assert.Null(result.JournalPath);
     }
@@ -323,11 +323,11 @@ public sealed class AddonListApplierTests : IDisposable
     public void Cancelled_revert_leaves_written_bytes_and_undo_available()
     {
         var applier = new AddonListApplier(_workDir);
-        var result = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false);
+        var result = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, cancellationToken: TestContext.Current.CancellationToken);
         var written = File.ReadAllBytes(_installation.AddonListPath);
         Assert.False(applier.Revert(result.JournalPath!, new CancellationToken(true)).Success);
         Assert.Equal(written, File.ReadAllBytes(_installation.AddonListPath));
-        Assert.True(applier.Revert(result.JournalPath!).Success);
+        Assert.True(applier.Revert(result.JournalPath!, cancellationToken: TestContext.Current.CancellationToken).Success);
     }
 
     [Theory]

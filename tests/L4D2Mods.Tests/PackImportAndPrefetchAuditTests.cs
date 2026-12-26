@@ -75,14 +75,14 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
         var badId = await prefetcher.DownloadAndInstallAsync(
             _installation,
             new WorkshopItemMetadata { WorkshopId = @"..\escape", FileUrl = "https://cdn.steamusercontent.com/x", FileSize = 10 },
-            requireGameStopped: false);
+            requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(badId.Success);
         Assert.Contains("无效", badId.Error);
 
         var redirected = await prefetcher.DownloadAndInstallAsync(
             _installation,
             new WorkshopItemMetadata { WorkshopId = "7004", FileUrl = "https://cdn.steamusercontent.com/x", FileSize = 10 },
-            requireGameStopped: false);
+            requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(redirected.Success);
         Assert.Contains("非官方域名", redirected.Error);
         Assert.Empty(Directory.GetFiles(_installation.WorkshopAddonsRoot, "7004.vpk"));
@@ -107,7 +107,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
         Assert.Null(plan.Manifest);
         Assert.Contains(plan.Issues, i => i.Code == "manifest-too-large");
 
-        var install = new ModPackInstaller(_root).Install(bigManifest, _installation, commit: true, requireGameStopped: false);
+        var install = new ModPackInstaller(_root).Install(bigManifest, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(install.Success);
         Assert.Equal("inspect", install.Stage);
         Assert.Equal(addonBefore, File.ReadAllBytes(_installation.AddonListPath));
@@ -135,7 +135,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
             desiredEnabledState: false,
             expectedSha256: goodSha,
             expectedBytes: vpkBytes.Length,
-            overwriteExisting: false);
+            overwriteExisting: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(r1.Success, r1.Error);
         Assert.True(r1.Downloaded);
         Assert.True(r1.ConfigApplied);
@@ -151,7 +151,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
             desiredEnabledState: true,
             expectedSha256: new string('0', 64),
             expectedBytes: vpkBytes.Length,
-            overwriteExisting: false);
+            overwriteExisting: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(r2.Success);
         Assert.True(r2.VersionMismatch);
         Assert.False(File.Exists(Path.Combine(_installation.WorkshopAddonsRoot, "7002.vpk")));
@@ -165,7 +165,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
             desiredEnabledState: true,
             expectedSha256: null,
             expectedBytes: null,
-            overwriteExisting: false);
+            overwriteExisting: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(r3.Success, r3.Error);
         Assert.True(r3.VersionUnverified);
 
@@ -179,7 +179,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
             desiredEnabledState: false,
             expectedSha256: goodSha,
             expectedBytes: vpkBytes.Length,
-            overwriteExisting: false);
+            overwriteExisting: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(r4.Success);
         Assert.Equal(existingBefore, File.ReadAllBytes(existingPath));
     }
@@ -223,7 +223,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
         Assert.Equal(1, plan.PlannedConfigChanges);
         Assert.True(plan.HasEffectiveChanges);
 
-        var applied = new ModPackInstaller(_root).Install(manifestPath, _installation, commit: true, requireGameStopped: false, expectedPackSha256: insp.PackFileSha256);
+        var applied = new ModPackInstaller(_root).Install(manifestPath, _installation, commit: true, requireGameStopped: false, expectedPackSha256: insp.PackFileSha256, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(applied.Success, applied.Error);
         Assert.Equal(0, applied.FilesCopied);
         Assert.Equal(1, applied.ConfigChanges);

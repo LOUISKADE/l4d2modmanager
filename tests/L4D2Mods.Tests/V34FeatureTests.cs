@@ -440,7 +440,7 @@ public sealed class V34FeatureTests : IDisposable
             "\"AddonList\"\n{\n\t\"workshop\\1000001.vpk\"\t\t\"1\"\n\t\"workshop\\2900000001.vpk\"\t\t\"1\"\n}\n",
             new UTF8Encoding(false));
 
-        var scanned = new ModScanner().Scan(installation);
+        var scanned = new ModScanner().Scan(installation, cancellationToken: TestContext.Current.CancellationToken);
         var l4nMod = Assert.Single(scanned.Mods, m => m.WorkshopId == "2900000001");
         Assert.True(ArchiveHeaderSniffer.TryParseNonVpkProblem(l4nMod.Problem, out var tag, out _));
         Assert.Equal("ZIP", tag);

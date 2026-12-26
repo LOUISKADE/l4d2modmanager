@@ -77,7 +77,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "b.vpk"), ("materials/x.vmt", "content-B-different"));
         WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var conflict = Assert.Single(report.Conflicts);
         Assert.Equal("materials/x.vmt", conflict.EntryPath);
@@ -95,7 +95,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "b.vpk"), ("materials/same.vmt", "identical"));
         WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var conflict = Assert.Single(report.Conflicts);
         Assert.True(conflict.SameContent);
@@ -118,7 +118,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
             ("materials/m.vmt", "m"));
         WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(2, report.MetadataOverlaps);
         Assert.Equal(1, report.ResourceConflicts);
@@ -135,7 +135,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "off.vpk"), ("materials/z.vmt", "y"));
         WriteAddonList(("on.vpk", "1"), ("off.vpk", "0"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(report.Conflicts);
         Assert.Equal(1, report.EnabledMods);
@@ -149,7 +149,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "unlisted.vpk"), ("materials/q.vmt", "2"));
         WriteAddonList(("listed.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(report.Conflicts);
         Assert.Equal(1, report.EnabledMods);
@@ -162,7 +162,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         File.WriteAllBytes(Path.Combine(AddonsRoot, "broken.vpk"), Encoding.UTF8.GetBytes("not a vpk"));
         WriteAddonList(("good.vpk", "1"), ("broken.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains(report.Diagnostics, d => d.Contains("broken.vpk") && d.Contains("读取目录失败"));
         Assert.Equal(2, report.EnabledMods);   // 两个都在 addonlist 里启用了
@@ -176,7 +176,7 @@ public sealed class ConflictAnalyzerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "b.vpk"), ("materials/two.vmt", "2"));
         WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"));
 
-        var report = new ConflictAnalyzer().Analyze(_installation);
+        var report = new ConflictAnalyzer().Analyze(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(report.Conflicts);
         Assert.Equal(2, report.TotalEntries);

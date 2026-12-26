@@ -112,7 +112,7 @@ public sealed class ModPackTests : IDisposable
         using (var zip = ZipFile.OpenRead(outPath))
         {
             Assert.NotNull(zip.GetEntry("manifest.json"));
-            Assert.NotEmpty(zip.Entries.Where(e => e.FullName.StartsWith("payload/", StringComparison.Ordinal)));
+            Assert.Contains(zip.Entries, e => e.FullName.StartsWith("payload/", StringComparison.Ordinal));
         }
 
         var inspection = new ModPackInspector().Inspect(outPath);

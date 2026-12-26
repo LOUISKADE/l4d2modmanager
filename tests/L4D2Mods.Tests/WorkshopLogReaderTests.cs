@@ -85,7 +85,7 @@ public sealed class WorkshopLogReaderTests
         File.WriteAllText(path, content, new UTF8Encoding(false));
         try
         {
-            var scan = new WorkshopLogReader().Scan(path, AppId);
+            var scan = new WorkshopLogReader().Scan(path, AppId, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(scan.Exists);
             Assert.Equal(5, scan.Events.Count);
@@ -112,7 +112,7 @@ public sealed class WorkshopLogReaderTests
         File.WriteAllLines(path, lines, new UTF8Encoding(false));
         try
         {
-            var scan = new WorkshopLogReader().Scan(path, AppId, maxLines: 10);
+            var scan = new WorkshopLogReader().Scan(path, AppId, maxLines: 10, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(10, scan.Events.Count);
             // 末行是 i=499
@@ -129,7 +129,7 @@ public sealed class WorkshopLogReaderTests
     {
         var path = Path.Combine(Path.GetTempPath(), $"workshop_log_missing_{Guid.NewGuid():N}.txt");
 
-        var scan = new WorkshopLogReader().Scan(path, AppId);
+        var scan = new WorkshopLogReader().Scan(path, AppId, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(scan.Exists);
         Assert.Empty(scan.Events);
@@ -149,7 +149,7 @@ public sealed class WorkshopLogReaderTests
         try
         {
             var since = new DateTimeOffset(2026, 11, 10, 0, 0, 0, TimeSpan.FromHours(8));
-            var scan = new WorkshopLogReader().Scan(path, AppId, since: since);
+            var scan = new WorkshopLogReader().Scan(path, AppId, since: since, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Single(scan.Events);
             Assert.Equal(20, scan.Events[0].ItemCount);

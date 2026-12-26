@@ -70,8 +70,8 @@ public sealed class StartupTrialTests : IDisposable
         WriteAddonList("\"AddonList\"\n{\n\t\"workshop\\1.vpk\"\t\t\"1\"\n}\n");
 
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
-        var result = trial.Compare(_installation, _root, baseline);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ReuseVerdict.Reused, result.Verdict);
         Assert.Empty(result.AddedFiles);
@@ -88,11 +88,11 @@ public sealed class StartupTrialTests : IDisposable
     {
         var path = Seed("grow.vpk", 100);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         File.WriteAllBytes(path, new byte[500]);
 
-        var result = trial.Compare(_installation, _root, baseline);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ReuseVerdict.ContentChanged, result.Verdict);
         Assert.Contains("workshop/grow.vpk", result.SizeChangedFiles);
@@ -103,11 +103,11 @@ public sealed class StartupTrialTests : IDisposable
     {
         Seed("a.vpk", 100);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         Seed("b.vpk", 300);
 
-        var result = trial.Compare(_installation, _root, baseline);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ReuseVerdict.ContentChanged, result.Verdict);
         Assert.Contains("workshop/b.vpk", result.AddedFiles);
@@ -118,12 +118,12 @@ public sealed class StartupTrialTests : IDisposable
     {
         var path = Seed("touch.vpk", 128);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         // 大小不变，只改修改时间
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(1));
 
-        var result = trial.Compare(_installation, _root, baseline);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ReuseVerdict.Rewritten, result.Verdict);
         Assert.Contains("workshop/touch.vpk", result.TimeOnlyChangedFiles);
@@ -135,7 +135,7 @@ public sealed class StartupTrialTests : IDisposable
     {
         Seed("x.vpk", 64);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         // 追加一条订阅变化
         File.AppendAllText(
@@ -143,7 +143,7 @@ public sealed class StartupTrialTests : IDisposable
             "[2026-11-25 03:00:00] [AppID 550] Subscribed items changed. Number of items: 92 (update time: 1)\n",
             new UTF8Encoding(false));
 
-        var result = trial.Compare(_installation, _root, baseline);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(result.NewWorkshopLogEvents);
         Assert.Equal("changed", result.NewWorkshopLogEvents[0].Kind);
@@ -155,14 +155,14 @@ public sealed class StartupTrialTests : IDisposable
     {
         Seed("d.vpk", 64);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         File.AppendAllText(
             Path.Combine(_root, "logs", "content_log.txt"),
             "[2026-11-25 03:00:00] AppID 550 update started : download 1/2, store 0/0, reuse 0/0, delta 0/0, stage 0/1\n",
             new UTF8Encoding(false));
 
-        var result = trial.Compare(_installation, _root, baseline);
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(ReuseVerdict.SteamDownload, result.Verdict);
         Assert.Single(result.SteamDownloadLines);
@@ -174,7 +174,7 @@ public sealed class StartupTrialTests : IDisposable
     {
         Seed("j.vpk", 32);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         var json = StartupTrial.Serialize(baseline);
         var restored = StartupTrial.Deserialize<StartupBaseline>(json);
@@ -190,7 +190,7 @@ public sealed class StartupTrialTests : IDisposable
     {
         Seed("b.vpk", 32);
         var trial = new StartupTrial();
-        var baseline = trial.Capture(_installation, _root);
+        var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
 
         var changed = new GameInstallation
         {
@@ -203,7 +203,7 @@ public sealed class StartupTrialTests : IDisposable
             IsUsable = true,
         };
 
-        var result = trial.Compare(changed, _root, baseline);
+        var result = trial.Compare(changed, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Contains(result.Diagnostics, d => d.Contains("build 变了"));
     }

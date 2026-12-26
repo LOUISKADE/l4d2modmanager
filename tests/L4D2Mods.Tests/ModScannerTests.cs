@@ -61,7 +61,7 @@ public sealed class ModScannerTests : IDisposable
             _installation.AddonListPath,
             "\"AddonList\"\n{\n\t\"mymap.vpk\"\t\t\"1\"\n}\n");
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.Equal(ModSource.Local, mod.Source);
@@ -81,7 +81,7 @@ public sealed class ModScannerTests : IDisposable
         File.WriteAllBytes(Path.Combine(AddonsRoot, "bigmap_000.vpk"), new byte[64]);
         File.WriteAllBytes(Path.Combine(AddonsRoot, "bigmap_001.vpk"), new byte[64]);
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.Equal(ModPackageShape.SplitVolume, mod.Shape);
@@ -99,7 +99,7 @@ public sealed class ModScannerTests : IDisposable
         WriteVpk(okPath, ("addoninfo.txt", "\"AddonInfo\"\n{\n\t\"addonTitle\"\t\"正常包\"\n}\n"));
         File.WriteAllBytes(Path.Combine(AddonsRoot, "orphan_000.vpk"), new byte[32]);
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(2, result.Mods.Count);
         var orphan = result.Mods.Single(m => m.DisplayName.Contains("orphan"));
@@ -120,7 +120,7 @@ public sealed class ModScannerTests : IDisposable
             _installation.AddonListPath,
             "\"AddonList\"\n{\n\t\"workshop\\3254847741.vpk\"\t\t\"0\"\n}\n");
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.Equal(ModSource.Workshop, mod.Source);
@@ -134,7 +134,7 @@ public sealed class ModScannerTests : IDisposable
     {
         WriteVpk(Path.Combine(AddonsRoot, "unlisted.vpk"), ("addoninfo.txt", "\"AddonInfo\"{\"addonTitle\"\"x\"}"));
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.Null(mod.Enabled);
@@ -146,7 +146,7 @@ public sealed class ModScannerTests : IDisposable
     {
         Directory.Delete(AddonsRoot, recursive: true);
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Empty(result.Mods);
         Assert.Contains(result.Diagnostics, d => d.Contains("addons 目录不存在"));
@@ -158,7 +158,7 @@ public sealed class ModScannerTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "good.vpk"), ("addoninfo.txt", "\"AddonInfo\"{\"addonTitle\"\"好\"}"));
         File.WriteAllBytes(Path.Combine(AddonsRoot, "bad.vpk"), Encoding.UTF8.GetBytes("not a vpk"));
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(2, result.Mods.Count);
         Assert.Equal(1, result.FailedCount);
@@ -172,7 +172,7 @@ public sealed class ModScannerTests : IDisposable
         WriteVpk(vpkPath, ("addoninfo.txt", "\"AddonInfo\"{\"addonTitle\"\"带预览\"}"));
         File.WriteAllBytes(Path.ChangeExtension(vpkPath, ".jpg"), new byte[] { 0xFF, 0xD8, 0xFF });
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.NotNull(mod.PreviewImagePath);
@@ -186,7 +186,7 @@ public sealed class ModScannerTests : IDisposable
         WriteVpk(vpkPath, ("addoninfo.txt", "\"AddonInfo\"{\"addonTitle\"\"看起来像分卷的单文件\"}"));
         File.WriteAllText(_installation.AddonListPath, "\"AddonList\"\n{\n\t\"aaa_001.vpk\"\t\t\"1\"\n}\n");
 
-        var result = new ModScanner().Scan(_installation);
+        var result = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var mod = Assert.Single(result.Mods);
         Assert.Null(mod.Problem);
@@ -206,14 +206,14 @@ public sealed class ModScannerTests : IDisposable
             package.Write(dirPath, repack: false);
         }
 
-        var complete = new ModScanner().Scan(_installation);
+        var complete = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
         var ok = Assert.Single(complete.Mods);
         Assert.Null(ok.Problem);
         Assert.Equal(ModPackageShape.SplitVolume, ok.Shape);
         Assert.Equal(2, ok.Members.Count);
 
         File.Delete(Path.Combine(AddonsRoot, "split_000.vpk"));
-        var broken = new ModScanner().Scan(_installation);
+        var broken = new ModScanner().Scan(_installation, cancellationToken: TestContext.Current.CancellationToken);
         var missing = Assert.Single(broken.Mods);
         Assert.NotNull(missing.Problem);
         Assert.Contains("缺少分卷", missing.Problem);

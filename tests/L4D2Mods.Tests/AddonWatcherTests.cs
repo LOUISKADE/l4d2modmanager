@@ -52,19 +52,19 @@ public sealed class AddonWatcherTests : IDisposable
         var runTask = watcher.RunAsync(cts.Token);
 
         // 给 watcher 时间挂上监听
-        await Task.Delay(1200);
+        await Task.Delay(1200, cancellationToken: TestContext.Current.CancellationToken);
 
         var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "900000001.vpk");
-        await File.WriteAllBytesAsync(vpk, new byte[1024]);
+        await File.WriteAllBytesAsync(vpk, new byte[1024], cancellationToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(600);
+        await Task.Delay(600, cancellationToken: TestContext.Current.CancellationToken);
 
         await File.WriteAllTextAsync(
             _installation.AddonListPath,
             "\"AddonList\"\n{\n\t\"workshop\\900000001.vpk\"\t\t\"1\"\n}\n",
-            new UTF8Encoding(false));
+            new UTF8Encoding(false), cancellationToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(600);
+        await Task.Delay(600, cancellationToken: TestContext.Current.CancellationToken);
 
         var summary = await runTask;
 
@@ -93,15 +93,15 @@ public sealed class AddonWatcherTests : IDisposable
         var watcher = new AddonWatcher(_installation, _jsonl, TimeSpan.FromSeconds(2));
         var runTask = watcher.RunAsync(cts.Token);
 
-        await Task.Delay(1200);
+        await Task.Delay(1200, cancellationToken: TestContext.Current.CancellationToken);
 
         // 新建子目录，再往里面写文件
         var subDir = Path.Combine(_installation.AddonsRoot, "newfolder");
         Directory.CreateDirectory(subDir);
-        await Task.Delay(400);
-        await File.WriteAllBytesAsync(Path.Combine(subDir, "inner.vpk"), new byte[16]);
+        await Task.Delay(400, cancellationToken: TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(subDir, "inner.vpk"), new byte[16], cancellationToken: TestContext.Current.CancellationToken);
 
-        await Task.Delay(400);
+        await Task.Delay(400, cancellationToken: TestContext.Current.CancellationToken);
         await runTask;
 
         var events = ReadEvents(_jsonl);
@@ -114,7 +114,7 @@ public sealed class AddonWatcherTests : IDisposable
     public async Task Baseline_files_are_not_reported_as_created()
     {
         var existing = Path.Combine(_installation.WorkshopAddonsRoot, "111000111.vpk");
-        await File.WriteAllBytesAsync(existing, new byte[2048]);
+        await File.WriteAllBytesAsync(existing, new byte[2048], cancellationToken: TestContext.Current.CancellationToken);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var watcher = new AddonWatcher(_installation, _jsonl, TimeSpan.FromSeconds(2));
@@ -130,15 +130,15 @@ public sealed class AddonWatcherTests : IDisposable
     public async Task Deleted_file_is_reported()
     {
         var target = Path.Combine(_installation.WorkshopAddonsRoot, "222000222.vpk");
-        await File.WriteAllBytesAsync(target, new byte[512]);
+        await File.WriteAllBytesAsync(target, new byte[512], cancellationToken: TestContext.Current.CancellationToken);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var watcher = new AddonWatcher(_installation, _jsonl, TimeSpan.FromSeconds(2));
         var runTask = watcher.RunAsync(cts.Token);
 
-        await Task.Delay(1500);
+        await Task.Delay(1500, cancellationToken: TestContext.Current.CancellationToken);
         File.Delete(target);
-        await Task.Delay(800);
+        await Task.Delay(800, cancellationToken: TestContext.Current.CancellationToken);
         await runTask;
 
         var events = ReadEvents(_jsonl);

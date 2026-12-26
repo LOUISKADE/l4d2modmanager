@@ -107,7 +107,7 @@ public sealed class ModPackInstallerTests : IDisposable
         var pack = MakePack("800000001.vpk", Encoding.UTF8.GetBytes("payload"));
         var before = File.ReadAllBytes(_installation.AddonListPath);
 
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: false, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: false, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Equal("preview", result.Stage);
@@ -123,7 +123,7 @@ public sealed class ModPackInstallerTests : IDisposable
         var payload = Encoding.UTF8.GetBytes("real-payload-bytes");
         var pack = MakePack("800000002.vpk", payload);
 
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("verified", result.Stage);
@@ -149,7 +149,7 @@ public sealed class ModPackInstallerTests : IDisposable
         var originalTime = File.GetLastWriteTimeUtc(existing);
 
         var pack = MakePack("800000003.vpk", payload);
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(0, result.FilesCopied);
@@ -164,7 +164,7 @@ public sealed class ModPackInstallerTests : IDisposable
         File.WriteAllBytes(existing, Encoding.UTF8.GetBytes("local-version-different"));
 
         var pack = MakePack("800000004.vpk", Encoding.UTF8.GetBytes("remote-version"));
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         // 文件没被覆盖
         Assert.Equal(Encoding.UTF8.GetBytes("local-version-different"), File.ReadAllBytes(existing));
@@ -187,7 +187,7 @@ public sealed class ModPackInstallerTests : IDisposable
             stream.Write(junk, 0, junk.Length);
         }
 
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(File.Exists(Path.Combine(_installation.WorkshopAddonsRoot, "800000005.vpk")));
         Assert.Contains(result.Steps, s => s.Kind == "copy" && !s.Success);
@@ -207,7 +207,7 @@ public sealed class ModPackInstallerTests : IDisposable
             writer.Write(ModPackExporter.SerializeManifest(manifest));
         }
 
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success);
         Assert.Equal(0, result.FilesCopied);
@@ -267,7 +267,7 @@ public sealed class ModPackInstallerTests : IDisposable
         }
 
         var before = File.ReadAllBytes(_installation.AddonListPath);
-        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Error);
         Assert.Equal(1, result.FilesCopied);

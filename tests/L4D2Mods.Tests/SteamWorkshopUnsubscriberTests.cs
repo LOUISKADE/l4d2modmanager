@@ -100,7 +100,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromSeconds(2),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.True(res.Success, res.Error);
         Assert.True(res.CloudConfirmed);
         Assert.True(res.ItemStateCleared);
@@ -128,7 +128,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromMilliseconds(200),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.ItemStateCleared);
@@ -157,7 +157,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromMilliseconds(250),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.VdfConfirmedClean);
@@ -178,7 +178,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromMilliseconds(250),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.VdfConfirmedClean);
@@ -203,7 +203,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             postVdfDelay: TimeSpan.Zero);
 
         using var lockStream = new FileStream(_installation.AddonListPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.AddonListDisabled);
@@ -224,7 +224,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromMilliseconds(250),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.True(res.CloudConfirmed);
         Assert.False(res.VdfConfirmedClean);
@@ -243,7 +243,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         var fake = new FakeUgcClient { UnsubOk = false };
         var unsub = new SteamWorkshopUnsubscriber(ugcClient: fake, workRoot: _root, postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
         Assert.False(res.CloudConfirmed);
         Assert.True(File.Exists(_vpkPath));
@@ -265,7 +265,7 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
             vdfSettleTimeout: TimeSpan.FromMilliseconds(500),
             postVdfDelay: TimeSpan.Zero);
 
-        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "0555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false);
+        var res = await unsub.UnsubscribeAndCleanAsync(_installation, "0555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
 
         Assert.True(res.Success, res.Error);
         Assert.True(res.LocalFilesDeleted);

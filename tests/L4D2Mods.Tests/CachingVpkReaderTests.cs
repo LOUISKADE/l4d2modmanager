@@ -48,15 +48,15 @@ public sealed class CachingVpkReaderTests
         var inner = new CountingReader();
         var reader = new CachingVpkReader(inner);
 
-        var a = reader.ListEntryDetails("C:\\mods\\a.vpk");
-        var b = reader.ListEntryDetails("c:\\MODS\\A.VPK");
-        var names = reader.ListEntries("C:\\mods\\a.vpk");
+        var a = reader.ListEntryDetails("C:\\mods\\a.vpk", cancellationToken: TestContext.Current.CancellationToken);
+        var b = reader.ListEntryDetails("c:\\MODS\\A.VPK", cancellationToken: TestContext.Current.CancellationToken);
+        var names = reader.ListEntries("C:\\mods\\a.vpk", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Same(a, b);
         Assert.Equal(1, inner.DetailCalls);
         Assert.Equal(0, inner.ListCalls);
         Assert.Equal(new[] { "materials/a.vtf" }, names);
-        reader.ListEntryDetails("C:\\mods\\b.vpk");
+        reader.ListEntryDetails("C:\\mods\\b.vpk", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(2, inner.DetailCalls);
     }
 
@@ -66,8 +66,8 @@ public sealed class CachingVpkReaderTests
         var inner = new CountingReader { FailuresRemaining = 1 };
         var reader = new CachingVpkReader(inner);
 
-        Assert.Throws<IOException>(() => reader.ListEntryDetails("C:\\mods\\bad.vpk"));
-        var loaded = reader.ListEntryDetails("C:\\mods\\bad.vpk");
+        Assert.Throws<IOException>(() => reader.ListEntryDetails("C:\\mods\\bad.vpk", cancellationToken: TestContext.Current.CancellationToken));
+        var loaded = reader.ListEntryDetails("C:\\mods\\bad.vpk", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Single(loaded);
         Assert.Equal(2, inner.DetailCalls);

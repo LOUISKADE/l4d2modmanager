@@ -80,7 +80,7 @@ public sealed class LobbyClassifierTests : IDisposable
             "sound/weapons/skin.wav");
         WriteAddonList(("skin.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var item = Assert.Single(report.Items);
         Assert.Equal(LobbyScope.Personal, item.Scope);
@@ -100,7 +100,7 @@ public sealed class LobbyClassifierTests : IDisposable
             "materials/mapstuff.vtf");
         WriteAddonList(("campaign.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var item = Assert.Single(report.Items);
         Assert.Equal(LobbyScope.All, item.Scope);
@@ -118,7 +118,7 @@ public sealed class LobbyClassifierTests : IDisposable
             "materials/hud/icon.vtf");
         WriteAddonList(("ai.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var item = Assert.Single(report.Items);
         Assert.Equal(LobbyScope.Review, item.Scope);
@@ -138,7 +138,7 @@ public sealed class LobbyClassifierTests : IDisposable
             "scripts/c.txt");
         WriteAddonList(("mixed.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(LobbyScope.Review, Assert.Single(report.Items).Scope);
     }
@@ -151,7 +151,7 @@ public sealed class LobbyClassifierTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "unlisted.vpk"), "materials/c.vtf");
         WriteAddonList(("on.vpk", "1"), ("off.vpk", "0"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(1, report.EnabledMods);
         Assert.Single(report.Items);
@@ -165,7 +165,7 @@ public sealed class LobbyClassifierTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "c.vpk"), "missions/z.txt");
         WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"), ("c.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, report.HostCount);
         Assert.DoesNotContain(report.Items, i => i.Scope == LobbyScope.Host);
@@ -178,7 +178,7 @@ public sealed class LobbyClassifierTests : IDisposable
         File.WriteAllBytes(Path.Combine(AddonsRoot, "broken.vpk"), Encoding.UTF8.GetBytes("not a vpk"));
         WriteAddonList(("broken.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var item = Assert.Single(report.Items);
         Assert.Equal(LobbyScope.Review, item.Scope);
@@ -195,7 +195,7 @@ public sealed class LobbyClassifierTests : IDisposable
             "materials/navfix.vtf");
         WriteAddonList(("navfix.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         var item = Assert.Single(report.Items);
         Assert.NotEqual(LobbyScope.All, item.Scope);
@@ -208,7 +208,7 @@ public sealed class LobbyClassifierTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "realmap.vpk"), "maps/c1m1_hotel.bsp");
         WriteAddonList(("realmap.vpk", "1"));
 
-        var report = new LobbyClassifier().Classify(_installation);
+        var report = new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(LobbyScope.All, Assert.Single(report.Items).Scope);
     }
@@ -219,7 +219,7 @@ public sealed class LobbyClassifierTests : IDisposable
         WriteVpk(Path.Combine(AddonsRoot, "map.vpk"), "missions/a.txt");
         WriteAddonList(("map.vpk", "1"));
 
-        var item = Assert.Single(new LobbyClassifier().Classify(_installation).Items);
+        var item = Assert.Single(new LobbyClassifier().Classify(_installation, cancellationToken: TestContext.Current.CancellationToken).Items);
 
         Assert.False(string.IsNullOrWhiteSpace(item.JoinAction));
         Assert.False(string.IsNullOrWhiteSpace(item.HostAction));

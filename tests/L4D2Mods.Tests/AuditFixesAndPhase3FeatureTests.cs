@@ -217,7 +217,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         // P1-4: 两个带 VPK 魔数的 campaign_001.vpk + campaign_002.vpk 不再误合并成坏分卷
         VpkPatchWriter.WriteVpk1(Path.Combine(_install.AddonsRoot, "campaign_001.vpk"), new Dictionary<string, byte[]> { ["maps/c1.bsp"] = Encoding.UTF8.GetBytes("M1") });
         VpkPatchWriter.WriteVpk1(Path.Combine(_install.AddonsRoot, "campaign_002.vpk"), new Dictionary<string, byte[]> { ["maps/c2.bsp"] = Encoding.UTF8.GetBytes("M2") });
-        var scan = new ModScanner().Scan(_install);
+        var scan = new ModScanner().Scan(_install, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(2, scan.Mods.Count(m => m.DisplayName.StartsWith("campaign_", StringComparison.OrdinalIgnoreCase)));
         Assert.All(scan.Mods.Where(m => m.DisplayName.StartsWith("campaign_", StringComparison.OrdinalIgnoreCase)), m =>
         {
@@ -398,7 +398,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
             new UTF8Encoding(false));
 
         var bundler = new VpkBundleService(_root);
-        var built = bundler.BuildBundles(_install, requireGameStopped: false);
+        var built = bundler.BuildBundles(_install, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(built.Success, built.Error);
         Assert.Equal(2, built.ConsolidatedModCount);
         Assert.Equal(1, built.BundleFileCount);
@@ -600,7 +600,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         var bundleWork1 = Path.Combine(_root, "r01-b1");
         var bundler1 = new VpkBundleService(bundleWork1);
         Directory.CreateDirectory(bundler1.ResolveManifestPath(_install));
-        var bDirFail = bundler1.BuildBundles(_install, requireGameStopped: false);
+        var bDirFail = bundler1.BuildBundles(_install, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(bDirFail.Success);
         Assert.Equal(origAddonListBytes, File.ReadAllBytes(_install.AddonListPath));
         Assert.Empty(Directory.EnumerateFiles(_install.AddonsRoot, "_02_l4d2mods_bundle_*.vpk"));
@@ -652,7 +652,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         VpkPatchWriter.WriteVpk1(m1, new Dictionary<string, byte[]> { ["materials/r01/a.vtf"] = Encoding.UTF8.GetBytes("A-UPDATED-V2") });
         var docPreUpdate = new AddonListReader().Read(_install.AddonListPath);
         var add1002 = new AddonListEditor().Compute(docPreUpdate, new Dictionary<string, bool> { [@"workshop\1002.vpk"] = true });
-        Assert.True(new AddonListApplier(stageWork2).Apply(_install, add1002, requireGameStopped: false).Success);
+        Assert.True(new AddonListApplier(stageWork2).Apply(_install, add1002, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken).Success);
         var preUpdateAddonListBytes = File.ReadAllBytes(_install.AddonListPath);
 
         var sUpdateFail = staging2.EnableAndSyncInternal(
@@ -706,7 +706,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         // 顺序 1：开代理 -> 合包（跳过 _lm_，仅合 local_cos1+local_cos2）-> 关代理 -> 拆包
         ResetAddonList();
         Assert.True(staging.EnableAndSync(_install, false).Success);
-        var b1 = bundler.BuildBundles(_install, false);
+        var b1 = bundler.BuildBundles(_install, false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(b1.Success, b1.Error);
         Assert.Equal(2, b1.ConsolidatedModCount);
         Assert.True(staging.DisableAndRestore(_install, false).Success);
@@ -716,14 +716,14 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         // 顺序 2：开代理 -> 合包 -> 拆包 -> 关代理
         ResetAddonList();
         Assert.True(staging.EnableAndSync(_install, false).Success);
-        Assert.True(bundler.BuildBundles(_install, false).Success);
+        Assert.True(bundler.BuildBundles(_install, false, cancellationToken: TestContext.Current.CancellationToken).Success);
         Assert.True(bundler.RemoveBundles(_install, false).Success);
         Assert.True(staging.DisableAndRestore(_install, false).Success);
         AssertAllFiveRestored();
 
         // 顺序 3：合包（合 3001+3002+loc1+loc2，跳过 3003 脚本）-> 开代理（仅代理 3003）-> 关代理 -> 拆包
         ResetAddonList();
-        Assert.True(bundler.BuildBundles(_install, false).Success);
+        Assert.True(bundler.BuildBundles(_install, false, cancellationToken: TestContext.Current.CancellationToken).Success);
         var s3 = staging.EnableAndSync(_install, false);
         Assert.True(s3.Success, s3.Error);
         Assert.Equal(1, s3.StagedCount);
@@ -733,7 +733,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
 
         // 顺序 4：合包 -> 开代理 -> 拆包 -> 关代理
         ResetAddonList();
-        Assert.True(bundler.BuildBundles(_install, false).Success);
+        Assert.True(bundler.BuildBundles(_install, false, cancellationToken: TestContext.Current.CancellationToken).Success);
         Assert.True(staging.EnableAndSync(_install, false).Success);
         Assert.True(bundler.RemoveBundles(_install, false).Success);
         Assert.True(staging.DisableAndRestore(_install, false).Success);
@@ -742,7 +742,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         // 顺序 5（扫描与方案身份一致性）：代理开启期间扫描 _lm_3001 挂载 WorkshopId="3001"，且方案解算不双开、关代理后不静默停用
         ResetAddonList();
         Assert.True(staging.EnableAndSync(_install, false).Success);
-        var scan = new ModScanner().Scan(_install);
+        var scan = new ModScanner().Scan(_install, cancellationToken: TestContext.Current.CancellationToken);
         var stagedMod = Assert.Single(scan.Mods, m => string.Equals(m.AddonListKey, "_lm_3001.vpk", StringComparison.OrdinalIgnoreCase));
         var rawWsMod = Assert.Single(scan.Mods, m => string.Equals(m.AddonListKey, @"workshop\3001.vpk", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("3001", stagedMod.WorkshopId);
@@ -820,7 +820,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
             new UTF8Encoding(false));
 
         var bundler = new VpkBundleService(_root);
-        var built = bundler.BuildBundles(_install, requireGameStopped: false);
+        var built = bundler.BuildBundles(_install, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(built.Success, built.Error);
         Assert.Equal(2, built.ConsolidatedModCount); // 仅合并 D 与 E
 
@@ -1103,7 +1103,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         }
 
         var installer = new ModPackInstaller(Path.Combine(_root, "recv-work"));
-        var resTampered = installer.Install(tamperedPack, recvInstall, commit: true, requireGameStopped: false);
+        var resTampered = installer.Install(tamperedPack, recvInstall, commit: true, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(resTampered.Success);
         Assert.Empty(Directory.EnumerateFiles(recvInstall.AddonsRoot, "*.vpk"));
         Assert.Equal(recvOrigAddonList, File.ReadAllBytes(recvInstall.AddonListPath));
@@ -1112,7 +1112,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         var threeItemsBytes = inspectedGood.Manifest!.Items
             .Where(x => x.Members[0].Name != "pack_item_4.vpk")
             .Sum(x => x.Members[0].Bytes);
-        var resCap = installer.Install(goodPack, recvInstall, commit: true, maxBytes: threeItemsBytes + 16, requireGameStopped: false);
+        var resCap = installer.Install(goodPack, recvInstall, commit: true, maxBytes: threeItemsBytes + 16, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(resCap.Success);
         Assert.Empty(Directory.EnumerateFiles(recvInstall.AddonsRoot, "*.vpk"));
         Assert.Equal(recvOrigAddonList, File.ReadAllBytes(recvInstall.AddonListPath));
@@ -1172,7 +1172,7 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         VpkPatchWriter.WriteVpk1(a, new Dictionary<string, byte[]> { ["sound/a.wav"] = "abc"u8.ToArray() });
         VpkPatchWriter.WriteVpk1(b, new Dictionary<string, byte[]> { ["sound/b.wav"] = "def"u8.ToArray() });
         File.WriteAllText(_install.AddonListPath, "\"AddonList\"\n{\n\"aa.vpk\" \"1\"\n\"bb.vpk\" \"1\"\n}\n");
-        var build = service.BuildBundles(_install, false);
+        var build = service.BuildBundles(_install, false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(build.Success, build.Error);
         var before = File.ReadAllBytes(_install.AddonListPath);
         File.Move(b, b + ".bak");
