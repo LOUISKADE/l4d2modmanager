@@ -433,6 +433,11 @@ public sealed partial class MainViewModel
                 }
             }
 
+            if (desired.Count == 0)
+            {
+                ShowToast("没有可以写入的 MOD 条目，请刷新后重试。", "warning");
+                return;
+            }
             var (merge, result) = await Task.Run(() =>
             {
                 var current = new AddonListReader().Read(installation.AddonListPath);
@@ -445,19 +450,40 @@ public sealed partial class MainViewModel
 
             if (result.Success)
             {
-                _targetGuard.RecordLastJournal(installation);
-                LastJournalPath = result.JournalPath;
-                OnPropertyChanged(nameof(CanUndoLastApply));
-                DraftApplied?.Invoke();
-                Activity.Record(ActivityKind.Apply, $"应用启停配置（{merge.ChangeCount} 项变更）");
-                ShowToast(
-                    merge.HasConflicts
-                        ? $"配置已写入（保留了 {merge.ConflictCount} 项游戏内外部改动），可随时撤销。"
-                        : $"配置已安全写入并校验通过（{merge.ChangeCount} 项变更），已创建回滚快照。",
-                    "success");
+                var written = !string.IsNullOrEmpty(result.JournalPath);
+                if (written)
+                {
+                    _targetGuard.RecordLastJournal(installation);
+                    LastJournalPath = result.JournalPath;
+                    Activity.Record(ActivityKind.Apply, $"应用启停配置（{merge.ChangeCount} 项变更）");
+                }
 
+                // 只移除本次已落盘或本来就匹配的草稿。撤销时不能让旧草稿重新套回。
+                var resolved = merge.Decisions
+                    .Where(x => x.Outcome is MergeOutcome.ApplyTarget or MergeOutcome.AlreadyMatches)
+                    .Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var workspace = BuildCurrentWorkspaceSnapshot();
+                var remaining = workspace.DraftOverrides.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+                foreach (var mod in _allMods)
+                {
+                    if (mod.AddonListKey is { } key && resolved.Contains(key) &&
+                        desired.TryGetValue(key, out var submitted) && mod.DraftEnabled == submitted)
+                        remaining.Remove(mod.StableKey);
+                }
+
+                var saved = _workspaceAutoSave.SaveForInstallation(installation.InstallRoot,
+                    workspace with { DraftOverrides = remaining }, explicitUserAction: true);
+                if (remaining.Count == 0) DraftApplied?.Invoke();
                 EndBusy(ref lease);
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+                if (!saved.Succeeded)
+                    ShowToast($"已核对游戏配置，但更新工作区失败：{saved.ErrorMessage}", "warning");
+                else if (remaining.Count > 0)
+                    ShowToast($"本次写入 {merge.ChangeCount} 项，保留 {remaining.Count} 项未解决草稿，请检查外部变更。", "warning");
+                else if (written)
+                    ShowToast($"已应用 {merge.ChangeCount} 项更改，可撤销本次写入。", "success");
+                else
+                    ShowToast("磁盘已与草稿一致，无需写入。", "info");
                 return;
             }
 
@@ -495,7 +521,7 @@ public sealed partial class MainViewModel
 
         try
         {
-            var result = await Task.Run(() => new AddonListApplier(_workDirectory).Revert(journal));
+            var result = await Task.Run(() => new AddonListApplier(_workDirectory).Revert(journal, expectedTargetPath: installation.AddonListPath));
 
             if (result.Success)
             {

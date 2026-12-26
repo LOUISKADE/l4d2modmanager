@@ -201,7 +201,7 @@ public sealed partial class MainViewModel : ObservableObject
         _busyCoordinator = new BusyOperationCoordinator(OnBusyCoordinatorStateChanged);
         _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService());
         _fetchWorkshopMetadata = fetchWorkshopMetadata ?? ((ids, ct) => _workshopClient.FetchAndCacheAsync(ids, ct));
-        _prefetcher = new WorkshopPrefetcher(workDirectory: null, diskSpaceProbe: _diskSpaceProbe);
+        _prefetcher = new WorkshopPrefetcher(workDirectory: _workDirectory, diskSpaceProbe: _diskSpaceProbe);
         _uiSyncContext = SynchronizationContext.Current;
 
         var effectiveDebounce = searchDebounceDelay ??

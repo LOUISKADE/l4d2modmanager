@@ -1,4 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Data;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -553,5 +561,135 @@ public sealed class Phase3ExternalReviewRegressionTests
         public Task SwitchInstallationAsync(GameInstallation? installation, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public void PlayerFlow_navigate_search_toggle_apply_undo_restores_config_and_clears_draft()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var path = env.Installation.AddonListPath;
+                var before = File.ReadAllBytes(path);
+                window.Show();
+                await SelectPage(window, "Mods");
+                Assert.Equal("Mods", vm.ActiveSection);
+                var search = Visuals<TextBox>(window).First(t => t.Name == "SearchBox" && t.IsVisible);
+                search.SetCurrentValue(TextBox.TextProperty, "8100002");
+                search.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var mod = Assert.Single(vm.FilteredMods);
+                var toggle = Visuals<CheckBox>(window).First(c => c.IsVisible && c.DataContext == mod &&
+                    c.GetBindingExpression(ToggleButton.IsCheckedProperty)?.ParentBinding.Path.Path == "DraftEnabled");
+                ((IToggleProvider)new CheckBoxAutomationPeer(toggle)).Toggle();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.True(vm.HasPendingChanges);
+                Assert.Equal(before, File.ReadAllBytes(path));
+                var apply = Visuals<Button>(window).First(b => b.IsVisible && b.Command == vm.ApplyDraftCommand);
+                Assert.True(apply.IsEnabled);
+                ((IInvokeProvider)new ButtonAutomationPeer(apply)).Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                if (vm.ApplyDraftCommand.ExecutionTask is { } writing) await writing;
+                Assert.False(vm.HasPendingChanges);
+                Assert.True(vm.CanUndoLastApply);
+                Assert.NotEqual(before, File.ReadAllBytes(path));
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.Equal(before, File.ReadAllBytes(path));
+                Assert.False(vm.HasPendingChanges);
+                Assert.False(vm.CanUndoLastApply);
+                await vm.RefreshAllAsync();
+                Assert.False(vm.HasPendingChanges);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    private static MainWindow NewHiddenWindow(MainViewModel vm) => new(vm, enableAutoLoad: false, enableTrayIcon: false)
+    {
+        Width = 1360, Height = 820, WindowStartupLocation = WindowStartupLocation.Manual,
+        Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false,
+    };
+
+    private static IEnumerable<T> Visuals<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed) yield return typed;
+            foreach (var desc in Visuals<T>(child)) yield return desc;
+        }
+    }
+
+    private static async Task SelectPage(Window window, string page)
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var radio = Visuals<RadioButton>(window).First(r => r.GroupName == "MainNav" &&
+            r.GetBindingExpression(ToggleButton.IsCheckedProperty)?.ParentBinding.ConverterParameter as string == page);
+        ((ISelectionItemProvider)new RadioButtonAutomationPeer(radio)).Select();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        window.UpdateLayout();
+    }
+
+    [Fact]
+    public void PlayerFlow_responsive_navigation_and_optional_screenshots()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dir = Environment.GetEnvironmentVariable("L4D2MODS_LAYOUT_DIR");
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
+            using var data = scope;
+            var window = NewHiddenWindow(vm);
+            var previousFont = vm.FontScalePercent;
+            var previousLanguage = vm.CurrentLanguage;
+            try
+            {
+                window.Show();
+                foreach (var (wide, high, scale, language) in new[]
+                {
+                    (780,520,140,"zh-CN"), (1024,640,125,"en-US"), (1360,820,100,"zh-CN"),
+                    (780,520,140,"en-US"), (1600,900,110,"zh-CN")
+                })
+                {
+                    if (string.IsNullOrEmpty(dir) && wide != 780) continue;
+                    window.Width = wide;
+                    window.Height = high;
+                    vm.SelectLanguageCommand.Execute(language);
+                    vm.FontScalePercent = scale;
+                    foreach (var section in new[] { "Home", "Mods", "Conflicts", "Profiles", "Diagnostics" })
+                    {
+                        await SelectPage(window, section);
+                        Assert.Equal(section, vm.ActiveSection);
+                        var root = (FrameworkElement)window.Content;
+                        Assert.True(root.ActualWidth > 0 && root.ActualHeight > 0);
+                        if (string.IsNullOrEmpty(dir)) continue;
+                        Directory.CreateDirectory(dir);
+                        var name = $"{wide}-{scale}-{language}-{section}";
+                        await Task.Delay(260);
+                        window.UpdateLayout();
+                        var bitmap = new RenderTargetBitmap(wide, high, 96, 96, PixelFormats.Pbgra32);
+                        bitmap.Render(root);
+                        var encoder = new PngBitmapEncoder();
+                        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                        using var image = File.Create(Path.Combine(dir, name + ".png"));
+                        encoder.Save(image);
+                        var clipped = Visuals<TextBlock>(root).Where(t => t.IsVisible && t.Text.Length > 0
+                            && (t.ActualWidth < 2 || t.ActualHeight < 2 || t.DesiredSize.Width > t.ActualWidth + 8))
+                            .Select(t => t.Text.ReplaceLineEndings(" ")).Distinct();
+                        File.AppendAllText(Path.Combine(dir,"layout.log"), $"{name} {root.ActualWidth}x{root.ActualHeight} | {string.Join(" / ",clipped)}\n");
+                    }
+                }
+            }
+            finally
+            {
+                vm.FontScalePercent = previousFont;
+                vm.SelectLanguageCommand.Execute(previousLanguage);
+                window.Close();
+            }
+        });
     }
 }

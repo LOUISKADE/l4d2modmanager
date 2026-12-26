@@ -113,6 +113,11 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task LaunchGameAsync()
     {
+        if (IsBusy || IsGameRunning)
+        {
+            ShowToast(IsBusy ? "正在处理任务，请稍后再启动游戏。" : "游戏已在运行。", "info");
+            return;
+        }
         if (HasPendingChanges)
         {
             var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
