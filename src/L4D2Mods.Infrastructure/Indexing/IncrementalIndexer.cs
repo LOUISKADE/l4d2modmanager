@@ -277,6 +277,9 @@ public sealed class IncrementalIndexer
                         continue;
                     }
 
+                    // Same size/time does not imply the old resource list is still valid.
+                    // Evict inside the same transaction as the corrected MOD record.
+                    _store.InvalidateEntryCache(installId, group.Key, tx);
                     inspected++;
                     CountParse(verified, ref parseSucceeded, ref parseFailed);
                     updated++;

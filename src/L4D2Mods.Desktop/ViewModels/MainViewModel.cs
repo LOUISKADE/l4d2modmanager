@@ -436,6 +436,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 Installation = installation,
                 DatabasePath = IndexStore.DefaultDatabasePath,
+                BundleWorkDirectory = _workDirectory,
                 CachedWorkshopMetadata = cachedWorkshopMeta,
                 ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
                 VerifyDigests = false,
@@ -618,7 +619,7 @@ public sealed partial class MainViewModel : ObservableObject
                 && File.Exists(Path.Combine(installation.AddonsRoot, ConflictOverrideService.PatchFileName));
             LatestMemoryBudget = scanOutcome.MemoryBudget;
             RefreshMissingOverrideSourceStatus();
-            await RefreshSafehousePluginStateAsync();
+            await RefreshSafehousePluginStateAsync(scanOutcome.BundleStatus);
             UpdateStats();
             _suppressWorkspaceAutoSave = true;
             try

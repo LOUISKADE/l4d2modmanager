@@ -14,6 +14,7 @@ public sealed record CachedVpkEntryData
     public required string StableKey { get; init; }
     public required string StatFingerprint { get; init; }
     public string? AddonInfoRaw { get; init; }
+    public long? CapturedEpoch { get; init; }
     public required IReadOnlyList<VpkEntryRef> Entries { get; init; }
 }
 
@@ -31,6 +32,20 @@ public sealed class IndexStore : IDisposable
     private readonly SqliteConnection? _connection;
     private readonly WriteLock _writeLock;
     private bool _hasSchema;
+    private SqliteCommand? _upsertMod, _clearMembers, _insertMember;
+
+    // IndexStore has a single writer. Keep these three fixed statements on the same connection.
+    private SqliteCommand Reuse(ref SqliteCommand? statement, SqliteTransaction? transaction, string sql)
+    {
+        if (statement is null)
+        {
+            statement = RequireWritableConnection().CreateCommand();
+            statement.CommandText = sql;
+        }
+        statement.Transaction = transaction;
+        statement.Parameters.Clear();
+        return statement;
+    }
 
     /// <param name="requireWriteAccess">
     /// true 时拿不到写锁直接抛异常（探针的 index 就是这么用的）。
@@ -459,28 +474,23 @@ public sealed class IndexStore : IDisposable
         SqliteTransaction? transaction = null,
         bool preserveEnabled = false)
     {
-        var conn = RequireWritableConnection();
-        var deletionEpoch = GetDeletionEpoch(installationId, mod.StableKey);
-        if (deletionEpoch.HasValue && epoch <= deletionEpoch.Value)
-        {
-            return -1;
-        }
-
         var now = DateTimeOffset.UtcNow.ToString("O");
         var tx = transaction;
 
         long modId;
 
-        using (var cmd = conn.CreateCommand())
         {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
+            var cmd = Reuse(ref _upsertMod, tx, """
                 INSERT INTO mods (installation_id, stable_key, source, workshop_id, display_name,
                                   addon_list_key, shape, enabled, preview_path, problem,
                                   entry_count, has_missions, total_bytes, primary_path,
                                   stat_fingerprint, directory_digest, epoch, indexed_utc)
-                VALUES ($inst, $key, $source, $wid, $name, $alk, $shape, $enabled, $preview, $problem,
-                        $entries, $missions, $bytes, $primary, $fp, $digest, $epoch, $now)
+                SELECT $inst, $key, $source, $wid, $name, $alk, $shape, $enabled, $preview, $problem,
+                       $entries, $missions, $bytes, $primary, $fp, $digest, $epoch, $now
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM mod_deletions
+                    WHERE installation_id = $inst AND stable_key = $key AND epoch >= $epoch
+                )
                 ON CONFLICT(installation_id, stable_key) DO UPDATE SET
                     source           = excluded.source,
                     workshop_id      = excluded.workshop_id,
@@ -500,7 +510,7 @@ public sealed class IndexStore : IDisposable
                     indexed_utc      = excluded.indexed_utc
                 WHERE excluded.epoch > mods.epoch
                 RETURNING id;
-                """;
+                """);
             cmd.Parameters.AddWithValue("$inst", installationId);
             cmd.Parameters.AddWithValue("$key", mod.StableKey);
             cmd.Parameters.AddWithValue("$source", mod.Source.ToString());
@@ -530,22 +540,18 @@ public sealed class IndexStore : IDisposable
             modId = Convert.ToInt64(scalar);
         }
 
-        using (var del = conn.CreateCommand())
         {
-            del.Transaction = tx;
-            del.CommandText = "DELETE FROM mod_members WHERE mod_id = $id;";
+            var del = Reuse(ref _clearMembers, tx, "DELETE FROM mod_members WHERE mod_id = $id;");
             del.Parameters.AddWithValue("$id", modId);
             del.ExecuteNonQuery();
         }
 
         foreach (var member in mod.Members)
         {
-            using var ins = conn.CreateCommand();
-            ins.Transaction = tx;
-            ins.CommandText = """
+            var ins = Reuse(ref _insertMember, tx, """
                 INSERT INTO mod_members (mod_id, relative_name, role, bytes, mtime_utc)
                 VALUES ($id, $name, $role, $bytes, $mtime);
-                """;
+                """);
             ins.Parameters.AddWithValue("$id", modId);
             ins.Parameters.AddWithValue("$name", member.RelativeName);
             ins.Parameters.AddWithValue("$role", member.Role);
@@ -653,7 +659,9 @@ public sealed class IndexStore : IDisposable
             return mods;
         }
 
-        var members = LoadMembers(ids.Select(i => i.Id).ToList());
+        var members = limit < 0 && string.IsNullOrWhiteSpace(filter) && source is null && enabled is null
+            ? LoadMembers(null, installationId)
+            : LoadMembers(ids.Select(i => i.Id).ToList(), installationId);
         foreach (var (mod, id) in ids)
         {
             mods.Add(members.TryGetValue(id, out var list)
@@ -665,7 +673,7 @@ public sealed class IndexStore : IDisposable
     }
 
     /// <summary>从 SQLite 读取指定安装目录已缓存的 VPK 条目清单与 addoninfo（只读安全，不触发写入）。</summary>
-    public Dictionary<string, CachedVpkEntryData> LoadVpkEntryCache(long installationId)
+    public Dictionary<string, CachedVpkEntryData> LoadVpkEntryCache(long installationId, bool includeEntries = true)
     {
         var result = new Dictionary<string, CachedVpkEntryData>(StringComparer.Ordinal);
         if (_connection is null || !_hasSchema)
@@ -677,20 +685,26 @@ public sealed class IndexStore : IDisposable
         {
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
-                SELECT stable_key, stat_fingerprint, addon_info_raw, entries_blob
+                SELECT stable_key, stat_fingerprint, addon_info_raw,
+                       CASE WHEN $entries THEN entries_blob END
                 FROM mod_vpk_cache
                 WHERE installation_id = $inst;
                 """;
             cmd.Parameters.AddWithValue("$inst", installationId);
-
+            cmd.Parameters.AddWithValue("$entries", includeEntries);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 var key = reader.GetString(0);
                 var fp = reader.GetString(1);
                 var addonInfo = reader.IsDBNull(2) ? null : reader.GetString(2);
-                var blob = (byte[])reader.GetValue(3);
-                var entries = DecompressEntriesBlob(blob);
+                IReadOnlyList<VpkEntryRef> entries;
+                try { entries = includeEntries ? DecompressEntriesBlob((byte[])reader.GetValue(3)) : []; }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidCastException)
+                {
+                    // 一条损坏记录不影响其他 MOD；当前条目会重新读取并写回。
+                    continue;
+                }
                 result[key] = new CachedVpkEntryData
                 {
                     StableKey = key,
@@ -708,6 +722,16 @@ public sealed class IndexStore : IDisposable
         return result;
     }
 
+    internal void InvalidateEntryCache(long installationId, string stableKey, SqliteTransaction transaction)
+    {
+        using var command = RequireWritableConnection().CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM mod_vpk_cache WHERE installation_id = $inst AND stable_key = $key;";
+        command.Parameters.AddWithValue("$inst", installationId);
+        command.Parameters.AddWithValue("$key", stableKey);
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>批量写入新解析的 VPK 条目清单与 addoninfo 缓存。</summary>
     public void SaveVpkEntryCache(long installationId, IReadOnlyList<CachedVpkEntryData> items)
     {
@@ -718,22 +742,27 @@ public sealed class IndexStore : IDisposable
 
         var conn = RequireWritableConnection();
         using var tx = conn.BeginTransaction();
-        foreach (var item in items)
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = """
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
                 INSERT INTO mod_vpk_cache (installation_id, stable_key, stat_fingerprint, addon_info_raw, entries_blob)
-                VALUES ($inst, $key, $fp, $info, $blob)
+                SELECT $inst, $key, $fp, $info, $blob
+                WHERE $epoch IS NULL OR EXISTS (
+                    SELECT 1 FROM mods WHERE installation_id = $inst AND stable_key = $key
+                        AND epoch = $epoch AND stat_fingerprint = $fp)
                 ON CONFLICT(installation_id, stable_key) DO UPDATE SET
                     stat_fingerprint = excluded.stat_fingerprint,
                     addon_info_raw   = excluded.addon_info_raw,
                     entries_blob     = excluded.entries_blob;
                 """;
+        foreach (var item in items)
+        {
+            cmd.Parameters.Clear();
             cmd.Parameters.AddWithValue("$inst", installationId);
             cmd.Parameters.AddWithValue("$key", item.StableKey);
             cmd.Parameters.AddWithValue("$fp", item.StatFingerprint);
             cmd.Parameters.AddWithValue("$info", (object?)item.AddonInfoRaw ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$epoch", (object?)item.CapturedEpoch ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$blob", CompressEntriesBlob(item.Entries));
             cmd.ExecuteNonQuery();
         }
@@ -830,26 +859,36 @@ public sealed class IndexStore : IDisposable
         };
     }
 
-    private Dictionary<long, List<CachedMember>> LoadMembers(IReadOnlyList<long> modIds)
+    private Dictionary<long, List<CachedMember>> LoadMembers(IReadOnlyList<long>? modIds, long installationId)
     {
         var result = new Dictionary<long, List<CachedMember>>();
-        if (_connection is null || modIds.Count == 0)
+        if (_connection is null || modIds?.Count == 0) return result;
+        if (modIds is null)
         {
-            return result;
+            // The full-library scan can fetch the entire installation with one indexed join.
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT x.mod_id, x.relative_name, x.role, x.bytes, x.mtime_utc
+                FROM mods AS m JOIN mod_members AS x ON x.mod_id = m.id
+                WHERE m.installation_id = $inst;
+                """;
+            cmd.Parameters.AddWithValue("$inst", installationId);
+            ReadMembers(cmd);
+        }
+        else
+        {
+            foreach (var chunk in Chunk(modIds, 400))
+            {
+                using var cmd = _connection.CreateCommand();
+                var placeholders = string.Join(",", chunk.Select((_, i) => $"$p{i}"));
+                cmd.CommandText = $"SELECT mod_id, relative_name, role, bytes, mtime_utc FROM mod_members WHERE mod_id IN ({placeholders});";
+                for (var i = 0; i < chunk.Count; i++) cmd.Parameters.AddWithValue($"$p{i}", chunk[i]);
+                ReadMembers(cmd);
+            }
         }
 
-        // 分批拼 IN，避免参数上限
-        foreach (var chunk in Chunk(modIds, 400))
+        void ReadMembers(SqliteCommand cmd)
         {
-            using var cmd = _connection.CreateCommand();
-            var placeholders = string.Join(",", chunk.Select((_, i) => $"$p{i}"));
-            cmd.CommandText = $"SELECT mod_id, relative_name, role, bytes, mtime_utc FROM mod_members WHERE mod_id IN ({placeholders});";
-
-            for (var i = 0; i < chunk.Count; i++)
-            {
-                cmd.Parameters.AddWithValue($"$p{i}", chunk[i]);
-            }
-
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -946,6 +985,9 @@ public sealed class IndexStore : IDisposable
 
     public void Dispose()
     {
+        _upsertMod?.Dispose();
+        _clearMembers?.Dispose();
+        _insertMember?.Dispose();
         _connection?.Dispose();
         _writeLock.Dispose();
     }

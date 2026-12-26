@@ -4,6 +4,9 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Indexing;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Vpk;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
@@ -118,9 +121,12 @@ public sealed class VpkBundleService
         long maxSingleSourceBytes = DefaultMaxSingleSourceBytes) =>
         AnalyzeEligibleCandidates(installation, maxSingleSourceBytes).Candidates;
 
+    private sealed record IndexedSource(CachedMod Mod, IReadOnlyList<VpkEntryRef> Entries);
+
     private (List<VpkBundleCandidate> Candidates, int SkippedStagedProxyCount, int SkippedPriorityConflictCount) AnalyzeEligibleCandidates(
         GameInstallation installation,
-        long maxSingleSourceBytes, IReadOnlySet<string>? previousSources = null, AddonListDocument? captured = null)
+        long maxSingleSourceBytes, IReadOnlySet<string>? previousSources = null, AddonListDocument? captured = null,
+        IReadOnlyDictionary<string, IndexedSource>? indexed = null)
     {
         var config = captured ?? new AddonListReader().Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
@@ -139,53 +145,47 @@ public sealed class VpkBundleService
             if (!IsSourceKey(entry.Key)) continue;
 
             var fullPath = Path.GetFullPath(Path.Combine(installation.AddonsRoot, entry.Key.Replace('/', '\\')));
-            if (!File.Exists(fullPath)) continue;
-
             var isStagedProxy = LocalStagingService.IsStagedProxyFileName(entry.Key);
-            if (isStagedProxy)
-            {
-                skippedStagedProxy++;
-            }
-
             var isSplitVolume = fullPath.EndsWith("_dir.vpk", StringComparison.OrdinalIgnoreCase);
-            var fi = new FileInfo(fullPath);
-            var withinSizeLimit = fi.Length > 0 && fi.Length <= maxSingleSourceBytes;
-
             try
             {
-                using var pkg = Package.Open(fullPath, StringComparison.OrdinalIgnoreCase);
-                if (pkg.Entries is null) continue;
-
+                long bytes;
                 var entryCount = 0;
                 var allSafe = true;
                 var hasExternalArchive = false;
                 var nonMetaPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                foreach (var (_, list) in pkg.Entries)
+                void AnalyzePath(string? path)
                 {
+                    entryCount++;
+                    var p = (path ?? "").Replace('\\', '/').TrimStart('/');
+                    if (string.IsNullOrEmpty(p)) return;
+                    if (!IsSafeCosmeticBundleEntryPath(p)) allSafe = false;
+                    if (!IsPackageRootMetadata(p.ToLowerInvariant())) nonMetaPaths.Add(p);
+                }
+
+                if (indexed is not null)
+                {
+                    if (!indexed.TryGetValue(entry.NormalizedKey, out var source)) continue;
+                    bytes = source.Mod.TotalBytes;
+                    hasExternalArchive = source.Mod.Shape != ModPackageShape.SingleFile;
+                    foreach (var resource in source.Entries) AnalyzePath(resource.Path);
+                }
+                else
+                {
+                    var fi = new FileInfo(fullPath);
+                    if (!fi.Exists) continue;
+                    bytes = fi.Length;
+                    using var pkg = Package.Open(fullPath, StringComparison.OrdinalIgnoreCase);
+                    if (pkg.Entries is null) continue;
+                    foreach (var (_, list) in pkg.Entries)
                     foreach (var pe in list)
                     {
-                        entryCount++;
-                        if (pe.ArchiveIndex != 0x7FFF)
-                        {
-                            hasExternalArchive = true;
-                            allSafe = false;
-                        }
-
-                        var p = (pe.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                        if (string.IsNullOrEmpty(p)) continue;
-
-                        if (!IsSafeCosmeticBundleEntryPath(p))
-                        {
-                            allSafe = false;
-                        }
-
-                        if (!IsPackageRootMetadata(p))
-                        {
-                            nonMetaPaths.Add(p);
-                        }
+                        if (pe.ArchiveIndex != 0x7FFF) hasExternalArchive = true;
+                        AnalyzePath(pe.GetFullPath());
                     }
                 }
+                if (isStagedProxy) skippedStagedProxy++;
+                var withinSizeLimit = bytes > 0 && bytes <= maxSingleSourceBytes;
 
                 // R-02：跳过本地化硬链接代理 _lm_<id>.vpk（它只是原工坊 VPK 的别名，合包会导致双重代理状态损坏）
                 var eligible = !isStagedProxy
@@ -202,7 +202,7 @@ public sealed class VpkBundleService
                     {
                         AddonListKey = entry.Key,
                         VpkPath = fullPath,
-                        Bytes = fi.Length,
+                        Bytes = bytes,
                         EntryCount = entryCount,
                         PriorityRank = i,
                     }, nonMetaPaths));
@@ -253,10 +253,27 @@ public sealed class VpkBundleService
         return (candidates, skippedStagedProxy, skippedPriorityConflict);
     }
 
-    public VpkBundleStatus InspectStatus(GameInstallation installation)
+    public VpkBundleStatus InspectStatus(GameInstallation installation) =>
+        InspectStatusCore(installation, new AddonListReader().Read(installation.AddonListPath), null);
+
+    /// <summary>Only for the diagnostic panel. A real build always reopens and verifies each source.</summary>
+    internal VpkBundleStatus InspectScanResult(GameInstallation installation, AddonListDocument baseline,
+        IReadOnlyList<CachedMod> mods, IReadOnlyDictionary<string, IReadOnlyList<VpkEntryRef>> entries)
+    {
+        var sources = new Dictionary<string, IndexedSource>(StringComparer.Ordinal);
+        foreach (var mod in mods)
+        {
+            if (mod.Problem is not null || string.IsNullOrWhiteSpace(mod.AddonListKey)
+                || !entries.TryGetValue(mod.StableKey, out var resources)) continue;
+            sources.TryAdd(AddonListDocument.Normalize(mod.AddonListKey), new IndexedSource(mod, resources));
+        }
+        return InspectStatusCore(installation, baseline, sources);
+    }
+
+    private VpkBundleStatus InspectStatusCore(GameInstallation installation, AddonListDocument config,
+        IReadOnlyDictionary<string, IndexedSource>? indexed)
     {
         var manifest = LoadManifest(installation);
-        var config = new AddonListReader().Read(installation.AddonListPath);
 
         if (manifest is not null && manifest.BundleFileNames.Count > 0)
         {
@@ -278,7 +295,7 @@ public sealed class VpkBundleService
             }
         }
 
-        var (candidates, skippedStaged, skippedPriority) = AnalyzeEligibleCandidates(installation, DefaultMaxSingleSourceBytes);
+        var (candidates, skippedStaged, skippedPriority) = AnalyzeEligibleCandidates(installation, DefaultMaxSingleSourceBytes, captured: config, indexed: indexed);
         var totalBytes = candidates.Sum(c => c.Bytes);
         var noteParts = new List<string>();
         if (skippedStaged > 0) noteParts.Add($"已自动排除 {skippedStaged} 个本地硬链接代理");

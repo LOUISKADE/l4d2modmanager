@@ -8,6 +8,7 @@ using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Diagnostics;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Lobby;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Vpk;
 
@@ -20,6 +21,8 @@ public sealed record LibraryScanRequest
 
     /// <summary>索引数据库路径；为 null 时使用 <see cref="IndexStore.DefaultDatabasePath"/>。</summary>
     public string? DatabasePath { get; init; }
+    /// <summary>Set only by the desktop app to derive plugin status without another disk scan.</summary>
+    public string? BundleWorkDirectory { get; init; }
 
     /// <summary>可选工坊元数据缓存，用于在效果/联机/冲突报告中解析更友好的显示名称。</summary>
     public IReadOnlyDictionary<string, WorkshopItemMetadata>? CachedWorkshopMetadata { get; init; }
@@ -71,6 +74,7 @@ public sealed record LibraryScanOutcome
     public IReadOnlyDictionary<string, List<string>> ConflictsByMod { get; init; } = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     public MemoryBudgetReport? MemoryBudget { get; init; }
     public required VpkReaderMetrics VpkMetrics { get; init; }
+    public VpkBundleStatus? BundleStatus { get; init; }
 
     public double DiscoverMs { get; init; }
     public double IndexMs { get; init; }
@@ -189,7 +193,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                     // A1：只读模式严格按当前安装根目录精确查找，绝不回退 existing[0].Id，且零写入
                     matchedInstallId = store.TryFindInstallationId(installation);
                     queriedMods = matchedInstallId.HasValue
-                        ? store.Query(matchedInstallId.Value)
+                        ? store.Query(matchedInstallId.Value, limit: -1)
                         : Array.Empty<CachedMod>();
                     if (matchedInstallId.HasValue)
                     {
@@ -213,8 +217,10 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                         preDiscovered: discovery,
                         preReadAddonList: doc,
                         maxDegreeOfParallelism: effectiveParallelism);
-                    queriedMods = store.Query(installId);
-                    persistedEntryCache = store.LoadVpkEntryCache(installId);
+                    queriedMods = store.Query(installId, limit: -1);
+                    // Full verification already filled the scan session. Fetch only fingerprints,
+                    // not a second copy of every compressed resource directory.
+                    persistedEntryCache = store.LoadVpkEntryCache(installId, includeEntries: !request.VerifyDigests);
                     resolvedDbPath = store.DatabasePath;
                     matchedInstallId = installId;
                     trustedSnapshot = true;
@@ -225,7 +231,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
             // 将 SQLite 中与当前 stat_fingerprint 完全一致的 VPK 目录条目预灌进 scanSession，
             // 使后续效果标注、联机分类与冲突分析在热扫描时实现 0 次物理 VPK 打开。
-            if (persistedEntryCache.Count > 0)
+            if (persistedEntryCache.Count > 0 && (indexReadOnly || !request.VerifyDigests))
             {
                 foreach (var mod in queriedMods)
                 {
@@ -306,6 +312,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                         cacheUpdates.Add(new CachedVpkEntryData
                         {
                             StableKey = mod.StableKey,
+                            CapturedEpoch = mod.Epoch,
                             StatFingerprint = mod.StatFingerprint,
                             AddonInfoRaw = capturedInfo,
                             Entries = capturedEntries,
@@ -354,6 +361,8 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             swLobby.Stop();
 
             var memoryBudget = MemoryBudgetAnalyzer.Analyze(queriedMods, entriesByKey, titleMap);
+            var bundleStatus = request.BundleWorkDirectory is null ? null :
+                new VpkBundleService(request.BundleWorkDirectory).InspectScanResult(installation, doc, queriedMods, entriesByKey);
 
             return new PreConflictState
             {
@@ -373,6 +382,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 EffectsByKey = effects,
                 ScopeReport = scopes,
                 MemoryBudget = memoryBudget,
+                BundleStatus = bundleStatus,
                 DiscoverMs = swDiscover.Elapsed.TotalMilliseconds,
                 IndexMs = swIndex.Elapsed.TotalMilliseconds,
                 EffectMs = swEffects.Elapsed.TotalMilliseconds,
@@ -457,6 +467,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             ConflictReport = conflicts,
             ConflictsByMod = pathsByMod,
             MemoryBudget = preConflict.MemoryBudget,
+            BundleStatus = preConflict.BundleStatus,
             VpkMetrics = scanSession.GetMetrics(),
             DiscoverMs = preConflict.DiscoverMs,
             IndexMs = preConflict.IndexMs,
@@ -487,6 +498,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         public IReadOnlyDictionary<string, ModEffectAnalysis> EffectsByKey { get; init; } = new Dictionary<string, ModEffectAnalysis>(StringComparer.Ordinal);
         public LobbyClassificationReport? ScopeReport { get; init; }
         public MemoryBudgetReport? MemoryBudget { get; init; }
+        public VpkBundleStatus? BundleStatus { get; init; }
         public double DiscoverMs { get; init; }
         public double IndexMs { get; init; }
         public double EffectMs { get; init; }

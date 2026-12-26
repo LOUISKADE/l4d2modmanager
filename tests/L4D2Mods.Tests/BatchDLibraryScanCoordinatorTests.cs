@@ -293,4 +293,59 @@ public sealed class BatchDLibraryScanCoordinatorTests : IDisposable
         cancelCts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelledTask);
     }
+
+    [Fact]
+    public async Task Verified_same_size_and_timestamp_changes_refresh_the_next_warm_entry_cache()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_installA.AddonsRoot, "replace.vpk");
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"replace.vpk\" \"1\"\n}\n");
+        VpkPatchWriter.WriteVpk1(file, new Dictionary<string, byte[]> { ["sound/old.wav"] = "old"u8.ToArray() });
+        var timestamp = File.GetLastWriteTimeUtc(file);
+        var size = new FileInfo(file).Length;
+        var request = new LibraryScanRequest { Installation = _installA, DatabasePath = _dbPath, VerifyDigests = false };
+        var scan = new LibraryScanCoordinator();
+        await scan.ScanAsync(request, ct);
+        VpkPatchWriter.WriteVpk1(file, new Dictionary<string, byte[]> { ["sound/new.wav"] = "new"u8.ToArray() });
+        File.SetLastWriteTimeUtc(file, timestamp);
+        Assert.Equal(size, new FileInfo(file).Length);
+        var verified = await scan.ScanAsync(request with { VerifyDigests = true }, ct);
+        Assert.Equal(1, verified.IndexResult!.DigestMismatched);
+        var warm = await scan.ScanAsync(request, ct);
+        using var store = new IndexStore(_dbPath);
+        store.Initialize();
+        var cached = Assert.Single(store.LoadVpkEntryCache(warm.MatchedInstallationId!.Value)).Value;
+        Assert.Equal("sound/new.wav", Assert.Single(cached.Entries).Path);
+        Assert.Equal(0, warm.VpkMetrics.PhysicalOpens);
+    }
+
+    [Fact]
+    public async Task Bundle_estimate_reuses_snapshot_and_preserves_priority_conflict_exclusions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var (name, paths) in new (string Key, string[] Paths)[]
+        {
+            ("a", ["materials/shared.vtf"]), ("b", ["materials/shared.vtf","scripts/b.txt"]),
+            ("c", ["sound/c.wav"]), ("d", ["sound/d.wav"]), ("_lm_55", ["sound/m.wav"])
+        })
+            VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, name + ".vpk"),
+                paths.ToDictionary(x => x, _ => "sample"u8.ToArray()));
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"a.vpk\" \"1\"\n\"b.vpk\" \"1\"\n\"c.vpk\" \"1\"\n\"d.vpk\" \"1\"\n\"_lm_55.vpk\" \"1\"\n}\n");
+        var service = new L4D2Mods.Infrastructure.Optimization.VpkBundleService(_root);
+        var expected = service.InspectStatus(_installA);
+        Assert.Equal(2, expected.EligibleCandidateCount);
+        var request = new LibraryScanRequest { Installation = _installA, DatabasePath = _dbPath, BundleWorkDirectory = _root, VerifyDigests = false };
+        var scan = new LibraryScanCoordinator();
+        var first = await scan.ScanAsync(request, ct);
+        Assert.Equal(expected, first.BundleStatus);
+        var warm = await scan.ScanAsync(request, ct);
+        Assert.Equal(0, warm.VpkMetrics.PhysicalOpens);
+        Assert.Equal(expected, warm.BundleStatus);
+        using var store = new IndexStore(_dbPath);
+        store.Initialize();
+        var id = warm.MatchedInstallationId!.Value;
+        var sample = store.LoadVpkEntryCache(id).First().Value;
+        store.SaveVpkEntryCache(id, [sample with { CapturedEpoch = -1, Entries = [] }]);
+        Assert.NotEmpty(store.LoadVpkEntryCache(id)[sample.StableKey].Entries);
+    }
 }

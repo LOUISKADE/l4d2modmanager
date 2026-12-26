@@ -145,7 +145,7 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task RefreshSafehousePluginStateAsync()
+    private async Task RefreshSafehousePluginStateAsync(VpkBundleStatus? scannedStatus)
     {
         if (_installation is null)
         {
@@ -165,7 +165,7 @@ public sealed partial class MainViewModel
                 _pluginService.IsVmtFixInstalled(installation),
                 _pluginService.GetCoopFastJoinState(installation),
                 _localStagingService.InspectStatus(installation),
-                _vpkBundleService.InspectStatus(installation)));
+                scannedStatus ?? _vpkBundleService.InspectStatus(installation)));
             if (!ReferenceEquals(installation, _installation)) return;
             IsVmtFixInstalled = vmt;
             CoopFastJoinState = coop;
