@@ -20,8 +20,8 @@ public sealed class UninstallerSafetyTests : IDisposable
         var buildScript = Path.Combine(repoRoot, "src", "L4D2Mods.Uninstaller", "build-uninstaller.ps1");
         var psi = new ProcessStartInfo
         {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{buildScript}\" -OutputExe \"{_builtUninstaller}\" -Version \"1.0.5\" -FileVersion \"1.0.5.0\" -InformationalVersion \"1.0.5+test\"",
+            FileName = "pwsh.exe",
+            Arguments = $"-NoProfile -File \"{buildScript}\" -OutputExe \"{_builtUninstaller}\" -Version \"1.0.5\" -FileVersion \"1.0.5.0\" -InformationalVersion \"1.0.5+test\"",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -239,5 +239,35 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.Equal(5, process.ExitCode);
         Assert.Equal("keep", File.ReadAllText(sentinel));
         Assert.True(File.Exists(app));
+    }
+
+    [Fact]
+    public void Dry_run_redirects_paths_as_utf8_and_modifies_nothing()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "安全屋 & Québec ギリシャ Δ")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(dir, "portable_data")).FullName;
+        var profile = Path.Combine(data, "profiles.json");
+        var exe = Path.Combine(dir, "Uninstall.exe");
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        File.Copy(_builtUninstaller, exe);
+        File.WriteAllText(app, "fixture");
+        File.WriteAllText(profile, "saved");
+        var start = new ProcessStartInfo(exe, "--dry-run --silent --purge-data")
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, StandardOutputEncoding = new UTF8Encoding(false, true),
+            WorkingDirectory = dir,
+        };
+        start.Environment.Remove("L4D2MODS_DATA_DIR");
+        using var proc = Process.Start(start)!;
+        var result = proc.StandardOutput.ReadToEnd();
+        Assert.True(proc.WaitForExit(15000));
+        Assert.Equal(0, proc.ExitCode);
+        Assert.Contains("INSTALL_DIR=" + dir, result);
+        Assert.Contains("LOCAL_DATA_DIR=" + data, result);
+        Assert.Contains("DATA_DIR_MODE=portable", result);
+        Assert.Equal("saved", File.ReadAllText(profile));
+        Assert.Equal("fixture", File.ReadAllText(app));
+        Assert.True(File.Exists(exe));
     }
 }

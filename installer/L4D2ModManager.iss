@@ -34,7 +34,8 @@ AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#RawFileVer}
 VersionInfoProductName={#MyAppDisplayName}
 VersionInfoProductVersion={#RawFileVer}
-VersionInfoProductTextVersion={#MyAppProductVersion}
+; The full git suffix exceeds the 50-character product-text field. The installed app retains the full commit.
+VersionInfoProductTextVersion={#MyAppVersion}
 DefaultDirName={autopf}\L4D2ModManager
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes

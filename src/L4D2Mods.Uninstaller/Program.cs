@@ -104,17 +104,22 @@ namespace L4D2Mods.Uninstaller
 
             if (dryRun)
             {
-                Console.WriteLine("MODE=" + (isVerifiedInnoSetup ? "InnoSetup" : (hasInnoFiles ? "InnoRefused" : "Portable")));
-                Console.WriteLine("INSTALL_DIR=" + installDir);
-                Console.WriteLine("TARGET_FILES=" + string.Join(";", targetFiles.ToArray()));
-                Console.WriteLine("UNRELATED_FILES_PRESERVED=" + unrelatedFileCount);
-                Console.WriteLine("UNRELATED_DIRS_PRESERVED=" + unrelatedDirCount);
-                Console.WriteLine("DATA_DIR_MODE=" + dataDirMode);
-                Console.WriteLine("LOCAL_DATA_DIR=" + (activeDataDir ?? string.Empty));
-                Console.WriteLine("PURGE_DATA=" + purgeData);
-                if (!string.IsNullOrEmpty(innoVerifyError))
+                // A redirected WinExe stream otherwise uses the system code page, losing
+                // non-ANSI filenames and disagreeing with ReportError's UTF-8 output.
+                using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
                 {
-                    Console.WriteLine("INNO_REFUSE_REASON=" + innoVerifyError);
+                    output.WriteLine("MODE=" + (isVerifiedInnoSetup ? "InnoSetup" : (hasInnoFiles ? "InnoRefused" : "Portable")));
+                    output.WriteLine("INSTALL_DIR=" + installDir);
+                    output.WriteLine("TARGET_FILES=" + string.Join(";", targetFiles.ToArray()));
+                    output.WriteLine("UNRELATED_FILES_PRESERVED=" + unrelatedFileCount);
+                    output.WriteLine("UNRELATED_DIRS_PRESERVED=" + unrelatedDirCount);
+                    output.WriteLine("DATA_DIR_MODE=" + dataDirMode);
+                    output.WriteLine("LOCAL_DATA_DIR=" + (activeDataDir ?? string.Empty));
+                    output.WriteLine("PURGE_DATA=" + purgeData);
+                    if (!string.IsNullOrEmpty(innoVerifyError))
+                    {
+                        output.WriteLine("INNO_REFUSE_REASON=" + innoVerifyError);
+                    }
                 }
                 return hasInnoFiles && !isVerifiedInnoSetup ? 8 : 0;
             }
