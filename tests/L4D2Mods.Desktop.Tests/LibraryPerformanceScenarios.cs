@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Threading;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Desktop.ViewModels;
@@ -157,6 +158,91 @@ public sealed class LibraryPerformanceScenarios
             if (!string.IsNullOrWhiteSpace(csv))
                 File.AppendAllText(csv, string.Create(CultureInfo.InvariantCulture,
                     $"{count},{run},{load:F2},{filter:F2},{scroll:F2},{warm:F2},{first.IndexMs:F2},{last.IndexMs:F2},{last.UiCommitMs:F2},{last.PhysicalVpkOpens},{proc.WorkingSet64/1048576d:F2},{proc.PeakWorkingSet64/1048576d:F2}\n"));
+        }
+        finally { window.Close(); }
+    }
+
+    /// <summary>
+    /// Measure queued wheel input until the dispatcher is idle. This includes layout
+    /// and UI work, not GPU presentation, and never moves the user's pointer.
+    /// </summary>
+    [Fact]
+    public void Continuous_wheel_scroll_recycles_rows_and_keeps_the_draft()
+    {
+        var path = System.Environment.GetEnvironmentVariable("L4D2MODS_SCROLL_CSV");
+        var detailed = !string.IsNullOrWhiteSpace(path);
+        using var output = detailed ? new StreamWriter(new FileStream(path!, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) : null;
+        output?.WriteLine("mods,run,step,direction,idle_ms,ui_allocated_kib,realized,offset");
+        foreach (var count in detailed ? new[] { 100, 500, 2000 } : new[] { 100 })
+        {
+            for (var run = 1; run <= (detailed ? 3 : 1); run++)
+            {
+                TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+                StaTestRunner.Run(() =>
+                {
+                    var task = MeasureScrollAsync(count, run, output);
+                    var frame = new DispatcherFrame();
+                    _ = task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+                    Dispatcher.PushFrame(frame);
+                    task.GetAwaiter().GetResult();
+                });
+                output?.Flush();
+            }
+        }
+    }
+
+    private static async Task MeasureScrollAsync(int count, int run, StreamWriter? output)
+    {
+        var (vm, scope) = MainViewModel.CreateDemoViewModel(count);
+        using var data = scope;
+        vm.ActiveSection = "Mods";
+        var window = new MainWindow(vm, false, false)
+        {
+            Width = 1366, Height = 768, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false,
+        };
+        try
+        {
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var selected = vm.SelectedMod;
+            var pending = vm.PendingChangeCount;
+            var list = Find<ListBox>(window, "ModListBox")!;
+            var scroller = Find<ScrollViewer>(list)!;
+            var panel = Find<VirtualizingStackPanel>(list)!;
+            Assert.Equal(count, list.Items.Count);
+            Assert.True(scroller.ScrollableHeight > 0);
+            Assert.True(VirtualizingPanel.GetIsVirtualizing(list));
+            Assert.Equal(VirtualizationMode.Recycling, VirtualizingPanel.GetVirtualizationMode(list));
+            scroller.ScrollToVerticalOffset(scroller.ScrollableHeight * .35);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var steps = output is null ? 6 : 36;
+            var moved = 0;
+            for (var i = 0; i < steps * 2; i++)
+            {
+                TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+                var prior = scroller.VerticalOffset;
+                var delta = i < steps ? -120 : 120;
+                var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, System.Environment.TickCount, delta)
+                {
+                    RoutedEvent = UIElement.MouseWheelEvent,
+                    Source = scroller,
+                };
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                var tick = Stopwatch.GetTimestamp();
+                scroller.RaiseEvent(args);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var elapsed = Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
+                var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                var realized = VisualTreeHelper.GetChildrenCount(panel);
+                Assert.InRange(realized, 1, count - 1);
+                if (Math.Abs(prior - scroller.VerticalOffset) > 0.5) moved++;
+                output?.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"{count},{run},{i+1},{delta},{elapsed:F3},{allocated/1024d:F1},{realized},{scroller.VerticalOffset:F2}"));
+            }
+            Assert.True(moved >= 2, "Wheel events must move the list in both directions.");
+            Assert.Same(selected, vm.SelectedMod);
+            Assert.Equal(pending, vm.PendingChangeCount);
         }
         finally { window.Close(); }
     }

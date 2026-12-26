@@ -151,10 +151,10 @@
                                     CornerRadius="{DynamicResource Theme.Radius.Switch}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
-                            <Path Width="9" Height="9" Margin="4,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                            <Path x:Name="CheckSymbol" Width="9" Height="9" Margin="4,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                                   Data="{StaticResource Icon.Check}" Stroke="{DynamicResource Brush.Text.OnAccent}" Stretch="Uniform"
                                   StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  IsHitTestVisible="False" Opacity="{Binding Opacity, ElementName=OnTrack}" />
+                                  IsHitTestVisible="False" Opacity="0" />
                             <Border x:Name="Thumb"
                                     Width="13"
                                     Height="13"
@@ -165,11 +165,7 @@
                                     Background="{DynamicResource Brush.Text.Secondary}"
                                     BorderBrush="{DynamicResource Brush.Chrome.BevelLight}"
                                     BorderThickness="{DynamicResource Theme.Bevel.LightThickness}"
-                                    IsHitTestVisible="False">
-                                <Border.RenderTransform>
-                                    <TranslateTransform X="0" />
-                                </Border.RenderTransform>
-                            </Border>
+                                    IsHitTestVisible="False" />
                         </Grid>
                         <ContentPresenter Margin="8,0,0,0"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -179,40 +175,17 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="OffTrack" Property="BorderBrush" Value="{DynamicResource Brush.Focus.Ring}" />
                         </Trigger>
+                        <!-- Recycled containers must immediately display their new value.
+                             A checked transition here also animates binds during fast scrolling. -->
                         <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="OnTrack" Property="Opacity" Value="1" />
+                            <Setter TargetName="CheckSymbol" Property="Opacity" Value="1" />
                             <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource Brush.Text.OnAccent}" />
-                            <Trigger.EnterActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="OnTrack"
-                                                         Storyboard.TargetProperty="Opacity"
-                                                         To="1"
-                                                         Duration="{StaticResource Motion.Base}"
-                                                         EasingFunction="{StaticResource Ease.Out}" />
-                                        <DoubleAnimation Storyboard.TargetName="Thumb"
-                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                                                         To="13"
-                                                         Duration="{StaticResource Motion.Base}"
-                                                         EasingFunction="{StaticResource Ease.Out}" />
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.EnterActions>
-                            <Trigger.ExitActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <DoubleAnimation Storyboard.TargetName="OnTrack"
-                                                         Storyboard.TargetProperty="Opacity"
-                                                         To="0"
-                                                         Duration="{StaticResource Motion.Base}"
-                                                         EasingFunction="{StaticResource Ease.Out}" />
-                                        <DoubleAnimation Storyboard.TargetName="Thumb"
-                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
-                                                         To="0"
-                                                         Duration="{StaticResource Motion.Base}"
-                                                         EasingFunction="{StaticResource Ease.Out}" />
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.ExitActions>
+                            <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                            <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Thumb" Property="Width" Value="15" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.4" />
