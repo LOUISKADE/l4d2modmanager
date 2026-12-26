@@ -61,6 +61,13 @@ public sealed partial class MixCellViewModel : ObservableObject
         }
     }
 
+    public string CompactStatus => IsQueued || IsApplying ? StatusText
+        : HasWarning ? Loc.Pick("来源异常", "Check source")
+        : IsWinner ? Loc.Pick("已采用", "Selected")
+        : IsProviderDisabledDraft ? Loc.Pick("待停用", "Disabled")
+        : Loc.Pick("选用", "Use");
+    public string AccessibleChoice => $"{CategoryLabel} · {ProviderDisplayName} · {StatusText}";
+
     public Tone CellTone
     {
         get
@@ -78,6 +85,8 @@ public sealed partial class MixCellViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanSelect));
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CompactStatus));
+        OnPropertyChanged(nameof(AccessibleChoice));
         OnPropertyChanged(nameof(CellTone));
     }
 
@@ -85,6 +94,8 @@ public sealed partial class MixCellViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanSelect));
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CompactStatus));
+        OnPropertyChanged(nameof(AccessibleChoice));
         OnPropertyChanged(nameof(CellTone));
     }
 }

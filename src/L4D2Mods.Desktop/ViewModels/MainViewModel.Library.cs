@@ -23,6 +23,26 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _onlyUnlisted;
     [ObservableProperty] private bool _isLibraryDrawerOpen = true;
 
+    public string LibraryEmptyTitle => !HasInstallation
+        ? Loc.Pick("还没有定位游戏目录", "Choose the game folder first")
+        : TotalModCount == 0 ? FirstLoadoutTitle : Loc.Get("Str.Lib.EmptyTitle");
+    public string LibraryEmptyHint => !HasInstallation
+        ? Loc.Get("Str.Home.ChooseHelp")
+        : TotalModCount == 0 ? FirstLoadoutHint : Loc.Get("Str.Lib.EmptyDesc");
+    public string LibraryEmptyActionText => !HasInstallation
+        ? Loc.Get("Str.Home.ChooseFolder")
+        : TotalModCount == 0 ? Loc.Pick("重新扫描", "Rescan") : Loc.Get("Str.Lib.ClearFilters");
+    public System.Windows.Input.ICommand LibraryEmptyAction => !HasInstallation
+        ? ChooseGameFolderCommand : TotalModCount == 0 ? RefreshAllCommand : ClearFiltersCommand;
+    private void NotifyLibraryZeroState()
+    {
+        OnPropertyChanged(nameof(LibraryCountText));
+        OnPropertyChanged(nameof(LibraryEmptyTitle));
+        OnPropertyChanged(nameof(LibraryEmptyHint));
+        OnPropertyChanged(nameof(LibraryEmptyActionText));
+        OnPropertyChanged(nameof(LibraryEmptyAction));
+    }
+
     public bool HasSelectedMod => SelectedMod is not null;
     public bool HasFilteredMods => FilteredMods.Count > 0;
     public int FilteredModCount => FilteredMods.Count;
@@ -391,6 +411,17 @@ public sealed partial class MainViewModel
         if (_suppressFilterRefresh) return;
         _modSearchDebouncer.CancelPending();
         ApplyFilter();
+    }
+
+    [RelayCommand]
+    private void StageUnreadableModOff(ModItemViewModel? item)
+    {
+        if (item is null || IsBusy || !item.ShowDangerProblemBanner || !_allMods.Contains(item) || !item.DraftEnabled)
+            return;
+        if (!_targetGuard.ValidateReadOnlyView("添加到停用草稿").Allowed) return;
+        item.DraftEnabled = false;
+        ShowToast(Loc.Pick("已加入停用草稿。尚未写入游戏，原文件保留。",
+            "Marked for disabling. The original file and game settings are unchanged."), "info");
     }
 
     [RelayCommand] private void SetSourceFilter(string value) => SourceFilter = value;

@@ -431,4 +431,14 @@
     <sys:String x:Key="Str.Lib.BackToList">返回列表 Esc</sys:String>
     <sys:String x:Key="Str.Lib.ReviewSync">查看待处理更新</sys:String>
     <sys:String x:Key="Str.Lib.HideSync">收起更新列表</sys:String>
+    <sys:String x:Key="Str.Conflicts.BackSubjects">返回对象  F6</sys:String>
+    <sys:String x:Key="Str.Home.ChooseHelp">选择包含 left4dead2.exe 的 Left 4 Dead 2 文件夹。首次扫描只读取游戏文件，改动会先放在草稿里。</sys:String>
+    <sys:String x:Key="Str.Home.ChooseFolder">选择游戏目录</sys:String>
+    <sys:String x:Key="Str.Home.FindAgain">重新自动查找</sys:String>
+    <sys:String x:Key="Str.Home.WhereTitle">在 Steam 里找到游戏目录</sys:String>
+    <sys:String x:Key="Str.Home.WhereTip">打开 Steam 库，右键求生之路 2，选择“管理 → 浏览本地文件”。在上方选择打开的文件夹。</sys:String>
+    <sys:String x:Key="Str.Home.ReviewFiles">查看异常</sys:String>
+    <sys:String x:Key="Str.Diag.QuickPlugins">插件设置</sys:String>
+    <sys:String x:Key="Str.Lib.CheckFile">文件需要核对</sys:String>
+    <sys:String x:Key="Str.Lib.StageOff">在草稿中停用</sys:String>
 </ResourceDictionary>

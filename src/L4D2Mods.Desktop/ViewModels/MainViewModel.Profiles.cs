@@ -42,6 +42,24 @@ public sealed partial class MainViewModel
             : $"切换方案「{PendingProfile.Name}」";
 
     public bool HasNoProfiles => ProfileCards.Count == 0;
+    public bool CanCreateLoadout => HasTrustedSnapshot && TotalModCount > 0;
+    public bool ShowSavedLoadoutActions => CanCreateLoadout && !HasNoProfiles;
+    public bool ShowFirstLoadout => HasInstallation && HasNoProfiles;
+    public bool HasLibraryIssues => HasTrustedSnapshot && BrokenModCount > 0;
+    public string LibraryIssueSummary => Loc.Pick(
+        $"{BrokenModCount} 项 MOD 需要核对。扫描未能完整读取文件。",
+        $"{BrokenModCount} {(BrokenModCount == 1 ? "mod needs" : "mods need")} review. Some files could not be read completely.");
+    public string FirstLoadoutTitle => CanCreateLoadout ? Loc.Pick("保存第一套方案", "Save your first loadout")
+        : !HasTrustedSnapshot ? Loc.Pick("等待可用的本机索引", "Waiting for the local index")
+        : Loc.Pick("这个目录里还没有 MOD", "No mods here yet");
+    public string FirstLoadoutHint => CanCreateLoadout
+        ? Loc.Pick("把当前启用的组合保存下来。以后换地图或和朋友联机，随时可以预览差异再切回。",
+            "Save the current selection so you can compare and restore it after changing maps or playing with friends.")
+        : !HasTrustedSnapshot ? Loc.Pick("等另一个实例完成扫描后重试，或在诊断页核对目录。", "Retry when the other scan ends or check your folder in Diagnostics.")
+        : Loc.Pick("在游戏中下载工坊内容，或将本地 VPK 放入 left4dead2\\addons 后刷新。", "Download Workshop files in the game or add local VPKs to left4dead2\\addons, then refresh.");
+    public string FirstLoadoutActionText => CanCreateLoadout ? Loc.Pick("保存当前组合", "Save current selection") : Loc.Pick("重新扫描", "Rescan");
+    public System.Windows.Input.ICommand FirstLoadoutAction => CanCreateLoadout ? QuickSnapshotCurrentProfileCommand : RefreshAllCommand;
+
 
     // ==================== HOME HERO & RAIL COMPUTED METRICS (v3.0 §4.1) ====================
     public string HeroProfileTitle
@@ -71,7 +89,8 @@ public sealed partial class MainViewModel
 
             return HasInstallation
                 ? Loc.Pick("当前自定义配置", "Custom Active Setup")
-                : Loc.Pick("等待定位游戏目录", "Locating L4D2 Installation");
+                : IsBusy ? Loc.Pick("正在查找游戏…", "Looking for the game…")
+                : Loc.Pick("定位游戏目录", "Locate your game");
         }
     }
 
@@ -123,6 +142,15 @@ public sealed partial class MainViewModel
 
     private void NotifyHomeHeroPropertiesChanged()
     {
+        OnPropertyChanged(nameof(CanCreateLoadout));
+        OnPropertyChanged(nameof(ShowSavedLoadoutActions));
+        OnPropertyChanged(nameof(ShowFirstLoadout));
+        OnPropertyChanged(nameof(FirstLoadoutTitle));
+        OnPropertyChanged(nameof(FirstLoadoutHint));
+        OnPropertyChanged(nameof(FirstLoadoutActionText));
+        OnPropertyChanged(nameof(FirstLoadoutAction));
+        OnPropertyChanged(nameof(HasLibraryIssues));
+        OnPropertyChanged(nameof(LibraryIssueSummary));
         OnPropertyChanged(nameof(EnabledComparison));
         OnPropertyChanged(nameof(EnabledComparisonCaption));
         OnPropertyChanged(nameof(ConflictCountCaption));

@@ -431,4 +431,14 @@
     <sys:String x:Key="Str.Lib.BackToList">Back to list  Esc</sys:String>
     <sys:String x:Key="Str.Lib.ReviewSync">Review pending updates</sys:String>
     <sys:String x:Key="Str.Lib.HideSync">Hide pending updates</sys:String>
+    <sys:String x:Key="Str.Conflicts.BackSubjects">Back to targets  F6</sys:String>
+    <sys:String x:Key="Str.Home.ChooseHelp">Choose the Left 4 Dead 2 folder containing left4dead2.exe. Scanning leaves game files unchanged. Review changes in your draft before applying them.</sys:String>
+    <sys:String x:Key="Str.Home.ChooseFolder">Choose game folder</sys:String>
+    <sys:String x:Key="Str.Home.FindAgain">Detect again</sys:String>
+    <sys:String x:Key="Str.Home.WhereTitle">Find the folder in Steam</sys:String>
+    <sys:String x:Key="Str.Home.WhereTip">In your Steam library, right-click Left 4 Dead 2 and choose Manage → Browse local files. Select that folder above.</sys:String>
+    <sys:String x:Key="Str.Home.ReviewFiles">Review files</sys:String>
+    <sys:String x:Key="Str.Diag.QuickPlugins">Plugin settings</sys:String>
+    <sys:String x:Key="Str.Lib.CheckFile">Check this file</sys:String>
+    <sys:String x:Key="Str.Lib.StageOff">Disable in draft</sys:String>
 </ResourceDictionary>

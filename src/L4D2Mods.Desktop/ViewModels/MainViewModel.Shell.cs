@@ -68,6 +68,7 @@ public sealed partial class MainViewModel
     partial void OnIsBusyChanged(bool value)
     {
         OnPropertyChanged(nameof(IsNotBusy));
+        if (!HasInstallation) OnPropertyChanged(nameof(HeroProfileTitle));
         OnPropertyChanged(nameof(CanExportNow));
     }
 
@@ -145,6 +146,7 @@ public sealed partial class MainViewModel
 
     public bool StackHomeMetrics => _viewportWidth < 1120 ||
         _viewportWidth - NavRailWidth.Value - 96 < 4 * 172 * FontScaleService.CurrentScale;
+    public double HorizonWidth => Math.Clamp(Math.Round((_viewportWidth - NavRailWidth.Value - 86) * 0.44), 330, 540);
     public int HomeMetricsColumns => StackHomeMetrics ? 2 : 4;
 
     public double ProfileCardWidth
@@ -250,6 +252,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(TitleBarHeight));
         OnPropertyChanged(nameof(NavRailWidth));
         OnPropertyChanged(nameof(ShowLibraryControls));
+        OnPropertyChanged(nameof(HorizonWidth));
         OnPropertyChanged(nameof(StackHomeMetrics));
         OnPropertyChanged(nameof(HomeMetricsColumns));
         OnPropertyChanged(nameof(ProfileCardWidth));
@@ -258,6 +261,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ConflictRailWidth));
         OnPropertyChanged(nameof(ConflictMatrixCategoryWidth));
         OnPropertyChanged(nameof(ConflictMatrixColumnWidth));
+        OnPropertyChanged(nameof(UseStackedMixChoices));
         OnPropertyChanged(nameof(ShareSidePanelWidth));
     }
 
@@ -279,6 +283,28 @@ public sealed partial class MainViewModel
     public bool IsEnglishUi => LocalizationService.IsEnglish;
     public string OpenConflictsCompactText => Loc.Pick($"{ConflictPathCount} 待处理", $"{ConflictPathCount} open");
     public string RemoteUpdatesBadgeText => Loc.Pick($"{RemoteUpdateCount} 项可更新", $"{RemoteUpdateCount} updates");
+
+    private void ViewFilteredLibrary(string status, string scope = "All")
+    {
+        ClearFilters();
+        StatusFilter = status;
+        ScopeFilter = scope;
+        if (IsCompactWindow) IsLibraryDrawerOpen = false;
+        ActiveSection = "Mods";
+    }
+
+    [RelayCommand] private void ViewEnabledMods() => ViewFilteredLibrary("Enabled");
+    [RelayCommand] private void ViewLobbyMods() => ViewFilteredLibrary("Enabled", "all");
+    [RelayCommand] private void ViewProblemMods() => ViewFilteredLibrary("Broken");
+
+    [RelayCommand]
+    private void ViewOpenConflicts()
+    {
+        ConflictSearchText = string.Empty;
+        ConflictSubjectFilter = "Open";
+        _conflictSearchDebouncer.FlushNow();
+        ActiveSection = "Conflicts";
+    }
 
     [RelayCommand]
     private void ViewWorkshopUpdates()
@@ -314,6 +340,7 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        NotifyLibraryZeroState();
         OnPropertyChanged(nameof(DisplayGameStatus));
         OnPropertyChanged(nameof(IsEnglishUi));
         OnPropertyChanged(nameof(LastImportReceipt));
@@ -531,12 +558,18 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(RemoteUpdatesBadgeText));
                 break;
 
-            case nameof(EnabledModCount):
+            case nameof(HasTrustedSnapshot):
+            case nameof(HasInstallation):
             case nameof(TotalModCount):
+                NotifyLibraryZeroState();
+                OnPropertyChanged(nameof(CanLaunchGame));
+                NotifyHomeHeroPropertiesChanged();
+                break;
+            case nameof(BrokenModCount):
+            case nameof(EnabledModCount):
             case nameof(IsVmtFixInstalled):
             case nameof(CoopFastJoinState):
             case nameof(ActiveProfileId):
-            case nameof(HasInstallation):
                 OnPropertyChanged(nameof(CanLaunchGame));
                 NotifyHomeHeroPropertiesChanged();
                 break;

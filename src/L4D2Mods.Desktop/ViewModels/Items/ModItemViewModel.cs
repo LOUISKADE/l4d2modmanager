@@ -178,6 +178,21 @@ public sealed partial class ModItemViewModel : ObservableObject
     public bool HasEffectiveProblem => HasProblem && !IsWhitelistedNonVpk;
 
     public bool ShowDangerProblemBanner => HasProblem && !IsNonVpkArchive;
+    public string ProblemGuidance
+    {
+        get
+        {
+            if (Mod.TotalBytes is >= 0 and < 64)
+                return Loc.Pick($"文件只有 {Mod.TotalBytes} 字节，可能是占位内容。先核对来源和下载状态，再决定是否停用。",
+                    $"Only {Mod.TotalBytes} bytes. This may be a placeholder. Review the source and download status before disabling it.");
+            if (PrimaryPath?.EndsWith("_dir.vpk", StringComparison.OrdinalIgnoreCase) == true ||
+                CleanProblemText.Contains("分卷", StringComparison.Ordinal))
+                return Loc.Pick("核对同名的 _dir.vpk 和全部分卷是否在同一目录，再复核索引。",
+                    "Check the directory VPK and its numbered volumes are together, then recheck the index.");
+            return Loc.Pick("请先核对来源、文件是否下载完整和读取权限，再复核索引。",
+                "Check the source, download status and file access, then recheck the index.");
+        }
+    }
 
     public bool ShowNonVpkInfoBanner => IsNonVpkArchive;
 
@@ -309,6 +324,7 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public void RefreshLocalizedLabels()
     {
+        OnPropertyChanged(nameof(ProblemGuidance));
         OnPropertyChanged(nameof(EffectSubtitle));
         OnPropertyChanged(nameof(NonVpkWhitelistButtonText));
         OnPropertyChanged(nameof(NonVpkListBadgeText));

@@ -21,6 +21,9 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         if (!string.IsNullOrEmpty(directory)) await Task.Delay(380);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
+        var viewModel = (MainViewModel)window.DataContext;
+        Assert.Equal((double)FontScaleService.ComputeMetrics(viewModel.FontScalePercent).Body,
+            (double)Application.Current.Resources["FontSize.Body"]);
         if (string.IsNullOrEmpty(directory)) return;
         var root = (FrameworkElement)window.Content;
         Directory.CreateDirectory(directory);
@@ -57,14 +60,16 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 window.Width = 780;
                 window.Height = 520;
                 window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 vm.SelectLanguageCommand.Execute("en-US");
-                vm.FontScalePercent = 140;
+                vm.FontScaleService.Apply(140, persist: false);
+                Assert.Equal(18d, (double)Application.Current.Resources["FontSize.Body"]);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 await inspect(window, vm);
             }
             finally
             {
-                vm.FontScalePercent = previousFont;
+                vm.FontScaleService.Apply(previousFont, persist: false);
                 vm.SelectLanguageCommand.Execute(previousLanguage);
                 window.Close();
             }
@@ -130,12 +135,17 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             Assert.True(window.TryNavigateWorkspace(Key.F6, ModifierKeys.None));
             await CaptureCaseAsync(window, "matrix");
             var matrix = Visuals<Grid>(window).Single(g => g.Name == "MatrixPane");
-            var content = Visuals<ScrollViewer>(matrix).First(x => x.IsVisible &&
-                x.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto);
+            Assert.True(vm.UseStackedMixChoices);
+            var content = Visuals<ContentControl>(matrix).Single(x => x.Name == "StackedChoices" && x.IsVisible);
             var scroll = Visuals<ScrollViewer>(window).First(x => x.IsVisible && x.Name == "WorkspaceScroll");
             var pos = content.TranslatePoint(new Point(), scroll);
             Assert.True(pos.Y >= -2 && pos.Y < scroll.ViewportHeight - 150,
                 $"Matrix y={pos.Y} viewport={scroll.ViewportHeight}");
+            var choice = Visuals<RadioButton>(content).First(b => b.IsVisible && b.DataContext is MixCellViewModel { CanSelect: true });
+            var button = choice.TranslatePoint(new Point(), scroll);
+            Assert.True(button.Y >= 0 && button.Y + choice.ActualHeight <= scroll.ViewportHeight,
+                $"First selectable provider y={button.Y} height={choice.ActualHeight}");
+            Assert.InRange(button.X + choice.ActualWidth, 1, scroll.ViewportWidth + 1);
             Assert.True(window.TryNavigateWorkspace(Key.F6, ModifierKeys.None));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Assert.True(scroll.VerticalOffset <= 1);
@@ -171,6 +181,87 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.Equal(ConfirmResult.Cancel, await task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
             }
             finally { if (vm.Confirm.IsOpen) vm.Confirm.CancelCommand.Execute(null); }
+        });
+    }
+
+    [Fact]
+    public void Home_metrics_open_the_counted_items_and_problem_actions_stay_in_the_draft()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
+            using var data = scope;
+            var w = NewHiddenWindow(vm);
+            try
+            {
+                w.Show();
+                await SelectPage(w, "Home");
+                await CaptureCaseAsync(w, "dashboard");
+                var before = File.ReadAllBytes(scope.Installation.AddonListPath);
+                var bad = vm.FilteredMods.First(m => m.ShowDangerProblemBanner);
+                vm.SearchText = "no result";
+                vm.OnlyModified = true;
+                vm.ViewEnabledModsCommand.Execute(null);
+                Assert.Equal(vm.EnabledModCount, vm.FilteredModCount);
+                vm.ViewLobbyModsCommand.Execute(null);
+                Assert.Equal(vm.LobbyAllModCount, vm.FilteredModCount);
+                Assert.All(vm.FilteredMods, m => Assert.True(m.DraftEnabled && m.ScopeCode == "all"));
+                await SelectPage(w, "Home");
+                var review = Visuals<Button>(w).Single(b => b.Command == vm.ViewProblemModsCommand && b.IsVisible);
+                ((IInvokeProvider)new ButtonAutomationPeer(review)).Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Same(bad, vm.SelectedMod);
+                Assert.Equal(vm.BrokenModCount, vm.FilteredModCount);
+                Assert.True(bad.DraftEnabled);
+                await CaptureCaseAsync(w, "review-files");
+                var stage = Visuals<Button>(w).Single(b => b.Command == vm.StageUnreadableModOffCommand && b.IsVisible);
+                ((IInvokeProvider)new ButtonAutomationPeer(stage)).Invoke();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.False(bad.DraftEnabled);
+                Assert.Equal(before, File.ReadAllBytes(scope.Installation.AddonListPath));
+                vm.SearchText = "zz-no-such-asset";
+                vm.OnlyConflicts = true;
+                await CaptureCaseAsync(w, "empty-filter");
+                var empty = Visuals<L4D2Mods.Desktop.Controls.EmptyState>(w).Single(x => x.Name == "EmptyLibrary");
+                Assert.True(empty.IsVisible);
+                Assert.Same(vm.ClearFiltersCommand, empty.ActionCommand);
+                vm.ClearFiltersCommand.Execute(null);
+                Assert.Equal(vm.TotalModCount, vm.FilteredModCount);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
+    public void First_use_offer_changes_between_missing_folder_and_loaded_library()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                window.Show();
+                await SelectPage(window, "Home");
+                Assert.False(vm.HasInstallation);
+                var locate = Visuals<StackPanel>(window).Single(p => p.Name == "LocateGamePane");
+                Assert.True(locate.IsVisible);
+                Assert.Contains(Visuals<Button>(locate), b => b.IsVisible && b.Command == vm.ChooseGameFolderCommand);
+                await CaptureCaseAsync(window, "first-folder");
+                await SelectPage(window, "Mods");
+                Assert.Same(vm.ChooseGameFolderCommand, vm.LibraryEmptyAction);
+                await SelectPage(window, "Home");
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                Assert.True(vm.ShowFirstLoadout);
+                Assert.False(locate.IsVisible);
+                Assert.Same(vm.QuickSnapshotCurrentProfileCommand, vm.FirstLoadoutAction);
+                await CaptureCaseAsync(window, "first-loadout");
+                vm.FirstLoadoutAction.Execute(null);
+                Assert.Single(vm.Profiles);
+                Assert.False(vm.ShowFirstLoadout);
+            }
+            finally { window.Close(); }
         });
     }
 }

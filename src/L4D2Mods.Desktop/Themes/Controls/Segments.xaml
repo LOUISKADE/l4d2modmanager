@@ -279,11 +279,11 @@
                                     CornerRadius="{DynamicResource Theme.Radius.S}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
-                            <StackPanel Orientation="Horizontal"
+                            <DockPanel
                                         Margin="{TemplateBinding Padding}"
                                         HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                         VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
-                                <Grid Width="12" Height="12" Margin="0,0,8,0">
+                                <Grid DockPanel.Dock="Left" Width="12" Height="12" Margin="0,0,8,0">
                                     <Ellipse x:Name="OuterRing"
                                              Stroke="{DynamicResource Brush.Stroke.Strong}"
                                              StrokeThickness="1.5" />
@@ -294,7 +294,7 @@
                                              Opacity="0" />
                                 </Grid>
                                 <ContentPresenter VerticalAlignment="Center" />
-                            </StackPanel>
+                            </DockPanel>
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>

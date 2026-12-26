@@ -54,6 +54,19 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _hasOrphanOverridePatchFile;
 
     public bool HasSelectedConflict => SelectedConflict is not null;
+    // At narrow widths each resource becomes a row of named choices. Avoid losing the
+    // category to horizontal scrolling. Keep the matrix when all providers fit.
+    public bool UseStackedMixChoices
+    {
+        get
+        {
+            if (SelectedConflictSubject is not { } subject) return false;
+            var usable = ViewportWidth - NavRailWidth.Value - (IsCompactWindow ? 0 : ConflictRailWidth.Value + 14) - 55;
+            return IsUltraCompactWindow ||
+                usable < ConflictMatrixCategoryWidth.Value + ConflictMatrixColumnWidth * subject.ColumnCount;
+        }
+    }
+
     public bool HasSelectedConflictSubject => SelectedConflictSubject is not null;
     public bool HasFilteredConflictSubjects => FilteredConflictSubjects.Count > 0;
     public bool IsSelectedSubjectAllIgnored =>
@@ -101,6 +114,7 @@ public sealed partial class MainViewModel
     partial void OnSelectedConflictSubjectChanged(ConflictSubjectViewModel? value)
     {
         OnPropertyChanged(nameof(HasSelectedConflictSubject));
+        OnPropertyChanged(nameof(UseStackedMixChoices));
         OnPropertyChanged(nameof(IsSelectedSubjectAllIgnored));
         OnPropertyChanged(nameof(SelectedSubjectIgnoreButtonText));
         OnPropertyChanged(nameof(IsSelectedSubjectManualCampaignFamily));

@@ -807,7 +807,123 @@
                         Style="{StaticResource Style.Border.Card}"
                         ClipToBounds="True">
                     <Grid>
-                        <ScrollViewer x:Name="MatrixColumns" VerticalScrollBarVisibility="Disabled"
+                        <ContentControl x:Name="StackedChoices" Focusable="False"
+                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                                        Visibility="{Binding UseStackedMixChoices, Converter={StaticResource BoolToVis}}">
+                            <ContentControl.Style>
+                                <Style TargetType="ContentControl">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding UseStackedMixChoices}" Value="True">
+                                            <Setter Property="Content" Value="{Binding SelectedConflictSubject}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ContentControl.Style>
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="{x:Type vm:ConflictSubjectViewModel}">
+                                    <StackPanel>
+                                        <Border Background="{DynamicResource Brush.Surface.Sunken}" Padding="12,8">
+                                            <DockPanel>
+                                                <Button Style="{StaticResource Style.Button.Ghost}" DockPanel.Dock="Right"
+                                                        Content="{DynamicResource Str.Conflicts.BackSubjects}"
+                                                        Visibility="{Binding DataContext.IsCompactWindow, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"
+                                                        Click="BackToSubjects" />
+                                                <TextBlock Style="{StaticResource Style.Text.TitleS}" Text="{Binding Title}"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                            </DockPanel>
+                                        </Border>
+                                        <ItemsControl ItemsSource="{Binding Columns}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:ConflictProviderColumnViewModel}">
+                                                    <Border Padding="12,6" BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                                            BorderThickness="{DynamicResource Dpi.Hairline.Bottom}">
+                                                        <DockPanel VerticalAlignment="Center">
+                                                            <ctrl:Thumbnail Source="{Binding PreviewPath}" Width="36" Height="36"
+                                                                            Margin="0,0,10,0" BucketWidth="128" DockPanel.Dock="Left" />
+                                                            <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Ghost}"
+                                                                    Content="{DynamicResource Str.Conflicts.KeepOnly}"
+                                                                    AutomationProperties.HelpText="{Binding DisplayName}"
+                                                                    Margin="8,0,0,0" Command="{Binding KeepOnlyCommand}" />
+                                                            <CheckBox Style="{StaticResource Style.CheckBox.Switch}" Margin="10,0,0,0"
+                                                                      DockPanel.Dock="Right" IsChecked="{Binding IsDraftEnabled, Mode=OneWay}"
+                                                                      AutomationProperties.Name="{Binding DisplayName}"
+                                                                      AutomationProperties.HelpText="{DynamicResource Str.A11y.Draft}"
+                                                                      Command="{Binding ToggleDraftCommand}" />
+                                                            <TextBlock Style="{StaticResource Style.Text.BodyS}" FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center" Text="{Binding DisplayName}"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" />
+                                                        </DockPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding Rows}" Margin="0,0,0,6">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:ConflictCategoryRowViewModel}">
+                                                    <Border Padding="12,10,12,8" BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
+                                                            BorderBrush="{DynamicResource Brush.Stroke.Subtle}">
+                                                        <StackPanel>
+                                                            <DockPanel Margin="0,0,0,5">
+                                                                <Button DockPanel.Dock="Right" Style="{StaticResource Style.Button.Ghost}"
+                                                                        Visibility="{Binding CanUndoRule, Converter={StaticResource BoolToVis}}"
+                                                                        Command="{Binding UndoRuleCommand}"
+                                                                        Content="{DynamicResource Str.Hint.UndoRule}" />
+                                                                <ctrl:Icon DockPanel.Dock="Left" Style="{StaticResource Style.Icon.Category}"
+                                                                           Size="14" Margin="0,0,8,0" />
+                                                                <TextBlock Style="{StaticResource Style.Text.Body}" Text="{Binding CategoryLabel}"
+                                                                           VerticalAlignment="Center" FontWeight="SemiBold" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding LocalizedBlockReasonText}" Style="{StaticResource Style.Text.BodyS}"
+                                                                       Visibility="{Binding IsBlockedLogic, Converter={StaticResource BoolToVis}}"
+                                                                       TextWrapping="Wrap" Foreground="{DynamicResource Brush.Signal.Danger.Fg}" />
+                                                            <StackPanel Visibility="{Binding IsBlockedLogic, Converter={StaticResource InvBoolToVis}}">
+                                                                <ItemsControl ItemsSource="{Binding Cells}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate DataType="{x:Type vm:MixCellViewModel}">
+                                                                            <RadioButton Style="{StaticResource Style.Radio.MixCell}" Margin="0,3"
+                                                                                         HorizontalContentAlignment="Stretch" MinHeight="38"
+                                                                                         IsChecked="{Binding IsWinner, Mode=OneWay}" IsEnabled="{Binding CanSelect}"
+                                                                                         Visibility="{Binding IsPlaceholder, Converter={StaticResource InvBoolToVis}}"
+                                                                                         AutomationProperties.Name="{Binding ProviderDisplayName}"
+                                                                                         AutomationProperties.HelpText="{Binding AccessibleChoice}"
+                                                                                         ToolTip="{Binding AccessibleChoice}"
+                                                                                         Command="{Binding SelectCommand}" Click="OnMixCellClick">
+                                                                                <DockPanel>
+                                                                                    <TextBlock Text="{Binding CompactStatus}" DockPanel.Dock="Right"
+                                                                                               FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                                                                    <TextBlock Text="{Binding ProviderDisplayName}" TextTrimming="CharacterEllipsis"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </DockPanel>
+                                                                            </RadioButton>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <TextBlock Text="{DynamicResource Str.Conflicts.ModelCautionHint}" TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource Brush.Signal.Pending.Fg}" Margin="0,5,0,0">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Style.Text.Caption}">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding TopLevel}" Value="models">
+                                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <ScrollViewer Visibility="{Binding UseStackedMixChoices, Converter={StaticResource InvBoolToVis}}"
+                                      x:Name="MatrixColumns" VerticalScrollBarVisibility="Disabled"
                                       AutomationProperties.Name="{DynamicResource Str.Conflicts.MatrixHeader}"
                                       HorizontalScrollBarVisibility="Auto">
                             <StackPanel DataContext="{Binding SelectedConflictSubject}">
@@ -990,7 +1106,9 @@
                                                                                          IsEnabled="{Binding CanSelect}"
                                                                                          Command="{Binding SelectCommand}"
                                                                                          Click="OnMixCellClick"
-                                                                                         ToolTip="{Binding StatusText}">
+                                                                                         AutomationProperties.Name="{Binding ProviderDisplayName}"
+                                                                                         AutomationProperties.HelpText="{Binding AccessibleChoice}"
+                                                                                         ToolTip="{Binding AccessibleChoice}">
                                                                                 <RadioButton.Style>
                                                                                     <Style TargetType="{x:Type RadioButton}" BasedOn="{StaticResource Style.Radio.MixCell}">
                                                                                         <Setter Property="Visibility" Value="Collapsed" />

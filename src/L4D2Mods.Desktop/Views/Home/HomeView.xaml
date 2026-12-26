@@ -211,8 +211,9 @@
             <ContentControl Style="{StaticResource Style.Surface.HeroCard}">
                 <StackPanel Margin="22,18,22,16">
                         <!-- Hero Top Meta + Actions -->
-                        <DockPanel>
-                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <DockPanel Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowSavedLoadoutActions, Converter={StaticResource BoolToVis}}">
                                 <WrapPanel.Style>
                                     <Style TargetType="WrapPanel">
                                         <Setter Property="DockPanel.Dock" Value="Right" />
@@ -272,38 +273,70 @@
 
                         <!-- Display Active Loadout Title (wraps cleanly on narrow windows and large font scales) -->
                         <DockPanel LastChildFill="True" Margin="0,4,0,0">
-                            <!-- 原创安全屋天际线。独立布局，不盖住长方案名，也不拦截输入。 -->
-                            <Viewbox DockPanel.Dock="Right" Width="328" Height="72" IsHitTestVisible="False"
+                            <!-- A theme-coloured port skyline. Fixed coordinates in the art keep the text
+                                 independent of the illustration and the original app identity intact. -->
+                            <Viewbox DockPanel.Dock="Right" Width="{Binding HorizonWidth}" Stretch="Uniform"
+                                     IsHitTestVisible="False" Focusable="False" VerticalAlignment="Bottom"
                                      Visibility="{Binding StackHomeMetrics, Converter={StaticResource InvBoolToVis}}">
-                                <Canvas Width="328" Height="72" ClipToBounds="True">
-                                    <Ellipse Canvas.Left="204" Canvas.Top="4" Width="60" Height="60"
-                                             Fill="{DynamicResource Brush.Brand}" Opacity="0.83" />
-                                    <Path Fill="{DynamicResource Brush.Text.Tertiary}" Opacity="0.34"
-                                          Data="M0 72 L38 62 38 56 49 56 49 48 66 48 66 55 76 55 76 33 87 33 87 31 93 31 93 36 97 36 97 51 107 51 107 46 126 46 126 24 130 24 130 20 138 20 138 25 143 25 143 59 165 59 165 47 181 47 181 40 221 40 221 55 245 55 245 32 269 32 269 48 283 48 283 40 297 40 297 58 328 58 328 72 Z" />
-                                    <Path Fill="{DynamicResource Brush.Surface.Sunken}"
-                                          Data="M0 72 L45 67 75 67 75 60 89 60 89 53 99 53 99 59 114 59 114 63 155 63 155 55 166 55 166 53 183 53 183 61 201 61 201 50 215 50 215 46 219 46 219 50 230 50 230 56 244 56 244 43 264 43 264 38 270 38 270 44 282 44 282 57 301 57 301 53 313 53 313 62 328 65 328 72 Z M164 28 L181 21 198 28 Z M166 29 L196 29 195 43 167 43 Z" />
-                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="1.6"
-                                          Data="M169 43 L167 59 M193 43 L195 61 M169 43 L194 57 M193 43 L169 56 M181 21 L181 16 M279 52 L279 14 M271 20 L287 20 M275 16 L283 16 M122 63 L122 34 M115 37 L129 37 M122 37 Q145 52 170 39 M194 40 Q232 58 279 20 M279 20 Q301 41 331 43" />
-                                    <Path Stroke="{DynamicResource Brush.Signal.Pending.Fg}" StrokeThickness="2" Opacity="0.85"
-                                          Data="M86 64 h4 M160 59 h3 M205 55 h4 M211 55 h4 M247 49 h4 M254 49 h4 M264 53 h4 M303 59 h4" />
-                                    <Path Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.1"
-                                          Data="M95 19 Q99 18 102 22 Q104 18 109 18 M107 14 Q110 13 112 16 Q115 13 118 13 M72 29 Q76 28 78 31 Q81 28 84 28" />
+                                <Canvas Width="512" Height="116" ClipToBounds="True">
+                                    <Ellipse Canvas.Left="290" Canvas.Top="2" Width="102" Height="102"
+                                             Fill="{DynamicResource Brush.Brand}" Opacity="0.08" />
+                                    <Ellipse Canvas.Left="301" Canvas.Top="13" Width="80" Height="80"
+                                             Fill="{DynamicResource Brush.Brand}" Opacity="0.94" />
+                                    <Path Fill="{DynamicResource Brush.Surface.Raised}" Opacity="0.56"
+                                          Data="M276 39 L353 37 349 39 321 40 313 42 Z M341 49 L397 48 391 50 353 51 Z M286 58 L328 57 324 59 294 60 Z" />
+                                    <Path Fill="{DynamicResource Brush.Text.Tertiary}" Opacity="0.17"
+                                          Data="M24 108 L82 85 113 91 157 64 170 67 182 59 222 67 267 53 293 65 322 61 344 64 356 56 377 63 399 52 443 63 479 46 512 47 512 116 24 116 Z" />
+                                    <Path Fill="{DynamicResource Brush.Text.Secondary}" Opacity="0.32"
+                                          Data="M39 109 L62 102 62 97 77 97 77 82 90 82 90 68 104 68 104 62 111 62 111 74 124 74 124 85 137 85 137 46 141 46 141 39 159 39 159 45 165 45 165 80 173 80 173 67 184 67 184 57 187 57 187 53 198 53 198 78 210 78 210 38 215 38 215 34 220 34 220 25 225 25 225 34 230 34 230 39 234 39 234 65 251 65 251 83 276 83 276 74 297 74 297 68 310 68 310 63 317 63 317 67 323 67 323 81 338 81 338 88 360 88 360 63 372 63 372 59 383 59 383 79 400 79 400 83 435 83 435 58 455 58 455 66 470 66 470 40 482 40 482 84 512 84 512 116 39 116 Z" />
+                                    <Path Stroke="{DynamicResource Brush.Text.Tertiary}" StrokeThickness="1.6" Opacity="0.6"
+                                          Data="M148 39 L149 27 M153 39 V32 M222 26 V10 M216 22 H228 M219 16 H225 M90 77 H103 M90 81 H103 M158 55 H166 M158 59 H166" />
+                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="2.2" Fill="{DynamicResource Brush.Surface.Sunken}"
+                                          Data="M0 115 L31 111 54 107 71 107 71 101 83 101 83 93 97 93 100 96 111 96 111 85 121 85 121 89 133 89 133 96 144 96 148 91 175 91 175 84 183 84 183 88 205 88 205 76 224 76 224 83 236 83 236 90 248 90 248 86 271 86 271 96 290 96 290 91 309 91 309 84 325 84 325 76 349 76 349 81 356 81 356 85 365 85 365 78 380 78 384 82 404 82 404 70 420 70 420 63 434 63 434 67 449 67 449 71 473 71 473 96 490 96 490 100 512 103 512 116 0 116 Z" />
+                                    <Path Fill="{DynamicResource Brush.Surface.Sunken}" Data="M238 46 L262 35 286 46 Z M241 47 H283 V66 Q261 74 241 66 Z" />
+                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="2.4"
+                                          Data="M262 34 V27 M245 64 L243 88 M279 64 L281 95 M246 70 L279 90 M279 69 L246 87 M239 68 H285 M243 80 H280 M196 87 V44 M188 51 H204 M191 46 H201 M395 83 V28 M383 36 H407 M387 30 H403 M387 33 V38 M403 33 V38 M454 70 V22 M447 26 H461 M440 43 L469 33 M444 39 L447 24 460 22 464 35 M413 72 Q421 51 454 29 M395 36 Q421 62 454 26 M454 26 Q476 55 515 49 M280 52 Q330 80 395 36 M196 51 Q214 69 245 57 M85 84 Q148 104 196 51" />
+                                    <Path Stroke="{DynamicResource Brush.Text.Tertiary}" StrokeThickness="1.2" Opacity="0.48"
+                                          Data="M249 48 V65 M253 48 V65 M243 61 H281 M243 51 H281 M273 70 V90 M270 75 H277 M270 79 H277 M270 83 H277" />
+                                    <Path Stroke="{DynamicResource Brush.Signal.Pending.Fg}" StrokeThickness="2.5" Opacity="0.9"
+                                          Data="M112 97 h4 M125 97 h4 M180 96 h4 M189 96 h4 M213 82 h4 M213 87 h4 M218 87 h4 M297 96 h4 M312 90 h4 M329 82 h5 M336 82 h4 M336 89 h4 M347 89 h5 M361 92 h5 M408 79 h4 M415 79 h4 M424 74 h4 M459 83 h5 M459 88 h5 M222 11 h2" />
+                                    <Path Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5" Opacity="0.8"
+                                          Data="M115 30 Q121 28 124 33 Q128 28 134 29 M163 18 Q169 17 173 22 Q176 16 184 15 M182 8 Q186 7 189 10 Q191 5 198 6 M292 22 Q296 22 298 24 Q300 21 304 21" />
+                                    <Path Stroke="{DynamicResource Brush.Text.Tertiary}" StrokeThickness="1.2" Opacity="0.32"
+                                          Data="M74 110 H154 M173 107 H287 M242 111 H364 M290 104 H421 M362 112 H446 M459 110 H498" />
+                                    <Path Stroke="{DynamicResource Brush.Brand}" StrokeThickness="1.5" Opacity="0.67"
+                                          Data="M321 104 H369 M316 108 H357 M350 111 H382 M339 114 H354" />
                                 </Canvas>
                             </Viewbox>
-                            <TextBlock Text="{Binding HeroProfileTitle}" Style="{StaticResource Style.Text.Display}"
+                            <TextBlock Text="{Binding HeroProfileTitle}" ToolTip="{Binding HeroProfileTitle}" Style="{StaticResource Style.Text.Display}"
                                        FontWeight="Bold" Margin="0,6,10,14" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </DockPanel>
+
+                        <StackPanel x:Name="LocateGamePane" Margin="0,2,0,4"
+                                    Visibility="{Binding HasInstallation, Converter={StaticResource InvBoolToVis}}">
+                            <TextBlock Style="{StaticResource Style.Text.Body}" Text="{DynamicResource Str.Home.ChooseHelp}"
+                                       TextWrapping="Wrap" MaxWidth="690" HorizontalAlignment="Left" />
+                            <WrapPanel Margin="0,16,0,0">
+                                <Button Style="{StaticResource Style.Button.Primary}" Margin="0,0,10,6"
+                                        Command="{Binding ChooseGameFolderCommand}" IsEnabled="{Binding IsNotBusy}"
+                                        Content="{DynamicResource Str.Home.ChooseFolder}" MinHeight="34" />
+                                <Button Style="{StaticResource Style.Button}" Margin="0,0,0,6"
+                                        Command="{Binding RefreshAllCommand}" IsEnabled="{Binding IsNotBusy}"
+                                        Content="{DynamicResource Str.Home.FindAgain}" MinHeight="34" />
+                            </WrapPanel>
+                        </StackPanel>
 
                         <!-- 4 Clickable Telemetry Metrics (4 columns wide, auto-collapses to 2x2 when compact) -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                 BorderThickness="{DynamicResource Dpi.Hairline.Top}"
+                                Visibility="{Binding HasTrustedSnapshot, Converter={StaticResource BoolToVis}}"
                                 SnapsToDevicePixels="True">
                             <UniformGrid Columns="{Binding HomeMetricsColumns}">
                                 <!-- Metric 1: Enabled Mods -> Mods -->
                                 <Button Style="{StaticResource Style.Home.StatButton}"
                                         Padding="0,14,14,4"
-                                        Command="{Binding NavigateCommand}"
-                                        CommandParameter="Mods">
+                                        Command="{Binding ViewEnabledModsCommand}"
+                                        AutomationProperties.Name="{Binding EnabledComparisonCaption}">
                                     <StackPanel>
                                         <TextBlock Text="{Binding EnabledComparison}"
                                                    FontFamily="{DynamicResource Theme.Font.Mono}"
@@ -326,8 +359,8 @@
                                         BorderThickness="{DynamicResource Dpi.Hairline.Left}"
                                         SnapsToDevicePixels="True">
                                     <Button Style="{StaticResource Style.Home.StatButton}"
-                                            Command="{Binding NavigateCommand}"
-                                            CommandParameter="Conflicts">
+                                            Command="{Binding ViewOpenConflictsCommand}"
+                                            AutomationProperties.Name="{Binding ConflictCountCaption}">
                                         <StackPanel>
                                             <TextBlock Text="{Binding ConflictPathCount}"
                                                        FontFamily="{DynamicResource Theme.Font.Mono}"
@@ -370,8 +403,7 @@
                                         </Style>
                                     </Border.Style>
                                     <Button Style="{StaticResource Style.Home.StatButton}"
-                                            Command="{Binding NavigateCommand}"
-                                            CommandParameter="Diagnostics">
+                                            Click="GoToPlugins" AutomationProperties.Name="{DynamicResource Str.Diag.QuickPlugins}">
                                         <Button.Padding>
                                             <Thickness Left="14" Top="14" Right="14" Bottom="6" />
                                         </Button.Padding>
@@ -406,7 +438,7 @@
                                     </Button>
                                 </Border>
 
-                                <!-- Metric 4: Lobby-All Mods -> Share (ActiveSection=Profiles) -->
+                                <!-- Metric 4: list enabled mods that affect all players. -->
                                 <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                         SnapsToDevicePixels="True">
                                     <Border.Style>
@@ -420,8 +452,8 @@
                                         </Style>
                                     </Border.Style>
                                     <Button Style="{StaticResource Style.Home.StatButton}"
-                                            Command="{Binding NavigateCommand}"
-                                            CommandParameter="Profiles">
+                                            Command="{Binding ViewLobbyModsCommand}"
+                                            AutomationProperties.Name="{DynamicResource Str.Home.MetricLobbyAll}">
                                         <StackPanel>
                                             <TextBlock Text="{Binding LobbyAllModCount}"
                                                        FontFamily="{DynamicResource Theme.Font.Mono}"
@@ -444,31 +476,52 @@
                     </StackPanel>
             </ContentControl>
 
-            <!-- Loadouts Section Header -->
-            <WrapPanel Orientation="Horizontal" Margin="0,26,0,12" VerticalAlignment="Bottom">
+            <Border x:Name="ReviewFiles" Visibility="{Binding HasLibraryIssues, Converter={StaticResource BoolToVis}}"
+                    Background="{DynamicResource Brush.Signal.Pending.Soft}" CornerRadius="{DynamicResource Theme.Radius.M}"
+                    BorderThickness="{DynamicResource Dpi.Hairline}" BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
+                    Margin="0,14,0,0" Padding="14,9">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Style.Button}"
+                            Command="{Binding ViewProblemModsCommand}" Content="{DynamicResource Str.Home.ReviewFiles}" />
+                    <controls:Icon DockPanel.Dock="Left" Size="16" Margin="0,0,10,0" Data="{StaticResource Icon.Warning}"
+                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}" />
+                    <TextBlock VerticalAlignment="Center" Style="{StaticResource Style.Text.BodyS}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}" Text="{Binding LibraryIssueSummary}" />
+                </DockPanel>
+            </Border>
+
+            <StackPanel Visibility="{Binding HasInstallation, Converter={StaticResource InvBoolToVis}}" Margin="0,20,0,0">
+                <TextBlock Style="{StaticResource Style.Text.TitleS}" Text="{DynamicResource Str.Home.WhereTitle}" />
+                <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Text="{DynamicResource Str.Home.WhereTip}" />
+            </StackPanel>
+
+            <WrapPanel Orientation="Horizontal" Margin="0,24,0,12" VerticalAlignment="Bottom"
+                       Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{DynamicResource Str.Home.LoadoutsTitle}" Style="{StaticResource Style.Text.TitleS}" Margin="0,0,12,2" VerticalAlignment="Center" />
-                <TextBlock Text="{DynamicResource Str.Home.LoadoutsHint}"
-                           Style="{StaticResource Style.Text.Muted}"
-                           TextWrapping="Wrap"
-                           VerticalAlignment="Center" />
+                <TextBlock Text="{DynamicResource Str.Home.LoadoutsHint}" Style="{StaticResource Style.Text.Muted}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" Visibility="{Binding HasNoProfiles, Converter={StaticResource InvBoolToVis}}" />
             </WrapPanel>
 
-            <!-- Empty State when no saved profiles -->
-            <Border Style="{StaticResource Style.Border.Card}"
-                    Padding="20"
-                    Visibility="{Binding HasNoProfiles, Converter={StaticResource BoolToVis}}">
-                <StackPanel HorizontalAlignment="Center">
-                    <controls:EmptyState IconData="{StaticResource Icon.Nav.Loadouts}"
-                                         Title="{DynamicResource Str.Home.EmptyTitle}"
-                                         Description="{DynamicResource Str.Home.EmptyDesc}"
-                                         ActionText="{DynamicResource Str.Home.EmptyAction}"
-                                         ActionCommand="{Binding QuickSnapshotCurrentProfileCommand}" />
-                    <Button Style="{StaticResource Style.Button.Ghost}"
-                            HorizontalAlignment="Center"
-                            Margin="0,-8,0,12"
-                            Content="{DynamicResource Str.Home.EmptyCustomBtn}"
-                            Command="{Binding OpenNewProfileEditorCommand}" />
-                </StackPanel>
+            <Border x:Name="FirstLoadoutPane" Style="{StaticResource Style.Border.Card}" Padding="20,18"
+                    Visibility="{Binding ShowFirstLoadout, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                    <controls:Icon DockPanel.Dock="Left" Size="26" VerticalAlignment="Top" Margin="0,0,16,0"
+                                   Foreground="{DynamicResource Brush.Text.Secondary}" Data="{StaticResource Icon.Nav.Loadouts}" />
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Style.Text.TitleS}" Text="{Binding FirstLoadoutTitle}" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Style.Text.Muted}" Margin="0,6,0,0" MaxWidth="710" HorizontalAlignment="Left"
+                                   Text="{Binding FirstLoadoutHint}" TextWrapping="Wrap" />
+                        <WrapPanel Margin="0,14,0,0">
+                            <Button Style="{StaticResource Style.Button.Primary}" HorizontalAlignment="Left" MinHeight="32"
+                                    Content="{Binding FirstLoadoutActionText}" Command="{Binding FirstLoadoutAction}"
+                                    IsEnabled="{Binding IsNotBusy}" Margin="0,0,10,4" />
+                            <Button Style="{StaticResource Style.Button.Ghost}" MinHeight="32" Margin="0,0,0,4"
+                                    Visibility="{Binding CanCreateLoadout, Converter={StaticResource BoolToVis}}"
+                                    Content="{DynamicResource Str.Home.EmptyCustomBtn}" Command="{Binding OpenNewProfileEditorCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                </DockPanel>
             </Border>
 
             <!-- Loadout Cards WrapPanel (zero images, left 2px accent bar, draft-first primary action) -->
@@ -620,8 +673,9 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
+            <StackPanel Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
             <!-- Recent Activity Timeline Section (§6.10) -->
-            <WrapPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom">
+            <WrapPanel Orientation="Horizontal" Margin="0,20,0,10" VerticalAlignment="Bottom" Visibility="{Binding HasInstallation, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{DynamicResource Str.Home.ActivityTitle}" Style="{StaticResource Style.Text.TitleS}" Margin="0,0,12,2" VerticalAlignment="Center" />
                 <TextBlock Text="{DynamicResource Str.Home.ActivityHint}"
                            Style="{StaticResource Style.Text.Muted}"
@@ -732,6 +786,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ContentControl>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

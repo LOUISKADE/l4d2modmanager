@@ -535,13 +535,14 @@
                     </ListBox>
 
                     <!-- Empty Filter State -->
-                    <ctrl:EmptyState Grid.Row="1"
-                                     IconData="{StaticResource Icon.Search}"
-                                     Title="{DynamicResource Str.Lib.EmptyTitle}"
-                                     Description="{DynamicResource Str.Lib.EmptyDesc}"
-                                     ActionText="{DynamicResource Str.Lib.ClearFilters}"
-                                     ActionCommand="{Binding ClearFiltersCommand}"
-                                     Visibility="{Binding HasFilteredMods, Converter={StaticResource InvBoolToVis}}" />
+                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center"
+                                  Visibility="{Binding HasFilteredMods, Converter={StaticResource InvBoolToVis}}">
+                        <ctrl:EmptyState IconData="{StaticResource Icon.Search}" x:Name="EmptyLibrary"
+                                         IsEnabled="{Binding IsNotBusy}"
+                                         Title="{Binding LibraryEmptyTitle}" Description="{Binding LibraryEmptyHint}"
+                                         ActionText="{Binding LibraryEmptyActionText}" ActionCommand="{Binding LibraryEmptyAction}" />
+                    </ScrollViewer>
                 </Grid>
             </Border>
 
@@ -689,10 +690,27 @@
                                                Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
                                                VerticalAlignment="Top"
                                                Margin="0,2,8,0" />
-                                    <TextBlock Style="{StaticResource Style.Text.BodyS}"
-                                               Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
-                                               Text="{Binding CleanProblemText}"
-                                               TextWrapping="Wrap" />
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource Style.Text.BodyS}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource Brush.Signal.Danger.Fg}"
+                                                   Text="{DynamicResource Str.Lib.CheckFile}" />
+                                        <TextBlock Style="{StaticResource Style.Text.BodyS}" Text="{Binding ProblemGuidance}"
+                                                   Margin="0,4,0,0" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding CleanProblemText}" ToolTip="{Binding CleanProblemText}"
+                                                   Style="{StaticResource Style.Text.Caption}" TextWrapping="Wrap"
+                                                   Margin="0,4,0,0" MaxHeight="78" TextTrimming="CharacterEllipsis" />
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <Button Style="{StaticResource Style.Button}" Margin="0,0,6,4"
+                                                    IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Command="{Binding DataContext.VerifyLibraryIndexCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Content="{DynamicResource Str.Diag.VerifyIndex}" />
+                                            <Button Style="{StaticResource Style.Button.Ghost}" Margin="0,0,0,4"
+                                                    IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Visibility="{Binding DraftEnabled, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding DataContext.StageUnreadableModOffCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" Content="{DynamicResource Str.Lib.StageOff}" />
+                                        </WrapPanel>
+                                    </StackPanel>
                                 </DockPanel>
                             </Border>
 

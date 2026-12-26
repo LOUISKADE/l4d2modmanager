@@ -25,12 +25,18 @@ public partial class ConflictsView : System.Windows.Controls.UserControl
 
     // The summary can be taller than the entire viewport at 140%. Jump to the
     // interactive grid itself, keeping the summary available by scrolling up.
-    private FrameworkElement MatrixTarget => WorkspaceScroll.ScrollableHeight > 0 && MatrixColumns.IsVisible
-        ? MatrixColumns : MatrixPane;
+    private FrameworkElement MatrixTarget => StackedChoices.IsVisible ? StackedChoices :
+        WorkspaceScroll.ScrollableHeight > 0 && MatrixColumns.IsVisible ? MatrixColumns : MatrixPane;
+
+    private void BackToSubjects(object sender, RoutedEventArgs e)
+    {
+        Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, SubjectsPane);
+        WorkspaceScroll.ScrollToTop();
+    }
 
     internal bool CyclePane()
     {
-        if (!MatrixColumns.IsVisible) return false;
+        if (!MatrixColumns.IsVisible && !StackedChoices.IsVisible) return false;
         var target = MatrixTarget;
         if (WorkspaceScroll.ScrollableHeight > 0 && !SubjectsPane.IsKeyboardFocusWithin &&
             (MatrixPane.IsKeyboardFocusWithin || target.TranslatePoint(new System.Windows.Point(), WorkspaceScroll).Y <= 20))
@@ -44,6 +50,6 @@ public partial class ConflictsView : System.Windows.Controls.UserControl
 
     private void GoToMatrix(object sender, RoutedEventArgs e)
     {
-        if (MatrixColumns.IsVisible) Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, MatrixTarget);
+        if (StackedChoices.IsVisible || MatrixColumns.IsVisible) Behaviors.WorkspaceNavigation.Jump(WorkspaceScroll, MatrixTarget);
     }
 }

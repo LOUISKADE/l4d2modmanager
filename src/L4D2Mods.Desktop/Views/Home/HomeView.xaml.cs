@@ -10,6 +10,16 @@ public partial class HomeView : System.Windows.Controls.UserControl
         InitializeComponent();
     }
 
+    private void GoToPlugins(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ViewModels.MainViewModel vm || Window.GetWindow(this) is not MainWindow host) return;
+        vm.ActiveSection = "Diagnostics";
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (vm.ActiveSection == "Diagnostics") host.SettingsWorkspace.GoToPlugins();
+        }));
+    }
+
     private void OnCardMoreButtonClick(object sender, RoutedEventArgs e)
     {
         if (sender is WpfButton { ContextMenu: { } menu } button)

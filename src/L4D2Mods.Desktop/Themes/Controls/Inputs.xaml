@@ -136,8 +136,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type CheckBox}">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
-                        <Grid Width="30" Height="17">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent" MinHeight="28">
+                        <Grid Width="32" Height="19" VerticalAlignment="Center">
                             <Border x:Name="OffTrack"
                                     Background="{DynamicResource Brush.Chrome.InputBg}"
                                     BorderBrush="{DynamicResource Brush.Stroke.Strong}"
@@ -151,9 +151,13 @@
                                     CornerRadius="{DynamicResource Theme.Radius.Switch}"
                                     Opacity="0"
                                     IsHitTestVisible="False" />
+                            <Path Width="9" Height="9" Margin="4,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Data="{StaticResource Icon.Check}" Stroke="{DynamicResource Brush.Text.OnAccent}" Stretch="Uniform"
+                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  IsHitTestVisible="False" Opacity="{Binding Opacity, ElementName=OnTrack}" />
                             <Border x:Name="Thumb"
-                                    Width="11"
-                                    Height="11"
+                                    Width="13"
+                                    Height="13"
                                     Margin="3,0,0,0"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Center"
