@@ -2023,6 +2023,12 @@ public sealed class ThemeAndDpiTests
                 Assert.False(vm.IsShareStacked);
                 Assert.Equal(4, vm.HomeMetricsColumns);
                 Assert.Equal(232.0, vm.NavRailWidth.Value);
+                vm.FontScaleService.Apply(140, persist: false);
+                vm.UpdateViewportSize(1366, 768);
+                Assert.True(vm.IsCompactWindow);
+                Assert.False(vm.StackHomeMetrics);
+                Assert.Equal(4, vm.HomeMetricsColumns);
+                vm.FontScaleService.Apply(100, persist: false);
 
                 // 2) 验证窄分屏视口 (820x580 @ 100%) 自动折叠双栏、2x2 指标与收紧侧栏
                 vm.UpdateViewportSize(820, 580);

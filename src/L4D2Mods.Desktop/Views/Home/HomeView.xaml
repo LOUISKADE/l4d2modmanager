@@ -123,7 +123,7 @@
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="24,20,24,88" MaxWidth="1480" HorizontalAlignment="Stretch">
+        <StackPanel Margin="24,20,24,28" MaxWidth="1480" HorizontalAlignment="Stretch">
             <StackPanel.RenderTransform>
                 <TranslateTransform Y="0" />
             </StackPanel.RenderTransform>
@@ -217,7 +217,7 @@
                                     <Style TargetType="WrapPanel">
                                         <Setter Property="DockPanel.Dock" Value="Right" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                            <DataTrigger Binding="{Binding StackHomeMetrics}" Value="True">
                                                 <Setter Property="DockPanel.Dock" Value="Bottom" />
                                                 <Setter Property="Margin" Value="0,8,0,0" />
                                             </DataTrigger>
@@ -274,7 +274,7 @@
                         <DockPanel LastChildFill="True" Margin="0,4,0,0">
                             <!-- 原创安全屋天际线。独立布局，不盖住长方案名，也不拦截输入。 -->
                             <Viewbox DockPanel.Dock="Right" Width="328" Height="72" IsHitTestVisible="False"
-                                     Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}">
+                                     Visibility="{Binding StackHomeMetrics, Converter={StaticResource InvBoolToVis}}">
                                 <Canvas Width="328" Height="72" ClipToBounds="True">
                                     <Ellipse Canvas.Left="204" Canvas.Top="4" Width="60" Height="60"
                                              Fill="{DynamicResource Brush.Brand}" Opacity="0.83" />
@@ -363,7 +363,7 @@
                                         <Style TargetType="{x:Type Border}">
                                             <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Left}" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <DataTrigger Binding="{Binding StackHomeMetrics}" Value="True">
                                                     <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Top}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -413,7 +413,7 @@
                                         <Style TargetType="{x:Type Border}">
                                             <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Left}" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <DataTrigger Binding="{Binding StackHomeMetrics}" Value="True">
                                                     <Setter Property="BorderThickness" Value="{DynamicResource Dpi.Hairline.Top}" />
                                                 </DataTrigger>
                                             </Style.Triggers>

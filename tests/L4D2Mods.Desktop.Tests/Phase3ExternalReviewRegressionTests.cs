@@ -1142,10 +1142,12 @@ public sealed class Phase3ExternalReviewRegressionTests
 
                 vm.OnlyHasUpdate = true;
                 var updated = vm.FilteredMods.Last();
+                vm.SearchText = "this search excludes everything";
                 vm.OpenCommandPaletteCommand.Execute(null);
                 vm.Palette.Query = updated.StableKey;
                 vm.Palette.ExecuteEntryCommand.Execute(vm.Palette.FilteredEntries.Single(e => e.Id == $"mod:{updated.StableKey}"));
                 Assert.True(vm.OnlyHasUpdate);
+                Assert.Empty(vm.SearchText);
                 Assert.Same(updated, vm.SelectedMod);
                 vm.Palette.ExecuteEntryCommand.Execute(hit);
                 Assert.Same(updated, vm.SelectedMod);

@@ -395,21 +395,29 @@ public sealed partial class MainViewModel
     [RelayCommand] private void SetScopeFilter(string value) => ScopeFilter = value;
 
     [RelayCommand]
-    private void ClearFilters()
+    private void ClearFilters() => ResetFiltersFor(null);
+
+    private static ModFilterProjection ProjectMod(ModItemViewModel mod) => new(
+        mod.StableKey, mod.DisplayName, mod.EffectSubtitle, mod.WorkshopId, mod.AddonListKey,
+        mod.Source, mod.DraftEnabled, mod.HasEffectiveProblem, mod.ScopeCode, mod.HasConflicts, mod.HasRemoteUpdate);
+
+    // An explicit reset clears everything. A palette jump keeps every compatible criterion.
+    private void ResetFiltersFor(ModItemViewModel? target)
     {
-        // C3: 清除多个筛选条件时抑制中间回调，合并为一次完整刷新
+        var projection = target is null ? default : ProjectMod(target);
+        bool Excludes(ModFilterCriteria criterion) => target is null || !ModLibraryDraftEngine.MatchesFilter(projection, criterion);
         _suppressFilterRefresh = true;
         try
         {
             _modSearchDebouncer.CancelPending();
-            SearchText = string.Empty;
-            SourceFilter = "All";
-            StatusFilter = "All";
-            ScopeFilter = "All";
-            OnlyConflicts = false;
-            OnlyHasUpdate = false;
-            OnlyModified = false;
-            OnlyUnlisted = false;
+            if (Excludes(new() { SearchText = SearchText })) SearchText = string.Empty;
+            if (Excludes(new() { SourceFilter = SourceFilter })) SourceFilter = "All";
+            if (Excludes(new() { StatusFilter = StatusFilter })) StatusFilter = "All";
+            if (Excludes(new() { ScopeFilter = ScopeFilter })) ScopeFilter = "All";
+            if (target?.HasConflicts != true) OnlyConflicts = false;
+            if (target?.HasRemoteUpdate != true) OnlyHasUpdate = false;
+            if (target?.IsModified != true) OnlyModified = false;
+            if (target is null || target.Mod.Enabled.HasValue) OnlyUnlisted = false;
         }
         finally
         {
@@ -435,20 +443,7 @@ public sealed partial class MainViewModel
         foreach (var mod in _allMods)
         {
             if (OnlyModified && !mod.IsModified || OnlyUnlisted && mod.Mod.Enabled.HasValue) continue;
-            var projection = new ModFilterProjection(
-                mod.StableKey,
-                mod.DisplayName,
-                mod.EffectSubtitle,
-                mod.WorkshopId,
-                mod.AddonListKey,
-                mod.Source,
-                mod.DraftEnabled,
-                mod.HasEffectiveProblem,
-                mod.ScopeCode,
-                mod.HasConflicts,
-                mod.HasRemoteUpdate);
-
-            if (ModLibraryDraftEngine.MatchesFilter(projection, criteria))
+            if (ModLibraryDraftEngine.MatchesFilter(ProjectMod(mod), criteria))
             {
                 matches.Add(mod);
             }

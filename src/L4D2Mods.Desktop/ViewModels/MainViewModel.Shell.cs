@@ -142,20 +142,20 @@ public sealed partial class MainViewModel
         }
     }
 
-    public int HomeMetricsColumns => IsCompactWindow ? 2 : 4;
+    public bool StackHomeMetrics => _viewportWidth < 1120 ||
+        _viewportWidth - NavRailWidth.Value - 96 < 4 * 172 * FontScaleService.CurrentScale;
+    public int HomeMetricsColumns => StackHomeMetrics ? 2 : 4;
 
     public double ProfileCardWidth
     {
         get
         {
-            var stageWidth = Math.Max(460.0, _viewportWidth - NavRailWidth.Value - 64.0);
-            if (stageWidth < 680.0)
-            {
-                return Math.Max(280.0, Math.Floor(stageWidth - 8.0));
-            }
-
-            var scaled = Math.Round(346.0 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16));
-            return Math.Min(scaled, Math.Floor((stageWidth - 28.0) / 2.0));
+            // Keep card gutters aligned with the hero, allowing for the scroll bar.
+            var available = Math.Clamp(_viewportWidth - NavRailWidth.Value - 64, 460, 1480);
+            var minCard = 300 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16);
+            var fit = Math.Max(1, (int)(available / (minCard + 14)));
+            var columns = Math.Min(fit, Math.Clamp(ProfileCards.Count, 2, 4));
+            return Math.Floor(available / columns) - 14;
         }
     }
 
@@ -248,6 +248,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsBackgroundPanelStacked));
         OnPropertyChanged(nameof(TitleBarHeight));
         OnPropertyChanged(nameof(NavRailWidth));
+        OnPropertyChanged(nameof(StackHomeMetrics));
         OnPropertyChanged(nameof(HomeMetricsColumns));
         OnPropertyChanged(nameof(ProfileCardWidth));
         OnPropertyChanged(nameof(ThemeCardWidth));
@@ -745,7 +746,7 @@ public sealed partial class MainViewModel
                         return;
                     }
                     _modSearchDebouncer.FlushNow();
-                    if (!FilteredMods.Contains(target)) ClearFilters();
+                    if (!FilteredMods.Contains(target)) ResetFiltersFor(target);
                     ActiveSection = "Mods";
                     SelectedMod = target;
                 },
