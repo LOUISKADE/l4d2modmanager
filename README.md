@@ -126,7 +126,7 @@
 
 ### 环境要求
 - Windows 10 / 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（`global.json` 锁定 `10.0.404` 及以上同主版特性带）
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（`global.json` 锁定 `10.0.405`，与锁文件中的 ILLink 10.0.16 对齐）
 - 可选：[Inno Setup 6](https://jrsoftware.org/isinfo.php)（仅用于打包 `Setup.exe` 安装程序）
 
 ### 开箱编译与全量测试（无需 `steam_api64.dll`）
@@ -140,7 +140,7 @@ pwsh -NoProfile -File tools/verify-ui.ps1 -Stage Strict
 
 # 3. Release 构建与全部 478 项隔离自动化测试（不触碰真实游戏库与用户数据）
 dotnet build L4D2Mods.sln -c Release --no-restore
-dotnet test L4D2Mods.sln -c Release --no-build
+dotnet test --solution L4D2Mods.sln -c Release --no-build
 ```
 
 ### 可选：为发布版启用 `steam_api64.dll`
