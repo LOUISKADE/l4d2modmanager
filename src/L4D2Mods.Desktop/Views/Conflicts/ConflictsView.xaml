@@ -91,15 +91,73 @@
         </Style>
     </UserControl.Resources>
 
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
+        <ScrollViewer.Style>
+            <Style TargetType="ScrollViewer">
+                <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ScrollViewer.Style>
     <Grid Margin="20,16,20,14">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                        <Setter Property="Height" Value="730" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                        <Setter Property="Height" Value="1320" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <Grid.RowDefinitions>
+            <RowDefinition>
+                <RowDefinition.Style>
+                    <Style TargetType="RowDefinition">
+                        <Setter Property="Height" Value="*" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                <Setter Property="Height" Value="530" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </RowDefinition.Style>
+            </RowDefinition>
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="{Binding ConflictRailWidth}" />
+            <ColumnDefinition>
+                <ColumnDefinition.Style>
+                    <Style TargetType="ColumnDefinition">
+                        <Setter Property="Width" Value="{Binding ConflictRailWidth}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                <Setter Property="Width" Value="0" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ColumnDefinition.Style>
+            </ColumnDefinition>
             <ColumnDefinition Width="14" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
         <!-- ==================== LEFT RAIL: OBJECT SUBJECT LIST ==================== -->
         <Grid Grid.Column="0">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                            <Setter Property="Grid.ColumnSpan" Value="3" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -479,7 +537,21 @@
         </Grid>
 
         <!-- ==================== RIGHT STAGE: MIX MATRIX WORKSPACE ==================== -->
-        <Grid Grid.Column="2">
+        <Grid>
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Grid.Column" Value="2" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                            <Setter Property="Grid.Row" Value="1" />
+                            <Setter Property="Grid.Column" Value="0" />
+                            <Setter Property="Grid.ColumnSpan" Value="3" />
+                            <Setter Property="Height" Value="756" />
+                            <Setter Property="Margin" Value="0,16,0,0" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
             <!-- Honest Empty State (Never hardcoded green checkmark when stale or unchecked broken mods exist) -->
             <Border Style="{StaticResource Style.Border.Card}"
                     Visibility="{Binding HasSelectedConflictSubject, Converter={StaticResource InvBoolToVis}}">
@@ -533,7 +605,18 @@
                 <StackPanel>
                 <!-- Subject Header & Top Actions -->
                 <DockPanel Margin="0,0,0,10">
-                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel.Style>
+                            <Style TargetType="WrapPanel">
+                                <Setter Property="DockPanel.Dock" Value="Right" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                                        <Setter Property="DockPanel.Dock" Value="Bottom" />
+                                        <Setter Property="Margin" Value="0,8,0,0" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </WrapPanel.Style>
                         <Button Style="{StaticResource Style.Button.Danger}"
                                 Content="{Binding ClearOverridePatchButtonLabel}"
                                 Margin="0,0,6,4"
@@ -604,7 +687,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:ConflictCategoryRowViewModel}">
                             <Border Style="{StaticResource Style.Border.Card}"
-                                    MinWidth="176"
+                                    MinWidth="176" MaxWidth="330"
                                     Padding="12,9"
                                     Margin="0,0,8,8">
                                 <StackPanel>
@@ -680,7 +763,7 @@
                                                 </Style>
                                             </ctrl:Icon.Style>
                                         </ctrl:Icon>
-                                        <TextBlock Text="{Binding StatusSummaryText}"
+                                        <TextBlock Text="{Binding StatusSummaryText}" ToolTip="{Binding StatusSummaryText}"
                                                    TextWrapping="Wrap">
                                             <TextBlock.Style>
                                                 <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Style.Text.BodyS}">
@@ -1096,4 +1179,5 @@
             </Grid>
         </Grid>
     </Grid>
+    </ScrollViewer>
 </UserControl>

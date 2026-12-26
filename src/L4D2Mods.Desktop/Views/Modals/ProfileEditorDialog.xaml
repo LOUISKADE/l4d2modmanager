@@ -21,8 +21,8 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource Style.Button.Icon}"
-                                    ToolTip="关闭"
-                                    AutomationProperties.Name="关闭方案编辑器"
+                                    ToolTip="{DynamicResource Str.Modal.Close}"
+                                    AutomationProperties.Name="{DynamicResource Str.Modal.CloseEditor}"
                                     Command="{Binding CloseProfileEditorCommand}">
                                 <controls:Icon Data="{StaticResource Icon.Close}" Size="14" />
                             </Button>
@@ -39,28 +39,28 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
-                                <TextBlock Text="方案名称（必填）"
+                                <TextBlock Text="{DynamicResource Str.Modal.Required}"
                                            Style="{StaticResource Style.Text.Muted}"
                                            Margin="0,0,0,4" />
                                 <TextBox Style="{StaticResource Style.TextBox}"
-                                         AutomationProperties.Name="方案名称"
+                                         AutomationProperties.Name="{DynamicResource Str.Modal.Name}"
                                          Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="例如：周末战役开黑 / 单人纯净外观" />
+                                         ToolTip="{DynamicResource Str.Modal.NameHint}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
-                                <TextBlock Text="一句话备注（可选）"
+                                <TextBlock Text="{DynamicResource Str.Modal.Optional}"
                                            Style="{StaticResource Style.Text.Muted}"
                                            Margin="0,0,0,4" />
                                 <TextBox Style="{StaticResource Style.TextBox}"
-                                         AutomationProperties.Name="方案备注"
+                                         AutomationProperties.Name="{DynamicResource Str.Modal.Notes}"
                                          Text="{Binding NewProfileDescription, UpdateSourceTrigger=PropertyChanged}"
-                                         ToolTip="例如：带战役地图和个人外观，不含玩法脚本" />
+                                         ToolTip="{DynamicResource Str.Modal.NotesHint}" />
                             </StackPanel>
                         </Grid>
 
                         <!-- Role & Filter Segments -->
                         <WrapPanel Margin="0,12,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="方案用途"
+                            <TextBlock Text="{DynamicResource Str.Modal.Purpose}"
                                        Style="{StaticResource Style.Text.Caption}"
                                        VerticalAlignment="Center"
                                        Margin="0,0,8,0" />
@@ -73,20 +73,20 @@
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="NewProfRole"
-                                                 Content="好友开黑"
+                                                 Content="{DynamicResource Str.Modal.Coop}"
                                                  IsChecked="{Binding NewProfileRole, Converter={StaticResource EqToBool}, ConverterParameter=coop, Mode=TwoWay}" />
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="NewProfRole"
-                                                 Content="个人游玩"
+                                                 Content="{DynamicResource Str.Modal.Solo}"
                                                  IsChecked="{Binding NewProfileRole, Converter={StaticResource EqToBool}, ConverterParameter=personal, Mode=TwoWay}" />
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="NewProfRole"
-                                                 Content="房主配置"
+                                                 Content="{DynamicResource Str.Modal.Host}"
                                                  IsChecked="{Binding NewProfileRole, Converter={StaticResource EqToBool}, ConverterParameter=host, Mode=TwoWay}" />
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="筛选"
+                            <TextBlock Text="{DynamicResource Str.Modal.Filter}"
                                        Style="{StaticResource Style.Text.Caption}"
                                        VerticalAlignment="Center"
                                        Margin="0,0,8,0" />
@@ -98,15 +98,15 @@
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="PickFilt"
-                                                 Content="全部 MOD"
+                                                 Content="{DynamicResource Str.Modal.All}"
                                                  IsChecked="{Binding ProfilePickerFilter, Converter={StaticResource EqToBool}, ConverterParameter=All, Mode=TwoWay}" />
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="PickFilt"
-                                                 Content="只看已勾选"
+                                                 Content="{DynamicResource Str.Modal.Selected}"
                                                  IsChecked="{Binding ProfilePickerFilter, Converter={StaticResource EqToBool}, ConverterParameter=Picked, Mode=TwoWay}" />
                                     <RadioButton Style="{StaticResource Style.Radio.Segment}"
                                                  GroupName="PickFilt"
-                                                 Content="只看地图战役"
+                                                 Content="{DynamicResource Str.Modal.Campaigns}"
                                                  IsChecked="{Binding ProfilePickerFilter, Converter={StaticResource EqToBool}, ConverterParameter=Maps, Mode=TwoWay}" />
                                 </StackPanel>
                             </Border>
@@ -116,21 +116,21 @@
                         <DockPanel Margin="0,12,0,0">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
                                 <Button Style="{StaticResource Style.Button}"
-                                        Content="按当前启用勾选"
+                                        Content="{DynamicResource Str.Modal.UseEnabled}"
                                         Command="{Binding PickFromCurrentEnabledCommand}" />
                                 <Button Style="{StaticResource Style.Button}"
-                                        Content="全选可见"
+                                        Content="{DynamicResource Str.Modal.SelectVisible}"
                                         Margin="6,0,0,0"
                                         Command="{Binding PickAllVisibleForProfileCommand}" />
                                 <Button Style="{StaticResource Style.Button.Ghost}"
-                                        Content="清空"
+                                        Content="{DynamicResource Str.Modal.Clear}"
                                         Margin="6,0,0,0"
                                         Command="{Binding ClearAllPickedForProfileCommand}" />
                             </StackPanel>
                             <TextBox Style="{StaticResource Style.TextBox.Search}"
-                                     AutomationProperties.Name="搜索待选 MOD"
+                                     AutomationProperties.Name="{DynamicResource Str.Modal.Find}"
                                      Text="{Binding ProfilePickerSearch, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="按名称、替换对象或工坊 ID 搜索…" />
+                                     ToolTip="{DynamicResource Str.Modal.SearchHint}" />
                         </DockPanel>
                     </StackPanel>
 
@@ -138,15 +138,15 @@
                     <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button Style="{StaticResource Style.Button}"
-                                    Height="32"
+                                    MinHeight="32"
                                     Padding="14,0"
-                                    Content="取消"
+                                    Content="{DynamicResource Str.Modal.Cancel}"
                                     Margin="0,0,8,0"
                                     Command="{Binding CloseProfileEditorCommand}" />
                             <Button Style="{StaticResource Style.Button.Primary}"
-                                    Height="32"
+                                    MinHeight="32"
                                     Padding="18,0"
-                                    Content="保存方案"
+                                    Content="{DynamicResource Str.Modal.Save}"
                                     Command="{Binding SavePickedAsProfileCommand}" />
                         </StackPanel>
 
@@ -155,11 +155,11 @@
                                    FontSize="{DynamicResource FontSize.BodyS}"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource Brush.Text.Secondary}">
-                            <Run Text="已挑选 " />
+                            <Run Text="{DynamicResource Str.Modal.Picked}" />
                             <Run Text="{Binding PickedModCount, Mode=OneWay}" Foreground="{DynamicResource Brush.Text.Primary}" FontWeight="SemiBold" />
                             <Run Text=" / " />
                             <Run Text="{Binding TotalModCount, Mode=OneWay}" />
-                            <Run Text=" 项 · " />
+                            <Run Text="{DynamicResource Str.Modal.CountSeparator}" />
                             <Run Text="{Binding PickedTotalSizeText, Mode=OneWay}" />
                         </TextBlock>
                     </DockPanel>

@@ -39,8 +39,8 @@
 
     <!-- PendingDock -->
     <sys:String x:Key="Str.Dock.Pending">未应用</sys:String>
-    <sys:String x:Key="Str.Dock.Review">查看</sys:String>
-    <sys:String x:Key="Str.Dock.Discard">放弃</sys:String>
+    <sys:String x:Key="Str.Dock.Review">查看更改</sys:String>
+    <sys:String x:Key="Str.Dock.Discard">放弃草稿</sys:String>
     <sys:String x:Key="Str.Dock.Apply">应用到游戏</sys:String>
     <sys:String x:Key="Str.Dock.UndoLast">撤销上次</sys:String>
     <sys:String x:Key="Str.Dock.UndoLastWrite">撤销上次写入</sys:String>
@@ -55,7 +55,7 @@
     <sys:String x:Key="Str.Dock.RevertItem">撤销此项</sys:String>
 
     <!-- HomeView -->
-    <sys:String x:Key="Str.Home.SnapshotBtn">存当前为方案</sys:String>
+    <sys:String x:Key="Str.Home.SnapshotBtn">保存当前配置</sys:String>
     <sys:String x:Key="Str.Home.NewProfileBtn">新建方案</sys:String>
     <sys:String x:Key="Str.Home.MetricEnabled">已启用 MOD</sys:String>
     <sys:String x:Key="Str.Home.MetricConflicts">待处理冲突</sys:String>
@@ -63,7 +63,7 @@
     <sys:String x:Key="Str.Home.MetricLobbyAll">影响全员的 MOD</sys:String>
     <sys:String x:Key="Str.Home.PartialSuffix"> · 部分安装</sys:String>
     <sys:String x:Key="Str.Home.LoadoutsTitle">方案</sys:String>
-    <sys:String x:Key="Str.Home.LoadoutsHint">切换方案只会生成草稿，在底部确认后才写入游戏</sys:String>
+    <sys:String x:Key="Str.Home.LoadoutsHint">切换前先预览差异，确认后再写入游戏</sys:String>
     <sys:String x:Key="Str.Home.EmptyTitle">还没有保存过配装方案</sys:String>
     <sys:String x:Key="Str.Home.EmptyDesc">建议先把当前的 MOD 组合存为「日常默认配置」兜底，以后和朋友开黑、换地图或测试新模组时，随时一键切回。</sys:String>
     <sys:String x:Key="Str.Home.EmptyAction">一键把当前配置存为方案</sys:String>
@@ -71,7 +71,7 @@
     <sys:String x:Key="Str.Home.DraftLoaded">草稿已载入</sys:String>
     <sys:String x:Key="Str.Home.ModsDot"> 个 MOD · </sys:String>
     <sys:String x:Key="Str.Home.SwitchDraft">切换到此方案</sys:String>
-    <sys:String x:Key="Str.Home.QuickLaunch">直接启动</sys:String>
+    <sys:String x:Key="Str.Home.QuickLaunch">应用并启动</sys:String>
     <sys:String x:Key="Str.Home.MenuApplyNow">立即应用此方案</sys:String>
     <sys:String x:Key="Str.Home.MenuEdit">编辑方案 MOD</sys:String>
     <sys:String x:Key="Str.Home.MenuDuplicate">复制方案</sys:String>
@@ -84,7 +84,7 @@
     <!-- LibraryView -->
     <sys:String x:Key="Str.Lib.Title">附加内容</sys:String>
     <sys:String x:Key="Str.Lib.ItemsDot"> 项  ·  </sys:String>
-    <sys:String x:Key="Str.Lib.SubtitleTail">  ·  仅偏离默认的状态打标（个人外观为默认不显示）</sys:String>
+    <sys:String x:Key="Str.Lib.SubtitleTail">  ·  状态仅标注异常与联机要求</sys:String>
     <sys:String x:Key="Str.Lib.EnableFiltered">筛选全开</sys:String>
     <sys:String x:Key="Str.Lib.DisableFiltered">筛选全关</sys:String>
     <sys:String x:Key="Str.Lib.SearchPlaceholder">搜索名称、替换对象或工坊 ID</sys:String>
@@ -192,14 +192,14 @@
     <sys:String x:Key="Str.Share.CopyShareCode">复制短分享码（免传文件）</sys:String>
     <sys:String x:Key="Str.Share.OpenFolder">打开文件夹</sys:String>
     <sys:String x:Key="Str.Share.CopyInstructions">复制给朋友的说明</sys:String>
-    <sys:String x:Key="Str.Share.DropTitle">把 .l4d2pack 离线包 或 .l4d2mods.json 清单拖到窗口任意位置</sys:String>
-    <sys:String x:Key="Str.Share.DropDesc">拖进来只做安全预检（SHA-256 校验、路径防穿越与多卷磁盘空间预估），确认后才写入，绝不覆盖现有 Steam 原件。</sys:String>
+    <sys:String x:Key="Str.Share.DropTitle">拖入联机包或清单</sys:String>
+    <sys:String x:Key="Str.Share.DropDesc">支持 .l4d2pack 和 .l4d2mods.json。先预览，确认后再安装。</sys:String>
     <sys:String x:Key="Str.Share.PickPackBtn">选择联机包或清单…</sys:String>
 
     <!-- DiagnosticsView -->
     <sys:String x:Key="Str.Diag.Title">插件与诊断</sys:String>
-    <sys:String x:Key="Str.Diag.Subtitle">外观主题、界面语言与预览图隐私设置、安全屋可插拔插件、数据目录健康、扫描性能遥测与崩溃诊断。</sys:String>
-    <sys:String x:Key="Str.Diag.AppearanceCardTitle">外观、语言、设计风格预设与自定义背景</sys:String>
+    <sys:String x:Key="Str.Diag.Subtitle">检查游戏环境，管理插件，或调整界面外观。</sys:String>
+    <sys:String x:Key="Str.Diag.AppearanceCardTitle">外观与语言</sys:String>
     <sys:String x:Key="Str.Diag.LanguageTitle">界面语言 / Interface Language</sys:String>
     <sys:String x:Key="Str.Diag.LanguageDesc">实时热切换简体中文与 English，零闪烁生效并自动记忆。</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeTitle">自定义界面字体大小</sys:String>
@@ -213,8 +213,8 @@
     <sys:String x:Key="Str.Diag.FontSizeSliderLabel">精细缩放（85% – 140%）</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeSampleTitle">实时排版预览 · Safehouse Ops 标题效果</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeSampleBody">正文与长描述会随窗口宽度自动换行，并联动放大列表行高与操作热区，拉伸或分屏窗口不裁切文字。</sys:String>
-    <sys:String x:Key="Str.Diag.ThemeGalleryTitle">预设设计风格主题（VibeHub 设计图鉴）</sys:String>
-    <sys:String x:Key="Str.Diag.ThemeGalleryHint">16 套结构级独立设计体系实时热切（几何圆角 / 边框投影 / 字体 / 底纹全联动，Ctrl+K 秒切）</sys:String>
+    <sys:String x:Key="Str.Diag.ThemeGalleryTitle">主题</sys:String>
+    <sys:String x:Key="Str.Diag.ThemeGalleryHint">选择主题即可预览，按 Ctrl+K 也可切换</sys:String>
     <sys:String x:Key="Str.Diag.BgTitle">自定义背景图片（跨全部主题通用）</sys:String>
     <sys:String x:Key="Str.Diag.BgChoose">选择背景图片…</sys:String>
     <sys:String x:Key="Str.Diag.BgReset">重置参数</sys:String>
@@ -236,7 +236,7 @@
     <sys:String x:Key="Str.Diag.ReducedMotionTitle">减少动效</sys:String>
     <sys:String x:Key="Str.Diag.ReducedMotionDesc">跟随 Windows 系统「显示动画」辅助功能设置；关闭系统动画时所有界面过渡时长自动归零。</sys:String>
     <sys:String x:Key="Str.Diag.PluginBayTitle">安全屋插件舱</sys:String>
-    <sys:String x:Key="Str.Diag.ZeroVacBadge">零 VAC 风险</sys:String>
+    <sys:String x:Key="Str.Diag.ZeroVacBadge">不注入游戏</sys:String>
     <sys:String x:Key="Str.Diag.VmtFixTitle">VMT 材质着色器修复 MOD</sys:String>
     <sys:String x:Key="Str.Diag.RescanUpdate">重新扫描更新</sys:String>
     <sys:String x:Key="Str.Diag.RemovePlugin">拔除</sys:String>
@@ -273,7 +273,81 @@
     <sys:String x:Key="Str.Diag.CopySummaryBtn">复制摘要</sys:String>
     <sys:String x:Key="Str.Diag.CapabilitiesTitle">运行环境就绪状态</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">实时诊断日志</sys:String>
-    <sys:String x:Key="Str.Diag.AttributionBadge">v3.5.0 正版免费</sys:String>
+    <sys:String x:Key="Str.Diag.AttributionBadge">正版免费</sys:String>
     <sys:String x:Key="Str.Diag.ViewAttributionBtn">查看正版声明</sys:String>
 
+    <sys:String x:Key="Str.Jump.Health">游戏目录与索引</sys:String>
+    <sys:String x:Key="Str.Jump.Plugins">插件管理</sys:String>
+    <sys:String x:Key="Str.Jump.Launch">启动选项</sys:String>
+    <sys:String x:Key="Str.Jump.Crash">崩溃分析</sys:String>
+    <sys:String x:Key="Str.Jump.Logs">诊断日志</sys:String>
+    <sys:String x:Key="Str.Nav.ShortLaunch" xml:space="preserve">启动游戏</sys:String>
+    <sys:String x:Key="Str.Modal.Notes" xml:space="preserve">方案备注</sys:String>
+    <sys:String x:Key="Str.Modal.Name" xml:space="preserve">方案名称</sys:String>
+    <sys:String x:Key="Str.Modal.CloseCrash" xml:space="preserve">关闭崩溃诊断报告</sys:String>
+    <sys:String x:Key="Str.Modal.CloseEditor" xml:space="preserve">关闭方案编辑器</sys:String>
+    <sys:String x:Key="Str.Modal.Later" xml:space="preserve">稍后处理未完成操作</sys:String>
+    <sys:String x:Key="Str.Modal.Find" xml:space="preserve">搜索待选 MOD</sys:String>
+    <sys:String x:Key="Str.Modal.UseEnabled" xml:space="preserve">按当前启用勾选</sys:String>
+    <sys:String x:Key="Str.Modal.Save" xml:space="preserve">保存方案</sys:String>
+    <sys:String x:Key="Str.Modal.Disable" xml:space="preserve">标为待停用</sys:String>
+    <sys:String x:Key="Str.Modal.Host" xml:space="preserve">房主配置</sys:String>
+    <sys:String x:Key="Str.Modal.Solo" xml:space="preserve">个人游玩</sys:String>
+    <sys:String x:Key="Str.Modal.Close" xml:space="preserve">关闭</sys:String>
+    <sys:String x:Key="Str.Modal.Coop" xml:space="preserve">好友开黑</sys:String>
+    <sys:String x:Key="Str.Modal.Clear" xml:space="preserve">清空</sys:String>
+    <sys:String x:Key="Str.Modal.Cancel" xml:space="preserve">取消</sys:String>
+    <sys:String x:Key="Str.Modal.All" xml:space="preserve">全部 MOD</sys:String>
+    <sys:String x:Key="Str.Modal.SelectVisible" xml:space="preserve">全选可见</sys:String>
+    <sys:String x:Key="Str.Modal.Defer" xml:space="preserve">稍后处理（不改任何文件）</sys:String>
+    <sys:String x:Key="Str.Modal.CreatePatch" xml:space="preserve">生成覆盖补丁</sys:String>
+    <sys:String x:Key="Str.Modal.Campaigns" xml:space="preserve">只看地图战役</sys:String>
+    <sys:String x:Key="Str.Modal.Selected" xml:space="preserve">只看已勾选</sys:String>
+    <sys:String x:Key="Str.Modal.FaultModule" xml:space="preserve">  ·  故障模块 </sys:String>
+    <sys:String x:Key="Str.Modal.Peak" xml:space="preserve">  ·  物理内存峰值 </sys:String>
+    <sys:String x:Key="Str.Modal.Virtual" xml:space="preserve"> / 虚拟 </sys:String>
+    <sys:String x:Key="Str.Modal.CountSeparator" xml:space="preserve"> 项 · </sys:String>
+    <sys:String x:Key="Str.Modal.CrashTitle" xml:space="preserve">崩溃与运行诊断报告</sys:String>
+    <sys:String x:Key="Str.Modal.Id" xml:space="preserve">编号 </sys:String>
+    <sys:String x:Key="Str.Modal.Export" xml:space="preserve">导出完整诊断包 (.zip)</sys:String>
+    <sys:String x:Key="Str.Modal.ExportInfo" xml:space="preserve">导出压缩包内含诊断摘要、console.log 尾部与启用 MOD 清单。</sys:String>
+    <sys:String x:Key="Str.Modal.Matched" xml:space="preserve">反查到的嫌疑 MOD（报错资源路径命中以下包内文件）</sys:String>
+    <sys:String x:Key="Str.Modal.Required" xml:space="preserve">方案名称（必填）</sys:String>
+    <sys:String x:Key="Str.Modal.Purpose" xml:space="preserve">方案用途</sys:String>
+    <sys:String x:Key="Str.Modal.Copy" xml:space="preserve">复制诊断摘要</sys:String>
+    <sys:String x:Key="Str.Modal.Recover" xml:space="preserve">恢复全部可安全恢复项</sys:String>
+    <sys:String x:Key="Str.Modal.RecoveryHelp" xml:space="preserve">仅在您确认后重新加锁并实时复核 SHA-256；外部改动与损坏记录绝不自动覆盖，取消不会改动磁盘。</sys:String>
+    <sys:String x:Key="Str.Modal.RecoveryTitle" xml:space="preserve">启动只读体检 · 发现未完成的操作记录</sys:String>
+    <sys:String x:Key="Str.Modal.ConfirmOverride" xml:space="preserve">确认生成无损覆盖补丁</sys:String>
+    <sys:String x:Key="Str.Modal.Filter" xml:space="preserve">筛选</sys:String>
+    <sys:String x:Key="Str.Modal.Optional" xml:space="preserve">一句话备注（可选）</sys:String>
+    <sys:String x:Key="Str.Modal.Picked" xml:space="preserve">已挑选 </sys:String>
+    <sys:String x:Key="Str.Modal.LogLines" xml:space="preserve">引擎 console.log 原始报错行</sys:String>
+    <sys:String x:Key="Str.Modal.SearchHint" xml:space="preserve">按名称、替换对象或工坊 ID 搜索…</sys:String>
+    <sys:String x:Key="Str.Modal.NotesHint" xml:space="preserve">例如：带战役地图和个人外观，不含玩法脚本</sys:String>
+    <sys:String x:Key="Str.Modal.NameHint" xml:space="preserve">例如：周末战役开黑 / 单人纯净外观</sys:String>
+    <sys:String x:Key="Str.Action.UpdateLatest">工坊有更新时仍拉取最新版（忽略旧体积差异）</sys:String>
+    <sys:String x:Key="Str.Action.Parse">解析预览</sys:String>
+    <sys:String x:Key="Str.Action.Proxy">免订阅本地即玩（写至 addons\_share_*.vpk，不订阅也能直接生效）</sys:String>
+    <sys:String x:Key="Str.Action.Clear">清空</sys:String>
+    <sys:String x:Key="Str.Action.Cancel">取消下载</sys:String>
+    <sys:String x:Key="Str.Action.Select">↑↓ 选择</sys:String>
+    <sys:String x:Key="Str.Action.Reuse">本地已有 · 复用</sys:String>
+    <sys:String x:Key="Str.Action.Diff">差异 / 拦截</sys:String>
+    <sys:String x:Key="Str.Action.Copy">从包里复制</sys:String>
+    <sys:String x:Key="Str.Action.Workshop">工坊页</sys:String>
+    <sys:String x:Key="Str.Action.Replace">换一个</sys:String>
+    <sys:String x:Key="Str.Action.Paste">或者粘贴短分享码 (L4D2M1:...) / Steam 创意工坊合集链接</sys:String>
+    <sys:String x:Key="Str.Action.Partial">仅部分配置文件包含标记块。打开开关将先备份再补齐，也可直接拔除还原。</sys:String>
+    <sys:String x:Key="Str.Action.Refresh">立即刷新</sys:String>
+    <sys:String x:Key="Str.Action.Download">立即预下载并就绪</sys:String>
+    <sys:String x:Key="Str.Action.NoMatch">没有匹配的页面、操作或 MOD</sys:String>
+    <sys:String x:Key="Str.Action.Search">输入 MOD 名称、工坊 ID、页面或操作…</sys:String>
+    <sys:String x:Key="Str.Action.Drop">松开以检查联机包</sys:String>
+    <sys:String x:Key="Str.Action.ImportHint">写入前自动快照，异常即回滚；若清单含 v2 冲突混搭规则与加载顺序，导入后自动同步重建。</sys:String>
+    <sys:String x:Key="Str.Action.Needed">需工坊下载</sys:String>
+    <sys:String x:Key="Str.Action.NoWrite">只检查并预检内容，不自动写入游戏目录</sys:String>
+    <sys:String x:Key="Str.Action.Enter">Enter 执行</sys:String>
+    <sys:String x:Key="Str.Action.Escape">Esc 关闭</sys:String>
+    <sys:String x:Key="Str.Action.Subscribe">Steam 一键订阅缺失项</sys:String>
 </ResourceDictionary>

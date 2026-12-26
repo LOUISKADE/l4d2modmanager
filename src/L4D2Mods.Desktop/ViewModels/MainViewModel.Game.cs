@@ -148,7 +148,7 @@ public sealed partial class MainViewModel
             var uri = BuildGameLaunchUri();
             _shellService.OpenUri(uri);
             ShowToast(LaunchInDebugMode
-                ? "已以「诊断日志模式」启动 L4D2（-condebug -conclearlog，零 VAC 风险），后台将实时监控运行与崩溃。"
+                ? "已向 Steam 发送诊断启动请求（-condebug -conclearlog），等待游戏进程。"
                 : "已调用 Steam 启动 Left 4 Dead 2（AppID 550）。", "success");
         }
         catch (Exception ex)

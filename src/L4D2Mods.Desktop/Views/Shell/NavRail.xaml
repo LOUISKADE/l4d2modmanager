@@ -13,7 +13,7 @@
             <!-- Bottom: Current Loadout Summary + Sole Launch Game Button (F9) -->
             <StackPanel DockPanel.Dock="Bottom">
                 <!-- Current Loadout Compact Deck -->
-                <ContentControl Style="{StaticResource Style.Elevation1}" Margin="2,0,2,10">
+                <ContentControl Style="{StaticResource Style.Elevation1}" Margin="2,0,2,10" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}">
                     <StackPanel Margin="10,9">
                         <TextBlock Text="{DynamicResource Str.Nav.ActiveLoadout}"
                                    Style="{StaticResource Style.Text.Caption}" />
@@ -79,7 +79,7 @@
                 <Button Style="{StaticResource Style.Button.Launch}"
                         Margin="2,0"
                         Command="{Binding LaunchGameCommand}"
-                        IsEnabled="{Binding HasInstallation}"
+                        IsEnabled="{Binding CanLaunchGame}"
                         AutomationProperties.Name="启动求生之路 2（F9）"
                         ToolTip="调用 Steam 启动 Left 4 Dead 2（快捷键 F9）">
                     <Grid>
@@ -114,6 +114,9 @@
                                 <Style TargetType="{x:Type TextBlock}">
                                     <Setter Property="Text" Value="{DynamicResource Str.Nav.LaunchGame}" />
                                     <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUltraCompactWindow}" Value="True">
+                                            <Setter Property="Text" Value="{DynamicResource Str.Nav.ShortLaunch}" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding IsGameRunning}" Value="True">
                                             <Setter Property="Text" Value="{DynamicResource Str.Nav.GameRunning}" />
                                         </DataTrigger>
@@ -122,7 +125,7 @@
                             </TextBlock.Style>
                         </TextBlock>
                         <TextBlock Grid.Column="2"
-                                   Text="F9"
+                                   Text="F9" Visibility="{Binding IsUltraCompactWindow, Converter={StaticResource InvBoolToVis}}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{DynamicResource FontSize.Caption}"
                                    FontWeight="Normal"
@@ -139,7 +142,7 @@
                         HorizontalContentAlignment="Center"
                         ToolTip="{Binding AntiResaleNoticeText}"
                         Command="{Binding ShowAttributionNoticeCommand}">
-                    <TextBlock x:Name="NavWatermarkText"
+                    <TextBlock x:Name="NavWatermarkText" TextWrapping="Wrap" TextAlignment="Center"
                                Text="{Binding WatermarkStampText}"
                                FontFamily="{DynamicResource Theme.Font.Mono}"
                                FontSize="{DynamicResource FontSize.Caption}"
@@ -151,7 +154,7 @@
             </StackPanel>
 
             <!-- Top & Main: Scrollable Navigation Rail (never collides with Launch deck at 520px height or 140% font) -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
+            <ScrollViewer Margin="0,0,0,8" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <TextBlock Text="{DynamicResource Str.Nav.SectionNav}"
@@ -203,7 +206,7 @@
                                        Margin="0,0,10,0" />
                         <TextBlock Grid.Column="1" Text="{DynamicResource Str.Nav.Library}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="2"
-                                   Text="{Binding TotalModCount}"
+                                   Text="{Binding TotalModCount}" Visibility="{Binding IsUltraCompactWindow, Converter={StaticResource InvBoolToVis}}"
                                    FontFamily="{DynamicResource Theme.Font.Mono}"
                                    FontSize="{DynamicResource FontSize.Caption}"
                                    Typography.NumeralAlignment="Tabular"

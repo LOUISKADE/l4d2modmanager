@@ -48,7 +48,13 @@ public sealed partial class MainViewModel
     {
         get
         {
-            if (!string.IsNullOrWhiteSpace(ActiveProfileId))
+            if (HasPendingChanges)
+            {
+                return PendingProfile is not null && !PendingProfileDiverged
+                    ? PendingProfile.Name
+                    : Loc.Pick("自定义草稿", "Custom draft");
+            }
+            if (!string.IsNullOrWhiteSpace(ActiveProfileId) && ProfileCards.Any(c => c.Id == ActiveProfileId && c.IsActiveOnDisk))
             {
                 var matched = Profiles.FirstOrDefault(p => string.Equals(p.Id, ActiveProfileId, StringComparison.Ordinal));
                 if (matched is not null)
@@ -78,6 +84,10 @@ public sealed partial class MainViewModel
                 return Loc.Pick("请先在「插件与诊断」中选择 Left 4 Dead 2 游戏目录", "Select your Left 4 Dead 2 folder in Diagnostics");
             }
 
+            if (HasPendingChanges)
+            {
+                return Loc.Pick($"草稿预览 · {PendingChangeCount} 项尚未应用", $"Draft preview · {PendingChangeCount} pending");
+            }
             if (IsReadOnlyMode)
             {
                 return Loc.Pick($"只读扫描模式 · 共 {TotalModCount} 项 MOD", $"Read-only index · {TotalModCount} mods");
@@ -147,8 +157,8 @@ public sealed partial class MainViewModel
         NotifyDraftAppliedForShell();
         if (PendingProfile is not null)
         {
-            ActiveProfileId = PendingProfile.Id;
-            Activity.Record(ActivityKind.Profile, $"切换方案「{PendingProfile.Name}」");
+            ActiveProfileId = PendingProfileDiverged ? null : PendingProfile.Id;
+            if (!PendingProfileDiverged) Activity.Record(ActivityKind.Profile, $"切换方案「{PendingProfile.Name}」");
             PendingProfile = null;
             PendingProfileDiverged = false;
         }
@@ -234,6 +244,7 @@ public sealed partial class MainViewModel
     private void RebuildProfileCards()
     {
         ProfileCards.Clear();
+        var stagedIds = CollectActiveStagedWorkshopIds();
 
         foreach (var p in Profiles)
         {
@@ -244,7 +255,7 @@ public sealed partial class MainViewModel
             string? fallbackCover = null;
             var highlights = new List<string>();
             var normalized = ProfileStateResolver.NormalizeStates(p.States);
-            var activeStaged = CollectActiveStagedWorkshopIds();
+            var activeStaged = stagedIds;
 
             foreach (var m in _allMods)
             {
@@ -284,6 +295,8 @@ public sealed partial class MainViewModel
             {
                 Profile = p,
                 CoverPreviewPath = mapCover ?? fallbackCover,
+                HasDiskSnapshot = HasTrustedSnapshot && _allMods.Count > 0,
+                MissingCount = ProfileStateResolver.CountMissingEnabled(_allMods.Select(m => m.AddonListKey), p.States),
                 DiffCountFromDisk = diff,
                 EnableDiffCount = enableDiff,
                 DisableDiffCount = disableDiff,
@@ -375,7 +388,7 @@ public sealed partial class MainViewModel
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
         NewProfileRole = "coop";
-        ProfileEditorTitle = "新建配装方案（自由挑选本机 MOD）";
+        ProfileEditorTitle = Loc.Pick("新建配装方案", "Create loadout");
         _suppressFilterRefresh = true;
         try
         {
@@ -485,7 +498,7 @@ public sealed partial class MainViewModel
         NewProfileName = profile.Name;
         NewProfileDescription = profile.Description ?? string.Empty;
         NewProfileRole = profile.Role;
-        ProfileEditorTitle = $"编辑方案「{profile.Name}」";
+        ProfileEditorTitle = Loc.Pick($"编辑方案「{profile.Name}」", $"Edit loadout · {profile.Name}");
         _suppressFilterRefresh = true;
         try
         {
@@ -610,6 +623,16 @@ public sealed partial class MainViewModel
     /// <summary>
     /// v3.0 首页主动作：切换到此方案（仅生成草稿并在悬浮 Dock 确认，不跳转页面、不立即写盘；§6.10 B3）。
     /// </summary>
+    private bool CanLoadProfile(ModProfile profile)
+    {
+        if (IsBusy) return false;
+        var missing = ProfileStateResolver.CountMissingEnabled(_allMods.Select(m => m.AddonListKey), profile.States);
+        if (missing == 0) return true;
+        ShowToast(Loc.Pick($"方案「{profile.Name}」缺少 {missing} 项 MOD。请先补齐或编辑方案，已保留当前配置。",
+            $"{profile.Name} needs {missing} missing mods. Install them or edit the loadout. Current settings are unchanged."), "warning");
+        return false;
+    }
+
     [RelayCommand]
     private void SwitchProfileToDraft(ModProfile? profile)
     {
@@ -622,6 +645,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanLoadProfile(profile)) return;
         PendingProfile = profile;
         PendingProfileDiverged = false;
         ApplyProfileToDraftInternal(profile);
@@ -670,6 +694,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanLoadProfile(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
 
@@ -704,6 +729,11 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (IsGameRunning)
+        {
+            ShowToast(Loc.Pick("游戏已在运行。", "The game is already running."), "info");
+            return;
+        }
         var guard = _targetGuard.ValidateGameMutation("套用方案并启动游戏", requireBaselineMatch: true);
         if (!guard.Allowed)
         {
@@ -711,6 +741,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanLoadProfile(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
 
@@ -748,6 +779,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanLoadProfile(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
         ActiveSection = "Mods";

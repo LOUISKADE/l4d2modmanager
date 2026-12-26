@@ -473,7 +473,11 @@ public sealed partial class MainViewModel
 
                 var saved = _workspaceAutoSave.SaveForInstallation(installation.InstallRoot,
                     workspace with { DraftOverrides = remaining }, explicitUserAction: true);
-                if (remaining.Count == 0) DraftApplied?.Invoke();
+                if (remaining.Count == 0)
+                {
+                    if (written) DraftApplied?.Invoke();
+                    else DraftDiscarded?.Invoke();
+                }
                 EndBusy(ref lease);
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
                 if (!saved.Succeeded)
@@ -527,6 +531,9 @@ public sealed partial class MainViewModel
             {
                 _targetGuard.ClearLastJournal();
                 LastJournalPath = null;
+                IsApplyReceiptVisible = false;
+                LastAppliedUtc = null;
+                ActiveProfileId = null;
                 OnPropertyChanged(nameof(CanUndoLastApply));
                 Activity.Record(ActivityKind.Revert, "撤销上次配置写入");
                 ShowToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "success");

@@ -25,7 +25,7 @@
                     <DockPanel>
                         <Button DockPanel.Dock="Right"
                                 Style="{StaticResource Style.Button.Icon}"
-                                AutomationProperties.Name="稍后处理未完成操作"
+                                AutomationProperties.Name="{DynamicResource Str.Modal.Later}"
                                 VerticalAlignment="Top"
                                 Command="{Binding DismissStartupRecoveryDialogCommand}">
                             <ctrl:Icon Data="{StaticResource Icon.Close}" Size="14" />
@@ -36,7 +36,7 @@
                                            Size="18"
                                            Foreground="{DynamicResource Brush.Signal.Pending}"
                                            Margin="0,0,8,0" />
-                                <TextBlock Text="启动只读体检 · 发现未完成的操作记录"
+                                <TextBlock Text="{DynamicResource Str.Modal.RecoveryTitle}"
                                            Style="{StaticResource Style.Text.TitleS}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
@@ -57,7 +57,7 @@
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource Style.Button}"
-                                    Content="稍后处理（不改任何文件）"
+                                    Content="{DynamicResource Str.Modal.Defer}"
                                     MinHeight="32"
                                     Padding="12,0"
                                     Margin="0,0,8,0"
@@ -70,11 +70,11 @@
                                     Command="{Binding RecoverAllSafeStartupItemsCommand}">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <ctrl:Icon Data="{StaticResource Icon.Check}" Size="14" Margin="0,0,6,0" />
-                                    <TextBlock Text="恢复全部可安全恢复项" VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Str.Modal.Recover}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-                        <TextBlock Text="仅在您确认后重新加锁并实时复核 SHA-256；外部改动与损坏记录绝不自动覆盖，取消不会改动磁盘。"
+                        <TextBlock Text="{DynamicResource Str.Modal.RecoveryHelp}"
                                    Style="{StaticResource Style.Text.Muted}"
                                    VerticalAlignment="Center"
                                    TextWrapping="Wrap"

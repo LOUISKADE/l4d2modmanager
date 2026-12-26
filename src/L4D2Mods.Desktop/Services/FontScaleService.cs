@@ -129,14 +129,19 @@ public sealed class FontScaleService
 
     private static void WriteMetrics(ResourceDictionary target, FontScaleMetrics m)
     {
-        target["FontSize.Caption"] = m.Caption;
-        target["FontSize.BodyS"] = m.BodyS;
-        target["FontSize.Body"] = m.Body;
-        target["FontSize.TitleS"] = m.TitleS;
-        target["FontSize.Title"] = m.Title;
-        target["FontSize.Display"] = m.Display;
-        target["Size.RowLibrary"] = m.RowLibrary;
-        target["Size.TitleBar"] = m.TitleBar;
+        Set("FontSize.Caption", m.Caption);
+        Set("FontSize.BodyS", m.BodyS);
+        Set("FontSize.Body", m.Body);
+        Set("FontSize.TitleS", m.TitleS);
+        Set("FontSize.Title", m.Title);
+        Set("FontSize.Display", m.Display);
+        Set("Size.RowLibrary", m.RowLibrary);
+        Set("Size.TitleBar", m.TitleBar);
+
+        void Set(string key, double value)
+        {
+            if (target[key] is not double current || current != value) target[key] = value;
+        }
     }
 }
 

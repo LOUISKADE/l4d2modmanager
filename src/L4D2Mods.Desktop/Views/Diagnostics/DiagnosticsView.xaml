@@ -5,7 +5,7 @@
              xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="24,20,24,88">
             <!-- Page Header -->
             <StackPanel Margin="0,0,0,16">
@@ -15,6 +15,19 @@
                            Margin="0,3,0,0"
                            TextWrapping="Wrap" />
             </StackPanel>
+
+            <WrapPanel Margin="0,0,0,12">
+                <Button Content="{DynamicResource Str.Jump.Health}" Tag="{Binding ElementName=HealthSection}" Click="JumpToSection"
+                        Style="{StaticResource Style.Button}" Margin="0,0,8,4" />
+                <Button Content="{DynamicResource Str.Jump.Plugins}" Tag="{Binding ElementName=PluginSection}" Click="JumpToSection"
+                        Style="{StaticResource Style.Button}" Margin="0,0,8,4" />
+                <Button Content="{DynamicResource Str.Jump.Launch}" Tag="{Binding ElementName=LaunchSection}" Click="JumpToSection"
+                        Style="{StaticResource Style.Button}" Margin="0,0,8,4" />
+                <Button Content="{DynamicResource Str.Jump.Crash}" Tag="{Binding ElementName=CrashSection}" Click="JumpToSection"
+                        Style="{StaticResource Style.Button}" Margin="0,0,8,4" />
+                <Button Content="{DynamicResource Str.Jump.Logs}" Tag="{Binding ElementName=LogSection}" Click="JumpToSection"
+                        Style="{StaticResource Style.Button}" Margin="0,0,8,4" />
+            </WrapPanel>
 
             <!-- ==================== 1. 外观与隐私设置（置顶醒目） ==================== -->
             <ContentControl Style="{StaticResource Style.Elevation1}" Margin="0,0,0,16">
@@ -29,7 +42,7 @@
                             </StackPanel>
                             <ctrl:Badge DockPanel.Dock="Right"
                                         Tone="Patched"
-                                        Text="{Binding CurrentThemeSummary}"
+                                        Text="{Binding CurrentThemeSummary}" Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}"
                                         Margin="12,0,0,0" />
                         </DockPanel>
 
@@ -679,7 +692,7 @@
                 <!-- LEFT COLUMN -->
                 <StackPanel Grid.Row="0" Grid.Column="0">
                     <!-- Plugin Bay Card -->
-                    <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
+                    <Border x:Name="PluginSection" Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -802,7 +815,7 @@
                                                            Foreground="{DynamicResource Brush.Signal.Pending}"
                                                            VerticalAlignment="Top"
                                                            Margin="0,2,6,0" />
-                                                <TextBlock Text="仅部分配置文件包含标记块。打开开关将先备份再补齐，也可直接拔除还原。"
+                                                <TextBlock Text="{DynamicResource Str.Action.Partial}"
                                                            Style="{StaticResource Style.Text.BodyS}"
                                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                                            TextWrapping="Wrap" />
@@ -934,7 +947,7 @@
                     </Border>
 
                     <!-- Launch Options & 32-bit Engine Memory Health Card -->
-                    <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
+                    <Border x:Name="LaunchSection" Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -1023,7 +1036,7 @@
                     </Border>
 
                     <!-- Data Directory & Environment Health Card -->
-                    <Border Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
+                    <Border x:Name="HealthSection" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -1031,7 +1044,7 @@
                                     IsHitTestVisible="False" />
                             <StackPanel>
                                 <DockPanel Margin="16,12,16,12">
-                                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.CheckRecoveryBtn}"
                                                 Padding="10,2"
@@ -1192,7 +1205,7 @@
                         </Style>
                     </StackPanel.Style>
                     <!-- Crash Diagnostics Deck -->
-                    <Border Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
+                    <Border x:Name="CrashSection" Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -1379,7 +1392,7 @@
                     </Border>
 
                     <!-- Realtime Diagnostic Logs -->
-                    <Border Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
+                    <Border x:Name="LogSection" Style="{StaticResource Style.Border.Card}" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"

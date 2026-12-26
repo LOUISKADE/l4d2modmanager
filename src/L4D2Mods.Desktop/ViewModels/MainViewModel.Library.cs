@@ -54,6 +54,7 @@ public sealed partial class MainViewModel
         var installation = guard.Installation;
         var targetKey = SelectedMod.AddonListKey!;
         var targetName = SelectedMod.DisplayName;
+        string? journal = null;
         var lease = BeginBusy("reorder-addonlist", $"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…");
 
         try
@@ -98,6 +99,7 @@ public sealed partial class MainViewModel
 
                 var apply = new L4D2Mods.Infrastructure.Operations.AddonListApplier(
                     _workDirectory).Apply(installation, edit, requireGameStopped: true);
+                if (apply.Success) journal = apply.JournalPath;
                 return apply.Success
                     ? (Ok: true, Changed: true, Message: $"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。")
                     : (Ok: false, Changed: false, Message: apply.Error ?? "写入 addonlist.txt 失败。");
@@ -106,6 +108,14 @@ public sealed partial class MainViewModel
             EndBusy(ref lease);
             if (outcome.Ok && outcome.Changed)
             {
+                if (journal is not null)
+                {
+                    _targetGuard.RecordLastJournal(installation);
+                    LastJournalPath = journal;
+                    LastAppliedUtc = DateTimeOffset.UtcNow;
+                    LastApplySummaryText = Loc.Pick("加载顺序已更改，可撤销。", "Load order changed. Undo is available.");
+                    IsApplyReceiptVisible = true;
+                }
                 Activity.Record(Services.ActivityKind.Apply, $"调整加载顺序：{targetName}", outcome.Message);
                 await LoadAndIndexAsync(installation.InstallRoot);
                 ShowToast(outcome.Message, "success");
@@ -114,6 +124,10 @@ public sealed partial class MainViewModel
             {
                 ShowToast(outcome.Message, outcome.Ok ? "info" : "warning");
             }
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.Pick($"调整加载顺序失败：{ex.Message}", $"Could not reorder mods: {ex.Message}"), "error");
         }
         finally
         {
@@ -424,7 +438,9 @@ public sealed partial class MainViewModel
         }
 
         // 原地增量同步：保留仍在结果中的同一个对象实例，WPF 的选中项/详情面板不会因每次按键被清空。
+        var prior = SelectedMod;
         FilteredMods.SyncWith(matches);
+        SelectedMod = prior is not null && matches.Contains(prior) ? prior : matches.FirstOrDefault();
         OnPropertyChanged(nameof(HasFilteredMods));
         OnPropertyChanged(nameof(FilteredModCount));
     }
@@ -438,6 +454,7 @@ public sealed partial class MainViewModel
 
     private void SetFilteredDraft(bool enabled)
     {
+        if (IsBusy) return;
         // C3：批量操作前强制同步冲刷搜索防抖，确保始终以最新查询结果为准，绝不误操作过期列表。
         _modSearchDebouncer.FlushNow();
 

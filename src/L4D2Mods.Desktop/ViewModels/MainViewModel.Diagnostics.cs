@@ -567,12 +567,15 @@ public sealed partial class MainViewModel
         ? Loc.Pick("目录受限", "Restricted")
         : Loc.Pick("可写正常", "Writable");
 
-    public Tone WriteCapabilityTone => !HasInstallation
+    private bool HasUnverifiedAccess => _targetGuard.GameDirectoryWriteCapability == WriteCapability.Unknown;
+
+    public Tone WriteCapabilityTone => !HasInstallation || HasUnverifiedAccess
         ? Tone.Neutral
         : (IsGameDirectoryReadOnly ? Tone.Pending : Tone.Ok);
 
     public string WriteCapabilityBadgeText => !HasInstallation
         ? Loc.Pick("未定位", "Not Found")
+        : HasUnverifiedAccess ? Loc.Pick("未测写权限", "Not tested")
         : (IsGameDirectoryReadOnly ? Loc.Pick("只读受限", "Read-Only") : Loc.Pick("可写正常", "Writable"));
 
     partial void OnHasInstallationChanged(bool value)
@@ -780,10 +783,12 @@ public sealed partial class MainViewModel
         if (_installation is null) return;
         var installation = _installation;
         var (cap, problem) = await Task.Run(() => GameProbe.ProbeWriteCapability(installation.AddonsRoot));
+        if (!ReferenceEquals(_installation, installation)) return;
         _targetGuard.UpdateGameDirectoryWriteCapability(installation, cap, problem);
         SyncWriteCapabilityDisplay();
         OnPropertyChanged(nameof(WriteCapabilityTone));
         OnPropertyChanged(nameof(WriteCapabilityBadgeText));
+        LoadCapabilities();
         ShowToast(cap == WriteCapability.Writable ? "addons 目录读写权限正常。" : $"游戏目录写权限受限：{problem}（只读查看仍可正常使用）",
             cap == WriteCapability.Writable ? "success" : "warning");
     }
@@ -1062,6 +1067,20 @@ public sealed partial class MainViewModel
                     "Left 4 Dead 2 folder not detected yet; click 'Change Folder…' above to select it manually."),
             });
         }
+        else if (HasUnverifiedAccess)
+        {
+            Capabilities.Add(new CapabilityRowViewModel
+            {
+                Code = "L4D2",
+                Name = Loc.Pick("游戏目录与配置", "Game Directory & Config"),
+                Status = "unknown",
+                Usable = false,
+                Evidence = _installation.InstallRoot,
+                CustomBadgeText = WriteCapabilityBadgeText,
+                CustomBadgeTone = Tone.Neutral,
+                Note = Loc.Pick("已找到游戏。扫描不会写入目录，点击「测写权限」可检查 addons 的写入权限。", "Game detected. Scanning is read-only. Use Test Write to check the addons folder."),
+            });
+        }
         else if (IsGameDirectoryReadOnly)
         {
             Capabilities.Add(new CapabilityRowViewModel
@@ -1116,8 +1135,8 @@ public sealed partial class MainViewModel
             CustomBadgeTone = isNtfs ? Tone.Ok : (string.IsNullOrWhiteSpace(fsFormat) ? Tone.Neutral : Tone.Pending),
             Note = isNtfs
                 ? Loc.Pick(
-                    "游戏所在分区为 NTFS，可 0 额外磁盘空间启用「本地化免热加载代理」，进游戏秒载工坊 MOD。",
-                    "Game drive uses NTFS — enables zero-copy local hardlink staging to eliminate main-menu hot-loading.")
+                    "游戏分区为 NTFS。建立硬链接失败时会使用副本，需额外磁盘空间。",
+                    "Game drive uses NTFS. If linking fails, staging requires space for a copy.")
                 : (string.IsNullOrWhiteSpace(fsFormat)
                     ? Loc.Pick("定位游戏目录后自动检测分区是否支持 NTFS 硬链接。", "Automatically checked once the game folder is located.")
                     : Loc.Pick(
@@ -1131,7 +1150,9 @@ public sealed partial class MainViewModel
         var isSteamRunning = false;
         try
         {
-            isSteamRunning = System.Diagnostics.Process.GetProcessesByName("steam").Length > 0;
+            var processes = System.Diagnostics.Process.GetProcessesByName("steam");
+            isSteamRunning = processes.Length > 0;
+            foreach (var process in processes) process.Dispose();
         }
         catch
         {
@@ -1148,14 +1169,14 @@ public sealed partial class MainViewModel
             Usable = hasSteamApiDll && isSteamRunning,
             Evidence = hasSteamApiDll ? "steam_api64.dll" : "missing",
             CustomBadgeText = hasSteamApiDll
-                ? (isSteamRunning ? Loc.Pick("在线就绪", "Online") : Loc.Pick("待启动 Steam", "Start Steam"))
+                ? (isSteamRunning ? Loc.Pick("已检测到", "Detected") : Loc.Pick("待启动 Steam", "Start Steam"))
                 : Loc.Pick("仅离线模式", "Offline Only"),
             CustomBadgeTone = hasSteamApiDll ? (isSteamRunning ? Tone.Ok : Tone.Patched) : Tone.Neutral,
             Note = hasSteamApiDll
                 ? (isSteamRunning
                     ? Loc.Pick(
-                        "已载入 steam_api64.dll 且检测到 Steam 运行中，支持联机缺失项一键订阅与云端三阶段退订。",
-                        "steam_api64.dll loaded and Steam is running — one-click Workshop subscribe & unsubscribe ready.")
+                        "已检测到接口文件和 Steam 进程，订阅与退订仍需 Steam 确认账号和连接状态。",
+                        "Steam process and library found. Account and connection are checked when used.")
                     : Loc.Pick(
                         "已内置 steam_api64.dll；本地管理随时可用，需要工坊订阅或云端退订时启动 Steam 即可。",
                         "steam_api64.dll bundled; start Steam whenever you need Workshop subscribe or cloud unsubscribe."))
@@ -1168,7 +1189,7 @@ public sealed partial class MainViewModel
         Capabilities.Add(new CapabilityRowViewModel
         {
             Code = "ENGINE",
-            Name = Loc.Pick("索引缓存与零 VAC 防护", "Index Cache & Zero-VAC Guard"),
+            Name = Loc.Pick("索引缓存与进程检测", "Index & process checks"),
             Status = IsReadOnlyMode ? "read-only" : "active",
             Usable = !IsReadOnlyMode,
             Evidence = "SQLite v4",
@@ -1179,8 +1200,8 @@ public sealed partial class MainViewModel
                     "当前索引库处于只读降级模式，请检查上方数据目录写入权限。",
                     "Index database is in read-only fallback mode; check data directory write permissions above.")
                 : Loc.Pick(
-                    $"SQLite v4 热缓存已启用（当前已索引 {TotalModCount} 项 MOD），全程只读探查游戏进程（僵尸 PID 自动免疫）、零注入零 VAC 风险。",
-                    $"SQLite v4 warm cache active ({TotalModCount} indexed mods), zombie-safe read-only process checks, zero VAC risk."),
+                    $"SQLite v4 热缓存已启用（当前已索引 {TotalModCount} 项 MOD），仅查询游戏进程状态，不注入游戏。",
+                    $"SQLite v4 warm cache active ({TotalModCount} indexed mods), read-only process checks without injection."),
         });
     }
 

@@ -69,7 +69,7 @@
                                            Margin="0,0,10,0" />
 
                             <Grid Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="输入 MOD 名称、工坊 ID、页面或操作…"
+                                <TextBlock Text="{DynamicResource Str.Action.Search}"
                                            FontSize="{DynamicResource FontSize.TitleS}"
                                            Foreground="{DynamicResource Brush.Text.Tertiary}"
                                            VerticalAlignment="Center"
@@ -111,9 +111,9 @@
                             BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                             SnapsToDevicePixels="True">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="↑↓ 选择" Style="{StaticResource Style.Text.Caption}" Margin="0,0,14,0" />
-                            <TextBlock Text="Enter 执行" Style="{StaticResource Style.Text.Caption}" Margin="0,0,14,0" />
-                            <TextBlock Text="Esc 关闭" Style="{StaticResource Style.Text.Caption}" />
+                            <TextBlock Text="{DynamicResource Str.Action.Select}" Style="{StaticResource Style.Text.Caption}" Margin="0,0,14,0" />
+                            <TextBlock Text="{DynamicResource Str.Action.Enter}" Style="{StaticResource Style.Text.Caption}" Margin="0,0,14,0" />
+                            <TextBlock Text="{DynamicResource Str.Action.Escape}" Style="{StaticResource Style.Text.Caption}" />
                         </StackPanel>
                     </Border>
 
@@ -177,7 +177,7 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
 
-                        <TextBlock Text="没有匹配的页面、操作或 MOD"
+                        <TextBlock Text="{DynamicResource Str.Action.NoMatch}"
                                    Style="{StaticResource Style.Text.Muted}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center"

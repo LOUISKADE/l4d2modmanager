@@ -26,11 +26,11 @@
                                    Size="28"
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    Margin="0,0,0,12" />
-                    <TextBlock Text="松开以检查联机包"
+                    <TextBlock Text="{DynamicResource Str.Action.Drop}"
                                Style="{StaticResource Style.Text.TitleS}"
                                HorizontalAlignment="Center" />
                     <TextBlock x:Name="FileDetailText"
-                               Text="只检查并预检内容，不自动写入游戏目录"
+                               Text="{DynamicResource Str.Action.NoWrite}"
                                Style="{StaticResource Style.Text.Muted}"
                                HorizontalAlignment="Center"
                                TextTrimming="CharacterEllipsis"

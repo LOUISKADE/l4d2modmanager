@@ -58,12 +58,24 @@ public sealed partial class ConfirmDialogViewModel : ObservableObject
 
         var tcs = new TaskCompletionSource<ConfirmResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingTcs = tcs;
+        IsOpen = true;
         if (cancellationToken.CanBeCanceled)
         {
-            _cancelRegistration = cancellationToken.Register(() => ResolvePending(ConfirmResult.Cancel));
+            var context = SynchronizationContext.Current;
+            void CancelCurrent()
+            {
+                if (ReferenceEquals(_pendingTcs, tcs)) ResolvePending(ConfirmResult.Cancel);
+            }
+            var registration = cancellationToken.Register(() =>
+            {
+                if (context is not null && context != SynchronizationContext.Current)
+                    context.Post(_ => CancelCurrent(), null);
+                else
+                    CancelCurrent();
+            });
+            if (ReferenceEquals(_pendingTcs, tcs)) _cancelRegistration = registration;
+            else registration.Dispose();
         }
-
-        IsOpen = true;
         return tcs.Task;
     }
 

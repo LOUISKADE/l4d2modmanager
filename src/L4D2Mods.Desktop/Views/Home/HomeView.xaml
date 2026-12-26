@@ -174,11 +174,11 @@
                                         Visibility="{Binding IsNotPrefetching, Converter={StaticResource BoolToVis}}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:Icon Data="{StaticResource Icon.Download}" Size="13" Margin="0,0,6,0" />
-                                        <TextBlock Text="立即预下载并就绪" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Action.Download}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button.Danger}"
-                                        Content="取消下载"
+                                        Content="{DynamicResource Str.Action.Cancel}"
                                         Command="{Binding CancelPrefetchCommand}"
                                         Visibility="{Binding IsPrefetching, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
@@ -209,10 +209,21 @@
 
             <!-- Typographic Hero Card (6-layer theme-driven architectural surface, 0 Effect) -->
             <ContentControl Style="{StaticResource Style.Surface.HeroCard}">
-                <StackPanel Margin="26,22,26,18">
+                <StackPanel Margin="22,18,22,16">
                         <!-- Hero Top Meta + Actions -->
                         <DockPanel>
-                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <WrapPanel.Style>
+                                    <Style TargetType="WrapPanel">
+                                        <Setter Property="DockPanel.Dock" Value="Right" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                                <Setter Property="DockPanel.Dock" Value="Bottom" />
+                                                <Setter Property="Margin" Value="0,8,0,0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </WrapPanel.Style>
                                 <Button Style="{StaticResource Style.Button.Ghost}"
                                         Margin="0,0,6,4"
                                         Command="{Binding QuickSnapshotCurrentProfileCommand}"
@@ -242,6 +253,9 @@
                                         <Style TargetType="{x:Type Ellipse}">
                                             <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Ok}" />
                                             <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasPendingChanges}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Pending}" />
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding HasInstallation}" Value="False">
                                                     <Setter Property="Fill" Value="{DynamicResource Brush.Signal.Pending}" />
                                                 </DataTrigger>
@@ -257,11 +271,28 @@
                         </DockPanel>
 
                         <!-- Display Active Loadout Title (wraps cleanly on narrow windows and large font scales) -->
-                        <TextBlock Text="{Binding HeroProfileTitle}"
-                                   Style="{StaticResource Style.Text.Display}"
-                                   FontWeight="Bold"
-                                   Margin="0,8,0,18"
-                                   TextWrapping="Wrap" />
+                        <DockPanel LastChildFill="True" Margin="0,4,0,0">
+                            <!-- 原创安全屋天际线。独立布局，不盖住长方案名，也不拦截输入。 -->
+                            <Viewbox DockPanel.Dock="Right" Width="328" Height="72" IsHitTestVisible="False"
+                                     Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}">
+                                <Canvas Width="328" Height="72" ClipToBounds="True">
+                                    <Ellipse Canvas.Left="204" Canvas.Top="4" Width="60" Height="60"
+                                             Fill="{DynamicResource Brush.Brand}" Opacity="0.83" />
+                                    <Path Fill="{DynamicResource Brush.Text.Tertiary}" Opacity="0.34"
+                                          Data="M0 72 L38 62 38 56 49 56 49 48 66 48 66 55 76 55 76 33 87 33 87 31 93 31 93 36 97 36 97 51 107 51 107 46 126 46 126 24 130 24 130 20 138 20 138 25 143 25 143 59 165 59 165 47 181 47 181 40 221 40 221 55 245 55 245 32 269 32 269 48 283 48 283 40 297 40 297 58 328 58 328 72 Z" />
+                                    <Path Fill="{DynamicResource Brush.Surface.Sunken}"
+                                          Data="M0 72 L45 67 75 67 75 60 89 60 89 53 99 53 99 59 114 59 114 63 155 63 155 55 166 55 166 53 183 53 183 61 201 61 201 50 215 50 215 46 219 46 219 50 230 50 230 56 244 56 244 43 264 43 264 38 270 38 270 44 282 44 282 57 301 57 301 53 313 53 313 62 328 65 328 72 Z M164 28 L181 21 198 28 Z M166 29 L196 29 195 43 167 43 Z" />
+                                    <Path Stroke="{DynamicResource Brush.Surface.Sunken}" StrokeThickness="1.6"
+                                          Data="M169 43 L167 59 M193 43 L195 61 M169 43 L194 57 M193 43 L169 56 M181 21 L181 16 M279 52 L279 14 M271 20 L287 20 M275 16 L283 16 M122 63 L122 34 M115 37 L129 37 M122 37 Q145 52 170 39 M194 40 Q232 58 279 20 M279 20 Q301 41 331 43" />
+                                    <Path Stroke="{DynamicResource Brush.Signal.Pending.Fg}" StrokeThickness="2" Opacity="0.85"
+                                          Data="M86 64 h4 M160 59 h3 M205 55 h4 M211 55 h4 M247 49 h4 M254 49 h4 M264 53 h4 M303 59 h4" />
+                                    <Path Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.1"
+                                          Data="M95 19 Q99 18 102 22 Q104 18 109 18 M107 14 Q110 13 112 16 Q115 13 118 13 M72 29 Q76 28 78 31 Q81 28 84 28" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="{Binding HeroProfileTitle}" Style="{StaticResource Style.Text.Display}"
+                                       FontWeight="Bold" Margin="0,6,10,14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
 
                         <!-- 4 Clickable Telemetry Metrics (4 columns wide, auto-collapses to 2x2 when compact) -->
                         <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"

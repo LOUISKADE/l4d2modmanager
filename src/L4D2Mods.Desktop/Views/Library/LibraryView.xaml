@@ -66,12 +66,12 @@
         <!-- Page Header -->
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
             <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                <Button Style="{StaticResource Style.Button.Ghost}"
+                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
                         ToolTip="将当前筛选结果全部标为启用（进入草稿）"
                         Command="{Binding EnableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.EnableFiltered}"
                         Margin="0,0,4,4" />
-                <Button Style="{StaticResource Style.Button.Ghost}"
+                <Button Style="{StaticResource Style.Button.Ghost}" IsEnabled="{Binding IsNotBusy}"
                         ToolTip="将当前筛选结果全部标为停用（进入草稿）"
                         Command="{Binding DisableAllFilteredCommand}"
                         Content="{DynamicResource Str.Lib.DisableFiltered}"
@@ -102,7 +102,7 @@
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalModCount}" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.ItemsDot}" Margin="4,0,4,0" />
                     <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding TotalSizeText}" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Margin="6,0,0,0" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{DynamicResource Str.Lib.SubtitleTail}" Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}" Margin="6,0,0,0" TextWrapping="Wrap" />
                 </WrapPanel>
             </StackPanel>
         </DockPanel>
@@ -301,9 +301,20 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left Compact List (Zero outer ScrollViewer; Recycling Pixel Virtualization) -->
-            <Border Grid.Column="0"
-                    Style="{StaticResource Style.Border.Card}"
-                    ClipToBounds="True">
+            <Border Grid.Column="0" ClipToBounds="True">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Style.Border.Card}">
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsCompactWindow}" Value="True" />
+                                    <Condition Binding="{Binding IsLibraryDrawerOpen}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -327,7 +338,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColEnable}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="2" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColNameEffect}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColStatus}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Grid.Column="3" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColStatus}" Visibility="{Binding StackModBadges, Converter={StaticResource InvBoolToVis}}" VerticalAlignment="Center" Margin="0,0,12,0" />
                             <TextBlock Grid.Column="4" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColSize}" VerticalAlignment="Center" HorizontalAlignment="Right" />
                         </Grid>
                     </Border>
@@ -342,7 +353,11 @@
                              Visibility="{Binding HasFilteredMods, Converter={StaticResource BoolToVis}}">
                         <ListBox.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ModItemViewModel}">
-                                <Grid MinHeight="{DynamicResource Size.RowLibrary}" Margin="12,5">
+                                <Grid MinHeight="{DynamicResource Size.RowLibrary}" Margin="12,7">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="48" />
                                         <ColumnDefinition Width="52" />
@@ -362,6 +377,7 @@
                                                  ToolTip="存在待应用草稿更改"
                                                  Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}" />
                                         <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
+                                                  IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                                   AutomationProperties.Name="{Binding DisplayName, StringFormat='启用或停用：{0}'}"
                                                   IsChecked="{Binding DraftEnabled, Mode=TwoWay}" />
                                     </StackPanel>
@@ -386,7 +402,7 @@
                                                 <Setter Property="Opacity" Value="1" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding DraftEnabled}" Value="False">
-                                                        <Setter Property="Opacity" Value="0.58" />
+                                                        <Setter Property="Opacity" Value="0.85" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -404,20 +420,29 @@
                                                        FontWeight="Medium"
                                                        Text="{Binding DisplayName}"
                                                        ToolTip="{Binding DisplayName}"
-                                                       TextWrapping="Wrap"
+                                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="54"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
                                         <TextBlock Style="{StaticResource Style.Text.Muted}"
-                                                   Text="{Binding EffectSubtitle}"
-                                                   TextWrapping="Wrap"
+                                                   Text="{Binding EffectSubtitle}" ToolTip="{Binding EffectSubtitle}"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                                    Margin="0,1,0,0" />
                                     </StackPanel>
 
                                     <!-- Exception-Only Badges (NO default Personal green pill!) -->
-                                    <StackPanel Grid.Column="3"
-                                                Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,10,0">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <WrapPanel.Style>
+                                            <Style TargetType="WrapPanel">
+                                                <Setter Property="Grid.Column" Value="3" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DataContext.StackModBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+                                                        <Setter Property="Grid.Column" Value="2" />
+                                                        <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                        <Setter Property="Grid.Row" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </WrapPanel.Style>
                                         <ctrl:Badge Tone="Danger"
                                                     ShowDot="True"
                                                     Text="{DynamicResource Str.Lib.BadgeProblem}"
@@ -442,7 +467,7 @@
                                                     ShowDot="True"
                                                     Text="{DynamicResource Str.Lib.BadgeUpdate}"
                                                     Visibility="{Binding HasRemoteUpdate, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
+                                    </WrapPanel>
 
                                     <!-- Monospace Tabular Size -->
                                     <TextBlock Grid.Column="4"
@@ -468,12 +493,23 @@
             </Border>
 
             <!-- Right Collapsible Adaptive Inspector Drawer -->
-            <Border Grid.Column="1"
-                    Width="{Binding LibraryDrawerWidth}"
-                    Margin="12,0,0,0"
-                    Style="{StaticResource Style.Border.Card}"
-                    ClipToBounds="True"
+            <Border ClipToBounds="True"
                     Visibility="{Binding IsLibraryDrawerOpen, Converter={StaticResource BoolToVis}}">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Style.Border.Card}">
+                        <Setter Property="Grid.Column" Value="1" />
+                        <Setter Property="Margin" Value="12,0,0,0" />
+                        <Setter Property="Width" Value="{Binding LibraryDrawerWidth}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCompactWindow}" Value="True">
+                                <Setter Property="Grid.Column" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="Width" Value="Auto" />
+                                <Setter Property="Background" Value="{DynamicResource Brush.Surface.Raised}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -516,12 +552,23 @@
                                   Visibility="{Binding HasSelectedMod, Converter={StaticResource BoolToVis}}">
                         <StackPanel DataContext="{Binding SelectedMod}" Margin="14,14,14,18">
                             <!-- Full-Color Hero Preview (Privacy mode uses 8px blur + Alt hint) -->
-                            <ctrl:Thumbnail Height="174"
+                            <ctrl:Thumbnail
                                             BucketWidth="512"
                                             AlwaysFull="True"
                                             ShowPrivacyHint="True"
                                             CornerRadius="{DynamicResource Theme.Radius.M}"
-                                            Source="{Binding PreviewPath}" />
+                                            Source="{Binding PreviewPath}">
+                                <ctrl:Thumbnail.Style>
+                                    <Style TargetType="ctrl:Thumbnail">
+                                        <Setter Property="Height" Value="174" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DataContext.IsShortWindow, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                <Setter Property="Height" Value="62" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ctrl:Thumbnail.Style>
+                            </ctrl:Thumbnail>
 
                             <!-- Plugin Badge -->
                             <ctrl:Badge Tone="Patched"

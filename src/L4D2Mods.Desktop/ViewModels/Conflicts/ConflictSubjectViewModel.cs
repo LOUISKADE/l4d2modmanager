@@ -32,7 +32,7 @@ public sealed partial class ConflictProviderColumnViewModel : ObservableObject
 /// <summary>混搭矩阵的一行（同一对象下的一个资源类别，如 3D 模型 / 贴图 / 音效 / 脚本）。</summary>
 public sealed class ConflictCategoryRowViewModel
 {
-    public const string UndecidedGuidanceText = "未决 · 游戏会自己随机选一个，结果不保证";
+    public const string UndecidedGuidanceText = "未指定 · 由加载顺序决定";
 
     public required ConflictItemViewModel Conflict { get; init; }
     public required IReadOnlyList<MixCellViewModel> Cells { get; init; }

@@ -40,7 +40,7 @@
                                 Command="{Binding RefreshAllCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <controls:Icon Data="{StaticResource Icon.Refresh}" Size="13" Margin="0,0,6,0" />
-                                <TextBlock Text="立即刷新" VerticalAlignment="Center" />
+                                <TextBlock Text="{DynamicResource Str.Action.Refresh}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource Style.Button.Icon}"
@@ -52,8 +52,8 @@
                         </Button>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <controls:Icon Size="15" Margin="0,0,10,0">
+                    <DockPanel VerticalAlignment="Center">
+                        <controls:Icon DockPanel.Dock="Left" Size="15" Margin="0,0,10,0">
                             <controls:Icon.Style>
                                 <Style TargetType="{x:Type controls:Icon}">
                                     <Setter Property="Data" Value="{StaticResource Icon.Refresh}" />
@@ -72,7 +72,7 @@
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    VerticalAlignment="Center"
                                    TextWrapping="Wrap" />
-                    </StackPanel>
+                    </DockPanel>
                 </DockPanel>
             </Grid>
         </Border>
@@ -143,8 +143,8 @@
                         <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
                     </Button>
 
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <controls:Icon Size="14" Margin="0,0,9,0">
+                    <DockPanel VerticalAlignment="Center">
+                        <controls:Icon DockPanel.Dock="Left" Size="14" Margin="0,0,9,0">
                             <controls:Icon.Style>
                                 <Style TargetType="{x:Type controls:Icon}">
                                     <Setter Property="Data" Value="{StaticResource Icon.Info}" />
@@ -170,13 +170,15 @@
                                 </Style>
                             </controls:Icon.Style>
                         </controls:Icon>
-                        <TextBlock Text="{Binding ToastMessage}"
+                        <ScrollViewer MaxHeight="78" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <TextBlock Text="{Binding ToastMessage}"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    VerticalAlignment="Center"
                                    TextWrapping="Wrap" />
-                    </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
                 </DockPanel>
             </Grid>
         </Border>

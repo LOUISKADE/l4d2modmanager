@@ -55,7 +55,7 @@
     <sys:String x:Key="Str.Dock.RevertItem">Revert</sys:String>
 
     <!-- HomeView -->
-    <sys:String x:Key="Str.Home.SnapshotBtn">Snapshot Current</sys:String>
+    <sys:String x:Key="Str.Home.SnapshotBtn">Save current setup</sys:String>
     <sys:String x:Key="Str.Home.NewProfileBtn">New Loadout</sys:String>
     <sys:String x:Key="Str.Home.MetricEnabled">Enabled Mods</sys:String>
     <sys:String x:Key="Str.Home.MetricConflicts">Open Conflicts</sys:String>
@@ -63,7 +63,7 @@
     <sys:String x:Key="Str.Home.MetricLobbyAll">Lobby-All Mods</sys:String>
     <sys:String x:Key="Str.Home.PartialSuffix"> · Partial</sys:String>
     <sys:String x:Key="Str.Home.LoadoutsTitle">Loadouts</sys:String>
-    <sys:String x:Key="Str.Home.LoadoutsHint">Switching loadouts stages a draft first; confirm in the dock below to apply</sys:String>
+    <sys:String x:Key="Str.Home.LoadoutsHint">Preview changes before applying them to the game.</sys:String>
     <sys:String x:Key="Str.Home.EmptyTitle">No Loadouts Saved Yet</sys:String>
     <sys:String x:Key="Str.Home.EmptyDesc">Save your current mod setup as a baseline loadout so you can switch back anytime after co-op or testing.</sys:String>
     <sys:String x:Key="Str.Home.EmptyAction">Snapshot Current Setup</sys:String>
@@ -71,7 +71,7 @@
     <sys:String x:Key="Str.Home.DraftLoaded">Draft Staged</sys:String>
     <sys:String x:Key="Str.Home.ModsDot"> mods · </sys:String>
     <sys:String x:Key="Str.Home.SwitchDraft">Stage Loadout</sys:String>
-    <sys:String x:Key="Str.Home.QuickLaunch">Quick Launch</sys:String>
+    <sys:String x:Key="Str.Home.QuickLaunch">Apply &amp; launch</sys:String>
     <sys:String x:Key="Str.Home.MenuApplyNow">Apply Loadout Now</sys:String>
     <sys:String x:Key="Str.Home.MenuEdit">Edit Loadout Mods</sys:String>
     <sys:String x:Key="Str.Home.MenuDuplicate">Duplicate Loadout</sys:String>
@@ -84,7 +84,7 @@
     <!-- LibraryView -->
     <sys:String x:Key="Str.Lib.Title">Mod Library</sys:String>
     <sys:String x:Key="Str.Lib.ItemsDot"> items  ·  </sys:String>
-    <sys:String x:Key="Str.Lib.SubtitleTail">  ·  Only exception badges are shown (personal cosmetics stay clean)</sys:String>
+    <sys:String x:Key="Str.Lib.SubtitleTail">  ·  Badges show exceptions and co-op requirements</sys:String>
     <sys:String x:Key="Str.Lib.EnableFiltered">Enable All</sys:String>
     <sys:String x:Key="Str.Lib.DisableFiltered">Disable All</sys:String>
     <sys:String x:Key="Str.Lib.SearchPlaceholder">Search title, replaced asset, or Workshop ID</sys:String>
@@ -192,14 +192,14 @@
     <sys:String x:Key="Str.Share.CopyShareCode">Copy Short Share Code</sys:String>
     <sys:String x:Key="Str.Share.OpenFolder">Open Folder</sys:String>
     <sys:String x:Key="Str.Share.CopyInstructions">Copy Guide for Friends</sys:String>
-    <sys:String x:Key="Str.Share.DropTitle">Drop a .l4d2pack bundle or .l4d2mods.json manifest anywhere</sys:String>
-    <sys:String x:Key="Str.Share.DropDesc">Dropping runs read-only verification (SHA-256, path safety, disk space) before writing anything.</sys:String>
+    <sys:String x:Key="Str.Share.DropTitle">Drop a bundle or manifest</sys:String>
+    <sys:String x:Key="Str.Share.DropDesc">Accepts .l4d2pack and .l4d2mods.json. Review before installing.</sys:String>
     <sys:String x:Key="Str.Share.PickPackBtn">Choose Pack or Manifest…</sys:String>
 
     <!-- DiagnosticsView -->
     <sys:String x:Key="Str.Diag.Title">Plugins &amp; Diagnostics</sys:String>
-    <sys:String x:Key="Str.Diag.Subtitle">Appearance themes, interface language, thumbnail privacy, Safehouse plugins, data health, telemetry, and crash analysis.</sys:String>
-    <sys:String x:Key="Str.Diag.AppearanceCardTitle">Appearance, Language, Style Presets &amp; Custom Wallpaper</sys:String>
+    <sys:String x:Key="Str.Diag.Subtitle">Check the game folder, manage plugins, or customize the interface.</sys:String>
+    <sys:String x:Key="Str.Diag.AppearanceCardTitle">Appearance &amp; language</sys:String>
     <sys:String x:Key="Str.Diag.LanguageTitle">Interface Language / 界面语言</sys:String>
     <sys:String x:Key="Str.Diag.LanguageDesc">Live-switch between Simplified Chinese and English with zero flicker.</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeTitle">Custom Interface Font Size</sys:String>
@@ -213,8 +213,8 @@
     <sys:String x:Key="Str.Diag.FontSizeSliderLabel">Fine Scale (85% – 140%)</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeSampleTitle">Live Typography Preview · Safehouse Ops Heading</sys:String>
     <sys:String x:Key="Str.Diag.FontSizeSampleBody">Body text and descriptions wrap smoothly as you resize or snap the window, while row heights adapt cleanly without clipping.</sys:String>
-    <sys:String x:Key="Str.Diag.ThemeGalleryTitle">Design Style Theme Presets (VibeHub Gallery)</sys:String>
-    <sys:String x:Key="Str.Diag.ThemeGalleryHint">16 structural design systems with live hot-swap (geometry, borders, shadows, typography &amp; patterns)</sys:String>
+    <sys:String x:Key="Str.Diag.ThemeGalleryTitle">Themes</sys:String>
+    <sys:String x:Key="Str.Diag.ThemeGalleryHint">Choose a theme or use Ctrl+K to switch.</sys:String>
     <sys:String x:Key="Str.Diag.BgTitle">Custom Background Wallpaper (Works Across All Themes)</sys:String>
     <sys:String x:Key="Str.Diag.BgChoose">Choose Wallpaper…</sys:String>
     <sys:String x:Key="Str.Diag.BgReset">Reset</sys:String>
@@ -236,7 +236,7 @@
     <sys:String x:Key="Str.Diag.ReducedMotionTitle">Reduced Motion</sys:String>
     <sys:String x:Key="Str.Diag.ReducedMotionDesc">Follows Windows system animation preference; automatically disables UI transitions when disabled.</sys:String>
     <sys:String x:Key="Str.Diag.PluginBayTitle">Safehouse Plugin Bay</sys:String>
-    <sys:String x:Key="Str.Diag.ZeroVacBadge">Zero VAC Risk</sys:String>
+    <sys:String x:Key="Str.Diag.ZeroVacBadge">No injection</sys:String>
     <sys:String x:Key="Str.Diag.VmtFixTitle">VMT Shader Repair Mod</sys:String>
     <sys:String x:Key="Str.Diag.RescanUpdate">Rescan &amp; Update</sys:String>
     <sys:String x:Key="Str.Diag.RemovePlugin">Remove</sys:String>
@@ -273,7 +273,81 @@
     <sys:String x:Key="Str.Diag.CopySummaryBtn">Copy Summary</sys:String>
     <sys:String x:Key="Str.Diag.CapabilitiesTitle">Runtime Environment Readiness</sys:String>
     <sys:String x:Key="Str.Diag.LogsTitle">Live Diagnostic Logs</sys:String>
-    <sys:String x:Key="Str.Diag.AttributionBadge">v3.5.0 Free &amp; Open Source</sys:String>
+    <sys:String x:Key="Str.Diag.AttributionBadge">Free &amp; Open Source</sys:String>
     <sys:String x:Key="Str.Diag.ViewAttributionBtn">View Notice</sys:String>
 
+    <sys:String x:Key="Str.Jump.Health">Game folder &amp; index</sys:String>
+    <sys:String x:Key="Str.Jump.Plugins">Plugins</sys:String>
+    <sys:String x:Key="Str.Jump.Launch">Launch options</sys:String>
+    <sys:String x:Key="Str.Jump.Crash">Crash report</sys:String>
+    <sys:String x:Key="Str.Jump.Logs">Activity log</sys:String>
+    <sys:String x:Key="Str.Nav.ShortLaunch" xml:space="preserve">Play</sys:String>
+    <sys:String x:Key="Str.Modal.Notes" xml:space="preserve">Loadout notes</sys:String>
+    <sys:String x:Key="Str.Modal.Name" xml:space="preserve">Loadout name</sys:String>
+    <sys:String x:Key="Str.Modal.CloseCrash" xml:space="preserve">Close crash report</sys:String>
+    <sys:String x:Key="Str.Modal.CloseEditor" xml:space="preserve">Close loadout editor</sys:String>
+    <sys:String x:Key="Str.Modal.Later" xml:space="preserve">Review later</sys:String>
+    <sys:String x:Key="Str.Modal.Find" xml:space="preserve">Find mods</sys:String>
+    <sys:String x:Key="Str.Modal.UseEnabled" xml:space="preserve">Use enabled</sys:String>
+    <sys:String x:Key="Str.Modal.Save" xml:space="preserve">Save loadout</sys:String>
+    <sys:String x:Key="Str.Modal.Disable" xml:space="preserve">Disable in draft</sys:String>
+    <sys:String x:Key="Str.Modal.Host" xml:space="preserve">Host</sys:String>
+    <sys:String x:Key="Str.Modal.Solo" xml:space="preserve">Solo</sys:String>
+    <sys:String x:Key="Str.Modal.Close" xml:space="preserve">Close</sys:String>
+    <sys:String x:Key="Str.Modal.Coop" xml:space="preserve">Co-op</sys:String>
+    <sys:String x:Key="Str.Modal.Clear" xml:space="preserve">Clear</sys:String>
+    <sys:String x:Key="Str.Modal.Cancel" xml:space="preserve">Cancel</sys:String>
+    <sys:String x:Key="Str.Modal.All" xml:space="preserve">All mods</sys:String>
+    <sys:String x:Key="Str.Modal.SelectVisible" xml:space="preserve">Select shown</sys:String>
+    <sys:String x:Key="Str.Modal.Defer" xml:space="preserve">Later (keep files intact)</sys:String>
+    <sys:String x:Key="Str.Modal.CreatePatch" xml:space="preserve">Create patch</sys:String>
+    <sys:String x:Key="Str.Modal.Campaigns" xml:space="preserve">Campaigns</sys:String>
+    <sys:String x:Key="Str.Modal.Selected" xml:space="preserve">Selected</sys:String>
+    <sys:String x:Key="Str.Modal.FaultModule" xml:space="preserve">  · Faulting module </sys:String>
+    <sys:String x:Key="Str.Modal.Peak" xml:space="preserve">  · Peak working set </sys:String>
+    <sys:String x:Key="Str.Modal.Virtual" xml:space="preserve"> / virtual </sys:String>
+    <sys:String x:Key="Str.Modal.CountSeparator" xml:space="preserve"> · </sys:String>
+    <sys:String x:Key="Str.Modal.CrashTitle" xml:space="preserve">Crash &amp; runtime report</sys:String>
+    <sys:String x:Key="Str.Modal.Id" xml:space="preserve">ID </sys:String>
+    <sys:String x:Key="Str.Modal.Export" xml:space="preserve">Export diagnostics (.zip)</sys:String>
+    <sys:String x:Key="Str.Modal.ExportInfo" xml:space="preserve">The archive includes a summary, the end of console.log, and your enabled mods.</sys:String>
+    <sys:String x:Key="Str.Modal.Matched" xml:space="preserve">Mods matching the resource paths in the log</sys:String>
+    <sys:String x:Key="Str.Modal.Required" xml:space="preserve">Name (required)</sys:String>
+    <sys:String x:Key="Str.Modal.Purpose" xml:space="preserve">Use</sys:String>
+    <sys:String x:Key="Str.Modal.Copy" xml:space="preserve">Copy summary</sys:String>
+    <sys:String x:Key="Str.Modal.Recover" xml:space="preserve">Recover eligible items</sys:String>
+    <sys:String x:Key="Str.Modal.RecoveryHelp" xml:space="preserve">After confirmation, files are locked and checked again. Changed files are preserved. Cancel leaves files untouched.</sys:String>
+    <sys:String x:Key="Str.Modal.RecoveryTitle" xml:space="preserve">Unfinished operations found</sys:String>
+    <sys:String x:Key="Str.Modal.ConfirmOverride" xml:space="preserve">Confirm override patch</sys:String>
+    <sys:String x:Key="Str.Modal.Filter" xml:space="preserve">Filter</sys:String>
+    <sys:String x:Key="Str.Modal.Optional" xml:space="preserve">Notes (optional)</sys:String>
+    <sys:String x:Key="Str.Modal.Picked" xml:space="preserve">Selected </sys:String>
+    <sys:String x:Key="Str.Modal.LogLines" xml:space="preserve">Original errors from console.log</sys:String>
+    <sys:String x:Key="Str.Modal.SearchHint" xml:space="preserve">Search by name, replaced item, or Workshop ID</sys:String>
+    <sys:String x:Key="Str.Modal.NotesHint" xml:space="preserve">Campaigns and cosmetics without gameplay scripts</sys:String>
+    <sys:String x:Key="Str.Modal.NameHint" xml:space="preserve">Weekend campaign / Solo cosmetics</sys:String>
+    <sys:String x:Key="Str.Action.UpdateLatest">Allow the latest Workshop version if its size changed</sys:String>
+    <sys:String x:Key="Str.Action.Parse">Preview</sys:String>
+    <sys:String x:Key="Str.Action.Proxy">Install local copies in addons\_share_*.vpk without subscribing</sys:String>
+    <sys:String x:Key="Str.Action.Clear">Clear</sys:String>
+    <sys:String x:Key="Str.Action.Cancel">Cancel download</sys:String>
+    <sys:String x:Key="Str.Action.Select">↑↓ Select</sys:String>
+    <sys:String x:Key="Str.Action.Reuse">Reuse local</sys:String>
+    <sys:String x:Key="Str.Action.Diff">Review</sys:String>
+    <sys:String x:Key="Str.Action.Copy">Copy from pack</sys:String>
+    <sys:String x:Key="Str.Action.Workshop">Workshop</sys:String>
+    <sys:String x:Key="Str.Action.Replace">Choose another</sys:String>
+    <sys:String x:Key="Str.Action.Paste">Paste a share code or a Steam Workshop collection link</sys:String>
+    <sys:String x:Key="Str.Action.Partial">Some files are missing the plugin block. Turn it on to back up and repair, or remove it.</sys:String>
+    <sys:String x:Key="Str.Action.Refresh">Refresh</sys:String>
+    <sys:String x:Key="Str.Action.Download">Download now</sys:String>
+    <sys:String x:Key="Str.Action.NoMatch">No matching pages, actions, or mods</sys:String>
+    <sys:String x:Key="Str.Action.Search">Find a mod, Workshop ID, page or action…</sys:String>
+    <sys:String x:Key="Str.Action.Drop">Drop to inspect</sys:String>
+    <sys:String x:Key="Str.Action.ImportHint">A backup is created before changing the configuration. Included load order and override rules are processed separately.</sys:String>
+    <sys:String x:Key="Str.Action.Needed">Download</sys:String>
+    <sys:String x:Key="Str.Action.NoWrite">Preview only. Nothing is installed automatically.</sys:String>
+    <sys:String x:Key="Str.Action.Enter">Enter Run</sys:String>
+    <sys:String x:Key="Str.Action.Escape">Esc Close</sys:String>
+    <sys:String x:Key="Str.Action.Subscribe">Subscribe to missing items</sys:String>
 </ResourceDictionary>

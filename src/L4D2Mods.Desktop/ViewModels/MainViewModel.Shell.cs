@@ -117,6 +117,10 @@ public sealed partial class MainViewModel
 
     public bool IsCompactWindow => _viewportWidth < 1120.0 || EffectiveViewportWidth < 1040.0;
     public bool IsUltraCompactWindow => _viewportWidth < 940.0 || EffectiveViewportWidth < 880.0;
+    public bool UseCompactWorkspace => IsCompactWindow || _viewportHeight < 650;
+    public bool IsShortWindow => _viewportHeight < 660;
+    public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
+    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning;
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
     public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
     public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;
@@ -128,9 +132,9 @@ public sealed partial class MainViewModel
         get
         {
             var basePx = IsUltraCompactWindow
-                ? 192.0
+                ? 184.0
                 : (IsCompactWindow ? 208.0 : 232.0);
-            var px = Math.Round(basePx * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16));
+            var px = IsUltraCompactWindow ? basePx : Math.Round(basePx * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.12));
             return new System.Windows.GridLength(px);
         }
     }
@@ -218,8 +222,19 @@ public sealed partial class MainViewModel
         NotifyResponsiveLayoutProperties();
     }
 
+    private bool _drawerCompact;
+    private bool _wideDrawerOpen = true;
     private void NotifyResponsiveLayoutProperties()
     {
+        if (IsCompactWindow != _drawerCompact)
+        {
+            _drawerCompact = IsCompactWindow;
+            if (_drawerCompact) _wideDrawerOpen = IsLibraryDrawerOpen;
+            IsLibraryDrawerOpen = !_drawerCompact && _wideDrawerOpen;
+        }
+        OnPropertyChanged(nameof(UseCompactWorkspace));
+        OnPropertyChanged(nameof(IsShortWindow));
+        OnPropertyChanged(nameof(StackModBadges));
         OnPropertyChanged(nameof(ViewportWidth));
         OnPropertyChanged(nameof(ViewportHeight));
         OnPropertyChanged(nameof(IsCompactWindow));
@@ -447,7 +462,7 @@ public sealed partial class MainViewModel
     internal void NotifyDraftAppliedForShell()
     {
         LastAppliedUtc = DateTimeOffset.UtcNow;
-        LastApplySummaryText = "已写入 addonlist.txt · 已保存备份快照";
+        LastApplySummaryText = Loc.Pick("配置已应用，已保留备份", "Changes applied. Backup saved.");
         IsApplyReceiptVisible = true;
     }
 
@@ -458,7 +473,12 @@ public sealed partial class MainViewModel
     {
         switch (e.PropertyName)
         {
+            case nameof(IsLibraryDrawerOpen):
+                OnPropertyChanged(nameof(StackModBadges));
+                break;
+            case nameof(PendingChangeCount):
             case nameof(HasPendingChanges):
+                NotifyHomeHeroPropertiesChanged();
                 if (HasPendingChanges && IsApplyReceiptVisible)
                 {
                     IsApplyReceiptVisible = false;
@@ -477,6 +497,7 @@ public sealed partial class MainViewModel
 
             case nameof(IsBusy):
             case nameof(IsGameRunning):
+                OnPropertyChanged(nameof(CanLaunchGame));
                 OnPropertyChanged(nameof(CanApplyDraftNow));
                 break;
 
@@ -495,6 +516,9 @@ public sealed partial class MainViewModel
             case nameof(CoopFastJoinState):
             case nameof(ActiveProfileId):
             case nameof(HasInstallation):
+                OnPropertyChanged(nameof(CanLaunchGame));
+                NotifyHomeHeroPropertiesChanged();
+                break;
             case nameof(IsReadOnlyMode):
             case nameof(LastAppliedUtc):
                 NotifyHomeHeroPropertiesChanged();

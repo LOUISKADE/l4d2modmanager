@@ -24,7 +24,7 @@
                                    Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                    Margin="0,0,8,0" />
                         <TextBlock Style="{StaticResource Style.Text.TitleS}"
-                                   Text="确认生成无损覆盖补丁"
+                                   Text="{DynamicResource Str.Modal.ConfirmOverride}"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                 </DockPanel>
@@ -87,11 +87,11 @@
                             HorizontalAlignment="Right"
                             Margin="0,18,0,0">
                     <Button Style="{StaticResource Style.Button}"
-                            Content="取消"
+                            Content="{DynamicResource Str.Modal.Cancel}"
                             Margin="0,0,8,0"
                             Command="{Binding DataContext.CancelOverridePatchCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                     <Button Style="{StaticResource Style.Button.Primary}"
-                            Content="生成覆盖补丁"
+                            Content="{DynamicResource Str.Modal.CreatePatch}"
                             Visibility="{Binding Allowed, Converter={StaticResource BoolToVis}}"
                             Command="{Binding DataContext.ConfirmOverridePatchCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                 </StackPanel>

@@ -167,6 +167,12 @@ public partial class MainWindow : Window
         {
             _vm.CancelDraftConflictPreviewCommand.Execute(null);
         }
+        if (_vm.IsBusy && !_vm.IsDraftPreviewRunning && !_vm.IsAnyModalOpen)
+        {
+            e.Cancel = true;
+            _vm.ShowToast(Loc.Pick("正在处理文件，请等操作结束后再退出。", "Please wait for the current operation before closing."), "warning");
+            return;
+        }
 
         (_vm.Activity as ActivityLogService)?.FlushNow();
         _vm.FlushWorkspaceBeforeExit();
@@ -422,6 +428,11 @@ public partial class MainWindow : Window
     {
         DropOverlayView?.Hide();
         if (_vm.IsAnyModalOpen) return;
+        if (_vm.IsBusy)
+        {
+            _vm.ShowToast(Loc.Pick("请在当前任务结束后再拖入文件。", "Wait for the current task before dropping files."), "warning");
+            return;
+        }
         if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
         if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
 
@@ -514,7 +525,8 @@ public partial class MainWindow : Window
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             _vm.ActiveSection = "Mods";
-            LibraryViewHost?.FocusSearch();
+            if (_vm.IsCompactWindow) _vm.IsLibraryDrawerOpen = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => LibraryViewHost?.FocusSearch()));
             e.Handled = true;
             return;
         }
@@ -532,7 +544,7 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not WpfTextBoxBase)
         {
-            if (_vm.HasInstallation && _vm.LaunchGameCommand.CanExecute(null))
+            if (_vm.CanLaunchGame && _vm.LaunchGameCommand.CanExecute(null))
             {
                 _vm.LaunchGameCommand.Execute(null);
             }
@@ -548,9 +560,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.Key == Key.Space
-            && _vm.ActiveSection == "Mods"
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat
+            && !_vm.IsBusy && _vm.ActiveSection == "Mods"
             && Keyboard.FocusedElement is not WpfTextBoxBase
+            && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase
             && !(LibraryViewHost?.IsSearchBoxFocused ?? false)
             && _vm.SelectedMod is not null)
         {

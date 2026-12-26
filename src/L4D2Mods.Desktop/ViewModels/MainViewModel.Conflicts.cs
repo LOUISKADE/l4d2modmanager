@@ -539,7 +539,7 @@ public sealed partial class MainViewModel
                     Conflict = capturedItem,
                     Cells = cells,
                     IsGameRunning = IsGameRunning,
-                    BlockReasonText = capturedItem.IsBlockedLogic ? "脚本/地图逻辑文件禁止强行混盖，请保留其一。" : null,
+                    BlockReasonText = capturedItem.IsBlockedLogic ? "脚本或地图逻辑冲突，只能保留一项。" : null,
                     HasDisabledWinnerWarning = hasDisabledWinner,
                     HasMissingSourceWarning = hasMissingSource,
                     UndoRuleCommand = capturedItem.IsOverridden

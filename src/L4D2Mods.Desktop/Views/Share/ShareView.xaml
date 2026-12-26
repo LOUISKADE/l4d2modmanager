@@ -5,7 +5,38 @@
              xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Stretch">
+        <ScrollViewer.Style>
+            <Style TargetType="ScrollViewer">
+                <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ScrollViewer.Style>
     <Grid Margin="24,20,24,16">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                        <Setter Property="Height" Value="740" />
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsShareStacked}" Value="True">
+                        <Setter Property="Height" Value="1220" />
+                    </DataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding UseCompactWorkspace}" Value="True" />
+                            <Condition Binding="{Binding ShareSubTab}" Value="Import" />
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Height" Value="Auto" />
+                        <Setter Property="MinHeight" Value="500" />
+                    </MultiDataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -45,8 +76,8 @@
             </Border>
 
             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="{DynamicResource Str.Share.Title}" Style="{StaticResource Style.Text.Title}" />
-                <TextBlock Text="{DynamicResource Str.Share.Subtitle}"
+                <TextBlock Text="{DynamicResource Str.Share.Title}" TextWrapping="Wrap" Style="{StaticResource Style.Text.Title}" />
+                <TextBlock Text="{DynamicResource Str.Share.Subtitle}" Visibility="{Binding IsCompactWindow, Converter={StaticResource InvBoolToVis}}"
                            Style="{StaticResource Style.Text.Muted}"
                            Margin="0,3,0,0"
                            TextWrapping="Wrap" />
@@ -641,7 +672,17 @@
                                RadiusX="10"
                                RadiusY="10"
                                IsHitTestVisible="False" />
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520" Margin="28">
+                    <StackPanel HorizontalAlignment="Center" MaxWidth="520" Margin="20">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                                        <Setter Property="VerticalAlignment" Value="Top" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
                         <Border Width="48" Height="48"
                                 HorizontalAlignment="Center"
                                 Background="{DynamicResource Brush.Surface.Raised}"
@@ -678,14 +719,14 @@
                                 Padding="14,12"
                                 Style="{StaticResource Style.Border.Card}">
                             <StackPanel>
-                                <TextBlock Text="或者粘贴短分享码 (L4D2M1:...) / Steam 创意工坊合集链接"
+                                <TextBlock Text="{DynamicResource Str.Action.Paste}" TextWrapping="Wrap"
                                            Style="{StaticResource Style.Text.BodyS}"
                                            FontWeight="SemiBold"
                                            Margin="0,0,0,8" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right"
                                             Style="{StaticResource Style.Button.Primary}"
-                                            Content="解析预览"
+                                            Content="{DynamicResource Str.Action.Parse}"
                                             Padding="12,0"
                                             Margin="8,0,0,0"
                                             IsEnabled="{Binding IsNotBusy}"
@@ -703,6 +744,15 @@
                 <DockPanel Margin="18,16,18,16"
                            LastChildFill="True"
                            Visibility="{Binding HasLoadedPack, Converter={StaticResource BoolToVis}}">
+                    <DockPanel.Style>
+                        <Style TargetType="DockPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding UseCompactWorkspace}" Value="True">
+                                    <Setter Property="Height" Value="840" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DockPanel.Style>
                     <!-- Top Loaded Summary + Grouped Counters -->
                     <StackPanel DockPanel.Dock="Top">
                         <DockPanel Margin="0,0,0,8">
@@ -712,11 +762,11 @@
                                         Command="{Binding PickPackToImportCommand}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <ctrl:Icon Data="{StaticResource Icon.Folder}" Size="13" Margin="0,0,5,0" />
-                                        <TextBlock Text="换一个" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource Str.Action.Replace}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button.Ghost}"
-                                        Content="清空"
+                                        Content="{DynamicResource Str.Action.Clear}"
                                         Margin="6,0,0,0"
                                         Command="{Binding ClearLoadedPackCommand}" />
                             </StackPanel>
@@ -794,7 +844,7 @@
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Ok}" Margin="0,0,6,0" />
-                                            <TextBlock Text="本地已有 · 复用" Style="{StaticResource Style.Text.Muted}" />
+                                            <TextBlock Text="{DynamicResource Str.Action.Reuse}" Style="{StaticResource Style.Text.Muted}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -808,7 +858,7 @@
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Patched}" Margin="0,0,6,0" />
-                                            <TextBlock Text="从包里复制" Style="{StaticResource Style.Text.Muted}" />
+                                            <TextBlock Text="{DynamicResource Str.Action.Copy}" Style="{StaticResource Style.Text.Muted}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -822,7 +872,7 @@
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Pending}" Margin="0,0,6,0" />
-                                            <TextBlock Text="需工坊下载" Style="{StaticResource Style.Text.Muted}" />
+                                            <TextBlock Text="{DynamicResource Str.Action.Needed}" Style="{StaticResource Style.Text.Muted}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -836,7 +886,7 @@
                                                    Typography.NumeralAlignment="Tabular" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Brush.Signal.Danger}" Margin="0,0,6,0" />
-                                            <TextBlock Text="差异 / 拦截" Style="{StaticResource Style.Text.Muted}" />
+                                            <TextBlock Text="{DynamicResource Str.Action.Diff}" Style="{StaticResource Style.Text.Muted}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -852,7 +902,7 @@
                                 <DockPanel Margin="0,0,0,6">
                                     <Button DockPanel.Dock="Right"
                                             Style="{StaticResource Style.Button.Ghost}"
-                                            Content="取消下载"
+                                            Content="{DynamicResource Str.Action.Cancel}"
                                             MinHeight="22"
                                             Padding="8,0"
                                             Command="{Binding CancelPrefetchCommand}" />
@@ -875,16 +925,16 @@
                         <StackPanel>
                             <WrapPanel Margin="0,0,0,8">
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                          Content="免订阅本地即玩（写至 addons\_share_*.vpk，不订阅也能直接生效）"
+                                          Content="{DynamicResource Str.Action.Proxy}"
                                           IsChecked="{Binding ImportWorkshopAsLocalProxy, Mode=TwoWay}"
                                           Margin="0,0,16,4" />
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
-                                          Content="工坊有更新时仍拉取最新版（忽略旧体积差异）"
+                                          Content="{DynamicResource Str.Action.UpdateLatest}"
                                           IsChecked="{Binding AllowLatestWorkshopVersion, Mode=TwoWay}"
                                           Margin="0,0,0,4" />
                             </WrapPanel>
                             <StackPanel>
-                                <TextBlock Text="写入前自动快照，异常即回滚；若清单含 v2 冲突混搭规则与加载顺序，导入后自动同步重建。"
+                                <TextBlock Text="{DynamicResource Str.Action.ImportHint}"
                                            Style="{StaticResource Style.Text.Muted}"
                                            TextWrapping="Wrap"
                                            Margin="0,0,0,8" />
@@ -899,7 +949,7 @@
                                             Command="{Binding SubscribeMissingOnSteamCommand}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ctrl:Icon Data="{StaticResource Icon.Pin}" Size="14" Margin="0,0,5,0" />
-                                            <TextBlock Text="Steam 一键订阅缺失项" VerticalAlignment="Center" />
+                                            <TextBlock Text="{DynamicResource Str.Action.Subscribe}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
 
@@ -985,7 +1035,7 @@
                                                 CommandParameter="{Binding WorkshopId}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <ctrl:Icon Data="{StaticResource Icon.External}" Size="12" Margin="0,0,4,0" />
-                                                <TextBlock Text="工坊页" VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Str.Action.Workshop}" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
                                     </Grid>
@@ -997,4 +1047,5 @@
             </Grid>
         </Border>
     </Grid>
+    </ScrollViewer>
 </UserControl>

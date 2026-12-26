@@ -78,6 +78,11 @@ public sealed class DpiService
             ? root.MergedDictionaries[DpiSlot]
             : root;
 
+        if (target["Dpi.HairlineValue"] is double existing && existing == hairline
+            && target.Contains("Dpi.Hairline") && target.Contains("Dpi.Hairline.Top")
+            && target.Contains("Dpi.Hairline.Bottom") && target.Contains("Dpi.Hairline.Left")
+            && target.Contains("Dpi.Hairline.Right")) return;
+
         if (target.IsReadOnly && root.MergedDictionaries.Count > DpiSlot)
         {
             root.MergedDictionaries[DpiSlot] = BuildDpiDictionary(hairline);

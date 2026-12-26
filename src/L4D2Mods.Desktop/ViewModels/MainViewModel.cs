@@ -377,7 +377,9 @@ public sealed partial class MainViewModel : ObservableObject
                 GameDataText = "-";
                 BuildIdText = "-";
                 StatusLine = "未找到游戏目录";
-                ShowToast("未自动找到 Left 4 Dead 2，请在「环境与诊断」中手动选择游戏目录。", "warning");
+                ShowToast(manualPath is null
+                    ? Loc.Pick("未找到游戏，请在「插件与诊断」中选择游戏目录。", "Game not found. Choose a game folder in Diagnostics.")
+                    : Loc.Pick("所选目录无效。请重新选择包含 left4dead2 的安装目录，未切换到其他游戏库。", "Invalid folder. Select the L4D2 installation. No other library was selected."), "warning");
                 return;
             }
 
@@ -613,7 +615,7 @@ public sealed partial class MainViewModel : ObservableObject
                 && File.Exists(Path.Combine(installation.AddonsRoot, ConflictOverrideService.PatchFileName));
             LatestMemoryBudget = scanOutcome.MemoryBudget;
             RefreshMissingOverrideSourceStatus();
-            RefreshSafehousePluginState();
+            await RefreshSafehousePluginStateAsync();
             UpdateStats();
             _suppressWorkspaceAutoSave = true;
             try
@@ -839,6 +841,8 @@ public sealed partial class MainViewModel : ObservableObject
     private void SyncWriteCapabilityDisplay()
     {
         IsGameDirectoryReadOnly = _targetGuard.GameDirectoryWriteCapability == WriteCapability.ReadOnly;
+        OnPropertyChanged(nameof(WriteCapabilityTone));
+        OnPropertyChanged(nameof(WriteCapabilityBadgeText));
         WriteCapabilityText = _targetGuard.GameDirectoryWriteCapability switch
         {
             WriteCapability.Writable => "可写（已实测）",
@@ -873,6 +877,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         StopGameMonitor();
+        (Activity as ActivityLogService)?.Dispose();
         CancelActiveWhitelistRefresh();
         FlushPendingBackgroundPersist(notifyOnError: false, disposeTimer: true);
         BackgroundService.DetachThemeService();

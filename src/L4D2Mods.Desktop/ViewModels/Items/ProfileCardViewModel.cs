@@ -36,16 +36,20 @@ public sealed class ProfileCardViewModel
         _ => Tone.Ok,
     };
 
-    public bool IsActiveOnDisk => DiffCountFromDisk == 0;
+    public bool HasDiskSnapshot { get; init; } = true;
+    public int MissingCount { get; init; }
+    public bool IsActiveOnDisk => HasDiskSnapshot && MissingCount == 0 && DiffCountFromDisk == 0;
 
     /// <summary>v3.0 磁盘差异语义色调。</summary>
-    public Tone DiffTone => DiffCountFromDisk == 0 ? Tone.Ok : Tone.Pending;
+    public Tone DiffTone => !HasDiskSnapshot ? Tone.Neutral : IsActiveOnDisk ? Tone.Ok : Tone.Pending;
 
     /// <summary>v3.0 首页方案卡紧凑差异文案（如 "+3 −5" 或 "当前生效"）。</summary>
     public string DiffCompactText
     {
         get
         {
+            if (!HasDiskSnapshot) return Loc.Pick("待扫描", "Not scanned");
+            if (MissingCount > 0) return Loc.Pick($"缺少 {MissingCount} 项", $"{MissingCount} missing");
             if (DiffCountFromDisk == 0)
             {
                 return Loc.Pick("当前生效", "Active");

@@ -77,9 +77,8 @@
 
             <!-- Center: Responsive Command Palette Trigger (Ctrl+K, flexes cleanly across narrow and ultrawide windows) -->
             <Button Grid.Column="1"
-                    HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
-                    MinWidth="110"
+                    MinWidth="40"
                     MaxWidth="380"
                     MinHeight="24"
                     Margin="10,4,10,4"
@@ -90,6 +89,17 @@
                     AutomationProperties.Name="打开命令面板（Ctrl+K）"
                     ToolTip="{DynamicResource Str.Shell.SearchTooltip}"
                     Command="{Binding ToggleCommandPaletteCommand}">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="HorizontalAlignment" Value="Stretch" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsUltraCompactWindow}" Value="True">
+                                <Setter Property="HorizontalAlignment" Value="Center" />
+                                <Setter Property="Width" Value="44" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
                 <Button.Template>
                     <ControlTemplate TargetType="{x:Type Button}">
                         <Border x:Name="SearchBd"
@@ -120,14 +130,14 @@
                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
                                    Margin="0,0,8,0" />
                     <TextBlock Grid.Column="1"
-                               Text="{DynamicResource Str.Shell.SearchPlaceholder}"
+                               Text="{DynamicResource Str.Shell.SearchPlaceholder}" Visibility="{Binding IsUltraCompactWindow, Converter={StaticResource InvBoolToVis}}"
                                FontFamily="{DynamicResource Theme.Font.Ui}"
                                FontSize="{DynamicResource FontSize.BodyS}"
                                FontWeight="Normal"
                                Foreground="{DynamicResource Brush.Text.Tertiary}"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
-                    <Border Grid.Column="2"
+                    <Border Grid.Column="2" Visibility="{Binding IsUltraCompactWindow, Converter={StaticResource InvBoolToVis}}"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Default}"
                             BorderThickness="{DynamicResource Theme.Border.Input}"

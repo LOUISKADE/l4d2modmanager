@@ -12,7 +12,7 @@
     <Color x:Key="Color.Surface.Base">#FF0F0F11</Color>
     <Color x:Key="Color.Surface.Sunken">#FF0A0A0B</Color>
     <Color x:Key="Color.Surface.Raised">#FF17171A</Color>
-    <Color x:Key="Color.Surface.Overlay">#FF1E1E22</Color>
+    <Color x:Key="Color.Surface.Overlay">#FF222228</Color>
     <Color x:Key="Color.Surface.Hover">#0AFFFFFF</Color>
     <Color x:Key="Color.Surface.Selected">#13FFFFFF</Color>
     <Color x:Key="Color.Surface.Scrim">#B8060607</Color>
@@ -28,8 +28,8 @@
 
     <!-- Text Colors -->
     <Color x:Key="Color.Text.Primary">#FFECE9E3</Color>
-    <Color x:Key="Color.Text.Secondary">#FFA8A39A</Color>
-    <Color x:Key="Color.Text.Tertiary">#FF918C83</Color>
+    <Color x:Key="Color.Text.Secondary">#FFBFBAB1</Color>
+    <Color x:Key="Color.Text.Tertiary">#FFA7A299</Color>
     <Color x:Key="Color.Text.OnAccent">#FF111113</Color>
     <Color x:Key="Color.Text.OnBrand">#FFFFFFFF</Color>
     <Color x:Key="Color.Text.Selection">#38ECE9E3</Color>
@@ -55,12 +55,12 @@
     <Color x:Key="Color.Signal.Patched.Fg">#FF5E9ED6</Color>
     <Color x:Key="Color.Signal.Patched.Soft">#215E9ED6</Color>
     <Color x:Key="Color.Signal.Patched.Line">#735E9ED6</Color>
-    <Color x:Key="Color.Signal.Ok">#FF4FA36B</Color>
-    <Color x:Key="Color.Signal.Ok.Fg">#FF4FA36B</Color>
+    <Color x:Key="Color.Signal.Ok">#FF68BD84</Color>
+    <Color x:Key="Color.Signal.Ok.Fg">#FF68BD84</Color>
     <Color x:Key="Color.Signal.Ok.Soft">#1F4FA36B</Color>
     <Color x:Key="Color.Signal.Ok.Line">#664FA36B</Color>
     <Color x:Key="Color.Signal.Danger">#FFE5534B</Color>
-    <Color x:Key="Color.Signal.Danger.Fg">#FFFF6B63</Color>
+    <Color x:Key="Color.Signal.Danger.Fg">#FFFF8278</Color>
     <Color x:Key="Color.Signal.Danger.Soft">#1FE5534B</Color>
     <Color x:Key="Color.Signal.Danger.Line">#6BE5534B</Color>
 
@@ -77,11 +77,11 @@
     <Color x:Key="Color.Chrome.TitleBarBorder">#24FFFFFF</Color>
     <Color x:Key="Color.Chrome.ShadowPlate">#55000000</Color>
     <Color x:Key="Color.Chrome.ButtonShadow">#38000000</Color>
-    <Color x:Key="Color.Chrome.BevelLight">#16FFFFFF</Color>
+    <Color x:Key="Color.Chrome.BevelLight">#28C8372D</Color>
     <Color x:Key="Color.Chrome.BevelDark">#30000000</Color>
     <Color x:Key="Color.Chrome.InnerFrame">#00000000</Color>
     <Color x:Key="Color.Chrome.CardAccent">#00000000</Color>
-    <Color x:Key="Color.Chrome.NavActiveBg">#16FFFFFF</Color>
+    <Color x:Key="Color.Chrome.NavActiveBg">#28C8372D</Color>
     <Color x:Key="Color.Chrome.NavActiveFg">#FFECE9E3</Color>
     <Color x:Key="Color.Chrome.NavActiveBorder">#1EFFFFFF</Color>
     <Color x:Key="Color.Chrome.NavIndicator">#FFC8372D</Color>
@@ -223,7 +223,7 @@
                 <GeometryDrawing Geometry="M 0,0 L 36,0 L 36,36 L 0,36 Z" Brush="#00000000" />
                 <GeometryDrawing Geometry="M 0,36 L 36,0">
                     <GeometryDrawing.Pen>
-                        <Pen Brush="#08FFFFFF" Thickness="1" />
+                        <Pen Brush="#05FFFFFF" Thickness="1" />
                     </GeometryDrawing.Pen>
                 </GeometryDrawing>
             </DrawingGroup>

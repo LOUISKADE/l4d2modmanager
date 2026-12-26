@@ -145,7 +145,7 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void RefreshSafehousePluginState()
+    private async Task RefreshSafehousePluginStateAsync()
     {
         if (_installation is null)
         {
@@ -157,8 +157,31 @@ public sealed partial class MainViewModel
             return;
         }
 
-        IsVmtFixInstalled = _pluginService.IsVmtFixInstalled(_installation);
-        CoopFastJoinState = _pluginService.GetCoopFastJoinState(_installation);
+        // 合包资格检查会打开启用的 VPK，不能阻塞界面线程。
+        var installation = _installation;
+        try
+        {
+            var (vmt, coop, staging, bundle) = await Task.Run(() => (
+                _pluginService.IsVmtFixInstalled(installation),
+                _pluginService.GetCoopFastJoinState(installation),
+                _localStagingService.InspectStatus(installation),
+                _vpkBundleService.InspectStatus(installation)));
+            if (!ReferenceEquals(installation, _installation)) return;
+            IsVmtFixInstalled = vmt;
+            CoopFastJoinState = coop;
+            IsLocalStagingActive = staging.IsActive;
+            LocalStagingOutOfSyncCount = staging.OutOfSyncCount;
+            LocalStagingStatusSummary = staging.Summary;
+            IsVpkBundleActive = bundle.IsActive;
+            VpkBundleStatusSummary = bundle.Summary;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            if (!ReferenceEquals(installation, _installation)) return;
+            DiagnosticLogs.Add($"[plugins] {ex.Message}");
+            VpkBundleStatusSummary = LocalStagingStatusSummary = Loc.Pick("检查失败，请刷新重试。", "Check failed. Refresh and try again.");
+            return;
+        }
         if (IsVmtFixInstalled)
         {
             VmtFixStatusSummary = !string.IsNullOrWhiteSpace(_lastVmtFixDetailedSummary)
@@ -170,14 +193,7 @@ public sealed partial class MainViewModel
             _lastVmtFixDetailedSummary = null;
         }
 
-        var staging = _localStagingService.InspectStatus(_installation);
-        IsLocalStagingActive = staging.IsActive;
-        LocalStagingOutOfSyncCount = staging.OutOfSyncCount;
-        LocalStagingStatusSummary = staging.Summary;
 
-        var bundle = _vpkBundleService.InspectStatus(_installation);
-        IsVpkBundleActive = bundle.IsActive;
-        VpkBundleStatusSummary = bundle.Summary;
     }
 
     [RelayCommand]
@@ -458,7 +474,7 @@ public sealed partial class MainViewModel
         try
         {
             var res = await Task.Run(() => _pluginService.InstallCoopFastJoin(installation, requireGameStopped: true));
-            RefreshSafehousePluginState();
+            CoopFastJoinState = await Task.Run(() => _pluginService.GetCoopFastJoinState(installation));
             if (res.Success)
             {
                 Activity.Record(ActivityKind.Plugin, "开启联机秒进优化插件");
@@ -488,7 +504,7 @@ public sealed partial class MainViewModel
         try
         {
             var res = await Task.Run(() => _pluginService.RemoveCoopFastJoin(installation, requireGameStopped: true));
-            RefreshSafehousePluginState();
+            CoopFastJoinState = await Task.Run(() => _pluginService.GetCoopFastJoinState(installation));
             if (res.Success)
             {
                 Activity.Record(ActivityKind.Plugin, "拔除联机秒进优化插件");

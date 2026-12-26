@@ -649,6 +649,7 @@ public sealed class Phase3ExternalReviewRegressionTests
             try
             {
                 window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 foreach (var (wide, high, scale, language) in new[]
                 {
                     (780,520,140,"zh-CN"), (1024,640,125,"en-US"), (1360,820,100,"zh-CN"),
@@ -666,21 +667,91 @@ public sealed class Phase3ExternalReviewRegressionTests
                         Assert.Equal(section, vm.ActiveSection);
                         var root = (FrameworkElement)window.Content;
                         Assert.True(root.ActualWidth > 0 && root.ActualHeight > 0);
+                        if (section == "Mods")
+                        {
+                            var list = Visuals<ListBox>(root).First(l => l.Name == "ModListBox" && l.IsVisible);
+                            Assert.True(list.ActualWidth > 300 && list.ActualHeight > 65);
+                            Assert.Contains(Visuals<TextBlock>(list), t => t.IsVisible && t.ActualWidth > 145);
+                        }
+                        if (section == "Profiles")
+                        {
+                            Assert.Contains(Visuals<ListBox>(root), l => l.IsVisible && l.ActualHeight > 100);
+                        }
                         if (string.IsNullOrEmpty(dir)) continue;
                         Directory.CreateDirectory(dir);
                         var name = $"{wide}-{scale}-{language}-{section}";
                         await Task.Delay(260);
                         window.UpdateLayout();
-                        var bitmap = new RenderTargetBitmap(wide, high, 96, 96, PixelFormats.Pbgra32);
-                        bitmap.Render(root);
-                        var encoder = new PngBitmapEncoder();
-                        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                        using var image = File.Create(Path.Combine(dir, name + ".png"));
-                        encoder.Save(image);
+                        void Capture(string label)
+                        {
+                            var bitmap = new RenderTargetBitmap(wide, high, 96, 96, PixelFormats.Pbgra32);
+                            bitmap.Render(root);
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                            using var image = File.Create(Path.Combine(dir, label + ".png"));
+                            encoder.Save(image);
+                        }
+                        Capture(name);
+                        if (section == "Home" && wide == 1360)
+                        {
+                            var initialTheme = vm.CurrentTheme;
+                            foreach (var theme in ThemeService.AllPresets)
+                            {
+                                vm.SelectThemeCommand.Execute(theme.Id);
+                                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                                window.UpdateLayout();
+                                Capture($"theme-{theme.Id}");
+                                Assert.Equal(theme.Id, vm.CurrentTheme);
+                            }
+                            vm.SelectThemeCommand.Execute(initialTheme);
+                        }
+                        if (section == "Conflicts" && vm.IsCompactWindow)
+                        {
+                            var outer = Visuals<ScrollViewer>(root).First(x => x.IsVisible && x.ScrollableHeight > 650);
+                            outer.ScrollToVerticalOffset(546);
+                            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                            Capture(name + "-matrix");
+                            outer.ScrollToTop();
+                        }
+                        if (section == "Home" && wide is 780 or 1360)
+                        {
+                            vm.OpenNewProfileEditorCommand.Execute(null);
+                            await Task.Delay(360);
+                            Capture(name + "-editor");
+                            vm.CloseProfileEditorCommand.Execute(null);
+                            vm.ToggleCommandPaletteCommand.Execute(null);
+                            await Task.Delay(360);
+                            Capture(name + "-commands");
+                            vm.Palette.Close();
+                        }
+                        if (section == "Mods" && vm.IsCompactWindow)
+                        {
+                            vm.ToggleLibraryDrawerCommand.Execute(null);
+                            await Task.Delay(260);
+                            Capture(name + "-inspector");
+                            vm.ToggleLibraryDrawerCommand.Execute(null);
+                        }
+                        if (section == "Profiles")
+                        {
+                            vm.ShareSubTab = "Import";
+                            await Task.Delay(260);
+                            Capture(name + "-import");
+                            vm.ShareSubTab = "Export";
+                        }
+                        if (section == "Diagnostics")
+                        {
+                            var jump = Visuals<Button>(root).First(b => b.IsVisible && b.Tag is FrameworkElement { Name: "HealthSection" });
+                            ((IInvokeProvider)new ButtonAutomationPeer(jump)).Invoke();
+                            await Task.Delay(260);
+                            Capture(name + "-health");
+                            var scroll = Visuals<ScrollViewer>(root).First(s => s.Name == "SettingsScroll");
+                            Assert.True(scroll.VerticalOffset > 100);
+                            scroll.ScrollToTop();
+                        }
                         var clipped = Visuals<TextBlock>(root).Where(t => t.IsVisible && t.Text.Length > 0
                             && (t.ActualWidth < 2 || t.ActualHeight < 2 || t.DesiredSize.Width > t.ActualWidth + 8))
                             .Select(t => t.Text.ReplaceLineEndings(" ")).Distinct();
-                        File.AppendAllText(Path.Combine(dir,"layout.log"), $"{name} {root.ActualWidth}x{root.ActualHeight} | {string.Join(" / ",clipped)}\n");
+                        File.AppendAllText(Path.Combine(dir,"layout.log"), $"{name} {root.ActualWidth}x{root.ActualHeight} body={Application.Current.Resources["FontSize.Body"]} max={Visuals<TextBlock>(root).Where(t => t.IsVisible).Max(t => t.FontSize)} | {string.Join(" / ",clipped)}\n");
                     }
                 }
             }
@@ -690,6 +761,55 @@ public sealed class Phase3ExternalReviewRegressionTests
                 vm.SelectLanguageCommand.Execute(previousLanguage);
                 window.Close();
             }
+        });
+    }
+
+    [Fact]
+    public void Missing_loadout_and_empty_search_never_stage_unrelated_mods()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                Assert.False(vm.Capabilities.Single(c => c.Code == "L4D2").Usable);
+                var missing = new ModProfile { Id = "absent", Name = "missing",
+                    States = new Dictionary<string, bool> { ["absent.vpk"] = true } };
+                vm.SwitchProfileToDraftCommand.Execute(missing);
+                Assert.False(vm.HasPendingChanges);
+                Assert.Null(vm.PendingProfile);
+                vm.SearchText = "not-a-real-mod-12345";
+                Assert.Empty(vm.FilteredMods);
+                Assert.Null(vm.SelectedMod);
+                vm.ClearFiltersCommand.Execute(null);
+                Assert.NotNull(vm.SelectedMod);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Reordering_can_be_undone_and_does_not_leave_a_false_success_receipt()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var before = File.ReadAllBytes(env.Installation.AddonListPath);
+                vm.SelectedMod = vm.FilteredMods.Single(m => m.WorkshopId == "8100002");
+                await vm.MoveSelectedModToTopCommand.ExecuteAsync(null);
+                Assert.True(vm.CanUndoLastApply);
+                Assert.True(vm.IsApplyReceiptVisible);
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.False(vm.IsApplyReceiptVisible);
+                Assert.Equal(before, File.ReadAllBytes(env.Installation.AddonListPath));
+            }
+            finally { vm.ShutdownOnExit(); }
         });
     }
 }

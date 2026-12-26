@@ -34,6 +34,7 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
     private readonly TimeSpan _debounceDelay;
     private readonly ObservableCollection<ActivityEntry> _items = new();
     private readonly object _persistGate = new();
+    private readonly object _writeGate = new();
     private readonly System.Threading.Timer _debounceTimer;
     private List<ActivityEntry> _pendingSnapshot = new();
     private bool _hasPendingWrite;
@@ -101,6 +102,12 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
     /// <summary>立即落盘任何防抖挂起的活动记录（供窗口退出与单测调用）。</summary>
     public void FlushNow()
     {
+        // 先后到达的定时保存与退出保存不能倒序覆盖。
+        lock (_writeGate) FlushCore();
+    }
+
+    private void FlushCore()
+    {
         List<ActivityEntry>? toWrite = null;
         lock (_persistGate)
         {
@@ -122,7 +129,6 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
 
     public void Dispose()
     {
-        FlushNow();
         lock (_persistGate)
         {
             if (_disposed)
@@ -134,6 +140,7 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
         }
 
         _debounceTimer.Dispose();
+        FlushNow();
     }
 
     private void LoadFromDiskSilent()

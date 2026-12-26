@@ -129,7 +129,7 @@ public sealed class ViewModelSeamsAndMixMatrixTests
         var scriptRow = Assert.Single(ak.Rows, r => r.TopLevel == "scripts");
 
         // 未决文案精确锁定
-        Assert.Equal("未决 · 游戏会自己随机选一个，结果不保证", soundRow.StatusSummaryText);
+        Assert.Equal("未指定 · 由加载顺序决定", soundRow.StatusSummaryText);
 
         // 2) 占位格「—」：Mod B 不含 models/materials，Mod C 不含 sound/scripts
         var modelCellB = Assert.Single(modelRow.Cells, c => c.ProviderStableKey == env.ModBKey);

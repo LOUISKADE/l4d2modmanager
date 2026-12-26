@@ -64,9 +64,12 @@ public partial class CommandPalette : System.Windows.Controls.UserControl
     private void OnResultsListMouseLeftButtonUp(object sender, WpfMouseButtonEventArgs e)
     {
         var palette = PaletteVm;
-        if (palette?.SelectedEntry is not null)
+        if (palette?.IsOpen != true || e.OriginalSource is not System.Windows.DependencyObject origin) return;
+        var row = System.Windows.Controls.ItemsControl.ContainerFromElement(PaletteResultsList, origin);
+        if (row is System.Windows.Controls.ListBoxItem { DataContext: PaletteEntry entry } && entry == palette.SelectedEntry)
         {
-            palette.ExecuteEntryCommand.Execute(palette.SelectedEntry);
+            palette.ExecuteEntryCommand.Execute(entry);
+            e.Handled = true;
         }
     }
 
