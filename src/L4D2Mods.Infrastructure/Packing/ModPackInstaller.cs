@@ -63,10 +63,8 @@ public sealed record InstallResult
 /// 把导入计划落地（规格 7.3 第 6 步）。
 ///
 /// 顺序刻意是「先放文件，再写配置」：
-/// 文件多出来不影响游戏（没登记的包不会被加载），
-/// 但配置指向一个不存在的文件会让游戏报错。所以宁可留下孤儿文件，也不能留下坏配置。
-///
-/// 每个文件走「临时文件 → 校验 → 重命名」，失败时把本轮新建的文件全部删掉。
+/// 在目标卷暂存并校验文件。提交前核对预览、复用项目和配置，异常时按记录复原。
+/// 已由外部修改的文件保留现场，供用户核对。
 /// 配置写入复用 <see cref="AddonListApplier"/> 的快照 + 原子替换 + 回滚。
 /// </summary>
 public sealed class ModPackInstaller
@@ -96,7 +94,8 @@ public sealed class ModPackInstaller
         bool requireGameStopped = true,
         CancellationToken cancellationToken = default,
         string? expectedPackSha256 = null,
-        bool installWorkshopAsLocalProxy = false)
+        bool installWorkshopAsLocalProxy = false,
+        ImportPlan? expectedPlan = null)
     {
         var log = new List<string>();
         var steps = new List<InstallStep>();
@@ -126,6 +125,12 @@ public sealed class ModPackInstaller
             return Fail("plan", string.Join("; ", plan.Diagnostics), steps, log);
         }
 
+        if (commit && expectedPlan is not null &&
+            (plan.ConfigSha256 != expectedPlan.ConfigSha256
+                || !string.Equals(plan.GameDataRoot, expectedPlan.GameDataRoot, StringComparison.OrdinalIgnoreCase)
+                || !plan.Items.SequenceEqual(expectedPlan.Items)))
+            return Fail("plan", "预览后本机配置或匹配结果已变化，请重新加载联机包核对。", steps, log);
+
         var toImport = plan.Items.Where(i => i.Action == ImportAction.ImportFile).ToList();
         var unresolvedCount = plan.Items.Count(i => i.Action is ImportAction.NeedDownload
             or ImportAction.VersionDiffers
@@ -146,6 +151,7 @@ public sealed class ModPackInstaller
         var importWorkItems = new List<InstallItemWork>();
         var definitions = plan.Manifest.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
         var accepted = new Dictionary<string, string>(StringComparer.Ordinal);
+        var reusedFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var reused = 0;
         var desired = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in plan.Items)
@@ -160,6 +166,14 @@ public sealed class ModPackInstaller
                     steps.Add(new InstallStep { Kind = "skip", Target = key, Success = false, Note = "复用同一文件的启停要求冲突。" });
                     continue;
                 }
+                // A single file may have matched a differently named but identical local copy.
+                if (definition.Members.Count > 1)
+                {
+                    var baseDir = Path.GetDirectoryName(item.LocalPath)!;
+                    foreach (var member in definition.Members)
+                        reusedFiles[Path.Combine(baseDir, member.Name)] = member.Sha256;
+                }
+                else reusedFiles[item.LocalPath] = item.PackSha256;
                 accepted[item.Key] = key;
                 reused++;
                 desired[key] = definition.Enabled;
@@ -261,6 +275,7 @@ public sealed class ModPackInstaller
         var stagedFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var transaction = new LibraryFileTransaction(installation, _applier.WorkDirectory,
             LibraryOperation.Import, requireGameStopped);
+        var reusedHandles = new List<FileStream>();
         var copiedBytes = 0L;
 
         try
@@ -374,6 +389,8 @@ public sealed class ModPackInstaller
                     continue;
                 }
 
+                foreach (var (member, target) in workItem.Members)
+                    if (!stagedFiles.ContainsKey(target)) reusedFiles[target] = member.Sha256;
                 copiedBytes += itemCopiedBytes;
                 accepted[workItem.ItemKey] = workItem.ConfigRelKey;
                 desired[workItem.ConfigRelKey] = workItem.DesiredEnabled;
@@ -401,8 +418,22 @@ public sealed class ModPackInstaller
                 };
             }
 
+            // Extraction can take minutes. Recheck all reused volumes and keep a read
+            // handle on each until the configuration commit finishes on Windows.
+            foreach (var (target, expected) in reusedFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var handle = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    bufferSize: 1, options: FileOptions.SequentialScan);
+                reusedHandles.Add(handle);
+                if (!string.IsNullOrEmpty(expected) &&
+                    !string.Equals(Convert.ToHexString(SHA256.HashData(handle)), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException($"复用文件在预检后发生变化：{Path.GetFileName(target)}。请重新加载联机包。");
+            }
             var current = new AddonListReader().Read(installation.AddonListPath);
             if (!current.Exists || current.Problem is not null) throw new IOException(current.Problem ?? "配置文件缺失。");
+            if (current.Sha256 != plan.ConfigSha256)
+                throw new IOException("配置在预检后发生变化，请重新加载联机包。");
             var merge = new AddonListMerger().Compute(null, current, desired);
             var edit = new AddonListEditor().Compute(current, merge.Effective);
 
@@ -443,6 +474,10 @@ public sealed class ModPackInstaller
         {
             return Fail("install", $"{ex.GetType().Name}: {ex.Message}", steps, log, spaceEstimate)
                 with { TransactionId = transaction.Id, RolledBack = transaction.WasRolledBack };
+        }
+        finally
+        {
+            foreach (var handle in reusedHandles) handle.Dispose();
         }
     }
 

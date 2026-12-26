@@ -496,7 +496,7 @@ public sealed partial class MainViewModel
         {
             var ct = _prefetchCts.Token;
             var sync = await _workshopClient.FetchAndCacheAsync(missingIds, ct);
-            var manifestByWid = _loadedManifest?.Items
+            var manifestByWid = LoadedManifest?.Items
                 .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
                 .GroupBy(m => m.WorkshopId!, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)

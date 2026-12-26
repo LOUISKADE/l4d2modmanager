@@ -69,6 +69,9 @@ public sealed record ImportPlan
     /// <summary>需要修改 addonlist.txt 启停状态的条目数（含全部复用但启停不同的情况）。</summary>
     public int PlannedConfigChanges { get; init; }
 
+    /// <summary>Only the exact configuration used to calculate the preview may be updated.</summary>
+    public string? ConfigSha256 { get; init; }
+
     /// <summary>是否存在实际待落地的变更（需复制文件或需修改配置）。</summary>
     public bool HasEffectiveChanges => ImportCount > 0 || PlannedConfigChanges > 0;
 
@@ -357,6 +360,7 @@ public sealed class ModPackImporter
             Manifest = manifest,
             Items = items,
             PlannedConfigChanges = plannedConfigChanges,
+            ConfigSha256 = added.Exists && added.Problem is null ? added.Sha256 : null,
             Diagnostics = diagnostics,
             Issues = issues,
         };

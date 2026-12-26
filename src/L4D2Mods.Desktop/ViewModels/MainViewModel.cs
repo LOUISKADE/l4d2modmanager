@@ -81,8 +81,6 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _monitorCts;
     private string? _manualRootOverride;
     private string? _editingProfileId;
-    private string? _verifiedLoadedPackSha256;
-    private L4D2Mods.Core.Packing.ModPackManifest? _loadedManifest;
 
     public event Action? CrashPopupRequested;
 
@@ -812,7 +810,7 @@ public sealed partial class MainViewModel : ObservableObject
             CanCommitImport = false;
             MissingWorkshopCountInLoadedPack = 0;
             _verifiedLoadedPackSha256 = null;
-            _loadedManifest = null;
+            _verifiedImportPlan = null;
             PendingSyncBannerText = string.Empty;
 
             HasInstallation = nextInstallation is not null;

@@ -4,6 +4,7 @@ using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Packing;
 using L4D2Mods.Infrastructure.Packing;
+using L4D2Mods.Infrastructure.Persistence;
 using Xunit;
 
 namespace L4D2Mods.Tests;
@@ -278,5 +279,73 @@ public sealed class ModPackInstallerTests : IDisposable
         Assert.True(parsed.Find(@"workshop\800000010.vpk")!.Enabled);
         Assert.NotEqual(before, File.ReadAllBytes(_installation.AddonListPath));
         Assert.Contains(result.Steps, s => s.Kind == "skip" && s.Note is not null && s.Note.Contains("NeedDownload"));
+    }
+
+    private sealed class ChangeDuringPreflight(Action change) : IDiskSpaceProbe
+    {
+        private bool _changed;
+        public DiskSpaceQueryResult QueryAvailableSpace(string path)
+        {
+            if (!_changed)
+            {
+                _changed = true;
+                change();
+            }
+            return new DiskSpaceQueryResult
+            {
+                Available = true, AvailableFreeBytes = long.MaxValue,
+                VolumeRoot = DiskSpaceEstimator.GetCanonicalVolumeRoot(path),
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("replace")]
+    [InlineData("config")]
+    public void Preflight_race_preserves_config_and_rejects_a_stale_reuse_decision(string action)
+    {
+        var payload = "matching contents"u8.ToArray();
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, "800000010.vpk");
+        File.WriteAllBytes(target, payload);
+        var pack = MakePack("800000010.vpk", payload);
+        var config = _installation.AddonListPath;
+        var expected = File.ReadAllText(config) + (action == "config" ? "// player edit\n" : "");
+        var probe = new ChangeDuringPreflight(() =>
+        {
+            if (action == "delete") File.Delete(target);
+            else if (action == "replace") File.WriteAllText(target, "different content");
+            else File.WriteAllText(config, expected);
+        });
+        var result = new ModPackInstaller(_workDir, probe).Install(pack, _installation, commit: true,
+            requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(expected, File.ReadAllText(config));
+        Assert.Equal(action != "delete", File.Exists(target));
+        if (action == "replace") Assert.Equal("different content", File.ReadAllText(target));
+        Assert.Empty(result.AppliedAddonKeys);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Desktop_preview_cannot_be_used_if_the_library_or_configuration_changed(bool config)
+    {
+        var bytes = "packed"u8.ToArray();
+        const string name = "800000011.vpk";
+        var pack = MakePack(name, bytes);
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, name);
+        var preview = new ModPackImporter().BuildPlan(pack, _installation);
+        Assert.Equal(1, preview.ImportCount);
+        if (config) File.AppendAllText(_installation.AddonListPath, "// player edit\n");
+        else File.WriteAllBytes(target, bytes);
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true,
+            requireGameStopped: false, expectedPlan: preview, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal("plan", result.Stage);
+        Assert.Contains("重新加载", result.Error);
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.Equal(!config, File.Exists(target));
     }
 }

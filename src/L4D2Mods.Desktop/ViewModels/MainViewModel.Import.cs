@@ -23,6 +23,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissImportReceipt() => LastImportReceipt = null;
 
+    private string? _verifiedLoadedPackSha256;
+    private ImportPlan? _verifiedImportPlan;
+    private ModPackManifest? LoadedManifest => _verifiedImportPlan?.Manifest;
+
     // Import state
     [ObservableProperty] private string? _loadedPackPath;
     [ObservableProperty] private string? _loadedPackName;
@@ -88,7 +92,7 @@ public sealed partial class MainViewModel
         ImportUnverifiedDigestCount = 0;
         LoadedPackInspectionFailed = false;
         _verifiedLoadedPackSha256 = null;
-        _loadedManifest = null;
+        _verifiedImportPlan = null;
         _targetGuard.ClearLoadedPack();
         ImportItems.Clear();
     }
@@ -127,7 +131,7 @@ public sealed partial class MainViewModel
         CanCommitImport = false;
         LastImportReceipt = null;
         _verifiedLoadedPackSha256 = null;
-        _loadedManifest = null;
+        _verifiedImportPlan = null;
         _targetGuard.ClearLoadedPack();
         var lease = BeginBusy("load-pack", "正在安全校验联机包并比对本机 MOD…");
 
@@ -151,7 +155,7 @@ public sealed partial class MainViewModel
             ImportUnverifiedDigestCount = 0;
             LoadedPackInspectionFailed = false;
             _verifiedLoadedPackSha256 = null;
-            _loadedManifest = null;
+            _verifiedImportPlan = null;
             _targetGuard.ClearLoadedPack();
             ImportItems.Clear();
 
@@ -177,7 +181,7 @@ public sealed partial class MainViewModel
                 return (builtPlan, estimate);
             });
             _verifiedLoadedPackSha256 = inspection.PackFileSha256;
-            _loadedManifest = inspection.Manifest;
+            _verifiedImportPlan = plan;
             _targetGuard.RecordLoadedPack(installation);
 
             if (plan.Manifest is not null)
@@ -268,7 +272,7 @@ public sealed partial class MainViewModel
     private async Task CommitLoadedPackAsync()
     {
         if (string.IsNullOrWhiteSpace(LoadedPackPath) || IsBusy || !CanCommitImport ||
-            LoadedPackInspectionFailed || _loadedManifest is null || string.IsNullOrWhiteSpace(_verifiedLoadedPackSha256)) return;
+            LoadedPackInspectionFailed || _verifiedImportPlan?.Manifest is null || string.IsNullOrWhiteSpace(_verifiedLoadedPackSha256)) return;
 
         var guard = _targetGuard.ValidateGameMutation(
             "安装联机包并写入配置",
@@ -284,7 +288,8 @@ public sealed partial class MainViewModel
         var installation = guard.Installation;
         var path = LoadedPackPath;
         var expectedSha = _verifiedLoadedPackSha256;
-        var loadedManifest = _loadedManifest;
+        var preview = _verifiedImportPlan;
+        var loadedManifest = preview.Manifest;
         var asLocalProxy = ImportWorkshopAsLocalProxy;
         LastImportReceipt = null;
         var lease = BeginBusy("commit-pack", "正在安全解包并写入配置（含快照回滚）…");
@@ -299,7 +304,8 @@ public sealed partial class MainViewModel
                         commit: true,
                         requireGameStopped: true,
                         expectedPackSha256: expectedSha,
-                        installWorkshopAsLocalProxy: asLocalProxy));
+                        installWorkshopAsLocalProxy: asLocalProxy,
+                        expectedPlan: preview));
 
             if (result.DiskSpaceEstimate is not null)
             {
