@@ -812,4 +812,26 @@ public sealed class Phase3ExternalReviewRegressionTests
             finally { vm.ShutdownOnExit(); }
         });
     }
+
+    [Fact]
+    public void Updates_shortcut_resets_stale_filters_and_opens_the_matching_list()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var (vm, scope) = MainViewModel.CreateDemoViewModel(120);
+            try
+            {
+                vm.SearchText = "nothing-matches";
+                vm.UpdateViewportSize(780, 520);
+                vm.IsLibraryDrawerOpen = true;
+                vm.ViewWorkshopUpdatesCommand.Execute(null);
+                Assert.Equal("Mods", vm.ActiveSection);
+                Assert.False(vm.IsLibraryDrawerOpen);
+                Assert.True(vm.OnlyHasUpdate);
+                Assert.NotEmpty(vm.FilteredMods);
+                Assert.All(vm.FilteredMods, m => Assert.True(m.HasRemoteUpdate));
+            }
+            finally { vm.ShutdownOnExit(); scope.Dispose(); }
+        });
+    }
 }

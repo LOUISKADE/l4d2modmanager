@@ -271,7 +271,16 @@ public sealed partial class MainViewModel
     public string CurrentLanguage => LocalizationService.CurrentLanguage;
     public bool IsEnglishUi => LocalizationService.IsEnglish;
     public string OpenConflictsCompactText => Loc.Pick($"{ConflictPathCount} 待处理", $"{ConflictPathCount} open");
-    public string RemoteUpdatesBadgeText => Loc.Pick($"发现 {RemoteUpdateCount} 项工坊有新版", $"{RemoteUpdateCount} Workshop update(s)");
+    public string RemoteUpdatesBadgeText => Loc.Pick($"{RemoteUpdateCount} 项可更新", $"{RemoteUpdateCount} updates");
+
+    [RelayCommand]
+    private void ViewWorkshopUpdates()
+    {
+        ClearFilters();
+        OnlyHasUpdate = true;
+        if (IsCompactWindow) IsLibraryDrawerOpen = false;
+        ActiveSection = "Mods";
+    }
 
     [RelayCommand]
     private void SelectLanguage(string? language)

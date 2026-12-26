@@ -316,8 +316,14 @@ public sealed class AddonListApplier
         // 3) 校验暂存内容
         try
         {
-            var stagedBytes = File.ReadAllBytes(stagedPath);
-            var stagedSha = Convert.ToHexString(SHA256.HashData(stagedBytes));
+            var stagedDocument = new AddonListReader().Read(stagedPath);
+            var stagedSha = stagedDocument.Sha256;
+            if (!stagedDocument.Exists || stagedDocument.Problem is not null ||
+                edit.Changes.Any(change => stagedDocument.Find(change.Key)?.Enabled != change.To))
+            {
+                return FailWithRollback(ApplyStage.Staged, stagedDocument.Problem ?? "暂存配置未包含预期的启停状态。",
+                    log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);
+            }
             if (stagedSha != edit.NewSha256)
             {
                 File.Delete(stagedPath);
@@ -401,9 +407,10 @@ public sealed class AddonListApplier
 
             // 再解析一遍，确认写出来的还是合法 KV
             var reparsed = new AddonListReader().Read(target);
-            if (reparsed.Problem is not null)
+            if (!reparsed.Exists || reparsed.Problem is not null || reparsed.Sha256 != afterSha)
             {
-                log.Add($"警告：写后重新解析有提示（{reparsed.Problem}），但字节校验通过。");
+                return FailWithRollback(ApplyStage.ConfigWritten, reparsed.Problem ?? "复核时目标配置已变化。",
+                    log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, afterSha: edit.NewSha256);
             }
 
             log.Add($"读回校验通过 sha256={Short(afterSha)}，条目 {reparsed.Entries.Count}");

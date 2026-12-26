@@ -329,4 +329,22 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.Equal(written, File.ReadAllBytes(_installation.AddonListPath));
         Assert.True(applier.Revert(result.JournalPath!).Success);
     }
+
+    [Theory]
+    [InlineData("\"AddonList\"\n{\n\"a.vpk\" \"0\"\n}\n")]
+    [InlineData("\"AddonList\"\n{\n\"a.vpk\" \"1\"\n")]
+    public void Matching_hash_does_not_make_incomplete_or_wrong_config_valid(string staged)
+    {
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+        var bytes = Encoding.UTF8.GetBytes(staged);
+        var edit = MakeEdit(("a.vpk", true)) with
+        {
+            Bytes = bytes, Text = staged,
+            NewSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+        };
+        var result = new AddonListApplier(_workDir).Apply(_installation, edit, false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, "*.tmp"));
+    }
 }

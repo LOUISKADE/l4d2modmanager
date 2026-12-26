@@ -319,12 +319,14 @@
                     </Grid>
                 </Button>
 
-                <controls:Badge Margin="10,8,10,0"
-                                HorizontalAlignment="Left"
-                                Tone="Patched"
-                                ShowDot="True"
-                                Text="{Binding RemoteUpdatesBadgeText}"
-                                Visibility="{Binding RemoteUpdateCount, Converter={StaticResource PosIntToVis}}" />
+                <Button Margin="6,4,6,0" Padding="4,2" HorizontalAlignment="Left"
+                        Style="{StaticResource Style.Button.Ghost}"
+                        ToolTip="{DynamicResource Str.Lib.OnlyUpdates}"
+                        AutomationProperties.Name="{DynamicResource Str.Lib.OnlyUpdates}"
+                        Command="{Binding ViewWorkshopUpdatesCommand}"
+                        Visibility="{Binding RemoteUpdateCount, Converter={StaticResource PosIntToVis}}">
+                    <controls:Badge Tone="Patched" ShowDot="True" Text="{Binding RemoteUpdatesBadgeText}" />
+                </Button>
             </StackPanel>
             </ScrollViewer>
         </DockPanel>
