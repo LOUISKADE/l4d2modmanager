@@ -249,6 +249,7 @@ public sealed class Rc6TransactionTests : IDisposable
     [InlineData("wrong-folder")]
     [InlineData("invalid-digest")]
     [InlineData("duplicate-target")]
+    [InlineData("duplicate-kind")]
     public void R12_Committed_but_invalid_plan_blocks_writes_until_corrected(string damage)
     {
         var item = InterruptVmt(false, LibraryStep.Committed);
@@ -264,6 +265,8 @@ public sealed class Rc6TransactionTests : IDisposable
         };
         plan.Changes[plan.Changes.IndexOf(patch)] = invalid;
         var corrupted = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(plan);
+        if (damage == "duplicate-kind")
+            corrupted = System.Text.Encoding.UTF8.GetBytes("{\"Kind\":0," + System.Text.Encoding.UTF8.GetString(original)[1..]);
         File.WriteAllBytes(item.JournalPath, corrupted);
         var files = new[] { Target, Source, Path.Combine(_game.AddonsRoot, patch.Key),
             new SafehousePluginService(_work).ResolveVmtManifestPath(_game) }.ToDictionary(p => p, File.ReadAllBytes);

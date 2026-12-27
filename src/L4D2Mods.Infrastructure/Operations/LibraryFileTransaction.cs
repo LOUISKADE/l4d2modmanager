@@ -474,6 +474,8 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         File.Delete(PathOfJournal);
     }
 
+    private static readonly JsonSerializerOptions ReadOptions = new() { AllowDuplicateProperties = false };
+
     private static LibraryJournal Read(string path, string work, string installRoot, out string fingerprint)
     {
         static bool ValidDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
@@ -485,7 +487,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             throw new InvalidDataException("恢复记录路径无效。");
         var bytes = File.ReadAllBytes(path);
         fingerprint = new LibraryStamp(Convert.ToHexString(SHA256.HashData(bytes)), LocalStagingService.IdentityOf(path)).Fingerprint;
-        var journal = JsonSerializer.Deserialize<LibraryJournal>(bytes);
+        var journal = JsonSerializer.Deserialize<LibraryJournal>(bytes, ReadOptions);
         if (journal is null || journal.Id != id.ToString("N") ||
             !string.Equals(journal.Root, GameInstallation.NormalizeInstallRoot(installRoot), StringComparison.OrdinalIgnoreCase)
             || !Enum.IsDefined(journal.Kind) || !Enum.IsDefined(journal.Step)

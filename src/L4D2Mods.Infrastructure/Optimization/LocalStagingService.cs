@@ -340,11 +340,8 @@ public sealed class LocalStagingService
                     var stamp = transaction.Stage(stagedVpk, temp => linkKind = CreateLink(sourceVpk, temp, installation, recordCount), expected);
                     // A detached proxy can be the last good copy. Verify the actual staged
                     // bytes, then let the transaction recheck its stamp during promotion.
-                    if (alreadyExists)
-                    {
-                        using var candidate = new WorkshopOriginals();
-                        candidate.VerifyAndHold(sourceVpk, stamp.Digest);
-                    }
+                    using var candidate = new WorkshopOriginals();
+                    candidate.VerifyAndHold(sourceVpk, stamp.Digest);
                     identity = stamp.Identity;
                     copyDigest = stamp.Digest;
                     if (alreadyExists) updated++;
@@ -576,7 +573,7 @@ public sealed class LocalStagingService
                 if (expectedDigest is not null && Convert.ToHexString(SHA256.HashData(file)) != expectedDigest)
                     throw new IOException("同步期间原件已变化。");
                 using var package = Package.Open(path, StringComparison.OrdinalIgnoreCase);
-                if (package.Entries is null || !package.Entries.Values.Any(group => group.Count > 0))
+                if (package.Entries is null || !package.Entries.Values.Any(group => group.Any(e => e.TotalLength > 0)))
                     throw new InvalidDataException("VPK 中没有资源。");
                 var crc = new Crc32();
                 foreach (var entry in package.Entries.Values.SelectMany(group => group))

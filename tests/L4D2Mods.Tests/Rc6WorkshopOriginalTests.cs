@@ -36,6 +36,7 @@ public sealed class Rc6WorkshopOriginalTests : IDisposable
     [InlineData("html")]
     [InlineData("bad-tree")]
     [InlineData("bad-data")]
+    [InlineData("no-payload")]
     [InlineData("locked")]
     [InlineData("copy")]
     public void R01_restore_requires_every_original_and_preserves_the_last_good_copy(string failure)
@@ -58,6 +59,7 @@ public sealed class Rc6WorkshopOriginalTests : IDisposable
                 "empty" or "copy" => [], "html" => "<html>waiting</html>"u8.ToArray(),
                 "bad-tree" => valid[..12], "bad-data" => corrupt, _ => valid,
             });
+            if (failure == "no-payload") WritePackage(Original, "");
         }
         using (var hold = failure == "locked" ? File.Open(Original, FileMode.Open, FileAccess.Read, FileShare.None) : null)
         {
@@ -78,6 +80,27 @@ public sealed class Rc6WorkshopOriginalTests : IDisposable
         Assert.Equal(2, retry.RestoredCount);
         Assert.False(File.Exists(Proxy));
         Assert.True(new AddonListReader().Read(_game.AddonListPath).Find(@"workshop\913.vpk")?.Enabled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void R01_initial_sync_rejects_unrestorable_sources(bool emptyEntry)
+    {
+        var config = File.ReadAllBytes(_game.AddonListPath);
+        if (emptyEntry) WritePackage(Original, "");
+        else
+        {
+            var corrupt = File.ReadAllBytes(Original);
+            corrupt[^1] ^= 1;
+            File.WriteAllBytes(Original, corrupt);
+        }
+        var service = new LocalStagingService(_root.FullName);
+        Assert.False(service.EnableAndSync(_game, false).Success);
+        Assert.False(File.Exists(Proxy));
+        Assert.False(File.Exists(Path.Combine(_game.AddonsRoot, "_lm_912.vpk")));
+        Assert.False(File.Exists(service.ResolveManifestPath(_game)));
+        Assert.Equal(config, File.ReadAllBytes(_game.AddonListPath));
     }
 
     [Fact]
