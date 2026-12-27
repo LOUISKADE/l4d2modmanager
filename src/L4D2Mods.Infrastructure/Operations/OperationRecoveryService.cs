@@ -278,7 +278,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             };
         }
 
-        return RecoverStandaloneConfigJournal(installation, candidate.JournalPath, requireGameStopped);
+        return RecoverStandaloneConfigJournal(installation, candidate, requireGameStopped);
     }
 
     public BatchRecoveryResult RecoverAllSafe(
@@ -543,6 +543,12 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         };
     }
 
+    private static string ConfigReviewFingerprint(ApplyJournal journal, bool hasStaged)
+    {
+        var staged = hasStaged ? LibraryStamp.Read(journal.StagedPath!) : null;
+        return Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { journal, staged })));
+    }
+
     private RecoveryCandidate? InspectStandaloneConfigJournalFile(
         GameInstallation installation,
         string normalizedAddonListPath,
@@ -672,6 +678,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = journalPath,
                 Stage = journal.Stage,
                 StartedUtc = journal.StartedUtc,
+                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged),
                 Summary = "已完成的 addonlist.txt 写入存在残留暂存文件",
                 Detail = "目标配置已完整收口，仅需清理残留的临时暂存文件。",
             };
@@ -693,6 +700,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = journalPath,
                 Stage = journal.Stage,
                 StartedUtc = journal.StartedUtc,
+                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged),
                 Summary = $"addonlist.txt 写入在 {journal.Stage} 阶段中断（原配置未改动）",
                 Detail = "磁盘配置仍与写入前一致，确认后仅清理暂存并关闭日志。",
             };
@@ -745,6 +753,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = journalPath,
                 Stage = journal.Stage,
                 StartedUtc = journal.StartedUtc,
+                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged),
                 Summary = $"addonlist.txt 写入未完成（阶段：{journal.Stage}），可安全回滚",
                 Detail = "经实时 SHA-256 核对，磁盘配置为本次写入内容且快照完整，确认后可安全回滚到写入前状态。",
             };
@@ -766,9 +775,10 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
     private RecoveryExecutionResult RecoverStandaloneConfigJournal(
         GameInstallation installation,
-        string journalPath,
+        RecoveryCandidate candidate,
         bool requireGameStopped)
     {
+        var journalPath = candidate.JournalPath;
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new RecoveryExecutionResult
@@ -861,6 +871,27 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             };
         }
 
+        var stale = new RecoveryExecutionResult
+        {
+            Success = false, ChangedTargetFiles = false, CleanedUpArtifacts = false,
+            RequiresRefresh = true, OperationId = journal.OperationId,
+            FinalStatus = RecoveryItemStatus.ExternalModified, Message = "配置或暂存记录已变化，请重新检查后再确认。",
+        };
+        // 已收尾且无残留时重试无需做任何写入。其他情况只能执行刚刚确认的操作。
+        if (hasLeftoverStaged || journal.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack))
+        {
+            try
+            {
+                if (!candidate.CanAutoRecover || candidate.OperationId != journal.OperationId ||
+                    candidate.ReviewFingerprint != ConfigReviewFingerprint(journal, hasLeftoverStaged))
+                    return stale;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return stale with { Message = $"无法复查暂存文件。{ex.Message}" };
+            }
+        }
+
         // 终态幂等处理
         if (journal.Stage is ApplyStage.Verified or ApplyStage.RolledBack)
         {
@@ -879,6 +910,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             }
 
             AddonListApplier.TryDeleteConfinedStaged(journal.StagedPath, targetDir);
+            if (File.Exists(journal.StagedPath)) return stale with { Message = "暂存文件仍被占用，请稍后重新检查。" };
             return new RecoveryExecutionResult
             {
                 Success = true,
@@ -915,23 +947,6 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         if (matchesBefore)
         {
             var cleanupRes = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath);
-            if (!cleanupRes.Success && journal.Stage is ApplyStage.ConfigWritten or ApplyStage.Failed)
-            {
-                // 若日志曾停在 config-written/failed 但磁盘已回原态，只清理受控暂存并把日志收口为 RolledBack
-                AddonListApplier.TryDeleteConfinedStaged(journal.StagedPath, targetDir);
-                WriteRolledBackStandaloneJournal(journalPath, journal);
-                return new RecoveryExecutionResult
-                {
-                    Success = true,
-                    FinalStatus = RecoveryItemStatus.RolledBack,
-                    ChangedTargetFiles = false,
-                    CleanedUpArtifacts = hasLeftoverStaged,
-                    RequiresRefresh = false,
-                    OperationId = journal.OperationId,
-                    Message = "磁盘配置保持原态，已清理残留暂存并关闭未完成日志。",
-                };
-            }
-
             return new RecoveryExecutionResult
             {
                 Success = cleanupRes.Success,
@@ -944,49 +959,20 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             };
         }
 
+        // 清理临时文件的确认不能升级成对游戏配置的回滚。
+        if (candidate.Status != RecoveryItemStatus.Recoverable) return stale;
         // matchesAfter：调用锁内回滚恢复原配置
         var revert = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath);
         return new RecoveryExecutionResult
         {
             Success = revert.Success,
             FinalStatus = revert.Success ? RecoveryItemStatus.RolledBack : RecoveryItemStatus.IncompleteOrCorrupted,
-            ChangedTargetFiles = revert.Success,
+            ChangedTargetFiles = revert.RolledBack,
             CleanedUpArtifacts = revert.Success && hasLeftoverStaged,
-            RequiresRefresh = revert.Success,
+            RequiresRefresh = revert.RolledBack,
             OperationId = journal.OperationId,
             Message = revert.Success ? "已将未完成的 addonlist.txt 写入安全回滚到操作前快照。" : revert.Error,
         };
-    }
-
-    private static void WriteRolledBackStandaloneJournal(string journalPath, ApplyJournal journal)
-    {
-        var updated = journal with
-        {
-            Stage = ApplyStage.RolledBack,
-            FinishedUtc = DateTimeOffset.Now,
-            Log = journal.Log.Append("恢复校验确认目标配置已为写入前摘要，已收口为 RolledBack。").ToArray(),
-        };
-        var temp = journalPath + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(
-                temp,
-                System.Text.Json.JsonSerializer.Serialize(updated, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-                }),
-                new System.Text.UTF8Encoding(false));
-            File.Move(temp, journalPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temp))
-            {
-                try { File.Delete(temp); } catch { }
-            }
-        }
     }
 
     private static bool MatchesConfigDigest(FileStateDigest actual, bool expectedExists, string? expectedSha256)

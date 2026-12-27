@@ -49,6 +49,13 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     private readonly string _id = Guid.NewGuid().ToString("N");
     private readonly LibraryOperation _kind;
     private bool _planned;
+    private bool _disposed;
+
+    private void EnsurePreparing()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_planned) throw new InvalidOperationException("该操作已进入提交阶段，如需重试请重新准备文件。");
+    }
 
     private const string Manifest = "@manifest";
     private string PathOfJournal => Path.Combine(JournalDirectory(_work, _game), _id + ".json");
@@ -134,6 +141,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
 
     private string KeyFor(string target)
     {
+        EnsurePreparing();
         string key = _kind is LibraryOperation.Bundle or LibraryOperation.Staging &&
             string.Equals(Path.GetFullPath(target), Resolve(Manifest), StringComparison.OrdinalIgnoreCase)
             ? Manifest : Path.GetRelativePath(_game.AddonsRoot, target).Replace('\\', '/');
@@ -178,6 +186,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
 
     internal void DropStaged(string target)
     {
+        EnsurePreparing();
         var change = _changes.Single(c => string.Equals(Resolve(c.Key), target, StringComparison.OrdinalIgnoreCase));
         if (change.Before is not null || _planned) throw new InvalidOperationException();
         var temp = SidePath(change.Key, "new");
@@ -223,6 +232,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     internal ApplyResult Commit(AddonEditResult edit, CancellationToken token = default,
         Action? beforeManifest = null, Action<LibraryStep>? checkpoint = null)
     {
+        EnsurePreparing();
         if (edit.Warnings.Count != 0) throw new IOException(string.Join("；", edit.Warnings));
         token.ThrowIfCancellationRequested();
         using var gate = WriteLock.TryAcquire(LockTarget, "library-" + _kind);
@@ -399,7 +409,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         File.Delete(PathOfJournal);
     }
 
-    private static LibraryJournal Read(string path, string work, GameInstallation game)
+    private static LibraryJournal Read(string path, string work, GameInstallation game, out string fingerprint)
     {
         var dir = JournalDirectory(work, game);
         if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), dir, StringComparison.OrdinalIgnoreCase)
@@ -407,7 +417,9 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             || Path.GetFileName(path) != id.ToString("N") + ".json"
             || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("恢复记录路径无效。");
-        var journal = JsonSerializer.Deserialize<LibraryJournal>(File.ReadAllBytes(path));
+        var bytes = File.ReadAllBytes(path);
+        fingerprint = Convert.ToHexString(SHA256.HashData(bytes));
+        var journal = JsonSerializer.Deserialize<LibraryJournal>(bytes);
         if (journal is null || journal.Id != id.ToString("N") ||
             !string.Equals(journal.Root, GameInstallation.NormalizeInstallRoot(game.InstallRoot), StringComparison.OrdinalIgnoreCase)
             || !Enum.IsDefined(journal.Kind) || !Enum.IsDefined(journal.Step)
@@ -441,11 +453,11 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             };
             try
             {
-                var journal = Read(path, work, game);
+                var journal = Read(path, work, game, out var fingerprint);
                 using var tx = new LibraryFileTransaction(game, work, journal, false);
                 candidate = candidate with
                 {
-                    StartedUtc = journal.Started, Stage = journal.Step.ToString(),
+                    StartedUtc = journal.Started, Stage = journal.Step.ToString(), ReviewFingerprint = fingerprint,
                     ChildConfigJournalPath = journal.BeforeConfig != journal.AfterConfig ? tx.ChildPath : null,
                     ChildConfigOperationId = journal.BeforeConfig != journal.AfterConfig ? tx.ChildId : null,
                     Summary = journal.Kind switch
@@ -495,8 +507,9 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                     Message = checkedItem.Detail,
                 };
             }
-            var journal = Read(candidate.JournalPath, work, game);
-            if (journal.Id != candidate.OperationId || journal.Step.ToString() != candidate.Stage || !candidate.CanAutoRecover)
+            var journal = Read(candidate.JournalPath, work, game, out var fingerprint);
+            if (journal.Id != candidate.OperationId || journal.Step.ToString() != candidate.Stage ||
+                candidate.ReviewFingerprint != fingerprint || !candidate.CanAutoRecover)
                 return failure with { Message = "记录已变化，请重新检查。" };
             using var tx = new LibraryFileTransaction(game, work, journal, requireStopped);
             tx.EnsureStopped();
@@ -520,7 +533,8 @@ internal sealed partial class LibraryFileTransaction : IDisposable
 
     public void Dispose()
     {
-        if (_planned) return;
-        DiscardPreparation();
+        if (_disposed) return;
+        _disposed = true;
+        if (!_planned) DiscardPreparation();
     }
 }

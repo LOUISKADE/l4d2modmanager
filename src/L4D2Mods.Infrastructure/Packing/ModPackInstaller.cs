@@ -72,6 +72,7 @@ public sealed class ModPackInstaller
     private readonly ModPackImporter _importer = new();
     private readonly AddonListApplier _applier;
     private readonly DiskSpaceEstimator _diskSpaceEstimator;
+    internal Action<long>? AfterPayloadWrite { get; init; }
 
     public ModPackInstaller(string workDirectory)
         : this(workDirectory, diskSpaceProbe: null, safetyMarginBytes: null)
@@ -370,6 +371,13 @@ public sealed class ModPackInstaller
                         });
                         log.Add($"已暂存 {Path.GetFileName(target)}");
                     }
+                    catch (IOException ex) when ((ex.HResult & 0xffff) is 39 or 112)
+                    {
+                        var reason = $"写入 {Path.GetFileName(target)} 时磁盘空间不足，请检查游戏库和备份所在的磁盘。";
+                        steps.Add(new InstallStep { Kind = "copy", Target = target, Success = false, Note = reason });
+                        throw new IOException(reason, ex);
+                    }
+                    catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
                     {
                         steps.Add(new InstallStep { Kind = "copy", Target = target, Success = false, Note = $"{ex.GetType().Name}: {ex.Message}" });
@@ -570,7 +578,7 @@ public sealed class ModPackInstaller
         return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
     }
 
-    private static (long Bytes, string Sha256, bool Exceeded) ExtractAndHashStream(
+    private (long Bytes, string Sha256, bool Exceeded) ExtractAndHashStream(
         ZipArchiveEntry entry,
         string tempPath,
         long maxBytes,
@@ -599,6 +607,7 @@ public sealed class ModPackInstaller
 
             hasher.AppendData(buffer, 0, read);
             target.Write(buffer, 0, read);
+            AfterPayloadWrite?.Invoke(total);
         }
 
         return (total, Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant(), false);

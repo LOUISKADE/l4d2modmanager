@@ -77,6 +77,7 @@ public sealed class AddonListApplier
     };
 
     private readonly string _workDir;
+    internal Action<string>? BeforeJournalFlush { get; init; }
 
     public AddonListApplier(string workDirectory)
     {
@@ -186,9 +187,6 @@ public sealed class AddonListApplier
 
         var snapshotDir = Path.Combine(_workDir, "snapshots");
         var journalDir = Path.Combine(_workDir, "journal");
-        Directory.CreateDirectory(snapshotDir);
-        Directory.CreateDirectory(journalDir);
-
         var journalPath = Path.Combine(journalDir, $"{operationId}.json");
 
         if (cancellationToken.IsCancellationRequested)
@@ -258,28 +256,48 @@ public sealed class AddonListApplier
             AfterSha256 = edit.NewSha256,
             Log = log.ToArray(),
         };
-        WriteJournal(journalPath, journal);
+        // 未能持久化恢复信息时，不能把目标写入继续当作成功。替换后失败走同一份快照回滚。
+        ApplyResult? SaveProgress(ApplyJournal current)
+        {
+            if (WriteJournal(journalPath, current) is not { } error) return null;
+            if (current.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken)
+                return Fail(current.Stage, error, log, operationId, journalPath);
+
+            var replaced = current.Stage is ApplyStage.ConfigWritten or ApplyStage.Verified;
+            return FailWithRollback(replaced ? ApplyStage.ConfigWritten : current.Stage, error, log,
+                operationId, journalPath, target, current.SnapshotPath, beforeExists, beforeSha,
+                replaced ? null : current.StagedPath, edit.NewSha256);
+        }
+        if (SaveProgress(journal) is { } prepareFailure) return prepareFailure;
 
         // 1) 快照
         string? snapshotPath = null;
         if (beforeExists && beforeBytes is not null)
         {
             snapshotPath = Path.Combine(snapshotDir, $"{operationId}.addonlist.txt");
+            var pendingSnapshot = snapshotPath + $".{Guid.NewGuid():N}.tmp";
             try
             {
-                File.WriteAllBytes(snapshotPath, beforeBytes);
-                var verify = File.ReadAllBytes(snapshotPath);
+                Directory.CreateDirectory(snapshotDir);
+                using (var output = new FileStream(pendingSnapshot, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    output.Write(beforeBytes);
+                    output.Flush(flushToDisk: true);
+                }
+                var verify = File.ReadAllBytes(pendingSnapshot);
                 if (Convert.ToHexString(SHA256.HashData(verify)) != beforeSha)
                 {
                     return Fail(ApplyStage.Prepared, "快照写后校验不一致。", log, operationId, journalPath);
                 }
 
+                File.Move(pendingSnapshot, snapshotPath);
                 log.Add($"快照已保存：{snapshotPath}");
             }
             catch (Exception ex)
             {
                 return Fail(ApplyStage.Prepared, $"写快照失败：{ex.GetType().Name}: {ex.Message}", log, operationId, journalPath);
             }
+            finally { TryDelete(pendingSnapshot); }
         }
 
         journal = journal with
@@ -288,7 +306,7 @@ public sealed class AddonListApplier
             SnapshotPath = snapshotPath,
             Log = log.ToArray(),
         };
-        WriteJournal(journalPath, journal);
+        if (SaveProgress(journal) is { } snapshotFailure) return snapshotFailure;
 
         // 2) 暂存（同目录，保证同卷）
         var targetDir = Path.GetDirectoryName(target);
@@ -311,7 +329,7 @@ public sealed class AddonListApplier
         }
 
         journal = journal with { Stage = ApplyStage.Staged, StagedPath = stagedPath, Log = log.ToArray() };
-        WriteJournal(journalPath, journal);
+        if (SaveProgress(journal) is { } stageFailure) return stageFailure;
 
         // 3) 校验暂存内容
         try
@@ -341,7 +359,7 @@ public sealed class AddonListApplier
         }
 
         journal = journal with { Stage = ApplyStage.StagedVerified, Log = log.ToArray() };
-        WriteJournal(journalPath, journal);
+        if (SaveProgress(journal) is { } checkFailure) return checkFailure;
 
         // 4) 写前基线复核 + 原子替换
         if (cancellationToken.IsCancellationRequested || (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2")))
@@ -391,7 +409,7 @@ public sealed class AddonListApplier
         }
 
         journal = journal with { Stage = ApplyStage.ConfigWritten, Log = log.ToArray() };
-        WriteJournal(journalPath, journal);
+        if (SaveProgress(journal) is { } configFailure) return configFailure;
 
         // 5) 读回校验
         try
@@ -428,7 +446,7 @@ public sealed class AddonListApplier
             FinishedUtc = DateTimeOffset.Now,
             Log = log.ToArray(),
         };
-        WriteJournal(journalPath, journal);
+        if (SaveProgress(journal) is { } finalFailure) return finalFailure;
 
         return new ApplyResult
         {
@@ -535,11 +553,12 @@ public sealed class AddonListApplier
                 return Fail(ApplyStage.Failed, "当前配置与写入记录不匹配，已保留磁盘状态。", log, journal.OperationId, journalPath);
             }
 
+            // 未收口的日志可能落后于已经恢复的磁盘内容。只关闭未完成项，已完成的历史撤销仍须匹配写后摘要。
+            var mayAlreadyBeRestored = journal.Stage != ApplyStage.Verified;
             var targetExists = File.Exists(target);
             if (!targetExists)
             {
-                var neverCreated = !journal.BeforeExists
-                    && (journal.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed);
+                var neverCreated = !journal.BeforeExists && mayAlreadyBeRestored;
                 if (!neverCreated)
                 {
                     return Fail(ApplyStage.Failed, "目标文件不存在（可能被外部删除），已保留现场。", log, journal.OperationId, journalPath);
@@ -557,8 +576,7 @@ public sealed class AddonListApplier
                 {
                     needsRestore = true;
                 }
-                else if (string.Equals(currentSha, journal.BeforeSha256, StringComparison.OrdinalIgnoreCase)
-                         && (journal.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed))
+                else if (mayAlreadyBeRestored && string.Equals(currentSha, journal.BeforeSha256, StringComparison.OrdinalIgnoreCase))
                 {
                     // 替换尚未发生（或 journal 落后于已回滚的文件状态），只需清理暂存。
                     log.Add("目标仍为写入前内容，无需恢复，只清理残留。");
@@ -629,7 +647,7 @@ public sealed class AddonListApplier
         // 清理受控目录内的暂存残留（仅删本软件前缀的 .tmp 文件）
         TryDeleteConfinedStaged(journal.StagedPath, targetDir);
 
-        WriteJournal(journalPath, journal with
+        var closeError = WriteJournal(journalPath, journal with
         {
             Stage = ApplyStage.RolledBack,
             FinishedUtc = DateTimeOffset.Now,
@@ -638,7 +656,8 @@ public sealed class AddonListApplier
 
         return new ApplyResult
         {
-            Success = true,
+            Success = closeError is null,
+            Error = closeError is null ? null : $"配置已恢复，但恢复记录未能更新。{closeError}",
             Stage = ApplyStage.RolledBack,
             OperationId = journal.OperationId,
             JournalPath = journalPath,
@@ -675,12 +694,12 @@ public sealed class AddonListApplier
 
         if (journal.Stage != ApplyStage.Verified)
         {
-            WriteJournal(journalPath, journal with
+            return WriteJournal(journalPath, journal with
             {
                 Stage = ApplyStage.Verified,
                 FinishedUtc = journal.FinishedUtc ?? DateTimeOffset.Now,
                 Log = journal.Log.Append("恢复校验确认目标配置已为目标摘要，已补齐收口。").ToArray(),
-            });
+            }) is null;
         }
 
         return true;
@@ -763,6 +782,8 @@ public sealed class AddonListApplier
                             File.Copy(snapshotPath, temp);
                             if (!string.Equals(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp))), beforeSha, StringComparison.OrdinalIgnoreCase))
                                 throw new IOException("快照摘要不符，已保留目标文件。");
+                            if (afterSha is null || Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))) != afterSha)
+                                throw new IOException("回滚期间配置发生变化，已保留外部修改。");
                             File.Replace(temp, target, null, ignoreMetadataErrors: true);
                         }
                         finally { TryDelete(temp); }
@@ -812,13 +833,14 @@ public sealed class AddonListApplier
                 var existing = JsonSerializer.Deserialize<ApplyJournal>(File.ReadAllText(journalPath), JsonOptions);
                 if (existing is not null)
                 {
-                    WriteJournal(journalPath, existing with
+                    var closeError = WriteJournal(journalPath, existing with
                     {
                         Stage = rollbackSucceeded ? ApplyStage.RolledBack : ApplyStage.Failed,
                         FinishedUtc = DateTimeOffset.Now,
                         Error = error,
                         Log = log.ToArray(),
                     });
+                    if (closeError is not null) log.Add(closeError);
                 }
             }
             catch
@@ -877,7 +899,7 @@ public sealed class AddonListApplier
         };
     }
 
-    private static void WriteJournal(string path, ApplyJournal journal)
+    private string? WriteJournal(string path, ApplyJournal journal)
     {
         string? temp = null;
         try
@@ -889,13 +911,19 @@ public sealed class AddonListApplier
             }
 
             temp = path + $".{Guid.NewGuid():N}.tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(journal, JsonOptions), new UTF8Encoding(false));
-            File.Move(temp, path, overwrite: true);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, journal, JsonOptions);
+                BeforeJournalFlush?.Invoke(journal.Stage);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: journal.Stage != ApplyStage.Prepared);
+            return null;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
-            // journal 写不进去不影响主流程，但会丢失恢复线索
+            return $"无法保存配置恢复记录，请检查数据目录的空间和写入权限。{ex.Message}";
         }
     }
 
