@@ -1182,4 +1182,43 @@ public sealed class AuditFixesAndPhase3FeatureTests : IDisposable
         File.Move(b + ".bak", b);
         Assert.True(service.RemoveBundles(_install, false).Success);
     }
+
+    private sealed class SpaceProbe(long available) : L4D2Mods.Infrastructure.Persistence.IDiskSpaceProbe
+    {
+        public int Calls { get; private set; }
+        public L4D2Mods.Infrastructure.Persistence.DiskSpaceQueryResult QueryAvailableSpace(string path)
+        {
+            Calls++;
+            return new() { VolumeRoot = Path.GetPathRoot(path)!, Available = true, AvailableFreeBytes = available };
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0L)]
+    [InlineData(true, 0L)]
+    [InlineData(false, 17825792L)]
+    [InlineData(true, 17825792L)]
+    public void Audit5_large_writes_check_space_and_preserve_the_original_library(bool staging, long available)
+    {
+        var probe = new SpaceProbe(available);
+        var linked = 0;
+        foreach (var id in new[] { "9001", "9002" })
+            VpkPatchWriter.WriteVpk1(Path.Combine(_install.WorkshopAddonsRoot, id + ".vpk"),
+                new Dictionary<string, byte[]> { [$"materials/hud/a{id}.vtf"] = new byte[2 * 1024 * 1024] });
+        File.WriteAllText(_install.AddonListPath, "\"AddonList\"\n{\n\"workshop\\9001.vpk\" \"1\"\n\"workshop\\9002.vpk\" \"1\"\n}\n");
+        var before = File.ReadAllBytes(_install.AddonListPath);
+        var originals = Directory.GetFiles(_install.AddonsRoot, "*", SearchOption.AllDirectories).Order().ToArray();
+        var error = staging
+            ? new LocalStagingService(_root, probe) { TryLink = (_, _) => { linked++; return false; } }
+                .EnableAndSync(_install, false).Error
+            : new VpkBundleService(_root, probe).BuildBundles(_install, false,
+                cancellationToken: TestContext.Current.CancellationToken).Error;
+        Assert.Contains("空间不足", error, StringComparison.Ordinal);
+        Assert.True(probe.Calls > 0);
+        Assert.Equal(staging && available > 0 ? 1 : 0, linked);
+        Assert.Equal(before, File.ReadAllBytes(_install.AddonListPath));
+        Assert.Equal(originals, Directory.GetFiles(_install.AddonsRoot, "*", SearchOption.AllDirectories).Order().ToArray());
+        Assert.Empty(Directory.GetFiles(_root, "*.prepare", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(_root, "*.json", SearchOption.AllDirectories));
+    }
 }

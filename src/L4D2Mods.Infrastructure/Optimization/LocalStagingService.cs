@@ -80,9 +80,11 @@ public sealed class LocalStagingService
     };
 
     private readonly string _workRoot;
+    private readonly PluginWriteSpace _space;
 
-    public LocalStagingService(string? workRoot = null)
+    public LocalStagingService(string? workRoot = null, Persistence.IDiskSpaceProbe? diskSpaceProbe = null)
     {
+        _space = new PluginWriteSpace(diskSpaceProbe);
         _workRoot = string.IsNullOrWhiteSpace(workRoot)
             ? Persistence.AppDataPaths.RootDirectory
             : Path.GetFullPath(workRoot);
@@ -102,7 +104,7 @@ public sealed class LocalStagingService
         var name = Path.GetFileNameWithoutExtension(addonListKey!.Replace('\\', '/'));
         if (name.Length <= StagedFilePrefix.Length) return null;
         var id = name[StagedFilePrefix.Length..];
-        return id.Length > 0 && id.All(char.IsDigit) ? id : null;
+        return id.Length > 0 && id.All(char.IsAsciiDigit) ? id : null;
     }
 
     public string ResolveManifestPath(GameInstallation installation)
@@ -146,7 +148,7 @@ public sealed class LocalStagingService
                 var norm = entry.NormalizedKey;
                 if (!norm.StartsWith("workshop/", StringComparison.OrdinalIgnoreCase)) continue;
                 var wid = Path.GetFileNameWithoutExtension(norm);
-                if (string.IsNullOrEmpty(wid) || !wid.All(char.IsDigit)) continue;
+                if (string.IsNullOrEmpty(wid) || !wid.All(char.IsAsciiDigit)) continue;
                 var full = Path.Combine(installation.WorkshopAddonsRoot, $"{wid}.vpk");
                 if (File.Exists(full)) eligible++;
             }
@@ -268,7 +270,7 @@ public sealed class LocalStagingService
             if (norm.StartsWith("workshop/", StringComparison.OrdinalIgnoreCase))
             {
                 var wid = Path.GetFileNameWithoutExtension(norm);
-                if (!string.IsNullOrEmpty(wid) && wid.All(char.IsDigit))
+                if (!string.IsNullOrEmpty(wid) && wid.All(char.IsAsciiDigit))
                 {
                     targetIds.Add(wid);
                 }
@@ -290,6 +292,8 @@ public sealed class LocalStagingService
 
         try
         {
+            var recordCount = targetIds.Count + existingManifest.Count;
+            _space.Check(installation, _workRoot, recordCount, 0);
             var previousManifest = LibraryStamp.Read(manifestPath);
             foreach (var wid in targetIds.OrderBy(x => x, StringComparer.Ordinal))
             {
@@ -331,7 +335,7 @@ public sealed class LocalStagingService
                     var expected = LibraryStamp.Read(stagedVpk);
                     if (alreadyExists != (expected is not null) || (alreadyExists && !IsOwned(stagedVpk, tracked!)))
                         throw new IOException($"本地代理已改变，保留 {stagedFileName}。");
-                    var stamp = transaction.Stage(stagedVpk, temp => linkKind = CreateLink(sourceVpk, temp), expected);
+                    var stamp = transaction.Stage(stagedVpk, temp => linkKind = CreateLink(sourceVpk, temp, installation, recordCount), expected);
                     identity = stamp.Identity;
                     copyDigest = stamp.Digest;
                     if (alreadyExists) updated++;
@@ -346,7 +350,7 @@ public sealed class LocalStagingService
                 {
                     try
                     {
-                        var stamp = transaction.Stage(stagedJpg, temp => CreateLink(sourceJpg, temp));
+                        var stamp = transaction.Stage(stagedJpg, temp => CreateLink(sourceJpg, temp, installation, recordCount));
                         previewIdentity = stamp.Identity;
                         previewDigest = stamp.Digest;
                     }
@@ -598,9 +602,15 @@ public sealed class LocalStagingService
         }
     }
 
-    private static string CreateLink(string sourcePath, string temp)
+    internal Func<string, string, bool> TryLink { get; init; } = static (source, destination) =>
+        OperatingSystem.IsWindows() && CreateHardLinkW(destination, source, IntPtr.Zero);
+
+    private string CreateLink(string sourcePath, string temp, GameInstallation game, int recordCount)
     {
-        if (OperatingSystem.IsWindows() && CreateHardLinkW(temp, sourcePath, IntPtr.Zero)) return "HardLink";
+        if (TryLink(sourcePath, temp)) return "HardLink";
+        // Hard links need no second VPK allocation. Recheck free space on each
+        // actual fallback, after any earlier staged copies have consumed space.
+        _space.Check(game, _workRoot, recordCount, new FileInfo(sourcePath).Length);
         File.Copy(sourcePath, temp);
         return "Copy";
     }

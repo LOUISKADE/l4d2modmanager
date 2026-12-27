@@ -83,9 +83,11 @@ public sealed class VpkBundleService
     };
 
     private readonly string _workRoot;
+    private readonly PluginWriteSpace _space;
 
-    public VpkBundleService(string? workRoot = null)
+    public VpkBundleService(string? workRoot = null, Persistence.IDiskSpaceProbe? diskSpaceProbe = null)
     {
+        _space = new PluginWriteSpace(diskSpaceProbe);
         _workRoot = string.IsNullOrWhiteSpace(workRoot)
             ? Persistence.AppDataPaths.RootDirectory
             : Path.GetFullPath(workRoot);
@@ -477,6 +479,15 @@ public sealed class VpkBundleService
                     Error = "未收集到足够的可合并资源条目，已取消合包。",
                 };
             }
+
+            // Use the deduplicated plan, including each VPK tree and generated addoninfo.
+            long bundleBytes = chunks.Count * 4096L;
+            foreach (var entry in chunks.SelectMany(chunk => chunk))
+            {
+                bundleBytes = Persistence.DiskSpaceEstimator.SaturatingAdd(bundleBytes,
+                    entry.Length + 32L + Encoding.UTF8.GetByteCount(entry.EntryPath));
+            }
+            _space.Check(installation, _workRoot, bundledKeys.Count + chunks.Count, bundleBytes);
 
             Directory.CreateDirectory(installation.AddonsRoot);
             var bundleFileNames = new List<string>(chunks.Count);

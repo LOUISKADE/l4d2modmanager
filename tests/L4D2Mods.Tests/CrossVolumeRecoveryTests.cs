@@ -362,4 +362,28 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         Assert.Empty(new OperationRecoveryService(_second).InspectReadOnly(game).ActionableItems);
         Assert.Empty(Directory.EnumerateFiles(game.AddonsRoot, "*.tmp"));
     }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void Audit5_preflight_checks_both_the_game_and_data_volume(bool staging, bool blockWork)
+    {
+        var game = Game(Path.Combine(_first, "sample"));
+        File.WriteAllText(game.AddonListPath, "\"AddonList\"\n{\n\"workshop\\901.vpk\" \"1\"\n\"workshop\\902.vpk\" \"1\"\n}\n");
+        foreach (var id in new[] { "901", "902" })
+            VpkPatchWriter.WriteVpk1(Path.Combine(game.WorkshopAddonsRoot, id + ".vpk"),
+                new Dictionary<string, byte[]> { [$"materials/hud/b{id}.vtf"] = [4, 5, 6] });
+        var bytes = File.ReadAllBytes(game.AddonListPath);
+        var probe = new FullVolume(blockWork ? _second : _first);
+        var error = staging
+            ? new LocalStagingService(_second, probe).EnableAndSync(game, false).Error
+            : new VpkBundleService(_second, probe).BuildBundles(game, false, cancellationToken: Token).Error;
+        Assert.Contains("空间不足", error, StringComparison.Ordinal);
+        Assert.Equal(bytes, File.ReadAllBytes(game.AddonListPath));
+        Assert.Empty(Directory.GetFiles(game.AddonsRoot));
+        Assert.Empty(Directory.GetFiles(_second, "*.json", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(_second, "*.prepare", SearchOption.AllDirectories));
+    }
 }
