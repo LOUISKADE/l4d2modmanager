@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.3「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.4「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.3-C8372D?style=flat-square" alt="v3.5.1-rc.3" />
+  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.4-C8372D?style=flat-square" alt="v3.5.1-rc.4" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,11 +21,11 @@
 
 ---
 
-## 3.5.1-rc.3 本地试用版
+## 3.5.1-rc.4 本地候选版
 
-当前工作分支为 `work/rc3`，本地候选版尚未发布。详见 [RC3 优化与验证](docs/REVIEW-3.5.1-rc.3.md)、[工程接续](STATUS.md) 和 [RC2 记录](docs/REVIEW-3.5.1-rc.2.md)。
+开发分支为 `work/rc4`。本版本尚未发布。查看 [RC4 优化与自测](docs/REVIEW-3.5.1-rc.4.md)、[工程接续](STATUS.md) 和 [RC3 记录](docs/REVIEW-3.5.1-rc.3.md)。
 
-本版重点是让预览、应用和撤销始终对应你看到的那次选择。确认前若源资源有变化，请刷新模组库后重新选择。导入联机包时请留意被跳过的规则。中断后先核对恢复提示，保留外部改过的文件。
+这次调整了首次启动、长列表跳转和屏幕缩放。窗口会根据当前显示器的可用区域调整位置，首次打开页面时加载对应内容。英文诊断保留原始日志和用户命名。清理异常包时先核对清单，操作只加入草稿。配置写入和恢复会重新核对日志与外部变更。
 
 1. 把便携包解压到新目录，保留同级 `portable_data`，启动 `L4D2Mods.Desktop.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
 2. 在“插件与诊断”核对游戏目录。工坊自动查询默认关闭，手动同步仍可用。默认导出的诊断摘要和 ZIP 不含原始日志、个人路径、账号和 MOD 名称。完整报告需要另行确认。
@@ -34,6 +34,8 @@
 5. 遇到中断先退出游戏，在诊断页检查恢复记录。若文件已由外部编辑，程序保留现场。不要在恢复前删除备份、快照或程序数据目录。
 
 ## 界面实机预览
+
+以下为 RC3 的界面示例，主题总览另标历史版本。RC4 的验证范围与性能数据见本版自测记录。
 
 > **历史参考 · v3.3.0 的 16 套主题总览**（真实 WPF 离屏渲染，涵盖圆角、边框、3D 斜面、硬偏移投影、双线内框、排印字体、顶栏与画布微纹理全维度重构）：
 >
