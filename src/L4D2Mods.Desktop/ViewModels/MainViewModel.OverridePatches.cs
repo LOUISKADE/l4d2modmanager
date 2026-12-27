@@ -242,7 +242,7 @@ public sealed partial class MainViewModel
         var subjectTitle = ConflictSubjectKey.Resolve(conflict).DisplayName;
         var categoryLabel = conflict.CategoryLabel;
         IsPatchApplyInProgress = true;
-        var targetEntryPath = preview.ConflictPaths.FirstOrDefault() ?? preview.ConflictPath;
+        var targetEntryPath = preview.ConflictPaths.Count == 0 ? preview.ConflictPath : preview.ConflictPaths[0];
         var lease = BeginBusy("override-patch", Loc.Pick("正在生成覆盖补丁…", "Creating override patch…"));
         try
         {

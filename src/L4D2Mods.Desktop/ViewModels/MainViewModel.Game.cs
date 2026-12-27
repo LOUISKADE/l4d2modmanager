@@ -223,7 +223,7 @@ public sealed partial class MainViewModel
 
         if (!string.IsNullOrWhiteSpace(CustomLaunchArguments))
         {
-            var sanitized = CustomLaunchArguments.Trim().Replace("\r", " ").Replace("\n", " ");
+            var sanitized = CustomLaunchArguments.Trim().Replace('\r', ' ').Replace('\n', ' ');
             if (!string.IsNullOrWhiteSpace(sanitized))
             {
                 parts.Add(sanitized);

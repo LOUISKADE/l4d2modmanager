@@ -260,21 +260,22 @@ public sealed partial class MainViewModel
     private void ShowPluginFailure(string? reason, string severity = "error")
     {
         if (!string.IsNullOrWhiteSpace(reason)) DiagnosticLogs.Add($"[plugins] {reason}");
-        var message = reason switch
+        var detail = reason ?? string.Empty;
+        var message = detail switch
         {
-            _ when IsGameRunning || reason?.Contains("正在运行", StringComparison.Ordinal) == true =>
+            _ when IsGameRunning || detail.Contains("正在运行", StringComparison.Ordinal) =>
                 "Exit the game before changing plugins.",
             _ when IsGameDirectoryReadOnly => "The game folder is read-only. Check write access first.",
             _ when !HasTrustedSnapshot => "Choose a game folder and refresh the library before changing plugins.",
-            _ when reason?.Contains("至少需要 2 个", StringComparison.Ordinal) == true =>
+            _ when detail.Contains("至少需要 2 个", StringComparison.Ordinal) =>
                 "At least two eligible cosmetic or audio packages are needed to build a bundle.",
-            _ when reason?.Contains("另一个", StringComparison.Ordinal) == true =>
+            _ when detail.Contains("另一个", StringComparison.Ordinal) =>
                 "Another operation is in progress. Wait for it to finish and retry.",
-            _ when reason?.Contains("未发现", StringComparison.Ordinal) == true =>
+            _ when detail.Contains("未发现", StringComparison.Ordinal) =>
                 "No matching files found. Check the enabled mods and refresh the library.",
             _ => "Could not finish the plugin operation. Review the diagnostic log before retrying.",
         };
-        ShowToast(Loc.Pick(reason ?? "插件操作未完成，请查看诊断日志。", message), severity);
+        ShowToast(Loc.Pick(string.IsNullOrWhiteSpace(detail) ? "插件操作未完成，请查看诊断日志。" : detail, message), severity);
     }
 
     private void ShowPluginResult(string? raw, string fallback, string english, IReadOnlyList<string>? warnings = null)

@@ -212,7 +212,7 @@ public sealed partial class MainViewModel
     internal static CrashDiagnosisReport DescribeCrash(CrashDiagnosisReport report)
     {
         if (!Loc.IsEnglish) return report;
-        var first = report.SuspectMods.FirstOrDefault()?.DisplayName;
+        var first = report.SuspectMods.Count == 0 ? null : report.SuspectMods[0].DisplayName;
         var firstHint = first is null ? "" : $" Start with “{first}”.";
         var (title, explanation, advice) = report.PrimaryCauseTitle switch
         {

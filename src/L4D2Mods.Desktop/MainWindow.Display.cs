@@ -171,9 +171,11 @@ public partial class MainWindow
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { internal int Left, Top, Right, Bottom; }
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeRect bounds);
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int width, int height, uint flags);
 }

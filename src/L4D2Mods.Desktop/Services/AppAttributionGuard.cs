@@ -100,7 +100,7 @@ public static class AppAttributionGuard
 
     private static string ExtractCreatorHandle()
     {
-        var idx = BrandShort.IndexOf('：');
+        var idx = BrandShort.IndexOf('：', StringComparison.Ordinal);
         return idx >= 0 && idx + 1 < BrandShort.Length ? BrandShort[(idx + 1)..] : BrandShort;
     }
 

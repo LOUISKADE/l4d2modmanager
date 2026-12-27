@@ -223,7 +223,7 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         var result = installer.Install(pack, game, true, requireGameStopped: false, cancellationToken: Token);
         Assert.InRange(written, 1L, 196607L);
         Assert.False(result.Success);
-        Assert.Contains("空间不足", result.Error);
+        Assert.Contains("空间不足", result.Error, StringComparison.Ordinal);
         Assert.Equal(before, File.ReadAllBytes(game.AddonListPath));
         Assert.Empty(Directory.EnumerateFiles(game.AddonsRoot, "*", SearchOption.AllDirectories));
         Assert.Empty(new OperationRecoveryService(_second).InspectReadOnly(game).ActionableItems);
@@ -248,8 +248,8 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         };
         var result = applier.Apply(game, Edit(game), false, Token);
         Assert.False(result.Success);
-        Assert.Contains("恢复记录", result.Error);
-        Assert.Contains("空间不足", result.Error);
+        Assert.Contains("恢复记录", result.Error, StringComparison.Ordinal);
+        Assert.Contains("空间不足", result.Error, StringComparison.Ordinal);
         Assert.Equal(before, File.ReadAllBytes(game.AddonListPath));
         if (stage is ApplyStage.ConfigWritten or ApplyStage.Verified) Assert.True(result.RolledBack);
         var service = new OperationRecoveryService(_second);
@@ -281,12 +281,12 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         var result = applier.Apply(game, edit, false, Token);
         Assert.False(result.Success);
         Assert.False(result.RolledBack);
-        Assert.EndsWith("// user edit", File.ReadAllText(game.AddonListPath));
+        Assert.EndsWith("// user edit", File.ReadAllText(game.AddonListPath), StringComparison.Ordinal);
         var service = new OperationRecoveryService(_second);
         var entry = Assert.Single(service.InspectReadOnly(game).ActionableItems);
         Assert.Equal(RecoveryItemStatus.ExternalModified, entry.Status);
         Assert.False(service.Recover(game, entry, false).Success);
-        Assert.EndsWith("// user edit", File.ReadAllText(game.AddonListPath));
+        Assert.EndsWith("// user edit", File.ReadAllText(game.AddonListPath), StringComparison.Ordinal);
     }
 
     [Fact]

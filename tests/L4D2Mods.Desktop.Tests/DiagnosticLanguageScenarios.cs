@@ -63,13 +63,13 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.Contains(texts, t => t.Contains(en ? "Resource warnings" : "资源告警", StringComparison.Ordinal));
                 if (en)
                 {
-                    Assert.DoesNotContain(texts, t => t.Contains("当前生效参数") || t.Contains("建议：") || t.Contains("请核对"));
+                    Assert.DoesNotContain(texts, t => t.Contains("当前生效参数", StringComparison.Ordinal) || t.Contains("建议：", StringComparison.Ordinal) || t.Contains("请核对", StringComparison.Ordinal));
                     foreach (var label in new[] { vm.MemoryBudgetAdvice, vm.VmtFixStatusSummary, vm.LocalStagingStatusSummary,
                                  vm.VpkBundleStatusSummary, vm.VmtFixWrittenFilesText, vm.CoopFastJoinWrittenFilesText, vm.WriteCapabilityText })
                         Assert.DoesNotMatch("[一-龥]", label);
                 }
                 Assert.Equal("确切日志", vm.DiagnosticLogs[0]);
-                Assert.Contains("中文原始日志", vm.LatestCrashRawLogText);
+                Assert.Contains("中文原始日志", vm.LatestCrashRawLogText, StringComparison.Ordinal);
             }
             Assert.Equal(Tone.Pending, vm.LatestCrashTone);
             Assert.Equal("请检查贴图。", vm.LatestCrashReport.SuggestedAction);
@@ -80,9 +80,9 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             await CaptureCaseAsync(window, "diagnostic-warning-en");
             var dialog = Visuals<CrashReportDialog>(window).Single();
             var details = Visuals<TextBlock>(dialog).Select(b => b.Text).ToArray();
-            Assert.Contains(details, t => t.Contains("Resource warnings"));
+            Assert.Contains(details, t => t.Contains("Resource warnings", StringComparison.Ordinal));
             Assert.Contains("用户命名", details);
-            Assert.DoesNotContain(details, t => t.Contains("未捕获") || t.Contains("建议：") || t.Contains("由此 MOD 提供"));
+            Assert.DoesNotContain(details, t => t.Contains("未捕获", StringComparison.Ordinal) || t.Contains("建议：", StringComparison.Ordinal) || t.Contains("由此 MOD 提供", StringComparison.Ordinal));
             AssertInsideModal(Visuals<Button>(dialog).Single(b => b.Command == vm.CloseCrashDialogCommand && b.Content is string), dialog);
             vm.CloseCrashDialogCommand.Execute(null);
         });
@@ -98,8 +98,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             var vm = env.ViewModel;
             try
             {
-                File.WriteAllText(env.ModAVpkPath, "placeholder");
-                var original = File.ReadAllBytes(env.Installation.AddonListPath);
+                await File.WriteAllTextAsync(env.ModAVpkPath, "placeholder", TestContext.Current.CancellationToken);
+                var original = await File.ReadAllBytesAsync(env.Installation.AddonListPath, TestContext.Current.CancellationToken);
                 await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
                 var broken = Assert.Single(vm.FilteredMods, m => m.WorkshopId == "8100001");
                 var valid = Assert.Single(vm.FilteredMods, m => m.WorkshopId == "8100002");
@@ -113,7 +113,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 await vm.CleanupBrokenPlaceholdersCommand.ExecuteAsync(null);
                 Assert.True(valid.DraftEnabled);
                 Assert.Equal(Tone.Pending, vm.ToastTone);
-                Assert.Equal(original, File.ReadAllBytes(env.Installation.AddonListPath));
+                Assert.Equal(original, await File.ReadAllBytesAsync(env.Installation.AddonListPath, TestContext.Current.CancellationToken));
                 broken.DraftEnabled = true;
                 dialog.Respond = () => Task.FromResult(ConfirmResult.Cancel);
                 await vm.CleanupBrokenPlaceholdersCommand.ExecuteAsync(null);
@@ -127,7 +127,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.False(broken.DraftEnabled);
                 Assert.False(valid.DraftEnabled);
                 Assert.Equal(2, vm.PendingChangeCount);
-                Assert.Equal(original, File.ReadAllBytes(env.Installation.AddonListPath));
+                Assert.Equal(original, await File.ReadAllBytesAsync(env.Installation.AddonListPath, TestContext.Current.CancellationToken));
             }
             finally { vm.ShutdownOnExit(); }
         });
@@ -145,13 +145,13 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         };
         var english = new RecoveryCandidateViewModel(StartupRecoveryCoordinator.DescribeCandidate(candidate, true));
         Assert.Same(candidate, english.Candidate);
-        Assert.Contains("Steam subscriptions stay unchanged", english.Summary);
-        Assert.Contains("Files changed", english.DetailText);
-        Assert.Contains("用户文件.vpk", english.DetailText);
+        Assert.Contains("Steam subscriptions stay unchanged", english.Summary, StringComparison.Ordinal);
+        Assert.Contains("Files changed", english.DetailText, StringComparison.Ordinal);
+        Assert.Contains("用户文件.vpk", english.DetailText, StringComparison.Ordinal);
         Assert.False(english.CanConfirmAction);
         var chinese = new RecoveryCandidateViewModel(StartupRecoveryCoordinator.DescribeCandidate(candidate, false));
         Assert.Equal(candidate.Summary, chinese.Summary);
-        Assert.Contains(candidate.Detail, chinese.DetailText);
+        Assert.Contains(candidate.Detail, chinese.DetailText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -169,11 +169,11 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 var snapshot = vm.LatestScanTelemetry;
                 Assert.NotNull(snapshot);
                 Assert.False(vm.HasBrokenOrPlaceholderMods);
-                Assert.Contains("可代理", vm.LocalStagingStatusSummary);
+                Assert.Contains("可代理", vm.LocalStagingStatusSummary, StringComparison.Ordinal);
                 vm.LocalizationService.Apply("en-US", persist: false);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Assert.Same(snapshot, vm.LatestScanTelemetry);
-                Assert.Contains("Workshop packages eligible", vm.LocalStagingStatusSummary);
+                Assert.Contains("Workshop packages eligible", vm.LocalStagingStatusSummary, StringComparison.Ordinal);
                 Assert.Contains("eligible", vm.VpkBundleStatusSummary, StringComparison.OrdinalIgnoreCase);
                 foreach (var label in new[] { vm.MemoryBudgetHeadline, vm.MemoryBudgetAdvice, vm.LatestScanPerformanceSummary,
                     vm.WriteCapabilityText, vm.VmtFixStatusSummary, vm.LatestCrashCapturedTimeText, vm.AccountText, vm.BuildIdText })

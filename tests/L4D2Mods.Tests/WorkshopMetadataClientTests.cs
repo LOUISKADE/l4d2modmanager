@@ -455,7 +455,7 @@ public sealed class WorkshopMetadataClientTests : IDisposable
     public async Task Incomplete_or_ambiguous_batch_keeps_preexisting_metadata(string tail)
     {
         const string original = """[{"workshopId":"1001","title":"Original"}]""";
-        File.WriteAllText(_cachePath, original);
+        await File.WriteAllTextAsync(_cachePath, original, TestContext.Current.CancellationToken);
         var payload = """{"response":{"publishedfiledetails":[{"publishedfileid":"1001","result":1,"title":"Replacement"}""" + tail + "]}}";
         using var handler = new DelegateHttpMessageHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
@@ -466,7 +466,7 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         Assert.False(result.NetworkSucceeded);
         Assert.Equal(0, result.UpdatedCount);
         Assert.Equal("Original", result.Items["1001"].Title);
-        Assert.Equal(original, File.ReadAllText(_cachePath));
+        Assert.Equal(original, await File.ReadAllTextAsync(_cachePath, TestContext.Current.CancellationToken));
     }
 
     [Fact]
