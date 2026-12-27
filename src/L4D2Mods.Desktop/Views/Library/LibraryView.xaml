@@ -383,6 +383,8 @@
 
                     <!-- Table Column Header -->
                     <Border Grid.Row="0" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}"
+                            Width="{Binding ElementName=ModListBox, Path=(behaviors:ListViewport.HeaderWidth)}"
+                            HorizontalAlignment="Left"
                             MinHeight="30"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
@@ -399,7 +401,7 @@
                             <TextBlock Grid.Column="0" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColEnable}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="2" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColNameEffect}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="3" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColStatus}" Visibility="{Binding StackModBadges, Converter={StaticResource InvBoolToVis}}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <TextBlock Grid.Column="4" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColSize}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                            <TextBlock x:Name="ModSizeHeader" Grid.Column="4" Style="{StaticResource Style.Text.SectionLabel}" Text="{DynamicResource Str.Lib.ColSize}" VerticalAlignment="Center" HorizontalAlignment="Right" />
                         </Grid>
                     </Border>
 

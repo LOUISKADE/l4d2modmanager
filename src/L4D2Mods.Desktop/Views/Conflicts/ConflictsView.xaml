@@ -39,7 +39,7 @@
         </Style>
 
         <!-- Subject List Item Container -->
-        <Style x:Key="Style.ListBoxItem.Subject" TargetType="{x:Type ListBoxItem}">
+        <Style x:Key="Style.ListBoxItem.Subject" TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource Style.ListBoxItem.Viewport}">
             <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="12,10" />

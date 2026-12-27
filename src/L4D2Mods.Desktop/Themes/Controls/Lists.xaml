@@ -1,8 +1,15 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:behaviors="clr-namespace:L4D2Mods.Desktop.Behaviors">
+
+    <!-- A recycling panel can keep arranging rows at the old, wider extent after a resize. -->
+    <Style x:Key="Style.ListBoxItem.Viewport" TargetType="{x:Type ListBoxItem}">
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="Width" Value="{Binding Path=(behaviors:ListViewport.ContentWidth), RelativeSource={RelativeSource AncestorType=ListBox}}" />
+    </Style>
 
     <!-- ==================== COMPACT LIBRARY LIST ROW (48 DIP, 0 EFFECT) ==================== -->
-    <Style x:Key="Style.ListBoxItem.Row" TargetType="{x:Type ListBoxItem}">
+    <Style x:Key="Style.ListBoxItem.Row" TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource Style.ListBoxItem.Viewport}">
         <Setter Property="FocusVisualStyle" Value="{DynamicResource Style.FocusVisual.Ring}" />
         <Setter Property="MinHeight" Value="{DynamicResource Size.RowLibrary}" />
         <Setter Property="Padding" Value="0" />
@@ -73,6 +80,7 @@
 
     <!-- ==================== VIRTUALIZED FLAT LISTBOX ==================== -->
     <Style x:Key="Style.ListBox.Flat" TargetType="{x:Type ListBox}">
+        <Setter Property="behaviors:ListViewport.Track" Value="True" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="0" />

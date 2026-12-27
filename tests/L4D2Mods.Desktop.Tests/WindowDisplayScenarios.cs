@@ -61,13 +61,15 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             try
             {
                 var hwnd = new WindowInteropHelper(window).EnsureHandle();
-                window.ReconcileDisplay(initial: true);
                 Assert.True(MainWindow.TryMeasureWindow(hwnd, out var fitted, out var work));
                 Assert.True(work.Contains(fitted), $"Window {fitted}, work area {work}");
                 Assert.True(fitted.Width > 0 && fitted.Height > 0);
                 Assert.InRange(Math.Abs(fitted.Left - work.Left - (work.Width - fitted.Width) / 2), 0, 1);
                 Assert.InRange(Math.Abs(fitted.Top - work.Top - (work.Height - fitted.Height) / 2), 0, 1);
                 Assert.False(window.IsVisible);
+                window.ReconcileDisplay(initial: true);
+                Assert.True(MainWindow.TryMeasureWindow(hwnd, out var repeated, out _));
+                Assert.Equal(fitted, repeated);
             }
             finally { window.Close(); }
             return Task.CompletedTask;
@@ -130,6 +132,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     {
                         var list = Visuals<ListBox>(frame).Single(b => b.Name == "ModListBox" && b.IsVisible);
                         Assert.True(list.ActualHeight > 90 && list.ActualWidth > 300);
+                        AssertListRowEdges(list, $"{width}x{height}-{percent}", checkSizes: true);
                     }
                     if (string.IsNullOrEmpty(output)) continue;
                     Directory.CreateDirectory(output);
