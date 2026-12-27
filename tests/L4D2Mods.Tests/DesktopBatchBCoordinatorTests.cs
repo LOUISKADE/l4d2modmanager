@@ -134,7 +134,12 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
         Assert.Equal(RecoveryItemStatus.Recoverable, item.Candidate.Status);
         Assert.True(item.CanConfirmAction);
         Assert.True(item.HasMergedChildConfig);
-        Assert.Contains("已合并关联配置子操作", item.MergedChildNotice);
+        Assert.False(string.IsNullOrEmpty(item.Candidate.ChildConfigOperationId));
+        Assert.Contains(item.Candidate.ChildConfigOperationId, item.MergedChildNotice);
+        Assert.Contains("一并恢复", item.MergedChildNotice);
+        var translated = StartupRecoveryCoordinator.DescribeCandidate(item.Candidate, english: true);
+        Assert.Contains(item.Candidate.ChildConfigOperationId, translated.MergedChildNotice);
+        Assert.Contains("restored in the same step", translated.MergedChildNotice);
 
         // 3) 用户点取消/稍后处理：绝不改动磁盘任何文件，同目录刷新不重复骚扰，但仍可手动重新打开
         coordinator.DismissDialog();

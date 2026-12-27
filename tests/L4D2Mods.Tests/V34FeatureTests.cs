@@ -88,12 +88,12 @@ public sealed class V34FeatureTests : IDisposable
         using var child = Process.Start(new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = "/c exit 0",
+            Arguments = "/d /c exit 0",
             UseShellExecute = false,
             CreateNoWindow = true,
         });
         Assert.NotNull(child);
-        Assert.True(child!.WaitForExit(5000), "Child process did not exit within timeout.");
+        Assert.True(child!.WaitForExit(30_000), "Child process did not exit within timeout.");
 
         var inspection = GameProcessDetector.InspectPid(child.Id);
         if (inspection is not null)
@@ -111,12 +111,14 @@ public sealed class V34FeatureTests : IDisposable
         using var child = Process.Start(new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = "/c exit 42",
+            // /d skips per-machine and per-user AutoRun scripts. This test checks the
+            // observed exit code, not process creation speed on a busy machine.
+            Arguments = "/d /c exit 42",
             UseShellExecute = false,
             CreateNoWindow = true,
         });
         Assert.NotNull(child);
-        Assert.True(child!.WaitForExit(5000));
+        Assert.True(child!.WaitForExit(30_000), "The isolated exit-code helper did not finish.");
 
         var alive = GameProcessDetector.IsTrackedProcessAlive(child, out var exitCode);
         Assert.False(alive);
