@@ -3,7 +3,10 @@
 ## 当前基线
 
 - 本地 `work/rc5` 从 `b39b2ff` 接续，对照使用 RC4 实际程序代码 `945ecfe24173c0261cf9e60db7e01d35f4a7c65d`。复审候选产品代码及用例固定为 `81f5004fd07ef7d9520b1891f658667176cd18e8`，后续单独更新文档。最新提交用 `git rev-parse HEAD` 查看。
-- 本轮暂不 push、合并或发布。接续前核实仓库、工作区和目标分支。保留 RC4 和对应数据目录，需要回退时先用产生变更的版本完成还原。旧程序不认识新归属记录时不可直接清除。
+- 本次仅授权用私有仓库的 `work/rc5` 接续异地开发。公开仓库的 `dev`、`master` 和 Releases 不变。不要把候选代码、安装包、便携包或验证记录发到公开仓库。
+- 切换设备后先执行 `git status -sb` 和 `git remote -v`，核实当前分支及实际推送目标。远端名因机器而异。当前提交以 `git rev-parse HEAD` 为准。分叉时保留两端，不强推。
+- Windows x64 上安装 global.json 指定的 .NET SDK 10.0.405。在仓库根目录执行 `dotnet restore L4D2Mods.sln --locked-mode`，随后执行 `dotnet build L4D2Mods.sln -c Release --no-restore`。本地运行入口是 `dotnet run --project src/L4D2Mods.Desktop -c Release --no-build`。离线还原需本机已缓存依赖。
+- 保留 RC4 和对应数据目录，需要回退时先用产生变更的版本完成还原。旧程序不认识新归属记录时不可直接清除。
 - 处理了已提交残余、VMT 插件、替换备份、低空间预检、列表与窗口、状态语言、异常退出、工坊缓存、字面检索及隐私提示。详见 [RC5 开发自测记录](docs/REVIEW-3.5.1-rc.5.md)。
 - 已执行离线构建及测试。核心 579、桌面 171，另在隔离 Windows 桌面复测 13 个显示用例（含 48 组尺寸、系统 DPI 与应用字号）。完整的 RC5 复审包使用同一提交。复审者应先阅读包内的独立复审交接文件。独立复审尚未进行。
 
