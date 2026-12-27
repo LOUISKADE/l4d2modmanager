@@ -96,6 +96,12 @@
     <sys:String x:Key="Str.Lib.SourceLabel">来源</sys:String>
     <sys:String x:Key="Str.Lib.SourceWorkshop">Steam 工坊</sys:String>
     <sys:String x:Key="Str.Lib.SourceLocal">本地 VPK</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeHeading">联机范围</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeAny">不限</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeAll">全员必需</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeHost">仅房主</sys:String>
+    <sys:String x:Key="Str.Lib.ScopePersonal">仅个人</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeReview">待确认</sys:String>
     <sys:String x:Key="Str.Lib.QuickConditions">快速条件</sys:String>
     <sys:String x:Key="Str.Lib.OnlyConflicts">仅看涉及冲突的 MOD</sys:String>
     <sys:String x:Key="Str.Lib.OnlyUpdates">仅看工坊有新版本的 MOD</sys:String>

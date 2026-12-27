@@ -96,6 +96,12 @@
     <sys:String x:Key="Str.Lib.SourceLabel">SOURCE</sys:String>
     <sys:String x:Key="Str.Lib.SourceWorkshop">Steam Workshop</sys:String>
     <sys:String x:Key="Str.Lib.SourceLocal">Local VPK</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeHeading">Multiplayer scope</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeAny">Any</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeAll">Needed by all</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeHost">Host only</sys:String>
+    <sys:String x:Key="Str.Lib.ScopePersonal">Personal</sys:String>
+    <sys:String x:Key="Str.Lib.ScopeReview">Review</sys:String>
     <sys:String x:Key="Str.Lib.QuickConditions">QUICK FILTERS</sys:String>
     <sys:String x:Key="Str.Lib.OnlyConflicts">Only mods with conflicts</sys:String>
     <sys:String x:Key="Str.Lib.OnlyUpdates">Only mods with Workshop updates</sys:String>

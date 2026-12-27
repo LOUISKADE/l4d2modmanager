@@ -148,10 +148,12 @@ public sealed partial class MainViewModel
 
     public bool StackHomeMetrics => _viewportWidth < 1120 ||
         _viewportWidth - NavRailWidth.Value - 96 < 4 * 172 * FontScaleService.CurrentScale;
-    public double HorizonWidth => Math.Clamp(Math.Round((_viewportWidth - NavRailWidth.Value - 86) * 0.44), 330, 540);
+    private double HomeContentWidth => Math.Min(_viewportWidth - NavRailWidth.Value - 96, 1436);
+    public bool ShowHomeHorizon => HomeContentWidth >= 520 * FontScaleService.CurrentScale;
+    public double HorizonWidth => Math.Clamp(Math.Round(HomeContentWidth * (StackHomeMetrics ? 0.36 : 0.44)), 214, 540);
     public int HomeMetricsColumns => StackHomeMetrics ? 2 : 4;
 
-    public double ProfileCardWidth
+    public int ProfileCardColumns
     {
         get
         {
@@ -159,8 +161,7 @@ public sealed partial class MainViewModel
             var available = Math.Clamp(_viewportWidth - NavRailWidth.Value - 64, 460, 1480);
             var minCard = 300 * Math.Clamp(FontScaleService.CurrentScale, 1.0, 1.16);
             var fit = Math.Max(1, (int)(available / (minCard + 14)));
-            var columns = Math.Min(fit, Math.Clamp(ProfileCards.Count, 2, 4));
-            return Math.Floor(available / columns) - 14;
+            return Math.Min(fit, Math.Clamp(ProfileCards.Count, 2, 4));
         }
     }
 
@@ -255,10 +256,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(TitleBarHeight));
         OnPropertyChanged(nameof(NavRailWidth));
         OnPropertyChanged(nameof(ShowLibraryControls));
+        OnPropertyChanged(nameof(ShowHomeHorizon));
         OnPropertyChanged(nameof(HorizonWidth));
         OnPropertyChanged(nameof(StackHomeMetrics));
         OnPropertyChanged(nameof(HomeMetricsColumns));
-        OnPropertyChanged(nameof(ProfileCardWidth));
+        OnPropertyChanged(nameof(ProfileCardColumns));
         OnPropertyChanged(nameof(ThemeCardWidth));
         OnPropertyChanged(nameof(LibraryDrawerWidth));
         OnPropertyChanged(nameof(ConflictRailWidth));
@@ -343,9 +345,12 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        OnPropertyChanged(nameof(LocalizedOverridePreview));
+        if (_recoveryCoordinator.ActionableItems.Count > 0) RefreshRecoveryText();
         NotifyLibraryZeroState();
         OnPropertyChanged(nameof(DisplayGameStatus));
         OnPropertyChanged(nameof(IsEnglishUi));
+        OnPropertyChanged(nameof(ExtraFilterSummary));
         OnPropertyChanged(nameof(LastImportReceipt));
         RefreshImportPreviewText();
         OnPropertyChanged(nameof(TitleBarSubText));

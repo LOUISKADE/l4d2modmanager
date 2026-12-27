@@ -377,7 +377,7 @@ public sealed partial class MainViewModel
             });
         }
 
-        OnPropertyChanged(nameof(ProfileCardWidth));
+        OnPropertyChanged(nameof(ProfileCardColumns));
         OnPropertyChanged(nameof(HasNoProfiles));
         NotifyHomeHeroPropertiesChanged();
     }

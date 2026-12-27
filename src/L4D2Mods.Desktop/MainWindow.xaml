@@ -27,7 +27,6 @@
         DragLeave="OnWindowDragLeave"
         Drop="OnWindowDrop"
         PreviewKeyDown="OnWindowPreviewKeyDown"
-        KeyDown="OnWindowKeyDown"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display">

@@ -607,6 +607,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        // ListBox handles Space itself. Intercept only the row that actually owns the key,
+        // leaving nested check boxes, text inputs and the rest of the workspace alone.
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None &&
+            _vm.ActiveSection == "Mods" && e.OriginalSource is System.Windows.Controls.ListBoxItem row &&
+            System.Windows.Controls.ItemsControl.ItemsControlFromItemContainer(row) == LibraryViewHost.ModListBox &&
+            row.IsVisible && row.DataContext is ModItemViewModel mod)
+        {
+            e.Handled = true;
+            if (!_vm.IsBusy && !e.IsRepeat)
+            {
+                _vm.SelectedMod = mod;
+                mod.DraftEnabled = !mod.DraftEnabled;
+            }
+            return;
+        }
+
         if (e.Key == Key.F5 && Keyboard.Modifiers == ModifierKeys.None)
         {
             if (_vm.RefreshAllCommand.CanExecute(null))
@@ -625,25 +641,6 @@ public partial class MainWindow : Window
                 _vm.LaunchGameCommand.Execute(null);
             }
 
-            e.Handled = true;
-        }
-    }
-
-    private void OnWindowKeyDown(object sender, WpfKeyEventArgs e)
-    {
-        if (_vm.IsAnyModalOpen)
-        {
-            return;
-        }
-
-        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat
-            && !_vm.IsBusy && _vm.ActiveSection == "Mods"
-            && Keyboard.FocusedElement is not WpfTextBoxBase
-            && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase
-            && !(LibraryViewHost?.IsSearchBoxFocused ?? false)
-            && _vm.SelectedMod is not null)
-        {
-            _vm.SelectedMod.DraftEnabled = !_vm.SelectedMod.DraftEnabled;
             e.Handled = true;
         }
     }

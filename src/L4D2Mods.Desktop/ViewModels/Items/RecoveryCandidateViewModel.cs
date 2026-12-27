@@ -42,5 +42,5 @@ public sealed class RecoveryCandidateViewModel
     public string StageText => string.IsNullOrWhiteSpace(Candidate.Stage) ? "-" : Candidate.Stage!;
     public string StartedText => Candidate.StartedUtc is DateTimeOffset utc
         ? utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
-        : "时间未知";
+        : Services.Loc.Pick("时间未知", "Time unknown");
 }

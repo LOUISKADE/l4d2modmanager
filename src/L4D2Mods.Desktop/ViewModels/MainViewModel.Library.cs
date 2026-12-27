@@ -16,7 +16,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private string _sourceFilter = "All"; // All | Workshop | Local
     [ObservableProperty] private string _statusFilter = "All"; // All | Enabled | Disabled | Broken
-    [ObservableProperty] private string _scopeFilter = "All";  // All | all | personal | review
+    [ObservableProperty] private string _scopeFilter = "All";  // All | all | host | personal | review
     [ObservableProperty] private bool _onlyConflicts;
     [ObservableProperty] private bool _onlyHasUpdate;
     [ObservableProperty] private bool _onlyModified;
@@ -56,10 +56,40 @@ public sealed partial class MainViewModel
     public string LibraryCountText => FilteredModCount == TotalModCount
         ? TotalModCount.ToString(System.Globalization.CultureInfo.CurrentCulture)
         : $"{FilteredModCount} / {TotalModCount}";
-    public bool HasActiveExtraFilters =>
-        !string.Equals(SourceFilter, "All", StringComparison.OrdinalIgnoreCase)
-        || OnlyConflicts
-        || OnlyHasUpdate || OnlyModified || OnlyUnlisted || ScopeFilter != "All";
+    // EqToBool compares case-insensitively, so "All" (no filter) needs its own UI key.
+    public string LibraryScopeChoice
+    {
+        get => ScopeFilter == "All" ? "Any" : ScopeFilter;
+        set => ScopeFilter = value == "Any" ? "All" : value;
+    }
+
+    public int ExtraFilterCount =>
+        (string.Equals(SourceFilter, "All", StringComparison.OrdinalIgnoreCase) ? 0 : 1) +
+        (ScopeFilter == "All" ? 0 : 1) + (OnlyConflicts ? 1 : 0) + (OnlyHasUpdate ? 1 : 0) +
+        (OnlyModified ? 1 : 0) + (OnlyUnlisted ? 1 : 0);
+    public bool HasActiveExtraFilters => ExtraFilterCount != 0;
+    public string ExtraFilterSummary
+    {
+        get
+        {
+            var labels = new List<string>();
+            if (SourceFilter == "Workshop") labels.Add(Loc.Pick("工坊", "Workshop"));
+            if (SourceFilter == "Local") labels.Add(Loc.Pick("本地", "Local"));
+            if (ScopeFilter != "All") labels.Add(ScopeFilter switch
+            {
+                "all" => Loc.Pick("全员必需", "Needed by all"),
+                "host" => Loc.Pick("仅房主", "Host only"),
+                "personal" => Loc.Pick("仅个人", "Personal"),
+                _ => Loc.Pick("待确认", "Review"),
+            });
+            if (OnlyModified) labels.Add(Loc.Pick("已修改", "Modified"));
+            if (OnlyUnlisted) labels.Add(Loc.Pick("未列入清单", "Unlisted"));
+            if (OnlyConflicts) labels.Add(Loc.Pick("有冲突", "Conflicts"));
+            if (OnlyHasUpdate) labels.Add(Loc.Pick("有更新", "Updates"));
+            return labels.Count == 0 ? Loc.Pick("更多筛选条件", "More filters") :
+                Loc.Pick("已筛选 · ", "Filtered by · ") + string.Join(" · ", labels);
+        }
+    }
 
     partial void OnSelectedModChanged(ModItemViewModel? value)
     {
@@ -375,13 +405,7 @@ public sealed partial class MainViewModel
         _modSearchDebouncer.Schedule();
     }
 
-    partial void OnSourceFilterChanged(string value)
-    {
-        OnPropertyChanged(nameof(HasActiveExtraFilters));
-        if (_suppressFilterRefresh) return;
-        _modSearchDebouncer.CancelPending();
-        ApplyFilter();
-    }
+    partial void OnSourceFilterChanged(string value) => RefreshExtraFilters();
 
     partial void OnStatusFilterChanged(string value)
     {
@@ -395,6 +419,8 @@ public sealed partial class MainViewModel
 
     private void RefreshExtraFilters()
     {
+        OnPropertyChanged(nameof(ExtraFilterCount));
+        OnPropertyChanged(nameof(ExtraFilterSummary));
         OnPropertyChanged(nameof(HasActiveExtraFilters));
         if (_suppressFilterRefresh) return;
         _modSearchDebouncer.CancelPending();
@@ -403,27 +429,13 @@ public sealed partial class MainViewModel
 
     partial void OnScopeFilterChanged(string value)
     {
-        OnPropertyChanged(nameof(HasActiveExtraFilters));
-        if (_suppressFilterRefresh) return;
-        _modSearchDebouncer.CancelPending();
-        ApplyFilter();
+        OnPropertyChanged(nameof(LibraryScopeChoice));
+        RefreshExtraFilters();
     }
 
-    partial void OnOnlyConflictsChanged(bool value)
-    {
-        OnPropertyChanged(nameof(HasActiveExtraFilters));
-        if (_suppressFilterRefresh) return;
-        _modSearchDebouncer.CancelPending();
-        ApplyFilter();
-    }
+    partial void OnOnlyConflictsChanged(bool value) => RefreshExtraFilters();
 
-    partial void OnOnlyHasUpdateChanged(bool value)
-    {
-        OnPropertyChanged(nameof(HasActiveExtraFilters));
-        if (_suppressFilterRefresh) return;
-        _modSearchDebouncer.CancelPending();
-        ApplyFilter();
-    }
+    partial void OnOnlyHasUpdateChanged(bool value) => RefreshExtraFilters();
 
     [RelayCommand]
     private void StageUnreadableModOff(ModItemViewModel? item)
@@ -534,20 +546,22 @@ public sealed partial class MainViewModel
         }
 
         var action = enabled ? "启用" : "停用";
+        var change = Loc.Pick($"已将 {batch.ChangedCount} 项设为{action}",
+            $"{(enabled ? "Enabled" : "Disabled")} {batch.ChangedCount} in the draft");
         if (batch.ChangedCount == 0)
         {
-            ShowToast($"当前筛选中没有需要{action}的项。", "info");
+            ShowToast(Loc.Pick($"当前筛选中没有需要{action}的项。", "All matching mods already have this setting."), "info");
             return;
         }
 
         if (_targetGuard.HasTrustedSnapshot && _installation is not null)
         {
-            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome($"已将 {batch.ChangedCount} 项设为{action}", "info");
+            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(change, "info");
             ShowToast(msg, sev);
             return;
         }
 
-        ShowToast($"已将 {batch.ChangedCount} 项设为{action}（草稿待保存）。", "info");
+        ShowToast(change + Loc.Pick("（草稿待保存）。", " (not saved yet)."), "info");
     }
 
     [RelayCommand]

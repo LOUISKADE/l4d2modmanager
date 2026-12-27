@@ -52,15 +52,21 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void SyncStartupRecoveryProperties()
+    private void RefreshRecoveryText()
     {
         StartupRecoveryItems.Clear();
         foreach (var item in _recoveryCoordinator.ActionableItems)
         {
-            StartupRecoveryItems.Add(new RecoveryCandidateViewModel(item));
+            StartupRecoveryItems.Add(new RecoveryCandidateViewModel(
+                StartupRecoveryCoordinator.DescribeCandidate(item.Candidate, Loc.IsEnglish)));
         }
+        StartupRecoverySummaryText = StartupRecoveryCoordinator.BuildSummaryHeadline(StartupRecoveryItems.Count,
+            _recoveryCoordinator.AutoRecoverableCount, _recoveryCoordinator.ManualAttentionCount, Loc.IsEnglish);
+    }
 
-        StartupRecoverySummaryText = _recoveryCoordinator.SummaryHeadline;
+    private void SyncStartupRecoveryProperties()
+    {
+        RefreshRecoveryText();
         IsStartupRecoveryDialogOpen = _recoveryCoordinator.IsDialogOpen;
         OnPropertyChanged(nameof(HasPendingStartupRecovery));
         OnPropertyChanged(nameof(HasAutoRecoverableStartupItems));
@@ -104,7 +110,7 @@ public sealed partial class MainViewModel
         if (item is null || _installation is null || IsBusy) return;
 
         var installation = _installation;
-        var lease = BeginBusy("startup-recovery", $"正在锁内复核摘要并恢复操作 {item.OperationId}…");
+        var lease = BeginBusy("startup-recovery", Loc.Pick($"正在核对并恢复操作 {item.OperationId}…", $"Checking and restoring {item.OperationId}…"));
         try
         {
             var outcome = await Task.Run(() =>
@@ -136,7 +142,7 @@ public sealed partial class MainViewModel
         if (_installation is null || IsBusy || !HasAutoRecoverableStartupItems) return;
 
         var installation = _installation;
-        var lease = BeginBusy("startup-recovery", "正在锁内复核摘要并执行全部可安全恢复项…");
+        var lease = BeginBusy("startup-recovery", Loc.Pick("正在核对并恢复可安全处理的项目…", "Checking and restoring eligible items…"));
         try
         {
             var outcome = await Task.Run(() =>

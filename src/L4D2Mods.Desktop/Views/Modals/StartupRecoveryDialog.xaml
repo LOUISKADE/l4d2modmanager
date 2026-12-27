@@ -14,14 +14,14 @@
                         MaxHeight="680"
                         VerticalAlignment="Center"
                         HorizontalAlignment="Stretch"
-                        Margin="28">
+                        Margin="24">
             <DockPanel LastChildFill="True" Margin="20,18,20,18">
                 <!-- Header -->
                 <Border DockPanel.Dock="Top"
                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                         BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
-                        Padding="0,0,0,12"
-                        Margin="0,0,0,14">
+                        Padding="0,0,0,10"
+                        Margin="0,0,0,10">
                     <DockPanel>
                         <Button DockPanel.Dock="Right"
                                 Style="{StaticResource Style.Button.Icon}"
@@ -31,15 +31,16 @@
                             <ctrl:Icon Data="{StaticResource Icon.Close}" Size="14" />
                         </Button>
                         <StackPanel Margin="0,0,12,0">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <DockPanel VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Warning}"
                                            Size="18"
                                            Foreground="{DynamicResource Brush.Signal.Pending}"
                                            Margin="0,0,8,0" />
                                 <TextBlock Text="{DynamicResource Str.Modal.RecoveryTitle}"
                                            Style="{StaticResource Style.Text.TitleS}"
+                                           TextWrapping="Wrap"
                                            VerticalAlignment="Center" />
-                            </StackPanel>
+                            </DockPanel>
                             <TextBlock Text="{Binding StartupRecoverySummaryText}"
                                        Style="{StaticResource Style.Text.Muted}"
                                        TextWrapping="Wrap"
@@ -52,19 +53,22 @@
                 <Border DockPanel.Dock="Bottom"
                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                         BorderThickness="{DynamicResource Dpi.Hairline.Top}"
-                        Padding="0,14,0,0"
-                        Margin="0,14,0,0">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        Padding="0,10,0,0"
+                        Margin="0,10,0,0">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.Modal.RecoveryHelp}"
+                                   Style="{StaticResource Style.Text.Muted}"
+                                   TextWrapping="Wrap" />
+                        <WrapPanel HorizontalAlignment="Right" Margin="0,10,0,0">
                             <Button Style="{StaticResource Style.Button}"
                                     Content="{DynamicResource Str.Modal.Defer}"
-                                    MinHeight="32"
-                                    Padding="12,0"
+                                    MinHeight="36"
+                                    Padding="12,4"
                                     Margin="0,0,8,0"
                                     Command="{Binding DismissStartupRecoveryDialogCommand}" />
                             <Button Style="{StaticResource Style.Button.Primary}"
-                                    MinHeight="32"
-                                    Padding="14,0"
+                                    MinHeight="36"
+                                    Padding="14,4"
                                     IsEnabled="{Binding IsNotBusy}"
                                     Visibility="{Binding HasAutoRecoverableStartupItems, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding RecoverAllSafeStartupItemsCommand}">
@@ -73,54 +77,50 @@
                                     <TextBlock Text="{DynamicResource Str.Modal.Recover}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                        </StackPanel>
-                        <TextBlock Text="{DynamicResource Str.Modal.RecoveryHelp}"
-                                   Style="{StaticResource Style.Text.Muted}"
-                                   VerticalAlignment="Center"
-                                   TextWrapping="Wrap"
-                                   Margin="0,0,12,0" />
-                    </DockPanel>
+                        </WrapPanel>
+                    </StackPanel>
                 </Border>
 
                 <!-- Recovery Candidates List -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="RecoveryScroller" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding StartupRecoveryItems}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:RecoveryCandidateViewModel}">
                                 <Border Style="{StaticResource Style.Border.Sunken}"
                                         Padding="14,12"
-                                        Margin="0,0,0,8">
+                                        Margin="0,0,6,8">
                                     <StackPanel>
                                         <DockPanel Margin="0,0,0,8">
                                             <Button DockPanel.Dock="Right"
                                                     Style="{StaticResource Style.Button}"
                                                     Content="{Binding ActionButtonText}"
-                                                    Padding="12,0"
+                                                    Padding="12,4"
                                                     Margin="10,0,0,0"
                                                     IsEnabled="{Binding CanConfirmAction}"
                                                     Command="{Binding DataContext.RecoverStartupCandidateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}" />
 
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <WrapPanel VerticalAlignment="Center">
                                                 <ctrl:Badge Tone="Neutral"
                                                             Text="{Binding KindBadgeText}"
-                                                            Margin="0,0,6,0" />
+                                                            Margin="0,2,6,2" />
                                                 <ctrl:Badge Tone="{Binding StatusTone}"
                                                             Text="{Binding StatusBadgeText}"
                                                             ShowDot="True"
-                                                            Margin="0,0,8,0" />
-                                                <TextBlock Text="{Binding OperationId}"
-                                                           Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{DynamicResource FontSize.Caption}"
-                                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                           VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding StartedText}"
-                                                           Style="{StaticResource Style.Text.Mono}"
-                                                           FontSize="{DynamicResource FontSize.Caption}"
-                                                           Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                           Margin="8,0,0,0"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
+                                                            Margin="0,2,0,2" />
+                                            </WrapPanel>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StartedText}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       FontSize="{DynamicResource FontSize.Caption}"
+                                                       Foreground="{DynamicResource Brush.Text.Secondary}"
+                                                       Margin="12,0,0,0" />
+                                            <TextBlock Text="{Binding OperationId}"
+                                                       Style="{StaticResource Style.Text.Mono}"
+                                                       FontSize="{DynamicResource FontSize.Caption}"
+                                                       TextWrapping="Wrap" />
                                         </DockPanel>
 
                                         <TextBlock Text="{Binding Summary}"

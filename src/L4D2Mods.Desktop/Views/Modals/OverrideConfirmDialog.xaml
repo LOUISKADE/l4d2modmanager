@@ -4,98 +4,110 @@
              xmlns:ctrl="clr-namespace:L4D2Mods.Desktop.Controls"
              KeyboardNavigation.TabNavigation="Cycle"
              FocusManager.IsFocusScope="True"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True"
              Visibility="{Binding IsOverrideConfirmOpen, Converter={StaticResource BoolToVis}}">
     <Grid Background="{DynamicResource Brush.Surface.Scrim}">
         <ContentControl Style="{StaticResource Style.Elevation3}"
-                        MaxWidth="560"
+                        MaxWidth="620"
+                        MaxHeight="680"
                         VerticalAlignment="Center"
                         Margin="24">
-            <StackPanel DataContext="{Binding PendingOverridePreview}" Margin="20,18">
-                <!-- Header + Risk Tier Badge -->
-                <DockPanel Margin="0,0,0,12">
+            <Grid DataContext="{Binding LocalizedOverridePreview}" Margin="20,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Margin="0,0,0,14">
                     <ctrl:Badge DockPanel.Dock="Right"
                                 Tone="{Binding DataContext.OverrideRiskTone, RelativeSource={RelativeSource AncestorType=Window}}"
                                 Text="{Binding RiskBadgeText}"
                                 ShowDot="True"
+                                Margin="10,0,0,0"
                                 VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ctrl:Icon Data="{StaticResource Icon.Warning}"
-                                   Size="17"
-                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                   Margin="0,0,8,0" />
-                        <TextBlock Style="{StaticResource Style.Text.TitleS}"
-                                   Text="{DynamicResource Str.Modal.ConfirmOverride}"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <ctrl:Icon Data="{StaticResource Icon.Warning}"
+                               Size="17"
+                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                               Margin="0,0,8,0" />
+                    <TextBlock Style="{StaticResource Style.Text.TitleS}"
+                               Text="{DynamicResource Str.Modal.ConfirmOverride}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
                 </DockPanel>
 
-                <!-- Concise Consequence Summary -->
-                <TextBlock Style="{StaticResource Style.Text.Body}"
-                           FontWeight="SemiBold"
-                           Text="{Binding FinalEffectHeadline}"
-                           TextWrapping="Wrap" />
-                <TextBlock Style="{StaticResource Style.Text.Muted}"
-                           Text="{Binding CoveredDetail}"
-                           TextWrapping="Wrap"
-                           Margin="0,6,0,0" />
-
-                <!-- Single Restrained Risk Note (Left 2px Signal Bar) -->
-                <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
-                        BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
-                        BorderThickness="{DynamicResource Dpi.Hairline}"
-                        CornerRadius="{DynamicResource Theme.Radius.S}"
-                        Margin="0,12,0,0"
-                        ClipToBounds="True">
-                    <Grid>
-                        <Border Width="2"
-                                HorizontalAlignment="Left"
-                                Background="{DynamicResource Brush.Signal.Pending}" />
-                        <TextBlock Style="{StaticResource Style.Text.BodyS}"
-                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
-                                   Text="{Binding RiskWarning}"
+                <!-- One scrolling document keeps both decisions reachable even with the file list open. -->
+                <ScrollViewer x:Name="ReviewScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Style="{StaticResource Style.Text.Body}"
+                                   FontWeight="SemiBold"
+                                   Text="{Binding FinalEffectHeadline}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Style.Text.Muted}"
+                                   Text="{Binding CoveredDetail}"
                                    TextWrapping="Wrap"
-                                   Margin="12,8,10,8" />
-                    </Grid>
-                </Border>
+                                   Margin="0,6,0,0" />
 
-                <!-- Collapsible Affected Files List -->
-                <Expander Header="{DynamicResource Str.Hint.PatchFiles}"
-                          Foreground="{DynamicResource Brush.Text.Secondary}"
-                          FontSize="{DynamicResource FontSize.BodyS}"
-                          Margin="0,12,0,0"
-                          Visibility="{Binding Allowed, Converter={StaticResource BoolToVis}}">
-                    <Border Style="{StaticResource Style.Border.Sunken}"
-                            Padding="10,8"
-                            Margin="0,6,0,0">
-                        <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding FilesToBundle}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Style="{StaticResource Style.Text.Mono}"
-                                                   FontSize="{DynamicResource FontSize.Caption}"
-                                                   Text="{Binding}"
-                                                   Margin="0,1" />
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Border>
-                </Expander>
+                        <Border Background="{DynamicResource Brush.Signal.Pending.Soft}"
+                                BorderBrush="{DynamicResource Brush.Signal.Pending.Line}"
+                                BorderThickness="{DynamicResource Dpi.Hairline}"
+                                CornerRadius="{DynamicResource Theme.Radius.S}"
+                                Margin="0,12,0,0"
+                                ClipToBounds="True">
+                            <Grid>
+                                <Border Width="2"
+                                        HorizontalAlignment="Left"
+                                        Background="{DynamicResource Brush.Signal.Pending}" />
+                                <TextBlock Style="{StaticResource Style.Text.BodyS}"
+                                           Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                           Text="{Binding RiskWarning}"
+                                           TextWrapping="Wrap"
+                                           Margin="12,8,10,8" />
+                            </Grid>
+                        </Border>
 
-                <!-- Footer Actions (Single Bone-White Primary CTA + Cancel) -->
-                <StackPanel Orientation="Horizontal"
-                            HorizontalAlignment="Right"
-                            Margin="0,18,0,0">
+                        <Expander x:Name="FileDetails" Foreground="{DynamicResource Brush.Text.Secondary}"
+                                  FontSize="{DynamicResource FontSize.BodyS}"
+                                  Margin="0,12,0,0"
+                                  Visibility="{Binding Allowed, Converter={StaticResource BoolToVis}}">
+                            <Expander.Header>
+                                <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap"
+                                           Text="{DynamicResource Str.Hint.PatchFiles}" />
+                            </Expander.Header>
+                            <Border Style="{StaticResource Style.Border.Sunken}"
+                                    Padding="10,8"
+                                    Margin="0,6,0,0">
+                                <ItemsControl ItemsSource="{Binding FilesToBundle}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Style="{StaticResource Style.Text.Mono}"
+                                                       FontSize="{DynamicResource FontSize.Caption}"
+                                                       Text="{Binding}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,3" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </Expander>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <WrapPanel Grid.Row="2" HorizontalAlignment="Right" Margin="0,14,0,0">
                     <Button Style="{StaticResource Style.Button}"
                             Content="{DynamicResource Str.Modal.Cancel}"
+                            MinHeight="36" Padding="14,4"
                             Margin="0,0,8,0"
                             Command="{Binding DataContext.CancelOverridePatchCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                     <Button Style="{StaticResource Style.Button.Primary}"
                             Content="{DynamicResource Str.Modal.CreatePatch}"
+                            MinHeight="36" Padding="16,4"
                             Visibility="{Binding Allowed, Converter={StaticResource BoolToVis}}"
                             Command="{Binding DataContext.ConfirmOverridePatchCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                </StackPanel>
-            </StackPanel>
+                </WrapPanel>
+            </Grid>
         </ContentControl>
     </Grid>
 </UserControl>

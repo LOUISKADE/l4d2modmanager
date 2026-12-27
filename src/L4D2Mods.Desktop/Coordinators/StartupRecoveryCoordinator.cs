@@ -310,35 +310,40 @@ public sealed class StartupRecoveryCoordinator
         };
     }
 
-    public static RecoveryItemPresentation DescribeCandidate(RecoveryCandidate candidate)
+    public static RecoveryItemPresentation DescribeCandidate(RecoveryCandidate candidate) =>
+        DescribeCandidate(candidate, english: false);
+
+    public static RecoveryItemPresentation DescribeCandidate(RecoveryCandidate candidate, bool english)
     {
+        string Pick(string zh, string en) => english ? en : zh;
         ArgumentNullException.ThrowIfNull(candidate);
 
         var kindBadge = candidate.Kind switch
         {
-            RecoveryItemKind.OverridePatchTransaction => "覆盖补丁事务",
-            RecoveryItemKind.LibraryTransaction => "库文件与配置",
-            RecoveryItemKind.InspectionFailure => "读取恢复记录",
-            RecoveryItemKind.LibraryPreparation => "准备阶段",
-            _ => "addonlist 配置",
+            RecoveryItemKind.OverridePatchTransaction => Pick("覆盖补丁事务", "Override patch"),
+            RecoveryItemKind.LibraryTransaction => Pick("库文件与配置", "Library files and settings"),
+            RecoveryItemKind.InspectionFailure => Pick("读取恢复记录", "Recovery check"),
+            RecoveryItemKind.LibraryPreparation => Pick("准备阶段", "Preparation"),
+            _ => Pick("addonlist 配置", "addonlist settings"),
         };
 
         var (statusLabel, bg, fg, actionLabel) = candidate.Status switch
         {
-            RecoveryItemStatus.Recoverable => ("可安全恢复", "#332610", "#FBBF24", "确认恢复至操作前"),
-            RecoveryItemStatus.CleanupOnly => ("仅清理残留", "#0E293D", "#7DD3FC", "确认收口并清理"),
-            RecoveryItemStatus.ExternalModified => ("外部已改动 · 需人工核对", "#351618", "#FCA5A5", "禁止自动覆盖"),
-            RecoveryItemStatus.IncompleteOrCorrupted => ("信息不完整 / 日志损坏", "#351618", "#FCA5A5", "无法自动恢复"),
-            RecoveryItemStatus.ActiveInOtherProcess => ("其他实例处理中", "#2A1842", "#DDD6FE", "等待持锁方完成"),
-            RecoveryItemStatus.Completed => ("已完成", "#112E1D", "#4ADE80", "无需操作"),
-            RecoveryItemStatus.RolledBack => ("已回滚", "#1E293B", "#94A3B8", "无需操作"),
-            _ => (candidate.Status.ToString(), "#1E293B", "#94A3B8", "无法操作"),
+            RecoveryItemStatus.Recoverable => (Pick("可安全恢复", "Ready to restore"), "#332610", "#FBBF24", Pick("确认恢复至操作前", "Restore previous state")),
+            RecoveryItemStatus.CleanupOnly => (Pick("仅清理残留", "Cleanup only"), "#0E293D", "#7DD3FC", Pick("确认收口并清理", "Clean up temporary files")),
+            RecoveryItemStatus.ExternalModified => (Pick("外部已改动 · 需人工核对", "External changes · review needed"), "#351618", "#FCA5A5", Pick("禁止自动覆盖", "Overwrite blocked")),
+            RecoveryItemStatus.IncompleteOrCorrupted => (Pick("信息不完整 / 日志损坏", "Incomplete or damaged record"), "#351618", "#FCA5A5", Pick("无法自动恢复", "Manual review required")),
+            RecoveryItemStatus.ActiveInOtherProcess => (Pick("其他实例处理中", "In use by another instance"), "#2A1842", "#DDD6FE", Pick("等待持锁方完成", "Wait for the other instance")),
+            RecoveryItemStatus.Completed => (Pick("已完成", "Completed"), "#112E1D", "#4ADE80", Pick("无需操作", "No action needed")),
+            RecoveryItemStatus.RolledBack => (Pick("已回滚", "Rolled back"), "#1E293B", "#94A3B8", Pick("无需操作", "No action needed")),
+            _ => (candidate.Status.ToString(), "#1E293B", "#94A3B8", Pick("无法操作", "Unavailable")),
         };
 
         var hasMergedChild = !string.IsNullOrWhiteSpace(candidate.ChildConfigOperationId)
                              || !string.IsNullOrWhiteSpace(candidate.ChildConfigJournalPath);
+        var childId = candidate.ChildConfigOperationId ?? System.IO.Path.GetFileNameWithoutExtension(candidate.ChildConfigJournalPath);
         var childNotice = hasMergedChild
-            ? $"已合并关联配置子操作：{candidate.ChildConfigOperationId ?? System.IO.Path.GetFileNameWithoutExtension(candidate.ChildConfigJournalPath)}（恢复时会一并处理，避免重复撤销）"
+            ? Pick($"配置操作 {childId} 将一并恢复，无需重复撤销。", $"Settings change {childId} will be restored in the same step.")
             : string.Empty;
 
         var detailParts = new List<string>();
@@ -349,17 +354,18 @@ public sealed class StartupRecoveryCoordinator
 
         if (!string.IsNullOrWhiteSpace(candidate.LockOwner))
         {
-            detailParts.Add($"锁持有者：{candidate.LockOwner}");
+            detailParts.Add(Pick($"锁持有者：{candidate.LockOwner}", $"Locked by {candidate.LockOwner}"));
         }
 
         if (candidate.ExternalModifiedFiles.Count > 0)
         {
-            detailParts.Add($"外部改动文件：{string.Join("、", candidate.ExternalModifiedFiles)}");
+            detailParts.Add(Pick($"外部改动文件：{string.Join("、", candidate.ExternalModifiedFiles)}",
+                $"Changed files — {string.Join(", ", candidate.ExternalModifiedFiles)}"));
         }
 
         if (detailParts.Count == 0)
         {
-            detailParts.Add($"阶段：{candidate.Stage ?? "未知"}");
+            detailParts.Add(Pick($"阶段：{candidate.Stage ?? "未知"}", $"Stage — {candidate.Stage ?? "unknown"}"));
         }
 
         return new RecoveryItemPresentation
@@ -396,13 +402,15 @@ public sealed class StartupRecoveryCoordinator
         return ($"{baseMsg}。", "success");
     }
 
-    private static string BuildSummaryHeadline(int total, int autoRecoverable, int manualOnly)
+    internal static string BuildSummaryHeadline(int total, int autoRecoverable, int manualOnly, bool english = false)
     {
         if (total == 0) return string.Empty;
 
-        var parts = new List<string> { $"检测到 {total} 条未收口的写操作记录（当前为只读体检，未自动修改任何文件）" };
-        if (autoRecoverable > 0) parts.Add($"可安全恢复/清理 {autoRecoverable} 项");
-        if (manualOnly > 0) parts.Add($"需人工核对或等待其他进程 {manualOnly} 项");
+        if (english)
+            return $"Ready for recovery or cleanup — {autoRecoverable}. Needs review — {manualOnly}. No files were changed during this check.";
+        var parts = new List<string> { $"发现 {total} 项未完成的操作，检查时未修改文件。" };
+        if (autoRecoverable > 0) parts.Add($"可恢复或清理 {autoRecoverable} 项");
+        if (manualOnly > 0) parts.Add($"需核对或等待其他程序完成 {manualOnly} 项");
         return string.Join(" · ", parts);
     }
 

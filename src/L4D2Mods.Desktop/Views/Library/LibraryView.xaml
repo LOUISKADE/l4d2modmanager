@@ -239,18 +239,16 @@
                 <Grid Margin="0,0,6,6">
                 <ToggleButton x:Name="FilterPopupToggle"
                               Style="{StaticResource Style.ToggleButton.FilterTrigger}"
-                              AutomationProperties.Name="{DynamicResource Str.A11y.Filters}">
+                              AutomationProperties.Name="{DynamicResource Str.A11y.Filters}"
+                              ToolTip="{Binding ExtraFilterSummary}" AutomationProperties.HelpText="{Binding ExtraFilterSummary}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ctrl:Icon Data="{StaticResource Icon.Filter}"
                                    Size="13"
                                    Margin="0,0,6,0" />
                         <TextBlock Text="{DynamicResource Str.Lib.FilterMore}" VerticalAlignment="Center" />
-                        <Ellipse Width="6"
-                                 Height="6"
-                                 Margin="6,0,0,0"
-                                 Fill="{DynamicResource Brush.Signal.Pending}"
-                                 VerticalAlignment="Center"
-                                 Visibility="{Binding HasActiveExtraFilters, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{Binding ExtraFilterCount}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Brush.Signal.Pending.Fg}" FontWeight="Bold"
+                                   Visibility="{Binding HasActiveExtraFilters, Converter={StaticResource BoolToVis}}" />
                         <ctrl:Icon Data="{StaticResource Icon.Chevron.Down}"
                                    Size="12"
                                    Margin="5,0,0,0" />
@@ -292,6 +290,25 @@
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                     Margin="0,0,0,10" />
 
+                            <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
+                                       Text="{DynamicResource Str.Lib.ScopeHeading}" Margin="0,0,0,8" />
+                            <WrapPanel Margin="0,0,0,10">
+                                <RadioButton Style="{StaticResource Style.Radio.Chip}" GroupName="LibScopePopup"
+                                             Content="{DynamicResource Str.Lib.ScopeAny}" Margin="0,0,6,4"
+                                             IsChecked="{Binding LibraryScopeChoice, Converter={StaticResource EqToBool}, ConverterParameter=Any, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Style.Radio.Chip}" GroupName="LibScopePopup"
+                                             Content="{DynamicResource Str.Lib.ScopeAll}" Margin="0,0,6,4"
+                                             IsChecked="{Binding LibraryScopeChoice, Converter={StaticResource EqToBool}, ConverterParameter=all, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Style.Radio.Chip}" GroupName="LibScopePopup"
+                                             Content="{DynamicResource Str.Lib.ScopeHost}" Margin="0,0,6,4"
+                                             IsChecked="{Binding LibraryScopeChoice, Converter={StaticResource EqToBool}, ConverterParameter=host, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Style.Radio.Chip}" GroupName="LibScopePopup"
+                                             Content="{DynamicResource Str.Lib.ScopePersonal}" Margin="0,0,6,4"
+                                             IsChecked="{Binding LibraryScopeChoice, Converter={StaticResource EqToBool}, ConverterParameter=personal, Mode=TwoWay}" />
+                                <RadioButton Style="{StaticResource Style.Radio.Chip}" GroupName="LibScopePopup"
+                                             Content="{DynamicResource Str.Lib.ScopeReview}" Margin="0,0,6,4"
+                                             IsChecked="{Binding LibraryScopeChoice, Converter={StaticResource EqToBool}, ConverterParameter=review, Mode=TwoWay}" />
+                            </WrapPanel>
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"
                                        Text="{DynamicResource Str.Lib.QuickConditions}"
                                        Margin="0,0,0,8" />
@@ -414,12 +431,12 @@
                                     <StackPanel Grid.Column="0"
                                                 Orientation="Horizontal"
                                                 VerticalAlignment="Center">
-                                        <Ellipse Width="5"
-                                                 Height="5"
-                                                 Margin="0,0,5,0"
-                                                 Fill="{DynamicResource Brush.Signal.Pending}"
-                                                 ToolTip="{DynamicResource Str.Hint.Pending}"
-                                                 Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}" />
+                                        <Grid Width="10">
+                                            <Ellipse Width="5" Height="5" HorizontalAlignment="Left"
+                                                     Fill="{DynamicResource Brush.Signal.Pending}"
+                                                     ToolTip="{DynamicResource Str.Hint.Pending}"
+                                                     Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}" />
+                                        </Grid>
                                         <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
                                                   IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                                   AutomationProperties.Name="{Binding DisplayName}"

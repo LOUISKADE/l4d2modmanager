@@ -371,4 +371,87 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             Assert.False(vm.IsLibraryDrawerOpen);
         });
     }
+
+    [Fact]
+    public void Workbench_home_keeps_numbers_aligned_and_illustration_visible_on_laptops()
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            window.Width = 1024;
+            window.Height = 640;
+            vm.FontScaleService.Apply(125, persist: false);
+            await SelectPage(window, "Home");
+            await CaptureCaseAsync(window, "laptop-home");
+            Assert.Contains(Visuals<Viewbox>(window), view => view.IsVisible && view.Child is Canvas { Width: 512 });
+            window.Width = 1360;
+            window.Height = 820;
+            vm.FontScaleService.Apply(100, persist: false);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            window.UpdateLayout();
+            var metrics = Visuals<System.Windows.Controls.Primitives.UniformGrid>(window)
+                .Single(grid => grid.IsVisible && grid.Columns == 4 && Visuals<Button>(grid)
+                    .Any(b => b.Command == vm.ViewEnabledModsCommand));
+            var offsets = Visuals<Button>(metrics).Select(b => Visuals<TextBlock>(b)
+                .First(text => text.IsVisible).TranslatePoint(new Point(), metrics).Y).ToList();
+            Assert.Equal(4, offsets.Count);
+            Assert.InRange(offsets.Max() - offsets.Min(), 0, 1);
+        });
+    }
+
+    [Fact]
+    public void Workbench_library_keeps_switch_in_place_and_space_only_changes_focused_rows()
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            await SelectPage(window, "Mods");
+            var list = Visuals<ListBox>(window).Single(b => b.Name == "ModListBox");
+            var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+            var mod = Assert.IsType<ModItemViewModel>(row.DataContext);
+            vm.SelectedMod = mod;
+            var toggle = Visuals<CheckBox>(row).Single();
+            var initial = mod.DraftEnabled;
+            var x = toggle.TranslatePoint(new Point(), row).X;
+            void Space(UIElement target) => target.RaiseEvent(new KeyEventArgs(
+                Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, Environment.TickCount, Key.Space)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Space(row);
+            Assert.NotEqual(initial, mod.DraftEnabled);
+            window.UpdateLayout();
+            Assert.Equal(x, toggle.TranslatePoint(new Point(), row).X);
+            Space(toggle);
+            Assert.NotEqual(initial, mod.DraftEnabled);
+            Space(window);
+            Assert.NotEqual(initial, mod.DraftEnabled);
+            Space(row);
+            Assert.Equal(initial, mod.DraftEnabled);
+            vm.OnlyConflicts = true;
+            vm.SourceFilter = "Workshop";
+            Assert.Equal(2, vm.ExtraFilterCount);
+            Assert.Contains("Workshop", vm.ExtraFilterSummary);
+            await CaptureCaseAsync(window, "active-filters");
+            vm.ClearFiltersCommand.Execute(null);
+            Assert.False(vm.HasActiveExtraFilters);
+            Assert.Equal(vm.TotalModCount, vm.FilteredModCount);
+            var popup = Visuals<System.Windows.Controls.Primitives.Popup>(window)
+                .Single(p => p.PlacementTarget is FrameworkElement { Name: "FilterPopupToggle" });
+            var content = (FrameworkElement)popup.Child;
+            content.DataContext = vm;
+            // The popup is not shown on the user's desktop. Materialize its templates off screen.
+            content.Measure(new Size(380, 420));
+            content.Arrange(new Rect(content.DesiredSize));
+            content.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var choices = Visuals<RadioButton>(content).Where(b => b.GroupName == "LibScopePopup").ToArray();
+            Assert.Equal(5, choices.Length);
+            foreach (var key in new[] { "all", "host", "personal", "review", "Any" })
+            {
+                var radio = choices.Single(b => (string?)b.GetBindingExpression(RadioButton.IsCheckedProperty)?.ParentBinding.ConverterParameter == key);
+                radio.SetCurrentValue(RadioButton.IsCheckedProperty, true);
+                radio.GetBindingExpression(RadioButton.IsCheckedProperty)!.UpdateSource();
+                Assert.Equal(key, vm.LibraryScopeChoice);
+                if (key != "Any") Assert.All(vm.FilteredMods, item => Assert.Equal(key, item.ScopeCode));
+                else Assert.Equal(vm.TotalModCount, vm.FilteredModCount);
+            }
+        });
+    }
 }

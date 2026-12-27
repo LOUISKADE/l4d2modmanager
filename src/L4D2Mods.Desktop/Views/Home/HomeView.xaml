@@ -17,7 +17,7 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
-            <Setter Property="Padding" Value="14,14,14,6" />
+            <Setter Property="Padding" Value="12,10,10,7" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="Template">
@@ -292,7 +292,7 @@
                                  independent of the illustration and the original app identity intact. -->
                             <Viewbox DockPanel.Dock="Right" Width="{Binding HorizonWidth}" Stretch="Uniform"
                                      IsHitTestVisible="False" Focusable="False" VerticalAlignment="Bottom"
-                                     Visibility="{Binding StackHomeMetrics, Converter={StaticResource InvBoolToVis}}">
+                                     Visibility="{Binding ShowHomeHorizon, Converter={StaticResource BoolToVis}}">
                                 <Canvas Width="512" Height="116" ClipToBounds="True">
                                     <Ellipse Canvas.Left="290" Canvas.Top="2" Width="102" Height="102"
                                              Fill="{DynamicResource Brush.Brand}" Opacity="0.08" />
@@ -375,7 +375,6 @@
                             <UniformGrid Columns="{Binding HomeMetricsColumns}">
                                 <!-- Metric 1: Enabled Mods -> Mods -->
                                 <Button Style="{StaticResource Style.Home.StatButton}"
-                                        Padding="0,6,8,4"
                                         Command="{Binding ViewEnabledModsCommand}"
                                         AutomationProperties.Name="{Binding EnabledComparisonCaption}">
                                     <StackPanel>
@@ -445,9 +444,6 @@
                                     </Border.Style>
                                     <Button Style="{StaticResource Style.Home.StatButton}"
                                             Click="GoToPlugins" AutomationProperties.Name="{DynamicResource Str.Diag.QuickPlugins}">
-                                        <Button.Padding>
-                                            <Thickness Left="14" Top="14" Right="14" Bottom="6" />
-                                        </Button.Padding>
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
                                                 <TextBlock Text="{Binding InstalledPluginCount}"
@@ -566,17 +562,16 @@
             </Border>
 
             <!-- Loadout Cards WrapPanel (zero images, left 2px accent bar, draft-first primary action) -->
-            <ItemsControl ItemsSource="{Binding ProfileCards}"
+            <ItemsControl ItemsSource="{Binding ProfileCards}" Margin="-7,0,-7,0"
                           Visibility="{Binding HasNoProfiles, Converter={StaticResource InvBoolToVis}}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <WrapPanel Orientation="Horizontal" />
+                        <UniformGrid Columns="{Binding ProfileCardColumns}" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:ProfileCardViewModel}">
-                        <ContentControl Width="{Binding DataContext.ProfileCardWidth, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        Margin="0,0,14,14"
+                        <ContentControl Margin="7,0,7,14"
                                         Style="{StaticResource Style.Elevation1}">
                             <Grid>
                                 <!-- Left 3px Loadout Accent Bar -->
@@ -617,7 +612,7 @@
                                     </DockPanel>
 
                                     <!-- Description -->
-                                    <TextBlock Text="{Binding Description}"
+                                    <TextBlock Text="{Binding Description}" ToolTip="{Binding Description}" TextTrimming="CharacterEllipsis" MaxHeight="76"
                                                Style="{StaticResource Style.Text.Muted}"
                                                Margin="0,4,0,0"
                                                TextWrapping="Wrap" />
