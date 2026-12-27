@@ -700,6 +700,18 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             };
         }
 
+        if (hasLeftoverStaged && !AddonListApplier.OwnsStaged(journal, journalPath, targetDir))
+        {
+            return new RecoveryCandidate
+            {
+                OperationId = journal.OperationId, Kind = RecoveryItemKind.AddonListOperation,
+                Status = RecoveryItemStatus.ExternalModified, JournalPath = journalPath,
+                Stage = journal.Stage, StartedUtc = journal.StartedUtc, ReviewFile = journal.StagedPath,
+                Summary = "配置暂存文件归属不明",
+                Detail = "暂存文件与写入记录不符或缺少原始身份信息，已保留。请核对并移走文件后重新检查。",
+            };
+        }
+
         // 终态仅残留暂存文件 → 仅清理
         if (journal.Stage is ApplyStage.Verified or ApplyStage.RolledBack && hasLeftoverStaged)
         {
@@ -943,6 +955,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             try
             {
                 if (!candidate.CanAutoRecover || candidate.OperationId != journal.OperationId ||
+                    (hasLeftoverStaged && !AddonListApplier.OwnsStaged(journal, journalPath, targetDir)) ||
                     candidate.ReviewFingerprint != ConfigReviewFingerprint(journal, hasLeftoverStaged))
                     return stale;
             }
@@ -969,8 +982,8 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 };
             }
 
-            AddonListApplier.TryDeleteConfinedStaged(journal.StagedPath, targetDir);
-            if (File.Exists(journal.StagedPath)) return stale with { Message = "暂存文件仍被占用，请稍后重新检查。" };
+            if (!AddonListApplier.TryDeleteOwnedStaged(journal, journalPath, targetDir))
+                return stale with { Message = "暂存文件已发生变化或被占用，请重新检查。" };
             return new RecoveryExecutionResult
             {
                 Success = true,

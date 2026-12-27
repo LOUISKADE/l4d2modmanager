@@ -207,9 +207,9 @@ public sealed class DesktopBatchBCoordinatorTests : IDisposable
         var realJournal = AddonListApplier.ReadJournal(realJournalPath)!;
         var realStagedPath = realJournal.StagedPath!;
 
-        // 恢复磁盘原配置 + 留存合法暂存文件 + 将阶段改写为 staged
+        // 移回真正写入的原文件，保留暂存时的文件标识与摘要。
+        File.Move(install.AddonListPath, realStagedPath);
         File.WriteAllBytes(install.AddonListPath, originalConfigBytes);
-        File.WriteAllText(realStagedPath, "staged-temp", new UTF8Encoding(false));
         File.WriteAllText(
             realJournalPath,
             File.ReadAllText(realJournalPath).Replace($"\"Stage\": \"{ApplyStage.Verified}\"", $"\"Stage\": \"{ApplyStage.Staged}\""),

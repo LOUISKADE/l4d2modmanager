@@ -175,7 +175,6 @@ public sealed class StartupRecoveryTests : IDisposable
         var applied = applier.Apply(_installA, edit, requireGameStopped: false, TestContext.Current.CancellationToken);
         Assert.True(applied.Success, applied.Error);
         var journalPath = applied.JournalPath!;
-        var appliedJournal = AddonListApplier.ReadJournal(journalPath)!;
 
         // 场景 A：模拟 config-written 阶段中断 + 锁占用探测
         var configWrittenJson = File.ReadAllText(journalPath).Replace($"\"Stage\": \"{ApplyStage.Verified}\"", $"\"Stage\": \"{ApplyStage.ConfigWritten}\"");
@@ -213,10 +212,13 @@ public sealed class StartupRecoveryTests : IDisposable
         Assert.False(recovery.InspectReadOnly(_installA).HasActionableItems);
 
         // 场景 C：模拟 staged 阶段中断（原配置未改、残留 .tmp 文件）→ CleanupOnly，清理暂存不改配置
-        var stagedTmp = appliedJournal.StagedPath!;
-        File.WriteAllText(stagedTmp, "STAGED-TEMP");
-        var stagedJson = configWrittenJson.Replace($"\"Stage\": \"{ApplyStage.ConfigWritten}\"", $"\"Stage\": \"{ApplyStage.Staged}\"");
-        File.WriteAllText(journalPath, stagedJson, new UTF8Encoding(false));
+        var again = applier.Apply(_installA, edit, false, TestContext.Current.CancellationToken);
+        Assert.True(again.Success, again.Error);
+        var stagedTmp = AddonListApplier.ReadJournal(again.JournalPath!)!.StagedPath!;
+        File.Move(_installA.AddonListPath, stagedTmp);
+        File.WriteAllBytes(_installA.AddonListPath, originalConfig);
+        var stagedJson = File.ReadAllText(again.JournalPath!).Replace($"\"Stage\": \"{ApplyStage.Verified}\"", $"\"Stage\": \"{ApplyStage.Staged}\"");
+        File.WriteAllText(again.JournalPath!, stagedJson, new UTF8Encoding(false));
 
         var stagedReport = recovery.InspectReadOnly(_installA);
         var stagedItem = Assert.Single(stagedReport.ActionableItems);
@@ -246,7 +248,7 @@ public sealed class StartupRecoveryTests : IDisposable
         Assert.Equal(1, batch.SkippedManual);
         Assert.True(File.Exists(brokenJournalPath));
 
-        // 清理损坏日志后，测场景 E：已完成日志残留暂存文件（CleanupOnly）与 config-written 外部改动（ExternalModified）
+        // 场景 E：替换已经完成，之后在暂存位置新建的其他文件必须保留。
         File.Delete(brokenJournalPath);
         var edit2 = new AddonListEditor().Compute(
             new AddonListReader().Read(_installA.AddonListPath),
@@ -258,12 +260,14 @@ public sealed class StartupRecoveryTests : IDisposable
 
         var leftoverReport = recovery.InspectReadOnly(_installA);
         var leftoverItem = Assert.Single(leftoverReport.ActionableItems);
-        Assert.Equal(RecoveryItemStatus.CleanupOnly, leftoverItem.Status);
+        Assert.Equal(RecoveryItemStatus.ExternalModified, leftoverItem.Status);
+        Assert.False(leftoverItem.CanAutoRecover);
         var cleanLeftover = recovery.Recover(_installA, leftoverItem, requireGameStopped: false);
-        Assert.True(cleanLeftover.Success, cleanLeftover.Message);
+        Assert.False(cleanLeftover.Success);
         Assert.False(cleanLeftover.ChangedTargetFiles);
-        Assert.True(cleanLeftover.CleanedUpArtifacts);
-        Assert.False(File.Exists(j2.StagedPath!));
+        Assert.False(cleanLeftover.CleanedUpArtifacts);
+        Assert.Equal("LEFTOVER-TMP", File.ReadAllText(j2.StagedPath!));
+        File.Delete(j2.StagedPath!);
 
         // 场景 F：config-written 后外部修改了 addonlist.txt → ExternalModified，拒绝覆盖保留现场
         File.WriteAllText(
