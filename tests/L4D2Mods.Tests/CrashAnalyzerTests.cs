@@ -166,4 +166,19 @@ public sealed class CrashAnalyzerTests : IDisposable
             Assert.DoesNotContain(token, all);
         Assert.Throws<IOException>(() => analyzer.ExportReportZip(report, _installation.AddonListPath));
     }
+
+    [Theory]
+    [InlineData("Host_Error: CEngineSoundServer::PrecacheSound: bad string")]
+    [InlineData("Engine Error: invalid model")]
+    public void Audit5_engine_errors_are_not_labelled_as_a_clean_exit(string message)
+    {
+        File.WriteAllText(Path.Combine(_installation.GameDataRoot, "console.log"), message);
+        var analyzer = new CrashAnalyzer(Path.Combine(_root, "reports"));
+        var r = analyzer.Analyze(_installation, null, 100, 200, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(25));
+        Assert.True(r.IsAbnormalExit);
+        Assert.Contains("引擎", r.PrimaryCauseTitle, StringComparison.Ordinal);
+        Assert.DoesNotContain("正常退出", r.PrimaryCauseExplanation, StringComparison.Ordinal);
+        var diagnosis = CrashAnalyzer.DiagnoseRootCause(null, 0, 0, null, null, [message], [], null);
+        Assert.Contains("引擎", diagnosis.Title, StringComparison.Ordinal);
+    }
 }

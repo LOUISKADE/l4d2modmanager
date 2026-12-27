@@ -211,6 +211,7 @@ public sealed partial class MainViewModel
 
     internal static CrashDiagnosisReport DescribeCrash(CrashDiagnosisReport report)
     {
+        report = CrashAnalyzer.ConsistentDiagnosis(report);
         if (!Loc.IsEnglish) return report;
         var first = report.SuspectMods.Count == 0 ? null : report.SuspectMods[0].DisplayName;
         var firstHint = first is null ? "" : $" Start with “{first}”.";
@@ -234,6 +235,9 @@ public sealed partial class MainViewModel
             "联机一致性校验未通过 (sv_consistency)" =>
                 ("Server consistency check failed", "A consistency check may have rejected a modified model or script.",
                     "Try joining with an unmodified multiplayer loadout." + firstHint),
+            "游戏引擎报错，异常退出" =>
+                ("Game engine error", "The log records an engine error. The exact cause of the abnormal exit is unknown.",
+                    "Check the last console errors and recent mod changes, then retest the same map."),
             "游戏正常退出（发现非致命资源告警）" =>
                 ("Resource warnings", "The log includes warnings about game assets. No fatal exit was detected.",
                     "If you notice missing textures or stuttering, review the matching files." + firstHint),
@@ -241,7 +245,7 @@ public sealed partial class MainViewModel
                 ("No fatal error detected", "The available records contain no clear evidence of a crash.",
                     "If the game closed unexpectedly, enable Debug Log and reproduce the issue."),
             var text when text.StartsWith("游戏异常退出（", StringComparison.Ordinal) =>
-                ("Unexpected exit", $"Exit code {report.ExitCode?.ToString() ?? "unknown"} · Exception {report.FaultingExceptionCode ?? "unknown"}.",
+                ("Unexpected exit", $"Exit code {report.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} · Exception {report.FaultingExceptionCode ?? "unknown"}.",
                     "Review the log and export a redacted report." + firstHint),
             _ => (report.PrimaryCauseTitle, report.PrimaryCauseExplanation, report.SuggestedAction),
         };

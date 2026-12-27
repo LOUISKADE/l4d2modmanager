@@ -157,9 +157,9 @@ public class Thumbnail : FrameworkElement
 
         var hintText = new TextBlock
         {
-            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        hintText.SetResourceReference(TextBlock.FontSizeProperty, "FontSize.Caption");
         hintText.SetResourceReference(TextBlock.TextProperty, "Str.Thumbnail.PrivacyHint");
         hintText.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Primary");
 

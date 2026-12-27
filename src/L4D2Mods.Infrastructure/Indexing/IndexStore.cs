@@ -633,7 +633,7 @@ public sealed class IndexStore : IDisposable
                    m.total_bytes, m.primary_path, m.stat_fingerprint, m.directory_digest, m.epoch, m.indexed_utc
             FROM mods m
             WHERE m.installation_id = $inst
-              AND ($filter IS NULL OR m.display_name LIKE $like OR m.stable_key LIKE $like OR m.addon_list_key LIKE $like)
+              AND ($filter IS NULL OR m.display_name LIKE $like ESCAPE '\' OR m.stable_key LIKE $like ESCAPE '\' OR m.addon_list_key LIKE $like ESCAPE '\')
               AND ($source IS NULL OR m.source = $source)
               AND ($enabled IS NULL OR m.enabled = $enabled)
             ORDER BY CASE WHEN m.enabled = 1 THEN 0 ELSE 1 END, m.display_name COLLATE NOCASE
@@ -641,7 +641,9 @@ public sealed class IndexStore : IDisposable
             """;
         cmd.Parameters.AddWithValue("$inst", installationId);
         cmd.Parameters.AddWithValue("$filter", string.IsNullOrWhiteSpace(filter) ? DBNull.Value : filter);
-        cmd.Parameters.AddWithValue("$like", $"%{filter}%");
+        var literal = filter?.Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("%", @"\%", StringComparison.Ordinal).Replace("_", @"\_", StringComparison.Ordinal);
+        cmd.Parameters.AddWithValue("$like", $"%{literal}%");
         cmd.Parameters.AddWithValue("$source", source is null ? DBNull.Value : source.ToString());
         cmd.Parameters.AddWithValue("$enabled", enabled is null ? DBNull.Value : (enabled.Value ? 1 : 0));
         cmd.Parameters.AddWithValue("$limit", limit);

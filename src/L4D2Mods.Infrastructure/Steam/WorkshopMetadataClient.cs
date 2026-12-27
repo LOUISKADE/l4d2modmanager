@@ -182,7 +182,7 @@ public sealed class WorkshopMetadataClient
             {
                 foreach (var item in list)
                 {
-                    if (item is not null && !string.IsNullOrWhiteSpace(item.WorkshopId))
+                    if (item is not null && !string.IsNullOrWhiteSpace(item.WorkshopId) && item.WorkshopId.All(char.IsAsciiDigit))
                     {
                         result[item.WorkshopId] = item.Tags is null ? item with { Tags = [] } : item;
                     }
@@ -202,7 +202,7 @@ public sealed class WorkshopMetadataClient
         CancellationToken cancellationToken = default)
     {
         var ids = workshopIds
-            .Where(id => !string.IsNullOrWhiteSpace(id) && id.All(char.IsDigit))
+            .Where(id => !string.IsNullOrWhiteSpace(id) && id.All(char.IsAsciiDigit))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -299,6 +299,10 @@ public sealed class WorkshopMetadataClient
                         }
 
                         var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
+                        cache.TryGetValue(wid, out var prior);
+                        // A successful transport can still return an incomplete item. Never use a
+                        // blank name to replace a previously usable record or clear a cooldown.
+                        if (string.IsNullOrWhiteSpace(title) && prior is not null) continue;
                         var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
                         if (desc is not null && desc.Length > 260)
                         {
@@ -324,11 +328,14 @@ public sealed class WorkshopMetadataClient
                             }
                         }
 
+                        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(desc) && timeUpdated == 0
+                            && fileSize == 0 && string.IsNullOrWhiteSpace(fileUrl) && string.IsNullOrWhiteSpace(previewUrl) && tags.Count == 0)
+                            continue;
                         pending[wid] = new WorkshopItemMetadata
                         {
                             WorkshopId = wid,
                             Title = string.IsNullOrWhiteSpace(title) ? null : title,
-                            Description = string.IsNullOrWhiteSpace(desc) ? null : desc,
+                            Description = string.IsNullOrWhiteSpace(desc) ? prior?.Description : desc,
                             TimeUpdatedUnix = timeUpdated,
                             FileSize = fileSize,
                             FileUrl = string.IsNullOrWhiteSpace(fileUrl) ? null : fileUrl,
@@ -344,7 +351,7 @@ public sealed class WorkshopMetadataClient
                     foreach (var (id, item) in pending)
                     {
                         cache[id] = item;
-                        if (!item.IsUnavailable) updated++;
+                        if (!item.IsUnavailable && !string.IsNullOrWhiteSpace(item.Title)) updated++;
                     }
                     cacheDirty |= pending.Count > 0;
                 }
@@ -392,14 +399,14 @@ public sealed class WorkshopMetadataClient
     {
         if (string.IsNullOrWhiteSpace(urlOrId)) return null;
         var trimmed = urlOrId.Trim();
-        if (trimmed.All(char.IsDigit))
+        if (trimmed.All(char.IsAsciiDigit))
         {
             return trimmed;
         }
 
         var match = System.Text.RegularExpressions.Regex.Match(
             trimmed,
-            @"[?&]id=(\d+)",
+            @"[?&]id=([0-9]+)(?=[&#]|\z)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return match.Success ? match.Groups[1].Value : null;
     }
@@ -470,7 +477,7 @@ public sealed class WorkshopMetadataClient
                         foreach (var child in children.EnumerateArray())
                         {
                             var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsDigit))
+                            if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsAsciiDigit))
                             {
                                 childIds.Add(cid);
                             }

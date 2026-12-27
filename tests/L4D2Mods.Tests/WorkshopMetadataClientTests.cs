@@ -489,4 +489,45 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         Assert.Equal(0, result.Items["1002"].TimeUpdatedUnix);
         Assert.Equal(9876543210, result.Items["1002"].FileSize);
     }
+
+    [Theory]
+    [InlineData("１２３４５")]
+    [InlineData("123４5")]
+    [InlineData("١٢٣")]
+    public async Task Audit5_only_ASCII_workshop_identifiers_are_sent(string bad)
+    {
+        using var handler = new DelegateHttpMessageHandler((_, _) => throw new InvalidOperationException("Unexpected request."));
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://local.test.invalid"]);
+        var result = await client.FetchAndCacheAsync([bad], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.Requested);
+        Assert.Null(WorkshopMetadataClient.TryExtractCollectionId(bad));
+        Assert.Null(WorkshopMetadataClient.TryExtractCollectionId("https://local.test.invalid/?id=" + bad));
+        Assert.Null(WorkshopMetadataClient.TryExtractCollectionId("https://local.test.invalid/?id=123x"));
+        Assert.Equal("123", WorkshopMetadataClient.TryExtractCollectionId("https://local.test.invalid/?id=123&lang=en"));
+    }
+
+    [Fact]
+    public async Task Audit5_blank_titles_do_not_overwrite_known_details_or_inflate_updates()
+    {
+        const string original = """[{"workshopId":"1001","title":"原名","description":"记住","fileSize":1234}]""";
+        await File.WriteAllTextAsync(_cachePath, original, TestContext.Current.CancellationToken);
+        const string payload = """
+            {"response":{"publishedfiledetails":[
+            {"publishedfileid":"1001","result":1,"title":"   "},
+            {"publishedfileid":"1002","result":1,"title":"Good"},
+            {"publishedfileid":"1003","result":1,"title":null}]}}
+            """;
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://local.test.invalid"]);
+        var result = await client.FetchAndCacheAsync(["1001", "1002", "1003"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, result.UpdatedCount);
+        Assert.Equal("Good", result.Items["1002"].Title);
+        var item = client.LoadCache()["1001"];
+        Assert.Equal("原名", item.Title);
+        Assert.Equal("记住", item.Description);
+        Assert.Equal(1234, item.FileSize);
+    }
 }

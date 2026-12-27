@@ -133,9 +133,7 @@ public sealed class CrashAnalyzer
         var abnormal = (exitCode.HasValue && exitCode.Value != 0)
                        || latestMdmp is not null
                        || faultModule is not null
-                       || keyErrors.Any(l => l.Contains("engine error", StringComparison.OrdinalIgnoreCase)
-                                             || l.Contains("host_error", StringComparison.OrdinalIgnoreCase)
-                                             || l.Contains("ed_alloc", StringComparison.OrdinalIgnoreCase));
+                       || HasEngineFailure(keyErrors);
 
         // 反查肇事 MOD（把报错行里出现的资源路径反查本机已启用的 VPK）
         var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors.Count > 0 ? keyErrors : tail.TakeLast(60).ToList(), titleByKey);
@@ -174,7 +172,8 @@ public sealed class CrashAnalyzer
         if (!File.Exists(LatestReportPath)) return null;
         try
         {
-            return JsonSerializer.Deserialize<CrashDiagnosisReport>(File.ReadAllText(LatestReportPath, Encoding.UTF8), JsonOptions);
+            var saved = JsonSerializer.Deserialize<CrashDiagnosisReport>(File.ReadAllText(LatestReportPath, Encoding.UTF8), JsonOptions);
+            return saved is null ? null : ConsistentDiagnosis(saved);
         }
         catch
         {
@@ -283,6 +282,24 @@ public sealed class CrashAnalyzer
         }
     }
 
+    private static bool HasEngineFailure(IReadOnlyList<string> lines) =>
+        lines.Any(line => line.Contains("engine error", StringComparison.OrdinalIgnoreCase)
+                       || line.Contains("host_error", StringComparison.OrdinalIgnoreCase)
+                       || line.Contains("ed_alloc", StringComparison.OrdinalIgnoreCase));
+
+    // Old reports can have a fatal status with a nonfatal summary. Repair the presentation
+    // only; never rewrite the user's saved report or the original lines.
+    public static CrashDiagnosisReport ConsistentDiagnosis(CrashDiagnosisReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (!report.IsAbnormalExit || report.PrimaryCauseTitle is not
+            ("游戏正常退出（发现非致命资源告警）" or "未检测到致命崩溃特征")) return report;
+        var result = DiagnoseRootCause(report.ExitCode, report.PeakWorkingSetMb, report.PeakVirtualMemoryMb,
+            report.FaultingModule, report.FaultingExceptionCode, report.KeyErrorLines, report.SuspectMods,
+            report.LatestMdmpPath, true);
+        return report with { PrimaryCauseTitle = result.Title, PrimaryCauseExplanation = result.Explanation, SuggestedAction = result.Advice };
+    }
+
     internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
         int? exitCode,
         double peakWorkingSetMb,
@@ -303,7 +320,7 @@ public sealed class CrashAnalyzer
             latestMdmp,
             isAbnormalExit: (exitCode.HasValue && exitCode.Value != 0)
                             || latestMdmp is not null
-                            || faultModule is not null);
+                            || faultModule is not null || HasEngineFailure(keyErrors));
 
     internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
         int? exitCode,
@@ -388,10 +405,19 @@ public sealed class CrashAnalyzer
             );
         }
 
-        if ((exitCode.HasValue && exitCode.Value != 0) || latestMdmp is not null || faultModule is not null)
+        if (HasEngineFailure(keyErrors))
         {
             return (
-                $"游戏异常退出（{(faultModule ?? $"代码 0x{exitCode ?? 0:X8}")}）",
+                "游戏引擎报错，异常退出",
+                "日志记录了引擎级错误。仅凭这些信息无法确定具体原因。",
+                "查看控制台末尾的错误，核对最近更改的模组，再用相同地图复测。"
+            );
+        }
+
+        if (isAbnormalExit || (exitCode.HasValue && exitCode.Value != 0) || latestMdmp is not null || faultModule is not null)
+        {
+            return (
+                $"游戏异常退出（{faultModule ?? (exitCode is not null and not 0 ? $"代码 0x{exitCode:X8}" : "原因未确定")}）",
                 $"检测到游戏非正常退出（退出码 {exitCode?.ToString(CultureInfo.InvariantCulture) ?? "未知"}，故障模块 {faultModule ?? "未记录"}，异常 {faultException ?? "-"}）。",
                 suspects.Count > 0
                     ? $"日志尾部指向嫌疑 MOD「{suspects[0].DisplayName}」，建议先停用它并导出一份报错压缩包留档。"

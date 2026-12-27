@@ -382,4 +382,22 @@ public sealed class IndexStoreTests : IDisposable
         Assert.Null(reader.TryFindInstallationId(rootA));
         Assert.Empty(reader.ListInstallations());
     }
+
+    [Theory]
+    [InlineData("%", "local:101")]
+    [InlineData("_", "local:102")]
+    [InlineData(@"A\B", "local:103")]
+    [InlineData(@"a\_%", "local:104")]
+    public void Audit5_index_query_treats_user_input_as_literal_text(string search, string expected)
+    {
+        using var store = new IndexStore(_dbPath);
+        store.Initialize();
+        var id = store.EnsureInstallation(MakeInstallation(_root));
+        store.Upsert(id, MakeMod("local:101", "50% grey", true), "x");
+        store.Upsert(id, MakeMod("local:102", "Normal_Map", true), "y");
+        store.Upsert(id, MakeMod("local:103", @"A\B", true), "z");
+        store.Upsert(id, MakeMod("local:105", "NormalXMap", true), "v");
+        if (search.Length > 3) store.Upsert(id, MakeMod("local:104", @"A\_%", true), "m");
+        Assert.Equal(expected, Assert.Single(store.Query(id, filter: search)).StableKey);
+    }
 }

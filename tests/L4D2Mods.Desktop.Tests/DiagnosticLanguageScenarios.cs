@@ -235,4 +235,55 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             }
         });
     }
+
+    [Theory]
+    [InlineData("Host_Error: CEngineSoundServer::PrecacheSound: bad string")]
+    [InlineData("Engine Error: invalid model")]
+    public void Audit5_abnormal_reports_remain_consistent_in_both_languages(string error)
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            await SelectPage(window, "Diagnostics");
+            var original = SampleDiagnosticReport() with { IsAbnormalExit = true, KeyErrorLines = [error] };
+            vm.LatestCrashReport = original;
+            foreach (var language in new[] { "zh-CN", "en-US", "zh-CN" })
+            {
+                vm.SelectLanguageCommand.Execute(language);
+                Assert.Equal(Tone.Danger, vm.LatestCrashTone);
+                Assert.Equal(language == "en-US" ? "Abnormal exit" : "异常退出", vm.LatestCrashBadgeText);
+                Assert.Equal(language == "en-US" ? "Game engine error" : "游戏引擎报错，异常退出",
+                    vm.DisplayedCrashReport!.PrimaryCauseTitle);
+                Assert.Same(original, vm.LatestCrashReport);
+                Assert.Equal(error, Assert.Single(vm.DisplayedCrashReport.KeyErrorLines));
+            }
+        });
+    }
+
+    [Fact]
+    public void Audit5_privacy_hint_tracks_caption_scale_and_update_labels_track_language()
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            await SelectPage(window, "Mods");
+            var thumbnail = Visuals<L4D2Mods.Desktop.Controls.Thumbnail>(window).First();
+            var hint = Visuals<TextBlock>(thumbnail).Single(t =>
+                t.Text == (string)thumbnail.FindResource("Str.Thumbnail.PrivacyHint"));
+            var large = hint.FontSize;
+            Assert.Equal((double)thumbnail.FindResource("FontSize.Caption"), large);
+            vm.FontScaleService.Apply(85, persist: false);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.Equal((double)thumbnail.FindResource("FontSize.Caption"), hint.FontSize);
+            Assert.True(hint.FontSize < large);
+
+            var entry = new PendingSyncItemViewModel
+            {
+                WorkshopId = "12345", Title = "原始名称", KindText = "工坊有新版", IsWorkshopUpdate = true,
+            };
+            vm.PendingSyncItems.Add(entry);
+            Assert.Equal("Update available", entry.KindText);
+            vm.SelectLanguageCommand.Execute("zh-CN");
+            Assert.Equal("工坊有新版", entry.KindText);
+            Assert.Equal("原始名称", entry.Title);
+        });
+    }
 }
