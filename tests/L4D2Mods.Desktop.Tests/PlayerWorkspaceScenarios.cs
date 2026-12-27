@@ -454,4 +454,34 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             }
         });
     }
+
+    [Fact]
+    public void Deferred_pages_load_once_and_retain_query_and_focus_targets()
+    {
+        WithCompactWindow(async (window, vm) =>
+        {
+            await SelectPage(window, "Home");
+            Assert.Null(window.LibraryViewHostSlot.Child);
+            Assert.Null(window.ConflictWorkspaceSlot.Child);
+            Assert.Null(window.SettingsWorkspaceSlot.Child);
+            Assert.Null(window.ShareWorkspaceSlot.Child);
+            Assert.Null(window.ModalHostViewSlot.Child);
+
+            await SelectPage(window, "Mods");
+            var initial = window.LibraryViewHostSlot.Child;
+            Assert.NotNull(initial);
+            vm.SearchText = "AK-47";
+            await SelectPage(window, "Home");
+            await SelectPage(window, "Mods");
+            Assert.Same(initial, window.LibraryViewHostSlot.Child);
+            Assert.Equal("AK-47", window.LibraryViewHost.SearchBox.Text);
+            Assert.Null(window.SettingsWorkspaceSlot.Child);
+            vm.ToggleCommandPaletteCommand.Execute(null);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Assert.NotNull(window.ModalHostViewSlot.Child);
+            Assert.True(vm.IsCommandPaletteOpen);
+            vm.CloseTopModal();
+            Assert.False(vm.IsAnyModalOpen);
+        });
+    }
 }

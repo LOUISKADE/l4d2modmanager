@@ -404,7 +404,9 @@
                     </Border>
 
                     <!-- Virtualized Compact Mod Rows (Adaptive MinHeight + Clean Text Wrapping) -->
-                    <ListBox x:Name="ModListBox" AutomationProperties.Name="{DynamicResource Str.Lib.Title}"
+                    <!-- Keep a few adjacent rows warm. Large jumps should not rebuild two extra screens. -->
+                    <ListBox VirtualizingPanel.CacheLength="2,2" VirtualizingPanel.CacheLengthUnit="Item"
+                             x:Name="ModListBox" AutomationProperties.Name="{DynamicResource Str.Lib.Title}"
                              Grid.Row="1"
                              Style="{StaticResource Style.ListBox.Flat}"
                              ItemContainerStyle="{StaticResource Style.ListBoxItem.Row}"

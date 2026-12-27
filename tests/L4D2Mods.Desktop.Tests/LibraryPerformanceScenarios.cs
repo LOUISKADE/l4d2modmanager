@@ -246,4 +246,88 @@ public sealed class LibraryPerformanceScenarios
         }
         finally { window.Close(); }
     }
+
+    [Fact]
+    public void Start_and_long_jumps_preserve_selection_and_limit_realized_rows()
+    {
+        var target = System.Environment.GetEnvironmentVariable("L4D2MODS_JUMP_CSV");
+        var measured = !string.IsNullOrWhiteSpace(target);
+        if (measured && !target!.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Set L4D2MODS_JUMP_CSV to a new CSV path.");
+        using var output = measured ? new StreamWriter(new FileStream(target!, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) : null;
+        output?.WriteLine("run,phase,step,ms,allocated_kib,realized");
+        for (var run = 1; run <= (measured ? 3 : 1); run++)
+        {
+            StaTestRunner.Run(() =>
+            {
+                var task = MeasureJumpsAsync(output, run);
+                var frame = new DispatcherFrame();
+                _ = task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+                Dispatcher.PushFrame(frame);
+                task.GetAwaiter().GetResult();
+            });
+            output?.Flush();
+        }
+    }
+
+    private static async Task MeasureJumpsAsync(StreamWriter? output, int run)
+    {
+        var (vm, scope) = MainViewModel.CreateDemoViewModel(output is null ? 200 : 2000);
+        using var data = scope;
+        vm.ActiveSection = "Home";
+        var selected = vm.SelectedMod;
+        var draft = vm.PendingChangeCount;
+        var start = Stopwatch.GetTimestamp();
+        var allocation = GC.GetAllocatedBytesForCurrentThread();
+        var window = new MainWindow(vm, false, false)
+        {
+            Width = 1366, Height = 768, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false,
+        };
+        void Record(string phase, int index, int rows)
+        {
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - allocation;
+            output?.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{run},{phase},{index},{elapsed:F3},{bytes/1024d:F1},{rows}"));
+        }
+        try
+        {
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Record("home", 0, 0);
+            start = Stopwatch.GetTimestamp();
+            allocation = GC.GetAllocatedBytesForCurrentThread();
+            vm.ActiveSection = "Mods";
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var list = Find<ListBox>(window, "ModListBox")!;
+            var scroll = Find<ScrollViewer>(list)!;
+            var panel = Find<VirtualizingStackPanel>(list)!;
+            Record("library", 0, VisualTreeHelper.GetChildrenCount(panel));
+            Assert.True(scroll.ScrollableHeight > 0);
+            var steps = output is null ? 4 : 18;
+            for (var i = 1; i <= steps * 2; i++)
+            {
+                TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+                var ratio = (i <= steps ? i : steps * 2 - i) / (double)steps;
+                var prior = scroll.VerticalOffset;
+                start = Stopwatch.GetTimestamp();
+                allocation = GC.GetAllocatedBytesForCurrentThread();
+                scroll.ScrollToVerticalOffset(scroll.ScrollableHeight * ratio);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var realized = VisualTreeHelper.GetChildrenCount(panel);
+                Record("jump", i, realized);
+                Assert.InRange(realized, 1, 70);
+                Assert.True(Math.Abs(scroll.VerticalOffset - prior) > 1);
+                Assert.Contains(Enumerable.Range(0, realized), index =>
+                    VisualTreeHelper.GetChild(panel, index) is ListBoxItem row &&
+                    row.DataContext is ModItemViewModel item && ReferenceEquals(item, row.Content) &&
+                    row.ActualHeight > 0 && row.TranslatePoint(new Point(), list).Y >= 0 &&
+                    row.TranslatePoint(new Point(), list).Y < list.ActualHeight);
+            }
+            Assert.Equal(0, scroll.VerticalOffset);
+            Assert.Same(selected, vm.SelectedMod);
+            Assert.Equal(draft, vm.PendingChangeCount);
+        }
+        finally { window.Close(); }
+    }
 }

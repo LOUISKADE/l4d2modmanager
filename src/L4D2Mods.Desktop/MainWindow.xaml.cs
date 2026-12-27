@@ -36,22 +36,22 @@ public partial class MainWindow : Window
         PreviewMouseWheel += Behaviors.WorkspaceNavigation.ForwardWheel;
         _vm.PreviewModeService.AttachWindow(this);
 
-        FitToWorkArea();
+        AttachDisplayTracking();
         _vm.UpdateViewportSize(ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height);
         if (enableTrayIcon)
         {
             SetupTrayIcon();
         }
 
-        SizeChanged += (_, _) => _vm.UpdateViewportSize(ActualWidth, ActualHeight);
+        RootFrameBorder.SizeChanged += (_, e) => _vm.UpdateViewportSize(e.NewSize.Width, e.NewSize.Height);
         StateChanged += OnWindowStateChanged;
-        DpiChanged += (_, _) => UpdateMaximizeStateVisual();
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.CrashPopupRequested += OnCrashPopupRequested;
         Loaded += async (_, _) =>
         {
-            _vm.UpdateViewportSize(ActualWidth, ActualHeight);
+            _vm.UpdateViewportSize(RootFrameBorder.ActualWidth, RootFrameBorder.ActualHeight);
             UpdateMaximizeStateVisual();
+            ReconcileDisplay(initial: true);
             VerifyAttributionAndWatermarks();
             if (enableAutoLoad)
             {
@@ -85,24 +85,6 @@ public partial class MainWindow : Window
         {
             TamperAlertMessage.Text = AppAttributionGuard.CurrentTamperAlertText;
             TamperAlertBanner.Visibility = Visibility.Visible;
-        }
-    }
-
-    private void FitToWorkArea()
-    {
-        try
-        {
-            var area = SystemParameters.WorkArea;
-            var availableWidth = Math.Max(800, area.Width - 24);
-            var availableHeight = Math.Max(520, area.Height - 24);
-            MinWidth = Math.Min(MinWidth, availableWidth);
-            MinHeight = Math.Min(MinHeight, availableHeight);
-            Width = Math.Min(Width, availableWidth);
-            Height = Math.Min(Height, availableHeight);
-        }
-        catch
-        {
-            // 无法读取工作区时沿用 XAML 尺寸。
         }
     }
 
@@ -190,7 +172,10 @@ public partial class MainWindow : Window
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
+        if (WindowState == WindowState.Minimized) return;
+        _restoreState = WindowState;
         UpdateMaximizeStateVisual();
+        ScheduleDisplayCheck();
     }
 
     /// <summary>
@@ -328,10 +313,11 @@ public partial class MainWindow : Window
     {
         if (WindowState == WindowState.Minimized)
         {
-            WindowState = WindowState.Normal;
+            WindowState = _restoreState;
         }
 
         Show();
+        ScheduleDisplayCheck();
         Activate();
     }
 
@@ -542,8 +528,13 @@ public partial class MainWindow : Window
                 e.Handled = LibraryViewHost.CloseInspector();
             }
             else if (Keyboard.FocusedElement is System.Windows.Controls.TextBox search &&
-                     (search == LibraryViewHost.SearchBox || search == ConflictWorkspace.ConflictSearchInput ||
-                      search == ShareWorkspace.ExportSearchBox || search == ShareWorkspace.ImportSearchBox) &&
+                     (_vm.ActiveSection switch
+                     {
+                         "Mods" => search == LibraryViewHost.SearchBox,
+                         "Conflicts" => search == ConflictWorkspace.ConflictSearchInput,
+                         "Profiles" => search == ShareWorkspace.ExportSearchBox || search == ShareWorkspace.ImportSearchBox,
+                         _ => false,
+                     }) &&
                      search.Text.Length > 0)
             {
                 search.SetCurrentValue(System.Windows.Controls.TextBox.TextProperty, string.Empty);

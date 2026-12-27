@@ -124,7 +124,7 @@
                             <!-- Non-Intrusive External File Watch & Semantic Toast Banners -->
                             <shell:ToastHost Grid.Row="0" />
 
-                            <!-- 5 Persistent Section Views (Dynamic bottom space when PendingDock is visible) -->
+                            <!-- Persistent Section Views (Dynamic bottom space when PendingDock is visible) -->
                             <Grid x:Name="PageHost" Grid.Row="1">
                                 <Grid.Style>
                                     <Style TargetType="{x:Type Grid}">
@@ -145,11 +145,11 @@
                                 </Grid.Style>
 
                                 <home:HomeView Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Home}" />
-                                <library:LibraryView x:Name="LibraryViewHost"
-                                                     Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Mods}" />
-                                <conflicts:ConflictsView x:Name="ConflictWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Conflicts}" />
-                                <share:ShareView x:Name="ShareWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Profiles}" />
-                                <diagnostics:DiagnosticsView x:Name="SettingsWorkspace" Visibility="{Binding ActiveSection, Converter={StaticResource EqToVis}, ConverterParameter=Diagnostics}" />
+                                <controls:DeferredView x:Name="LibraryViewHostSlot" ViewType="{x:Type library:LibraryView}"
+                                                     Active="{Binding ActiveSection, Mode=OneWay, Converter={StaticResource EqToBool}, ConverterParameter=Mods}" />
+                                <controls:DeferredView x:Name="ConflictWorkspaceSlot" ViewType="{x:Type conflicts:ConflictsView}" Active="{Binding ActiveSection, Mode=OneWay, Converter={StaticResource EqToBool}, ConverterParameter=Conflicts}" />
+                                <controls:DeferredView x:Name="ShareWorkspaceSlot" ViewType="{x:Type share:ShareView}" Active="{Binding ActiveSection, Mode=OneWay, Converter={StaticResource EqToBool}, ConverterParameter=Profiles}" />
+                                <controls:DeferredView x:Name="SettingsWorkspaceSlot" ViewType="{x:Type diagnostics:DiagnosticsView}" Active="{Binding ActiveSection, Mode=OneWay, Converter={StaticResource EqToBool}, ConverterParameter=Diagnostics}" />
                             </Grid>
                         </Grid>
 
@@ -245,7 +245,8 @@
                                    Panel.ZIndex="45" />
 
                 <!-- Unified Modal Overlay Host (all 6 modals in Esc priority z-order) -->
-                <shell:ModalHost x:Name="ModalHostView"
+                <controls:DeferredView x:Name="ModalHostViewSlot" ViewType="{x:Type shell:ModalHost}"
+                                 Active="{Binding IsAnyModalOpen}"
                                  Grid.Row="0"
                                  Grid.RowSpan="3"
                                  Panel.ZIndex="50" />
