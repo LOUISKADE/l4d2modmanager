@@ -29,6 +29,52 @@ public sealed class Rc6WorkshopTests : IDisposable
     private WorkshopMetadataClient Client(HttpClient http) => new(Cache, http, ["https://test.invalid"]);
 
     [Theory]
+    [InlineData("", true)]
+    [InlineData("\"result\":1,\"resultcount\":1,", true)]
+    [InlineData("\"result\":\"1\",\"resultcount\":\"1\",", true)]
+    [InlineData("\"result\":2,", false)]
+    [InlineData("\"result\":\"2\",", false)]
+    [InlineData("\"result\":{},", false)]
+    [InlineData("\"resultcount\":0,", false)]
+    [InlineData("\"resultcount\":\"invalid\",", false)]
+    public async Task R06_R08_response_status_and_count_apply_to_details_and_collections(string header, bool valid)
+    {
+        await File.WriteAllTextAsync(Cache, Seed, Token);
+        var wrapper = "{\"response\":{" + header;
+        var body = wrapper + "\"publishedfiledetails\":[{\"publishedfileid\":\"110\",\"result\":\"1\",\"title\":\"fresh\"}]}}";
+        using var http = new HttpClient(new Response(_ => Task.FromResult(body)));
+        var result = await Client(http).FetchAndCacheAsync(["110"], Token);
+        Assert.Equal(valid, result.NetworkSucceeded);
+        Assert.Equal(valid ? 1 : 0, result.UpdatedCount);
+        if (!valid) Assert.Equal(Seed, await File.ReadAllTextAsync(Cache, Token));
+
+        var collection = wrapper + "\"collectiondetails\":[{\"publishedfileid\":\"111\",\"result\":\"1\",\"children\":[{\"publishedfileid\":\"888\"}]}]}}";
+        using var collectionHttp = new HttpClient(new Response(_ => Task.FromResult(collection)));
+        var response = await Client(collectionHttp).FetchCollectionAsync("111", collectionHttp, Token);
+        Assert.Equal(valid, response.Success);
+        if (valid) Assert.Equal("888", Assert.Single(response.ChildWorkshopIds));
+        else Assert.Empty(response.ChildWorkshopIds);
+    }
+
+    [Fact]
+    public async Task R07_a_failed_reader_returns_the_latest_cache_not_its_pre_request_snapshot()
+    {
+        await File.WriteAllTextAsync(Cache, Seed, Token);
+        using var fast = new HttpClient(new Response(_ => Task.FromResult(Batch(Good))));
+        using var slow = new HttpClient(new Response(async token =>
+        {
+            var written = await Client(fast).FetchAndCacheAsync(["110"], token);
+            Assert.Equal(1, written.UpdatedCount);
+            return Batch("""{"publishedfileid":"110","result":1,"title":" ","description":{}}""");
+        }));
+        var rejected = await Client(slow).FetchAndCacheAsync(["110"], Token);
+        Assert.False(rejected.NetworkSucceeded);
+        Assert.Equal(0, rejected.UpdatedCount);
+        Assert.Equal("fresh", rejected.Items["110"].Title);
+        Assert.Equal("fresh", Client(slow).LoadCache()["110"].Title);
+    }
+
+    [Theory]
     [InlineData(false, " ", "\"description\":{}")]
     [InlineData(true, " ", "\"description\":{}")]
     [InlineData(false, "new", "\"description\":{}")]

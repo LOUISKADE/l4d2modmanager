@@ -288,9 +288,13 @@ public sealed class CrashAnalyzer
     private const string Marker = @"\b(?:engine\s+error|host_error|ed_alloc)\b";
     private const RegexOptions MarkerOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex EngineMarker = new(Marker, MarkerOptions);
+    // Restrict numeric counts and suffixes to complete statements. Neither a timestamp
+    // ending in ".0" nor "Host_Error: not found: map.bsp" negates an engine error.
+    private const string StatementEnd = @"\s*(?:$|[.!;,|](?:\s|$))";
     private static readonly Regex NegatedMarker = new(
-        @"\b(?:no|without|zero|0|not(?:\s+an?)?)\s+" + Marker + "|" +
-        Marker + @"(?:\s+|:\s*)(?:none|not\s+(?:detected|found|reported))\b", MarkerOptions);
+        @"\b(?:no|without|zero|not(?:\s+an?)?)\s+" + Marker + "|" +
+        @"^\s*0\s+" + Marker + @"(?:\s+(?:detected|found|reported))?" + StatementEnd + "|" +
+        Marker + @"(?:\s+|:\s*)(?:none|0|not\s+(?:detected|found|reported|present))" + StatementEnd, MarkerOptions);
 
     // Remove only the negated phrase. A separate real error on that line remains evidence.
     private static string Evidence(string line) => NegatedMarker.Replace(line, "");

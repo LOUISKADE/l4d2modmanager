@@ -168,6 +168,16 @@ public sealed class WorkshopMetadataClient
         throw new JsonException($"工坊字段 {key} 不是有效的整数。");
     }
 
+    private static void ValidateResponseHeader(JsonElement response, int actualCount)
+    {
+        // Older responses omit these fields. An explicit failure or inconsistent count
+        // cannot be overridden by an otherwise valid-looking array of records.
+        if (response.TryGetProperty("result", out _) && ReadNonNegativeInteger(response, "result") != 1)
+            throw new JsonException("工坊返回的整体请求状态不是成功。");
+        if (response.TryGetProperty("resultcount", out _) && ReadNonNegativeInteger(response, "resultcount") != actualCount)
+            throw new JsonException("工坊返回的条目总数与实际列表不一致。");
+    }
+
     public Dictionary<string, WorkshopItemMetadata> LoadCache() => ReadCache(forMerge: false);
 
     private Dictionary<string, WorkshopItemMetadata> ReadCache(bool forMerge)
@@ -271,6 +281,7 @@ public sealed class WorkshopMetadataClient
                     && resp.TryGetProperty("publishedfiledetails", out var details)
                     && details.ValueKind == JsonValueKind.Array)
                 {
+                    ValidateResponseHeader(resp, details.GetArrayLength());
                     // Publish cache changes only after the complete response has been validated.
                     var pending = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
                     var received = new HashSet<string>(StringComparer.Ordinal);
@@ -281,8 +292,8 @@ public sealed class WorkshopMetadataClient
                             throw new JsonException("工坊返回了未请求或无编号的条目。");
                         if (!received.Add(wid)) throw new JsonException("工坊返回了重复的条目。");
 
-                        var resultCode = el.TryGetProperty("result", out var resProp) && resProp.TryGetInt32(out var rc) ? rc : 0;
-                        if (resultCode <= 0) throw new JsonException("缺少有效的工坊返回状态。");
+                        var resultCode = ReadNonNegativeInteger(el, "result");
+                        if (resultCode is <= 0 or > int.MaxValue) throw new JsonException("缺少有效的工坊返回状态。");
                         var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
                         var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
                         if (desc is not null && desc.Length > 260)
@@ -363,8 +374,8 @@ public sealed class WorkshopMetadataClient
         if (changes.Count != 0)
             (cache, updated) = await Task.Run(
                 () => MergeCache(cache, changes, cancellationToken), cancellationToken);
-        else if (succeededBatches > 0)
-            cache = LoadCache(); // A blank-only response may overlap another client's successful update.
+        else
+            cache = LoadCache(); // Failed and blank-only responses can both overlap a successful writer.
 
         var networkOk = failedBatches == 0;
         var finalError = networkOk
@@ -449,11 +460,12 @@ public sealed class WorkshopMetadataClient
                 || colls.ValueKind != JsonValueKind.Array || colls.GetArrayLength() != 1)
                 throw new JsonException("工坊没有返回唯一的合集记录。");
 
+            ValidateResponseHeader(resp, colls.GetArrayLength());
             var el = colls[0];
             if (!el.TryGetProperty("publishedfileid", out var owner) ||
                 !string.Equals(owner.GetString(), collectionId, StringComparison.Ordinal))
                 throw new JsonException("工坊返回的合集编号不明确或与请求不一致。");
-            if (!el.TryGetProperty("result", out var rp) || !rp.TryGetInt32(out var code) || code != 1)
+            if (ReadNonNegativeInteger(el, "result") != 1)
             {
                 return new WorkshopCollectionResult
                 {
