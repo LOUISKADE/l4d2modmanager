@@ -52,15 +52,15 @@ public sealed partial class MainViewModel
     public string DownloadMissingLabel => Loc.Pick($"云端下载缺失的 {MissingWorkshopCountInLoadedPack} 个工坊 MOD",
         $"Download {MissingWorkshopCountInLoadedPack} missing mods");
     public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack ||
-        (!_confirmedCurrentPlan && ImportBlockedOrDiffCount > 0 && HasWorkshopPayload());
+        (!_confirmedCurrentPlan && HasWorkshopTargets());
 
-    private bool HasWorkshopPayload() => LoadedManifest?.Items.Any(item =>
-        item.Source == "workshop" && item.Members.Any(member => !string.IsNullOrEmpty(member.Payload))) == true;
+    private bool HasWorkshopTargets() => LoadedManifest?.Items.Any(item =>
+        item.Source == "workshop" && item.Members.Count > 0) == true;
 
     partial void OnImportWorkshopAsLocalProxyChanged(bool value)
     {
         // A proxy maps to another configuration key. Do not reuse the old confirmation.
-        if (!IsBusy && HasWorkshopPayload() && LoadedPackPath is { Length: > 0 } path)
+        if (!IsBusy && HasWorkshopTargets() && LoadedPackPath is { Length: > 0 } path)
             _ = LoadPackForImportAsync(path);
     }
     partial void OnCanCommitImportChanged(bool value) => OnPropertyChanged(nameof(ShowImportActions));
