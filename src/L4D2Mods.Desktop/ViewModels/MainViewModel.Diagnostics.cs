@@ -272,7 +272,7 @@ public sealed partial class MainViewModel
 
     public string LatestCrashCapturedTimeText => LatestCrashReport is null
         ? Loc.Pick("尚未捕获", "Not captured")
-        : LatestCrashReport.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        : LatestCrashReport.CapturedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
     public string LatestCrashRawLogText
     {

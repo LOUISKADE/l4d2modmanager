@@ -18,10 +18,29 @@ public static class ListViewport
     public static readonly DependencyProperty ContentWidthProperty = ContentWidthKey.DependencyProperty;
     public static readonly DependencyProperty HeaderWidthProperty = HeaderWidthKey.DependencyProperty;
 
-    public static bool GetTrack(DependencyObject element) => (bool)element.GetValue(TrackProperty);
-    public static void SetTrack(DependencyObject element, bool value) => element.SetValue(TrackProperty, value);
-    public static double GetContentWidth(DependencyObject element) => (double)element.GetValue(ContentWidthProperty);
-    public static double GetHeaderWidth(DependencyObject element) => (double)element.GetValue(HeaderWidthProperty);
+    public static bool GetTrack(DependencyObject element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return (bool)element.GetValue(TrackProperty);
+    }
+
+    public static void SetTrack(DependencyObject element, bool value)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        element.SetValue(TrackProperty, value);
+    }
+
+    public static double GetContentWidth(DependencyObject element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return (double)element.GetValue(ContentWidthProperty);
+    }
+
+    public static double GetHeaderWidth(DependencyObject element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return (double)element.GetValue(HeaderWidthProperty);
+    }
 
     private static void OnTrackChanged(DependencyObject element, DependencyPropertyChangedEventArgs args)
     {

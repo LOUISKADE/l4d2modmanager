@@ -354,6 +354,7 @@ public sealed class WorkspaceAutoSaveCoordinator
         string? savedExtraNote = null,
         bool english = false)
     {
+        ArgumentNullException.ThrowIfNull(actionDescription);
         if (english)
         {
             var action = actionDescription.TrimEnd('.', ' ') + ". ";
