@@ -1,3 +1,4 @@
+using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +11,7 @@ using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Steam;
 using Microsoft.Win32.SafeHandles;
+using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Optimization;
 
@@ -336,6 +338,13 @@ public sealed class LocalStagingService
                     if (alreadyExists != (expected is not null) || (alreadyExists && !IsOwned(stagedVpk, tracked!)))
                         throw new IOException($"本地代理已改变，保留 {stagedFileName}。");
                     var stamp = transaction.Stage(stagedVpk, temp => linkKind = CreateLink(sourceVpk, temp, installation, recordCount), expected);
+                    // A detached proxy can be the last good copy. Verify the actual staged
+                    // bytes, then let the transaction recheck its stamp during promotion.
+                    if (alreadyExists)
+                    {
+                        using var candidate = new WorkshopOriginals();
+                        candidate.VerifyAndHold(sourceVpk, stamp.Digest);
+                    }
                     identity = stamp.Identity;
                     copyDigest = stamp.Digest;
                     if (alreadyExists) updated++;
@@ -428,6 +437,8 @@ public sealed class LocalStagingService
         }
     }
 
+    internal Action<LibraryStep>? RestoreCheckpoint { get; init; }
+
     public LocalStagingOperationResult DisableAndRestore(
         GameInstallation installation,
         bool requireGameStopped = true)
@@ -467,6 +478,7 @@ public sealed class LocalStagingService
         if (manifestError is not null)
             return new LocalStagingOperationResult { Success = false, Error = manifestError };
 
+        using var originals = new WorkshopOriginals();
         var desiredChanges = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var filesToDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -474,10 +486,14 @@ public sealed class LocalStagingService
         {
             var stagedVpk = Path.Combine(installation.AddonsRoot, rec.StagedFileName);
             var stagedJpg = Path.Combine(installation.AddonsRoot, $"{StagedFilePrefix}{rec.WorkshopId}.jpg");
-            if (!File.Exists(Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk"))
-                && File.Exists(stagedVpk))
-                return new LocalStagingOperationResult { Success = false,
-                    Error = $"工坊原件 {rec.WorkshopId}.vpk 缺失，已保留代理和配置。请先恢复原件。" };
+            try
+            {
+                originals.VerifyAndHold(Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk"));
+            }
+            catch (IOException ex)
+            {
+                return new LocalStagingOperationResult { Success = false, Error = ex.Message };
+            }
             if (File.Exists(stagedVpk) && !IsOwned(stagedVpk, rec))
                 return new LocalStagingOperationResult { Success = false,
                     Error = $"代理 {rec.StagedFileName} 已被替换，保留文件和配置。" };
@@ -488,7 +504,7 @@ public sealed class LocalStagingService
                 desiredChanges[rec.StagedFileName] = false;
             }
 
-            if (wasEnabled && File.Exists(Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk")))
+            if (wasEnabled)
             {
                 desiredChanges[rec.SourceRelativeKey] = true;
             }
@@ -522,7 +538,8 @@ public sealed class LocalStagingService
             transaction.Remove(path, manifestStamp);
             var addedRows = manifest.Where(r => !string.IsNullOrEmpty(r.InsertedConfigLine))
                 .ToDictionary(r => r.StagedFileName, r => r.InsertedConfigLine!, StringComparer.OrdinalIgnoreCase);
-            transaction.Commit(new AddonListEditor().ComputeManagedRestore(config, desiredChanges, addedRows));
+            transaction.Commit(new AddonListEditor().ComputeManagedRestore(config, desiredChanges, addedRows),
+                checkpoint: RestoreCheckpoint);
 
             return new LocalStagingOperationResult
             {
@@ -538,6 +555,51 @@ public sealed class LocalStagingService
                 Success = false,
                 Error = $"{ex.GetType().Name}: {ex.Message}",
             };
+        }
+    }
+
+    // Protect the original path against writes and replacement until the entire transaction
+    // finishes. Reading the directory alone would accept a truncated or damaged payload.
+    private sealed class WorkshopOriginals : IDisposable
+    {
+        private readonly List<FileStream> _held = [];
+
+        public void VerifyAndHold(string path, string? expectedDigest = null)
+        {
+            try
+            {
+                if ((File.GetAttributes(Path.GetDirectoryName(path)!) & FileAttributes.ReparsePoint) != 0 ||
+                    (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("不支持重定向的工坊路径。");
+                var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                _held.Add(file);
+                if (expectedDigest is not null && Convert.ToHexString(SHA256.HashData(file)) != expectedDigest)
+                    throw new IOException("同步期间原件已变化。");
+                using var package = Package.Open(path, StringComparison.OrdinalIgnoreCase);
+                if (package.Entries is null || !package.Entries.Values.Any(group => group.Count > 0))
+                    throw new InvalidDataException("VPK 中没有资源。");
+                var crc = new Crc32();
+                foreach (var entry in package.Entries.Values.SelectMany(group => group))
+                {
+                    // Local staging maps a single <id>.vpk, never a set of external chunks.
+                    if (entry.ArchiveIndex != 0x7FFF)
+                        throw new InvalidDataException("无法单独核实分卷资源。");
+                    using var payload = package.OpenEntryStream(entry);
+                    crc.Reset();
+                    crc.Append(payload);
+                    if (payload.Position != entry.TotalLength || crc.GetCurrentHashAsUInt32() != entry.CRC32)
+                        throw new InvalidDataException("资源长度或校验值不匹配。");
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                throw new IOException($"工坊原件 {Path.GetFileName(path)} 缺失、被占用或无法完整读取。已保留代理和配置，请先核实原件。", ex);
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var file in _held) file.Dispose();
         }
     }
 

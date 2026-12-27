@@ -1,0 +1,107 @@
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
+using L4D2Mods.Infrastructure.Vpk;
+using Xunit;
+
+namespace L4D2Mods.Tests;
+
+public sealed class Rc6WorkshopOriginalTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("rc6-proxy-");
+    private readonly GameInstallation _game;
+    private string Original => Path.Combine(_game.WorkshopAddonsRoot, "913.vpk");
+    private string Proxy => Path.Combine(_game.AddonsRoot, "_lm_913.vpk");
+
+    public Rc6WorkshopOriginalTests()
+    {
+        _game = new GameInstallation
+        {
+            SteamLibraryRoot = _root.FullName, InstallRoot = _root.FullName, InstallDirectoryName = "fixture",
+            GameDataRoot = Path.Combine(_root.FullName, "left4dead2"), ManifestValid = true, IsUsable = true,
+        };
+        Directory.CreateDirectory(_game.WorkshopAddonsRoot);
+        File.WriteAllText(_game.AddonListPath, "\"AddonList\"\n{\n\"workshop\\912.vpk\" \"1\"\n\"workshop\\913.vpk\" \"1\"\n}\n");
+        WritePackage(Original, "original");
+        WritePackage(Path.Combine(_game.WorkshopAddonsRoot, "912.vpk"), "other");
+    }
+
+    private static void WritePackage(string path, string text) => VpkPatchWriter.WriteVpk1(path,
+        new Dictionary<string, byte[]> { ["sound/a.wav"] = System.Text.Encoding.UTF8.GetBytes(text) });
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    [InlineData("html")]
+    [InlineData("bad-tree")]
+    [InlineData("bad-data")]
+    [InlineData("locked")]
+    [InlineData("copy")]
+    public void R01_restore_requires_every_original_and_preserves_the_last_good_copy(string failure)
+    {
+        var service = failure == "copy"
+            ? new LocalStagingService(_root.FullName) { TryLink = (_, _) => false }
+            : new LocalStagingService(_root.FullName);
+        var valid = File.ReadAllBytes(Original);
+        Assert.True(service.EnableAndSync(_game, false).Success);
+        var config = File.ReadAllBytes(_game.AddonListPath);
+        var manifestPath = service.ResolveManifestPath(_game);
+        var manifest = File.ReadAllBytes(manifestPath);
+        File.Delete(Original); // unlink before writing the placeholder to avoid truncating the proxy
+        if (failure != "missing")
+        {
+            var corrupt = valid.ToArray();
+            corrupt[^1] ^= 1;
+            File.WriteAllBytes(Original, failure switch
+            {
+                "empty" or "copy" => [], "html" => "<html>waiting</html>"u8.ToArray(),
+                "bad-tree" => valid[..12], "bad-data" => corrupt, _ => valid,
+            });
+        }
+        using (var hold = failure == "locked" ? File.Open(Original, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            var result = service.DisableAndRestore(_game, false);
+            Assert.False(result.Success);
+            Assert.Equal(0, result.RestoredCount);
+            Assert.Contains("913.vpk", result.Error, StringComparison.Ordinal);
+            if (failure == "bad-data") Assert.False(service.EnableAndSync(_game, false).Success);
+        }
+        Assert.Equal(valid, File.ReadAllBytes(Proxy));
+        Assert.True(File.Exists(Path.Combine(_game.AddonsRoot, "_lm_912.vpk")));
+        Assert.Equal(config, File.ReadAllBytes(_game.AddonListPath));
+        Assert.Equal(manifest, File.ReadAllBytes(manifestPath));
+        File.Delete(Original);
+        WritePackage(Original, "new valid revision");
+        var retry = service.DisableAndRestore(_game, false);
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(2, retry.RestoredCount);
+        Assert.False(File.Exists(Proxy));
+        Assert.True(new AddonListReader().Read(_game.AddonListPath).Find(@"workshop\913.vpk")?.Enabled);
+    }
+
+    [Fact]
+    public void R01_the_verified_replacement_cannot_be_swapped_during_commit()
+    {
+        bool attempted = false;
+        var service = new LocalStagingService(_root.FullName)
+        {
+            RestoreCheckpoint = stage =>
+            {
+                if (stage != LibraryStep.FilesPlaced) return;
+                attempted = true;
+                Assert.Throws<IOException>(() => File.Delete(Original));
+            },
+        };
+        Assert.True(service.EnableAndSync(_game, false).Success);
+        File.Delete(Original);
+        WritePackage(Original, "replacement");
+        var valid = File.ReadAllBytes(Original);
+        var result = service.DisableAndRestore(_game, false);
+        Assert.True(result.Success, result.Error);
+        Assert.True(attempted);
+        Assert.Equal(valid, File.ReadAllBytes(Original));
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+}
