@@ -266,7 +266,7 @@ public sealed class WorkspaceAutoSaveCoordinator
         return SaveForInstallation(CurrentInstallRoot, snapshot, explicitUserAction);
     }
 
-    public WorkspaceSaveResult ImportLegacyToCurrent(bool overwriteExisting = false)
+    public WorkspaceSaveResult ImportLegacyToCurrent(WorkspaceMigrationReview? confirmedReview = null)
     {
         if (string.IsNullOrEmpty(CurrentInstallRoot))
         {
@@ -277,7 +277,10 @@ public sealed class WorkspaceAutoSaveCoordinator
             };
         }
 
-        var result = _store.MigrateLegacyToInstallation(CurrentInstallRoot, overwriteExisting);
+        var result = _store.MigrateLegacyToInstallation(CurrentInstallRoot,
+            overwriteExisting: confirmedReview is not null, confirmedReview: confirmedReview);
+        // An unanswered prompt is not a failed workspace save. Cancel must preserve autosave.
+        if (confirmedReview is null && result.MigrationReview is not null) return result;
         if (result.Succeeded)
         {
             if (result.NewBaseline is not null)

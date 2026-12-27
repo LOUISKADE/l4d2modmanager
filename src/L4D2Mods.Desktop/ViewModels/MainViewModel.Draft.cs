@@ -243,8 +243,9 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var result = _workspaceAutoSave.ImportLegacyToCurrent(overwriteExisting: false);
-        if (result.Status == WorkspaceSaveStatus.ConcurrencyConflict)
+        if (IsBusy) return;
+        var result = _workspaceAutoSave.ImportLegacyToCurrent();
+        if (result is { Status: WorkspaceSaveStatus.ConcurrencyConflict, MigrationReview: { } review, CurrentOnDisk: { } current })
         {
             var installation = _installation;
             var digest = _lastObservedDraftDigest;
@@ -253,6 +254,9 @@ public sealed partial class MainViewModel
                 Title = Loc.Pick("确认覆盖导入旧版草稿", "Replace the current draft?"),
                 Message = Loc.Pick("当前目录已有独立草稿。导入旧版全局草稿将替换本目录的工作区进度。\n旧版文件的备份后缀为 .v1.legacy.bak。",
                     "This folder already has a draft. Importing the legacy draft will replace the current workspace progress.\nThe legacy backup has the suffix .v1.legacy.bak."),
+                DetailText = Loc.Pick(
+                    $"将替换版本 {review.TargetRevision}，含 {current.DraftOverrides.Count} 项草稿、{current.IgnoredConflictKeys.Count} 项已忽略冲突、{current.WhitelistedNonVpkKeys.Count} 项白名单、{current.ManualCampaignFamilyGroups.Count} 组手动分组。",
+                    $"Replacing revision {review.TargetRevision} with {current.DraftOverrides.Count} draft edits, {current.IgnoredConflictKeys.Count} ignored conflicts, {current.WhitelistedNonVpkKeys.Count} whitelist entries and {current.ManualCampaignFamilyGroups.Count} manual groups."),
                 PrimaryButtonText = Loc.Pick("覆盖导入", "Replace and import"),
                 CancelButtonText = Loc.Pick("取消", "Cancel"),
                 Tone = Tone.Pending,
@@ -269,7 +273,14 @@ public sealed partial class MainViewModel
                 ShowLocalizedToast("目录或草稿已变化，请重新确认导入。", "The folder or draft changed. Review it before importing again.", "warning");
                 return;
             }
-            result = _workspaceAutoSave.ImportLegacyToCurrent(overwriteExisting: true);
+            result = _workspaceAutoSave.ImportLegacyToCurrent(review);
+            if (result.Status == WorkspaceSaveStatus.ConcurrencyConflict)
+            {
+                RefreshWorkspacePersistenceProperties();
+                ShowLocalizedToast("另一窗口更改了工作区或旧稿。未导入，请刷新并重新确认。",
+                    "The workspace or legacy draft changed. Nothing was imported. Reload and review it again.", "warning");
+                return;
+            }
         }
 
         RefreshWorkspacePersistenceProperties();

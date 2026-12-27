@@ -527,6 +527,10 @@
                                         <Setter Property="Data" Value="{StaticResource Icon.Check}" />
                                         <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Ok.Fg}" />
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ConflictEmptyStateTone}" Value="{x:Static vm:Tone.Neutral}">
+                                                <Setter Property="Data" Value="{StaticResource Icon.Info}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding ConflictEmptyStateTone}" Value="{x:Static vm:Tone.Pending}">
                                                 <Setter Property="Data" Value="{StaticResource Icon.Warning}" />
                                                 <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />
@@ -570,6 +574,10 @@
                                 <Setter Property="Data" Value="{StaticResource Icon.Check}" />
                                 <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Ok.Fg}" />
                                 <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ConflictEmptyStateTone}" Value="{x:Static vm:Tone.Neutral}">
+                                        <Setter Property="Data" Value="{StaticResource Icon.Info}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding ConflictEmptyStateTone}" Value="{x:Static vm:Tone.Pending}">
                                         <Setter Property="Data" Value="{StaticResource Icon.Warning}" />
                                         <Setter Property="Foreground" Value="{DynamicResource Brush.Signal.Pending.Fg}" />

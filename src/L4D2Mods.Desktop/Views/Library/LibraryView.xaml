@@ -383,13 +383,22 @@
 
                     <!-- Table Column Header -->
                     <Border Grid.Row="0" Visibility="{Binding IsShortWindow, Converter={StaticResource InvBoolToVis}}"
-                            Width="{Binding ElementName=ModListBox, Path=(behaviors:ListViewport.HeaderWidth)}"
-                            HorizontalAlignment="Left"
                             MinHeight="30"
                             Background="{DynamicResource Brush.Surface.Sunken}"
                             BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                             BorderThickness="{DynamicResource Dpi.Hairline.Bottom}"
                             Padding="12,5">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <!-- A collapsed list cannot report viewport changes. Let the grid size the empty header. -->
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasFilteredMods}" Value="True">
+                                        <Setter Property="Width" Value="{Binding ElementName=ModListBox, Path=(behaviors:ListViewport.HeaderWidth)}" />
+                                        <Setter Property="HorizontalAlignment" Value="Left" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="48" />

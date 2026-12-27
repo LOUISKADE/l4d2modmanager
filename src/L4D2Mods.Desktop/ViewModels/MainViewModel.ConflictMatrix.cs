@@ -334,8 +334,8 @@ public sealed partial class MainViewModel
 
         var keyToKeep = preferredSubjectKey ?? SelectedConflictSubject?.Key;
         SelectedConflictSubject = (keyToKeep is not null ? FilteredConflictSubjects.FirstOrDefault(s => s.Key == keyToKeep) : null)
-                                  ?? FilteredConflictSubjects.FirstOrDefault()
-                                  ?? (keyToKeep is not null ? ConflictSubjects.FirstOrDefault(s => s.Key == keyToKeep) : null);
+                                  ?? FilteredConflictSubjects.FirstOrDefault();
+        RefreshConflictBannerPresentation();
         OnPropertyChanged(nameof(IsSelectedSubjectAllIgnored));
         OnPropertyChanged(nameof(SelectedSubjectIgnoreButtonText));
     }

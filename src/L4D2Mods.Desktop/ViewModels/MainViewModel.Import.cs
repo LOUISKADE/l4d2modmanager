@@ -26,6 +26,7 @@ public sealed partial class MainViewModel
     private string? _verifiedLoadedPackSha256;
     private ImportPlan? _verifiedImportPlan;
     private DiskSpaceEstimate? _previewSpace;
+    private UiMessage? _inspectionFailure;
     private bool _confirmedCurrentPlan;
     private ModPackManifest? LoadedManifest => _verifiedImportPlan?.Manifest;
 
@@ -88,7 +89,11 @@ public sealed partial class MainViewModel
     }
 
     partial void OnImportBlockedOrDiffCountChanged(int value) => OnPropertyChanged(nameof(LoadedPackHeaderTone));
-    partial void OnLoadedPackInspectionFailedChanged(bool value) => OnPropertyChanged(nameof(LoadedPackHeaderTone));
+    partial void OnLoadedPackInspectionFailedChanged(bool value)
+    {
+        if (!value) _inspectionFailure = null;
+        OnPropertyChanged(nameof(LoadedPackHeaderTone));
+    }
 
     partial void OnHasLoadedPackSpaceWarningChanged(bool value)
     {
@@ -181,13 +186,15 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("校验并预览联机包");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "请先定位并刷新 Left 4 Dead 2 安装目录后再导入。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "请先定位并刷新 Left 4 Dead 2 安装目录后再导入。",
+                "Select the game folder and refresh the library before importing.", "warning");
             return;
         }
 
         if (IsBusy)
         {
-            ShowToast("当前有扫描/下载/写入操作正在进行，请稍候再导入联机包。", "warning");
+            ShowLocalizedToast("当前有扫描、下载或写入操作正在进行，请稍候再导入联机包。",
+                "Wait for the current scan, download or write to finish before importing.", "warning");
             return;
         }
 
@@ -232,8 +239,10 @@ public sealed partial class MainViewModel
                 CanCommitImport = false;
                 LoadedPackInspectionFailed = true;
                 var errs = string.Join("；", inspection.Issues.Where(i => i.Severity == "error").Select(i => i.Message));
-                LoadedPackSummary = $"安全校验未通过：{errs}";
-                ShowToast($"联机包校验失败：{errs}", "error");
+                _inspectionFailure = new UiMessage($"安全校验未通过：{errs}",
+                    "Pack validation failed. Check the file and review the diagnostic log before retrying.");
+                LoadedPackSummary = _inspectionFailure.Value.Text;
+                ShowOperationError("联机包校验失败", "Pack validation failed.", errs);
                 return;
             }
 
@@ -288,7 +297,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"读取联机包失败：{ex.Message}", "error");
+            ShowOperationError("读取联机包失败", "Could not read the pack.", ex.Message);
         }
         finally
         {
@@ -303,6 +312,11 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ImportUnverifiedBadgeText));
         foreach (var item in ImportItems) item.RefreshLabels();
         NotifySubscriptionState();
+        if (LoadedPackInspectionFailed && _inspectionFailure is { } failure)
+        {
+            LoadedPackSummary = failure.Text;
+            return;
+        }
         if (_verifiedImportPlan is not { Manifest: { } manifest } plan || _previewSpace is null) return;
         var rules = manifest.OverrideRules?.Count ?? 0;
         var order = manifest.LoadOrder is { Count: > 1 };

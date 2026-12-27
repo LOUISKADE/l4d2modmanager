@@ -1024,7 +1024,8 @@ public sealed class DesktopBatchACoordinatorTests : IDisposable
             };
         }
 
-        public WorkspaceSaveResult MigrateLegacyToInstallation(string installRoot, bool overwriteExisting = false, TimeSpan? lockTimeout = null) =>
+        public WorkspaceSaveResult MigrateLegacyToInstallation(string installRoot, bool overwriteExisting = false,
+            TimeSpan? lockTimeout = null, WorkspaceMigrationReview? confirmedReview = null) =>
             new() { Status = WorkspaceSaveStatus.Saved };
 
         public WorkspaceSaveResult DismissLegacyState(TimeSpan? lockTimeout = null) =>

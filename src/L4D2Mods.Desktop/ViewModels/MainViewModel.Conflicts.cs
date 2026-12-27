@@ -43,9 +43,9 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _conflictReportBannerText = string.Empty;
     [ObservableProperty] private Tone _conflictReportBannerTone = Tone.Neutral;
 
-    [ObservableProperty] private string _conflictEmptyStateText = "当前没有待处理的资源冲突，或请在左侧选择一条冲突";
-    [ObservableProperty] private string _conflictEmptyStateGlyph = "OK";
-    [ObservableProperty] private Tone _conflictEmptyStateTone = Tone.Ok;
+    [ObservableProperty] private string _conflictEmptyStateText = Loc.Pick("请先检查冲突。", "Check for conflicts first.");
+    [ObservableProperty] private string _conflictEmptyStateGlyph = "INFO";
+    [ObservableProperty] private Tone _conflictEmptyStateTone = Tone.Neutral;
 
     [ObservableProperty] private string _conflictSearchText = string.Empty;
     [ObservableProperty] private bool _isOverrideConfirmOpen;
@@ -252,29 +252,42 @@ public sealed partial class MainViewModel
             ? Tone.Pending
             : (_previewCoordinator.IsDraftPreviewActive ? Tone.Patched : Tone.Neutral);
 
-        ConflictEmptyStateText = presentation.EmptyStateText;
+        var active = _previewCoordinator.ActiveReport;
+        var skipped = _previewCoordinator.UncheckedModCount;
         if (Loc.IsEnglish)
         {
-            var active = _previewCoordinator.ActiveReport;
-            var skipped = _previewCoordinator.UncheckedModCount;
-            (ConflictReportBannerText, ConflictEmptyStateText) = active switch
+            ConflictReportBannerText = active switch
             {
-                null => ("", "Select a conflict to review its sources."),
-                { IsStale: true } => ("Draft changed. Check conflicts again before relying on this preview." +
+                null => "",
+                { IsStale: true } => "Draft changed. Check conflicts again before relying on this preview." +
                     (skipped == 0 ? "" : $" Previously unchecked mods — {skipped}."),
-                    "The preview is out of date. Check the current draft again."),
-                _ when skipped > 0 => ($"{(IsDraftConflictPreview ? "Draft" : "Saved settings")} · Checked {active.Report.AnalyzedMods} of {active.Report.EnabledMods} mods. Skipped {skipped}.",
-                    $"Cannot rule out conflicts. Check the {skipped} unreadable mods for missing files or parts."),
-                _ when IsDraftConflictPreview => ($"Draft preview · Checked {active.Report.AnalyzedMods} mods. No settings changed.",
-                    "No unresolved conflicts found in this draft."),
-                _ => ($"Saved settings · Checked {active.Report.AnalyzedMods} mods.",
-                    "No pending conflicts here. Select a conflict to see its sources."),
+                _ when skipped > 0 => $"{(IsDraftConflictPreview ? "Draft" : "Saved settings")} · Checked {active.Report.AnalyzedMods} of {active.Report.EnabledMods} mods. Skipped {skipped}.",
+                _ when IsDraftConflictPreview => $"Draft preview · Checked {active.Report.AnalyzedMods} mods. No settings changed.",
+                _ => $"Saved settings · Checked {active.Report.AnalyzedMods} mods.",
             };
         }
-        ConflictEmptyStateGlyph = presentation.EmptyStateGlyph;
-        ConflictEmptyStateTone = presentation.IsStaleDraftPreview || _previewCoordinator.UncheckedModCount > 0
-            ? Tone.Pending
-            : Tone.Ok;
+
+        // The search and bucket affect the matrix only. Never infer a clean report from an empty list.
+        (ConflictEmptyStateText, ConflictEmptyStateTone) = active switch
+        {
+            null => (Loc.Pick("请先检查冲突。", "Check for conflicts first."), Tone.Neutral),
+            _ when presentation.IsStaleDraftPreview => (Loc.Pick(presentation.EmptyStateText,
+                "The preview is out of date. Check the current draft again."), Tone.Pending),
+            _ when skipped > 0 => (Loc.Pick(presentation.EmptyStateText,
+                $"Cannot rule out conflicts. Check the {skipped} unreadable mods for missing files or parts."), Tone.Pending),
+            _ when HasFilteredConflictSubjects => (Loc.Pick("请选择一项冲突查看来源。",
+                "Select a conflict to review its sources."), Tone.Neutral),
+            _ when !string.IsNullOrWhiteSpace(ConflictSearchText) => (Loc.Pick(
+                $"当前分栏没有匹配的冲突。清除搜索可查看全部结果。报告中有 {ConflictPathCount} 条待处理路径。",
+                $"No matching conflicts in this tab. Clear the search to review results. Open paths in the full report — {ConflictPathCount}."), Tone.Neutral),
+            _ when HasOpenConflicts || ConflictSubjectFilter != "Open" => (Loc.Pick(
+                $"当前分栏没有条目。报告中有 {ConflictPathCount} 条待处理路径。",
+                $"No targets in this tab. Open paths in the full report — {ConflictPathCount}."), Tone.Neutral),
+            _ when IsDraftConflictPreview => (Loc.Pick(presentation.EmptyStateText,
+                "No unresolved conflicts found in this draft."), Tone.Ok),
+            _ => (Loc.Pick("当前磁盘配置没有待处理的冲突。", "No pending conflicts in the saved settings."), Tone.Ok),
+        };
+        ConflictEmptyStateGlyph = ConflictEmptyStateTone switch { Tone.Ok => "OK", Tone.Pending => "WARN", _ => "INFO" };
     }
 
     private IReadOnlyList<OverrideRuleRecord> RefreshMissingOverrideSourceStatus()
@@ -387,7 +400,6 @@ public sealed partial class MainViewModel
                 mod.UpdateConflicts(paths);
             }
 
-            RefreshConflictBannerPresentation();
             _conflictSearchDebouncer.CancelPending();
             ApplyConflictFilter();
 

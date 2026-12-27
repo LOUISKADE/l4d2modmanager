@@ -658,24 +658,24 @@ public sealed partial class MainViewModel : ObservableObject
             else if (workspaceLoad.IsAllCorrupted)
             {
                 DiagnosticLogs.Add($"[workspace] {workspaceLoad.ErrorMessage}");
-                ShowToast(Loc.Pick($"工作区进度文件及所有备份均无法解析（{workspaceLoad.ErrorMessage}），已保留原文件未覆盖。",
-                    "Could not read the workspace or its backups. Original files were kept."), "error");
+                ShowLocalizedToast($"工作区进度文件及所有备份均无法解析（{workspaceLoad.ErrorMessage}），已保留原文件未覆盖。",
+                    "Could not read the workspace or its backups. Original files were kept.", "error");
             }
             else if (workspaceLoad.IsRecovered)
             {
-                var srcName = Path.GetFileName(workspaceLoad.SourcePath ?? Loc.Pick("备份", "backup"));
-                ShowToast(Loc.Pick($"工作区主文件异常，已自动从备份「{srcName}」恢复（{restoredDraftCount} 项草稿 / {_ignoredConflictKeys.Count} 项已忽略冲突）。",
-                    $"Restored workspace from {srcName}. Draft changes {restoredDraftCount} · Ignored conflicts {_ignoredConflictKeys.Count}."), "warning");
+                var srcName = Path.GetFileName(workspaceLoad.SourcePath);
+                ShowLocalizedToast($"工作区主文件异常，已自动从备份「{srcName ?? "备份"}」恢复（{restoredDraftCount} 项草稿 / {_ignoredConflictKeys.Count} 项已忽略冲突）。",
+                    $"Restored workspace from {srcName ?? "backup"}. Draft changes {restoredDraftCount} · Ignored conflicts {_ignoredConflictKeys.Count}.", "warning");
             }
             else if (workspaceLoad.HasUnassignedLegacyState)
             {
-                ShowToast(Loc.Pick("检测到旧版全局草稿，因存在多个安装目录，未自动套用。可在底部导入旧版草稿。",
-                    "Multiple game folders detected. To use the earlier draft here, import it manually."), "info");
+                ShowLocalizedToast("检测到旧版全局草稿，未自动套用。可在底部导入旧版草稿。",
+                    "An earlier draft was found. To use it in this game folder, import it manually.", "info");
             }
             else if (restoredDraftCount > 0)
             {
-                ShowToast(Loc.Pick($"已自动恢复当前目录上次未提交的 {restoredDraftCount} 项修改草稿。",
-                    $"Restored {restoredDraftCount} draft changes for this game folder."), "info");
+                ShowLocalizedToast($"已自动恢复当前目录上次未提交的 {restoredDraftCount} 项修改草稿。",
+                    $"Restored {restoredDraftCount} draft changes for this game folder.", "info");
             }
 
             SelectedMod = FilteredMods.FirstOrDefault(m => m.StableKey == prevSelectedKey)
@@ -840,6 +840,7 @@ public sealed partial class MainViewModel : ObservableObject
             LastImportReceipt = null;
             IsLaunchPending = false;
             LoadedPackPath = null;
+            LoadedPackInspectionFailed = false;
             LoadedPackSummary = null;
             LoadedPackSpaceSummary = null;
             HasLoadedPackSpaceWarning = false;

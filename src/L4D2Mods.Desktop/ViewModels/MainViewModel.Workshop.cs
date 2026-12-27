@@ -394,6 +394,7 @@ public sealed partial class MainViewModel
         var succeeded = 0;
         var unverified = 0;
         var failed = new List<string>();
+        ActionFeedback? result = null;
 
         try
         {
@@ -405,14 +406,14 @@ public sealed partial class MainViewModel
                 if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
                 {
                     // 再尝试刷一次最新元数据拿直链
-                    var fresh = await _workshopClient.FetchAndCacheAsync(new[] { item.WorkshopId }, ct);
+                    var fresh = await _fetchWorkshopMetadata([item.WorkshopId], ct);
                     fresh.Items.TryGetValue(item.WorkshopId, out var freshMeta);
                     item.Metadata = freshMeta;
                 }
 
                 if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
                 {
-                    failed.Add($"{item.Title}（无官方 CDN 直链）");
+                    failed.Add($"#{item.WorkshopId} {item.Title}（无官方 CDN 直链 / No official CDN link）");
                     continue;
                 }
 
@@ -448,15 +449,11 @@ public sealed partial class MainViewModel
                     var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
                         ? (est.InsufficientSpaceMessage ?? res.Error)
                         : res.Error;
-                    failed.Add($"{item.Title}（{detail}）");
+                    failed.Add($"#{item.WorkshopId} {item.Title}（{detail}）");
                 }
             }
 
-            var feedback = SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(succeeded, unverified, failed);
-            if (failed.Count > 0) DiagnosticLogs.Add($"[prefetch] {feedback.Message}");
-            ShowLocalizedToast(feedback.Message,
-                $"Installed {succeeded} · Unverified {unverified} · Failed {failed.Count}." +
-                (failed.Count > 0 ? " See the diagnostic log." : ""), feedback.Severity);
+            result = SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(succeeded, unverified, failed);
         }
         catch (OperationCanceledException)
         {
@@ -479,6 +476,15 @@ public sealed partial class MainViewModel
         if (succeeded > 0)
         {
             await LoadAndIndexAsync(installation.InstallRoot);
+        }
+
+        // A scan clears DiagnosticLogs. Publish the receipt only after it has completed.
+        foreach (var detail in failed) DiagnosticLogs.Add($"[prefetch] {detail}");
+        if (result is not null && (failed.Count > 0 || HasTrustedSnapshot))
+        {
+            ShowLocalizedToast(result.Message,
+                $"Installed {succeeded} · Unverified {unverified} · Failed {failed.Count}." +
+                (failed.Count > 0 ? " See the diagnostic log." : ""), result.Severity);
         }
     }
 
@@ -538,7 +544,7 @@ public sealed partial class MainViewModel
         try
         {
             var ct = _prefetchCts.Token;
-            var sync = await _workshopClient.FetchAndCacheAsync(missingIds, ct);
+            var sync = await _fetchWorkshopMetadata(missingIds, ct);
             var manifestByWid = LoadedManifest?.Items
                 .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
                 .GroupBy(m => m.WorkshopId!, StringComparer.Ordinal)
@@ -559,7 +565,9 @@ public sealed partial class MainViewModel
                 if (!sync.Items.TryGetValue(id, out var meta) || string.IsNullOrWhiteSpace(meta.FileUrl))
                 {
                     fail++;
-                    failedNames.Add(id);
+                    failedNames.Add(meta is null
+                        ? $"#{id}（未获取工坊信息 / Workshop metadata unavailable）"
+                        : $"#{id}（无官方 CDN 直链 / No official CDN link）");
                     continue;
                 }
 
@@ -603,7 +611,7 @@ public sealed partial class MainViewModel
                 else if (res.VersionMismatch)
                 {
                     mismatched++;
-                    failedNames.Add($"{(string.IsNullOrWhiteSpace(meta.Title) ? id : meta.Title)}(版本差异未采用)");
+                    failedNames.Add($"#{id} {meta.Title}（版本差异未采用 / Version mismatch）");
                 }
                 else
                 {
@@ -611,7 +619,7 @@ public sealed partial class MainViewModel
                     var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
                         ? (est.InsufficientSpaceMessage ?? res.Error)
                         : res.Error;
-                    failedNames.Add($"{(string.IsNullOrWhiteSpace(meta.Title) ? id : meta.Title)}({detail})");
+                    failedNames.Add($"#{id} {meta.Title}（{detail}）");
                 }
             }
 
@@ -623,11 +631,6 @@ public sealed partial class MainViewModel
                 mismatched,
                 fail,
                 failedNames);
-            if (failedNames.Count > 0) DiagnosticLogs.Add($"[prefetch] {packPrefetchFeedback.Message}");
-            ShowLocalizedToast(packPrefetchFeedback.Message,
-                $"Downloaded {ok} · Settings applied {configApplied} · Unverified {unverified} · Version conflicts {mismatched} · Failed {fail}." +
-                (failedNames.Count > 0 ? " See the diagnostic log." : ""), packPrefetchFeedback.Severity);
-
             IsPrefetching = false;
             EndBusy(ref lease);
             var reloadPackPath = LoadedPackPath;
@@ -635,6 +638,15 @@ public sealed partial class MainViewModel
             if (!string.IsNullOrWhiteSpace(reloadPackPath) && File.Exists(reloadPackPath))
             {
                 await LoadPackForImportAsync(reloadPackPath);
+            }
+
+            // Do not replace a failure with the refreshed preview, or truncate the log to the first two items.
+            foreach (var detail in failedNames) DiagnosticLogs.Add($"[prefetch] {detail}");
+            if (failedNames.Count > 0 || (HasTrustedSnapshot && !LoadedPackInspectionFailed))
+            {
+                ShowLocalizedToast(packPrefetchFeedback.Message,
+                    $"Downloaded {ok} · Settings applied {configApplied} · Unverified {unverified} · Version conflicts {mismatched} · Failed {fail}." +
+                    (failedNames.Count > 0 ? " See the diagnostic log." : ""), packPrefetchFeedback.Severity);
             }
         }
         catch (OperationCanceledException)

@@ -117,8 +117,18 @@ public enum WorkspaceSaveMode
     ThreeWayMerge = 1,
 }
 
+/// <summary>Both sides of an explicit legacy replacement, captured before showing the prompt.</summary>
+public sealed record WorkspaceMigrationReview(
+    string InstallRoot,
+    long TargetRevision,
+    string TargetDigest,
+    long LegacyRevision,
+    string LegacyDigest);
+
 public sealed record WorkspaceSaveResult
 {
+    public WorkspaceMigrationReview? MigrationReview { get; init; }
+
     public required WorkspaceSaveStatus Status { get; init; }
 
     public bool Succeeded => Status is WorkspaceSaveStatus.Saved or WorkspaceSaveStatus.MergedAndSaved;
@@ -171,7 +181,8 @@ public interface IWorkspaceStateStore
     WorkspaceSaveResult MigrateLegacyToInstallation(
         string installRoot,
         bool overwriteExisting = false,
-        TimeSpan? lockTimeout = null);
+        TimeSpan? lockTimeout = null,
+        WorkspaceMigrationReview? confirmedReview = null);
 
     WorkspaceSaveResult DismissLegacyState(TimeSpan? lockTimeout = null);
 }
@@ -705,12 +716,13 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
 
     /// <summary>
     /// 显式将旧版 v1 全局工作区数据迁移/导入到指定安装目录（写前保留 <c>.v1.legacy.bak</c> 永久备份及常规滚动备份）。
-    /// 若目标目录已有非空状态且 <paramref name="overwriteExisting"/> 为 false，拒绝覆盖并返回并发冲突结果。
+    /// 非空目标必须传回用户确认过的迁移版本，在写锁内核验来源与目标后才可覆盖。
     /// </summary>
     public WorkspaceSaveResult MigrateLegacyToInstallation(
         string installRoot,
         bool overwriteExisting = false,
-        TimeSpan? lockTimeout = null)
+        TimeSpan? lockTimeout = null,
+        WorkspaceMigrationReview? confirmedReview = null)
     {
         var normalizedRoot = NormalizeInstallRoot(installRoot);
 
@@ -739,6 +751,14 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
 
             if (load.Status == BackupLoadStatus.Missing || load.Value is null || !IsNonEmpty(load.Value.LegacyUnassigned))
             {
+                if (overwriteExisting)
+                {
+                    return new WorkspaceSaveResult
+                    {
+                        Status = WorkspaceSaveStatus.ConcurrencyConflict,
+                        ErrorMessage = "旧版草稿已变化或不再可用，请刷新后重新核对。",
+                    };
+                }
                 var current = load.Value?.Installations.TryGetValue(normalizedRoot, out var existingEntry) == true
                     ? CloneSnapshot(existingEntry)
                     : CreateEmptySnapshot(normalizedRoot);
@@ -754,6 +774,22 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             var doc = load.Value;
             doc.Installations.TryGetValue(normalizedRoot, out var existing);
 
+            var legacy = doc.LegacyUnassigned!;
+            var review = existing is null ? null : new WorkspaceMigrationReview(
+                normalizedRoot, existing.Revision, ComputeContentDigest(existing),
+                legacy.Revision, ComputeContentDigest(legacy));
+            // A replacement prompt also becomes invalid if another window cleared the target.
+            if (overwriteExisting && (review is null || review != confirmedReview))
+            {
+                return new WorkspaceSaveResult
+                {
+                    Status = WorkspaceSaveStatus.ConcurrencyConflict,
+                    CurrentOnDisk = existing is null ? null : CloneSnapshot(existing),
+                    CurrentOnDiskBaseline = existing is null ? WorkspaceBaseline.Empty : CreateBaselineFromDisk(existing),
+                    ErrorMessage = "确认期间工作区或旧版草稿已变化，请核对最新版本后重试。",
+                };
+            }
+
             if (existing is not null && IsNonEmpty(existing) && !overwriteExisting)
             {
                 var existingClone = CloneSnapshot(existing);
@@ -762,6 +798,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
                     Status = WorkspaceSaveStatus.ConcurrencyConflict,
                     CurrentOnDisk = existingClone,
                     CurrentOnDiskBaseline = CreateBaselineFromDisk(existingClone),
+                    MigrationReview = review,
                     ConflictingDraftKeys = ComputeDifferingDraftKeys(doc.LegacyUnassigned!, existingClone),
                     ErrorMessage = "当前游戏目录已有独立的工作区进度；如需覆盖导入旧版数据请显式确认。",
                 };
