@@ -16,6 +16,7 @@ public sealed record RecoveryItemPresentation
     public required bool HasMergedChildConfig { get; init; }
     public required string MergedChildNotice { get; init; }
     public required string DetailText { get; init; }
+    public string? DisplaySummary { get; init; }
 }
 
 public sealed record StartupRecoveryInspectionOutcome
@@ -36,6 +37,7 @@ public sealed record RecoveryActionOutcome
     public required bool ShouldCloseDialog { get; init; }
     public required int RemainingActionableCount { get; init; }
     public required string ToastMessage { get; init; }
+    public string? RawMessage { get; init; }
     public required string ToastSeverity { get; init; }
 }
 
@@ -165,7 +167,7 @@ public sealed class StartupRecoveryCoordinator
     public RecoveryActionOutcome RecoverCandidate(
         GameInstallation installation,
         RecoveryCandidate candidate,
-        bool requireGameStopped = true)
+        bool requireGameStopped = true, bool english = false)
     {
         ArgumentNullException.ThrowIfNull(installation);
         ArgumentNullException.ThrowIfNull(candidate);
@@ -180,7 +182,7 @@ public sealed class StartupRecoveryCoordinator
                 ShouldRefreshLibraryAndBaseline = false,
                 ShouldCloseDialog = false,
                 RemainingActionableCount = ActionableItems.Count,
-                ToastMessage = "当前游戏目录与待恢复记录所属目录不一致，已阻止跨目录恢复。",
+                ToastMessage = english ? "This record belongs to another game folder. Recovery blocked." : "当前游戏目录与待恢复记录所属目录不一致，已阻止跨目录恢复。",
                 ToastSeverity = "warning",
             };
         }
@@ -190,18 +192,18 @@ public sealed class StartupRecoveryCoordinator
             {
                 Succeeded = false, ShouldRefreshLibraryAndBaseline = false, ShouldCloseDialog = false,
                 RemainingActionableCount = ActionableItems.Count, ToastSeverity = "warning",
-                ToastMessage = "恢复记录已更新，请重新检查后确认。",
+                ToastMessage = english ? "The recovery record changed. Check it again before confirming." : "恢复记录已更新，请重新检查后确认。",
             };
         if (!candidate.CanAutoRecover)
         {
-            var reason = DescribeCandidate(candidate).DetailText;
+            var reason = DescribeCandidate(candidate, english).DetailText;
             return new RecoveryActionOutcome
             {
                 Succeeded = false,
                 ShouldRefreshLibraryAndBaseline = false,
                 ShouldCloseDialog = false,
                 RemainingActionableCount = ActionableItems.Count,
-                ToastMessage = $"该条目当前不支持自动恢复（已保留现场未改动）：{reason}",
+                ToastMessage = english ? $"Automatic recovery is unavailable. {reason}" : $"该条目当前不支持自动恢复（已保留现场未改动）：{reason}",
                 ToastSeverity = "warning",
             };
         }
@@ -225,7 +227,12 @@ public sealed class StartupRecoveryCoordinator
                 ShouldRefreshLibraryAndBaseline = exec.RequiresRefresh || exec.ChangedTargetFiles,
                 ShouldCloseDialog = shouldClose,
                 RemainingActionableCount = refreshed.ActionableItems.Count,
-                ToastMessage = msg,
+                ToastMessage = english
+                    ? candidate.Status == RecoveryItemStatus.CleanupOnly
+                        ? $"Cleaned up temporary files for {candidate.OperationId}."
+                        : $"Restored the previous state for {candidate.OperationId}."
+                    : msg,
+                RawMessage = exec.Message,
                 ToastSeverity = "success",
             };
         }
@@ -243,7 +250,10 @@ public sealed class StartupRecoveryCoordinator
             ShouldRefreshLibraryAndBaseline = exec.RequiresRefresh || exec.ChangedTargetFiles,
             ShouldCloseDialog = shouldClose,
             RemainingActionableCount = refreshed.ActionableItems.Count,
-            ToastMessage = failMsg,
+            ToastMessage = english
+                ? $"Recovery incomplete for {candidate.OperationId}. Review the record and check the log before retrying."
+                : failMsg,
+            RawMessage = exec.Message,
             ToastSeverity = severity,
         };
     }
@@ -251,7 +261,7 @@ public sealed class StartupRecoveryCoordinator
     /// <summary>用户显式确认一键恢复全部安全可自动恢复项（自动跳过外部改动/损坏/他进程持锁项）。</summary>
     public RecoveryActionOutcome RecoverAllSafe(
         GameInstallation installation,
-        bool requireGameStopped = true)
+        bool requireGameStopped = true, bool english = false)
     {
         ArgumentNullException.ThrowIfNull(installation);
 
@@ -265,7 +275,7 @@ public sealed class StartupRecoveryCoordinator
                 ShouldRefreshLibraryAndBaseline = false,
                 ShouldCloseDialog = false,
                 RemainingActionableCount = ActionableItems.Count,
-                ToastMessage = "当前游戏目录与待恢复记录所属目录不一致，已阻止跨目录恢复。",
+                ToastMessage = english ? "This record belongs to another game folder. Recovery blocked." : "当前游戏目录与待恢复记录所属目录不一致，已阻止跨目录恢复。",
                 ToastSeverity = "warning",
             };
         }
@@ -287,7 +297,9 @@ public sealed class StartupRecoveryCoordinator
                 ShouldRefreshLibraryAndBaseline = false,
                 ShouldCloseDialog = shouldClose,
                 RemainingActionableCount = refreshed.ActionableItems.Count,
-                ToastMessage = batch.SkippedManual > 0
+                ToastMessage = english
+                    ? batch.SkippedManual > 0 ? $"Nothing to restore automatically. Review {batch.SkippedManual} records." : "No unfinished operations."
+                    : batch.SkippedManual > 0
                     ? $"没有可自动恢复的条目（{batch.SkippedManual} 项需要重新核对或等待其他进程释放锁，已保留现场）。"
                     : "当前没有待恢复的未完成操作。",
                 ToastSeverity = "info",
@@ -305,7 +317,9 @@ public sealed class StartupRecoveryCoordinator
             ShouldRefreshLibraryAndBaseline = batch.RequiresRefresh,
             ShouldCloseDialog = shouldClose,
             RemainingActionableCount = refreshed.ActionableItems.Count,
-            ToastMessage = message,
+            ToastMessage = english
+                ? $"Recovered or cleaned up {batch.Succeeded} · Failed {batch.Failed} · Skipped {batch.SkippedManual}."
+                : message,
             ToastSeverity = batch.Failed > 0 ? "warning" : (batch.SkippedManual > 0 ? "info" : "success"),
         };
     }
@@ -346,10 +360,51 @@ public sealed class StartupRecoveryCoordinator
             ? Pick($"配置操作 {childId} 将一并恢复，无需重复撤销。", $"Settings change {childId} will be restored in the same step.")
             : string.Empty;
 
+        // Recovery records are written by the infrastructure in the original language.
+        // Keep those records intact and explain their operation and safety state separately.
+        var summary = candidate.Summary;
+        if (english && HasChineseText(summary))
+        {
+            summary = candidate.Kind switch
+            {
+                RecoveryItemKind.OverridePatchTransaction => "Override patch update",
+                RecoveryItemKind.LibraryPreparation => "Interrupted preparation. The game configuration was not committed.",
+                RecoveryItemKind.InspectionFailure => "Could not read all recovery records",
+                RecoveryItemKind.LibraryTransaction => summary switch
+                {
+                    "本地工坊代理" => "Local Workshop staging",
+                    "外观与音效合包" => "Cosmetic and audio bundles",
+                    "退订后的本地清理（不改变 Steam 订阅）" => "Local cleanup after unsubscribing. Steam subscriptions stay unchanged.",
+                    "联机包导入" => "Mod pack import",
+                    _ => "Library operation",
+                },
+                _ => "addonlist.txt configuration change",
+            };
+        }
+
+        static bool HasChineseText(string text) => text.Any(c => c is >= '一' and <= '龥');
         var detailParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(candidate.Detail))
         {
-            detailParts.Add(candidate.Detail!);
+            var detail = candidate.Detail!;
+            if (english && HasChineseText(detail))
+            {
+                detail = (candidate.Kind, candidate.Status) switch
+                {
+                    (RecoveryItemKind.InspectionFailure, _) => "Check access to the data folder, then inspect recovery records again.",
+                    (RecoveryItemKind.LibraryPreparation, RecoveryItemStatus.CleanupOnly) =>
+                        "Only verified temporary files and preparation records will be removed. Original mods and settings stay untouched.",
+                    (RecoveryItemKind.LibraryPreparation, RecoveryItemStatus.ExternalModified) =>
+                        "A temporary file is incomplete or changed. Review or move it before inspecting again.",
+                    (_, RecoveryItemStatus.ExternalModified) => "Files changed outside the manager. Back them up and review the differences before continuing.",
+                    (_, RecoveryItemStatus.ActiveInOtherProcess) => "Wait for the other operation to finish and inspect again.",
+                    (_, RecoveryItemStatus.IncompleteOrCorrupted) => "The record or its backup could not be verified. Check the diagnostic log before making changes.",
+                    (_, RecoveryItemStatus.CleanupOnly) => "Clean up remaining temporary files and close the record. No rollback is needed.",
+                    (_, RecoveryItemStatus.Recoverable) => "Restore the previous version after checking that files still match the reviewed operation.",
+                    _ => statusLabel,
+                };
+            }
+            detailParts.Add(detail);
         }
 
         if (!string.IsNullOrWhiteSpace(candidate.LockOwner))
@@ -379,7 +434,8 @@ public sealed class StartupRecoveryCoordinator
             CanConfirmAction = candidate.CanAutoRecover,
             HasMergedChildConfig = hasMergedChild,
             MergedChildNotice = childNotice,
-            DetailText = string.Join(" ｜ ", detailParts),
+            DisplaySummary = summary,
+            DetailText = string.Join(english ? " · " : " ｜ ", detailParts),
         };
     }
 

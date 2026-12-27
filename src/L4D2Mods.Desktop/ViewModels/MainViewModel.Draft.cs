@@ -79,6 +79,7 @@ public sealed partial class MainViewModel
         PendingDisableCount = summary.PendingDisableCount;
         PendingChangeCount = summary.PendingChangeCount;
         EnabledModCount = summary.EnabledCount;
+        OnPropertyChanged(nameof(HasBrokenOrPlaceholderMods));
 
         UpdatePendingProfileDivergence();
         PendingChanges.Refresh(_allMods, RevertSingleModDraft, HasPendingProfile ? PendingProfileBannerText : null);

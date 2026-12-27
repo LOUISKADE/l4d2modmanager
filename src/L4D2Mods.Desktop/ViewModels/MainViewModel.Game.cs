@@ -58,6 +58,7 @@ public sealed partial class MainViewModel
     private void OnLaunchOptionsChanged()
     {
         OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
+        OnPropertyChanged(nameof(LaunchArgsSummary));
         if (!_suppressLaunchPrefSave)
         {
             PersistLaunchPreferences();
@@ -106,6 +107,7 @@ public sealed partial class MainViewModel
         {
             _suppressLaunchPrefSave = false;
             OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
+            OnPropertyChanged(nameof(LaunchArgsSummary));
         }
     }
 
@@ -166,7 +168,8 @@ public sealed partial class MainViewModel
         }
         if (IsBusy || IsGameRunning)
         {
-            ShowToast(IsBusy ? "正在处理任务，请稍后再启动游戏。" : "游戏已在运行。", "info");
+            ShowToast(IsBusy ? Loc.Pick("正在处理任务，请稍后再启动游戏。", "Wait for the current task to finish before starting the game.")
+                : Loc.Pick("游戏已在运行。", "The game is already running."), "info");
             return;
         }
         if (HasPendingChanges)

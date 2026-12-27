@@ -38,6 +38,8 @@ public sealed partial class MainViewModel
             if (outcome.HasActionableItems)
             {
                 DiagnosticLogs.Add($"[recovery] {outcome.SummaryHeadline}");
+                foreach (var item in outcome.ActionableItems)
+                    DiagnosticLogs.Add($"[recovery] {item.Candidate.OperationId} · {item.Candidate.Summary} · {item.Candidate.Detail}");
             }
             return true;
         }
@@ -113,8 +115,9 @@ public sealed partial class MainViewModel
         var lease = BeginBusy("startup-recovery", Loc.Pick($"正在核对并恢复操作 {item.OperationId}…", $"Checking and restoring {item.OperationId}…"));
         try
         {
+            var english = Loc.IsEnglish;
             var outcome = await Task.Run(() =>
-                _recoveryCoordinator.RecoverCandidate(installation, item.Candidate, requireGameStopped: true));
+                _recoveryCoordinator.RecoverCandidate(installation, item.Candidate, requireGameStopped: true, english: english));
 
             SyncStartupRecoveryProperties();
             EndBusy(ref lease);
@@ -124,11 +127,13 @@ public sealed partial class MainViewModel
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
             }
 
+            if (outcome.RawMessage is { Length: > 0 } raw) DiagnosticLogs.Add($"[recovery] {raw}");
             ShowToast(outcome.ToastMessage, outcome.ToastSeverity);
         }
         catch (Exception ex)
         {
-            ShowToast($"恢复操作异常：{ex.GetType().Name}: {ex.Message}", "error");
+            DiagnosticLogs.Add($"[recovery] {ex.GetType().Name}: {ex.Message}");
+            ShowToast(Loc.Pick($"恢复操作异常：{ex.Message}", "Recovery failed. Check the diagnostic log before retrying."), "error");
         }
         finally
         {
@@ -145,8 +150,9 @@ public sealed partial class MainViewModel
         var lease = BeginBusy("startup-recovery", Loc.Pick("正在核对并恢复可安全处理的项目…", "Checking and restoring eligible items…"));
         try
         {
+            var english = Loc.IsEnglish;
             var outcome = await Task.Run(() =>
-                _recoveryCoordinator.RecoverAllSafe(installation, requireGameStopped: true));
+                _recoveryCoordinator.RecoverAllSafe(installation, requireGameStopped: true, english: english));
 
             SyncStartupRecoveryProperties();
             EndBusy(ref lease);
@@ -156,11 +162,13 @@ public sealed partial class MainViewModel
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
             }
 
+            if (outcome.RawMessage is { Length: > 0 } raw) DiagnosticLogs.Add($"[recovery] {raw}");
             ShowToast(outcome.ToastMessage, outcome.ToastSeverity);
         }
         catch (Exception ex)
         {
-            ShowToast($"批量恢复异常：{ex.GetType().Name}: {ex.Message}", "error");
+            DiagnosticLogs.Add($"[recovery] {ex.GetType().Name}: {ex.Message}");
+            ShowToast(Loc.Pick($"批量恢复异常：{ex.Message}", "Recovery failed. Check the diagnostic log before retrying."), "error");
         }
         finally
         {

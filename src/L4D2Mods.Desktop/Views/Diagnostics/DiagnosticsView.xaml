@@ -710,7 +710,7 @@
                 <!-- LEFT COLUMN -->
                 <StackPanel Grid.Row="0" Grid.Column="0">
                     <!-- Plugin Bay Card -->
-                    <Border x:Name="PluginSection" Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
+                    <Border x:Name="PluginSection" IsEnabled="{Binding CanManagePlugins}" Style="{StaticResource Style.Border.Card}" Margin="0,0,0,16" ClipToBounds="True">
                         <Grid>
                             <Border BorderBrush="{DynamicResource Brush.Stroke.Highlight}"
                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
@@ -1021,7 +1021,7 @@
                                         <TextBlock Style="{StaticResource Style.Text.Mono}"
                                                    FontSize="{DynamicResource FontSize.Caption}"
                                                    Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                                   Text="{Binding EffectiveLaunchArgsPreview, StringFormat='当前生效参数：{0}'}"
+                                                   Text="{Binding LaunchArgsSummary}"
                                                    TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Border>
@@ -1276,6 +1276,9 @@
                                                         <DataTrigger Binding="{Binding LatestCrashTone}" Value="{x:Static vm:Tone.Danger}">
                                                             <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Danger}" />
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding LatestCrashTone}" Value="{x:Static vm:Tone.Pending}">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Pending}" />
+                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding LatestCrashTone}" Value="{x:Static vm:Tone.Ok}">
                                                             <Setter Property="BorderBrush" Value="{DynamicResource Brush.Signal.Ok}" />
                                                         </DataTrigger>
@@ -1287,12 +1290,12 @@
                                                            Style="{StaticResource Style.Text.Body}"
                                                            FontWeight="SemiBold"
                                                            TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding LatestCrashReport.PrimaryCauseExplanation}"
+                                                <TextBlock Text="{Binding DisplayedCrashReport.PrimaryCauseExplanation}"
                                                            Style="{StaticResource Style.Text.Muted}"
                                                            TextWrapping="Wrap"
                                                            Margin="0,4,0,0"
                                                            Visibility="{Binding HasLatestCrashReport, Converter={StaticResource BoolToVis}}" />
-                                                <TextBlock Text="{Binding LatestCrashReport.SuggestedAction, StringFormat='建议：{0}'}"
+                                                <TextBlock Text="{Binding CrashAdvice}"
                                                            Style="{StaticResource Style.Text.BodyS}"
                                                            Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                                            TextWrapping="Wrap"

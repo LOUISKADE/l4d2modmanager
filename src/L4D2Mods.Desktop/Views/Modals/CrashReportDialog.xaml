@@ -13,8 +13,8 @@
                         MaxHeight="680"
                         VerticalAlignment="Center"
                         HorizontalAlignment="Stretch"
-                        Margin="28">
-            <DockPanel DataContext="{Binding LatestCrashReport}" LastChildFill="True" Margin="20,18,20,18">
+                        Margin="16">
+            <DockPanel DataContext="{Binding DisplayedCrashReport}" LastChildFill="True" Margin="20,18,20,18">
                 <!-- Header -->
                 <Border DockPanel.Dock="Top"
                         BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
@@ -33,7 +33,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <ctrl:Icon Data="{StaticResource Icon.Warning}"
                                            Size="18"
-                                           Foreground="{DynamicResource Brush.Signal.Danger}"
+                                           Foreground="{DynamicResource Brush.Text.Secondary}"
                                            Margin="0,0,8,0" />
                                 <TextBlock Text="{DynamicResource Str.Modal.CrashTitle}" Style="{StaticResource Style.Text.TitleS}" VerticalAlignment="Center" />
                             </StackPanel>
@@ -41,11 +41,11 @@
                                 <Run Text="{DynamicResource Str.Modal.Id}" />
                                 <Run Text="{Binding ReportId, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text="{DynamicResource Str.Modal.Peak}" />
-                                <Run Text="{Binding PeakWorkingSetMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{DynamicResource Theme.Font.Mono}" />
+                                <Run Text="{Binding DataContext.CrashPhysicalMemory, Mode=OneWay, RelativeSource={RelativeSource AncestorType=Window}}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text="{DynamicResource Str.Modal.Virtual}" />
-                                <Run Text="{Binding PeakVirtualMemoryMb, Mode=OneWay, StringFormat='{}{0:F0} MB'}" FontFamily="{DynamicResource Theme.Font.Mono}" />
+                                <Run Text="{Binding DataContext.CrashVirtualMemory, Mode=OneWay, RelativeSource={RelativeSource AncestorType=Window}}" FontFamily="{DynamicResource Theme.Font.Mono}" />
                                 <Run Text="{DynamicResource Str.Modal.FaultModule}" />
-                                <Run Text="{Binding FaultingModule, Mode=OneWay, TargetNullValue='未捕获'}"
+                                <Run Text="{Binding DataContext.CrashFaultModule, Mode=OneWay, RelativeSource={RelativeSource AncestorType=Window}}"
                                      FontFamily="{DynamicResource Theme.Font.Mono}"
                                      Foreground="{DynamicResource Brush.Signal.Pending.Fg}" />
                             </TextBlock>
@@ -64,16 +64,16 @@
                                    Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
                         <WrapPanel HorizontalAlignment="Right">
                             <Button Style="{StaticResource Style.Button.Ghost}" Content="{DynamicResource Str.Modal.Close}"
-                                    Margin="0,2,6,2" MinHeight="34"
+                                    Margin="0,2,6,2" Padding="8,3" MinHeight="34"
                                     Command="{Binding DataContext.CloseCrashDialogCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                             <Button Style="{StaticResource Style.Button.Ghost}" Content="{DynamicResource Str.Diag.FullReport}"
-                                    Margin="0,2,6,2" MinHeight="34"
+                                    Margin="0,2,6,2" Padding="8,3" MinHeight="34"
                                     Command="{Binding DataContext.ExportFullCrashReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                             <Button Style="{StaticResource Style.Button}" Content="{DynamicResource Str.Modal.Copy}"
-                                    Margin="0,2,6,2" MinHeight="34"
+                                    Margin="0,2,6,2" Padding="8,3" MinHeight="34"
                                     Command="{Binding DataContext.CopyCrashSummaryCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                             <Button Style="{StaticResource Style.Button.Primary}" Content="{DynamicResource Str.Modal.Export}"
-                                    Margin="0,2,0,2" MinHeight="34"
+                                    Margin="0,2,0,2" Padding="8,3" MinHeight="34"
                                     Command="{Binding DataContext.ExportLatestCrashReportCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                         </WrapPanel>
                     </StackPanel>
@@ -83,8 +83,8 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!-- Verdict Card -->
-                        <Border Background="{DynamicResource Brush.Signal.Danger.Soft}"
-                                BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
+                        <Border Background="{DynamicResource Brush.Surface.Sunken}"
+                                BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                 BorderThickness="{DynamicResource Dpi.Hairline}"
                                 CornerRadius="{DynamicResource Theme.Radius.M}"
                                 Margin="0,0,0,12"
@@ -92,8 +92,11 @@
                             <Grid>
                                 <Border Width="3"
                                         HorizontalAlignment="Left"
-                                        Background="{DynamicResource Brush.Signal.Danger}" />
+                                        Background="{DynamicResource Brush.Stroke.Subtle}" />
                                 <StackPanel Margin="16,12,14,12">
+                                    <ctrl:Badge HorizontalAlignment="Left" Margin="0,0,0,6"
+                                                Tone="{Binding DataContext.LatestCrashTone, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                Text="{Binding DataContext.LatestCrashBadgeText, RelativeSource={RelativeSource AncestorType=Window}}" />
                                     <TextBlock Text="{Binding PrimaryCauseTitle}"
                                                Style="{StaticResource Style.Text.TitleS}"
                                                TextWrapping="Wrap" />
@@ -102,7 +105,7 @@
                                                Foreground="{DynamicResource Brush.Text.Secondary}"
                                                TextWrapping="Wrap"
                                                Margin="0,5,0,0" />
-                                    <TextBlock Text="{Binding SuggestedAction, StringFormat='建议：{0}'}"
+                                    <TextBlock Text="{Binding DataContext.CrashAdvice, RelativeSource={RelativeSource AncestorType=Window}}"
                                                Style="{StaticResource Style.Text.BodyS}"
                                                Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                                FontWeight="SemiBold"

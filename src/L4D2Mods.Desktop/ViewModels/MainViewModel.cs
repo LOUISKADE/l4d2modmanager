@@ -224,6 +224,7 @@ public sealed partial class MainViewModel : ObservableObject
         PropertyChanged += OnShellAndHomeDependencyChanged;
         ((System.Collections.Specialized.INotifyCollectionChanged)Activity.Items).CollectionChanged += OnActivityItemsChanged;
 
+        RefreshDiagnosticContextText();
         LoadLaunchPreferences();
         LoadProfiles();
         LoadCapabilities();
@@ -268,13 +269,13 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _hasInstallation;
     [ObservableProperty] private bool _hasTrustedSnapshot;
     [ObservableProperty] private bool _isGameDirectoryReadOnly;
-    [ObservableProperty] private string _installRootText = "正在定位 Left 4 Dead 2…";
+    [ObservableProperty] private string _installRootText = Loc.Pick("尚未选择游戏目录", "No game folder selected");
     [ObservableProperty] private string _gameDataText = "-";
     [ObservableProperty] private string _steamRootText = "-";
     [ObservableProperty] private string _buildIdText = "-";
     [ObservableProperty] private string _accountText = "-";
     [ObservableProperty] private string _accountEvidenceText = "-";
-    [ObservableProperty] private string _writeCapabilityText = "未探测（只读扫描模式）";
+    [ObservableProperty] private string _writeCapabilityText = Loc.Pick("未探测（只读扫描模式）", "Not tested (read-only scan)");
     [ObservableProperty] private bool _isGameRunning;
     [ObservableProperty] private string _gameRunStatusText = "游戏未运行";
     [ObservableProperty] private string _databasePathText = IndexStore.DefaultDatabasePath;
@@ -282,6 +283,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnHasTrustedSnapshotChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanManagePlugins));
         OnPropertyChanged(nameof(CanExportNow));
         OnPropertyChanged(nameof(CanUndoLastApply));
     }
@@ -335,8 +337,8 @@ public sealed partial class MainViewModel : ObservableObject
         CancelActiveWhitelistRefresh();
         _conflictRebuildCoordinator.CancelActive();
         CancelAutomaticSync();
-        var lease = BeginBusy("load-index", "正在定位 Left 4 Dead 2 安装与索引库…");
-        StatusLine = "正在扫描…";
+        var lease = BeginBusy("load-index", Loc.Pick("正在定位 Left 4 Dead 2 安装与索引库…", "Locating Left 4 Dead 2 and its library index…"));
+        StatusLine = Loc.Pick("正在扫描…", "Scanning…");
 
         var swTotal = Stopwatch.StartNew();
         var switchedDirectory = false;
@@ -356,7 +358,7 @@ public sealed partial class MainViewModel : ObservableObject
             GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
             AccountText = detection.Account.IsKnown
                 ? $"{detection.Account.SteamId64} ({detection.Account.Confidence})"
-                : "账号未知";
+                : Loc.Pick("账号未知", "Unknown account");
             AccountEvidenceText = detection.Account.Evidence;
 
             DiagnosticLogs.Clear();
@@ -379,10 +381,10 @@ public sealed partial class MainViewModel : ObservableObject
                     indexReadOnlyReason: null,
                     resetWorkspaceCoordinator: true);
                 await SwitchWatcherSafelyAsync(null);
-                InstallRootText = "未找到 Left 4 Dead 2 安装（请点击「手选游戏目录」）";
+                InstallRootText = Loc.Pick("未找到 Left 4 Dead 2。请手动选择游戏目录。", "No installation found. Choose the game folder manually.");
                 GameDataText = "-";
                 BuildIdText = "-";
-                StatusLine = "未找到游戏目录";
+                StatusLine = Loc.Pick("未找到游戏目录", "Game folder not found");
                 ShowToast(manualPath is null
                     ? Loc.Pick("未找到游戏，请在「插件与诊断」中选择游戏目录。", "Game not found. Choose a game folder in Diagnostics.")
                     : Loc.Pick("所选目录无效。请重新选择包含 left4dead2 的安装目录，未切换到其他游戏库。", "Invalid folder. Select the L4D2 installation. No other library was selected."), "warning");
@@ -415,7 +417,7 @@ public sealed partial class MainViewModel : ObservableObject
             _manualRootOverride = installation.InstallRoot;
             InstallRootText = installation.InstallRoot;
             GameDataText = installation.GameDataRoot;
-            BuildIdText = installation.BuildId ?? "未知（手工路径）";
+            BuildIdText = installation.BuildId ?? Loc.Pick("未知（手工路径）", "Unknown (manual path)");
 
             UpdateBusy(lease, verifyDigests
                 ? Loc.Pick("正在重新读取 VPK 资源目录…", "Rechecking VPK directories…")
@@ -458,8 +460,9 @@ public sealed partial class MainViewModel : ObservableObject
             var knownInstallCount = scanOutcome.KnownInstallationCount;
             var readOnlyReason = isIndexReadOnly
                 ? (hasTrustedSnapshot
-                    ? $"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照"
-                    : OperationTargetGuard.ReadOnlyMissingIndexMessage)
+                    ? Loc.Pick($"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照",
+                        "Another process is updating the index. Showing a read-only snapshot of this library.")
+                    : Loc.Pick(OperationTargetGuard.ReadOnlyMissingIndexMessage, "This folder has no usable index yet. Wait for indexing to finish and refresh."))
                 : null;
 
             DatabasePathText = dbPath;
@@ -475,10 +478,10 @@ public sealed partial class MainViewModel : ObservableObject
                     resetWorkspaceCoordinator: true);
                 InstallRootText = installation.InstallRoot;
                 GameDataText = installation.GameDataRoot;
-                BuildIdText = installation.BuildId ?? "未知（手工路径）";
+                BuildIdText = installation.BuildId ?? Loc.Pick("未知（手工路径）", "Unknown (manual path)");
                 DatabasePathText = dbPath;
-                StatusLine = OperationTargetGuard.ReadOnlyMissingIndexMessage;
-                ShowToast(OperationTargetGuard.ReadOnlyMissingIndexMessage, "warning");
+                StatusLine = readOnlyReason ?? Loc.Pick(OperationTargetGuard.ReadOnlyMissingIndexMessage, "No usable index. Refresh and retry.");
+                ShowToast(StatusLine, "warning");
 
                 swTotal.Stop();
                 LatestScanTelemetry = scanOutcome.BuildTelemetry(
@@ -647,24 +650,30 @@ public sealed partial class MainViewModel : ObservableObject
             var portableWarning = AppDataPaths.PortableDataWarning;
             if (!string.IsNullOrWhiteSpace(portableWarning))
             {
-                ShowToast(portableWarning, "warning");
+                DiagnosticLogs.Add(portableWarning);
+                ShowToast(DataRootWarningText ?? portableWarning, "warning");
             }
             else if (workspaceLoad.IsAllCorrupted)
             {
-                ShowToast($"工作区进度文件及所有备份均无法解析（{workspaceLoad.ErrorMessage}），已保留原文件未覆盖。", "error");
+                DiagnosticLogs.Add($"[workspace] {workspaceLoad.ErrorMessage}");
+                ShowToast(Loc.Pick($"工作区进度文件及所有备份均无法解析（{workspaceLoad.ErrorMessage}），已保留原文件未覆盖。",
+                    "Could not read the workspace or its backups. Original files were kept."), "error");
             }
             else if (workspaceLoad.IsRecovered)
             {
-                var srcName = Path.GetFileName(workspaceLoad.SourcePath ?? "备份");
-                ShowToast($"工作区主文件异常，已自动从备份「{srcName}」恢复（{restoredDraftCount} 项草稿 / {_ignoredConflictKeys.Count} 项已忽略冲突）。", "warning");
+                var srcName = Path.GetFileName(workspaceLoad.SourcePath ?? Loc.Pick("备份", "backup"));
+                ShowToast(Loc.Pick($"工作区主文件异常，已自动从备份「{srcName}」恢复（{restoredDraftCount} 项草稿 / {_ignoredConflictKeys.Count} 项已忽略冲突）。",
+                    $"Restored workspace from {srcName}. Draft changes {restoredDraftCount} · Ignored conflicts {_ignoredConflictKeys.Count}."), "warning");
             }
             else if (workspaceLoad.HasUnassignedLegacyState)
             {
-                ShowToast("检测到旧版全局工作区草稿（当前存在多个安装目录，未自动套用）；可在底部点击「导入旧版草稿」显式导入当前目录。", "info");
+                ShowToast(Loc.Pick("检测到旧版全局草稿，因存在多个安装目录，未自动套用。可在底部导入旧版草稿。",
+                    "Multiple game folders detected. To use the earlier draft here, import it manually."), "info");
             }
             else if (restoredDraftCount > 0)
             {
-                ShowToast($"已自动恢复当前目录上次未提交的 {restoredDraftCount} 项修改草稿。", "info");
+                ShowToast(Loc.Pick($"已自动恢复当前目录上次未提交的 {restoredDraftCount} 项修改草稿。",
+                    $"Restored {restoredDraftCount} draft changes for this game folder."), "info");
             }
 
             SelectedMod = FilteredMods.FirstOrDefault(m => m.StableKey == prevSelectedKey)
@@ -697,7 +706,8 @@ public sealed partial class MainViewModel : ObservableObject
             }
             else if (indexResult is not null)
             {
-                StatusLine = $"库内 {mods.Count} 项（解析 {indexResult.Inspected} / 复用 {indexResult.Reused}，{indexResult.Elapsed.TotalMilliseconds:F0} ms）";
+                StatusLine = Loc.Pick($"库内 {mods.Count} 项（解析 {indexResult.Inspected} / 复用 {indexResult.Reused}，{indexResult.Elapsed.TotalMilliseconds:F0} ms）",
+                    $"{mods.Count} mods · {indexResult.Inspected} inspected · {indexResult.Reused} reused · {indexResult.Elapsed.TotalMilliseconds:F0} ms");
                 foreach (var d in indexResult.Diagnostics)
                 {
                     DiagnosticLogs.Add($"[index] {d}");
@@ -753,8 +763,9 @@ public sealed partial class MainViewModel : ObservableObject
                 await SwitchWatcherSafelyAsync(null);
             }
 
-            StatusLine = $"扫描失败：{ex.Message}";
-            ShowToast($"扫描异常：{ex.GetType().Name}: {ex.Message}", "error");
+            DiagnosticLogs.Add($"[scan] {ex.GetType().Name}: {ex.Message}");
+            StatusLine = Loc.Pick($"扫描失败：{ex.Message}", "Scan failed. Review the diagnostic log and retry.");
+            ShowToast(StatusLine, "error");
         }
         finally
         {
@@ -849,10 +860,15 @@ public sealed partial class MainViewModel : ObservableObject
             ConflictModCount = 0;
             PickedModCount = 0;
             PickedTotalSizeText = "0 MB";
-            IsVmtFixInstalled = false;
-            CoopFastJoinState = CoopFastJoinState.NotInstalled;
+            ClearPluginStatus();
+            LatestMemoryBudget = null;
+            LatestScanTelemetry = null;
+            LatestCrashReport = null;
+            IsCrashDialogOpen = false;
+            IsCrashRawLogExpanded = false;
 
             SyncWriteCapabilityDisplay();
+            LoadCapabilities();
             RefreshConflictBannerPresentation();
             RefreshWorkspacePersistenceProperties();
             UpdateStats();
@@ -868,6 +884,24 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private void RefreshDiagnosticContextText()
+    {
+        if (_installation is null)
+        {
+            InstallRootText = Loc.Pick("尚未选择游戏目录", "No game folder selected");
+        }
+        else if (_installation.BuildId is null)
+        {
+            BuildIdText = Loc.Pick("未知（手工路径）", "Unknown (manual path)");
+        }
+        if (_lastDetection is { } detection)
+        {
+            if (!detection.Account.IsKnown) AccountText = Loc.Pick("账号未知", "Unknown account");
+            if (detection.SteamRoot is null) SteamRootText = Loc.Pick("未检测到 Steam", "Steam not detected");
+        }
+        SyncWriteCapabilityDisplay();
+    }
+
     private void SyncWriteCapabilityDisplay()
     {
         IsGameDirectoryReadOnly = _targetGuard.GameDirectoryWriteCapability == WriteCapability.ReadOnly;
@@ -875,11 +909,12 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(WriteCapabilityBadgeText));
         WriteCapabilityText = _targetGuard.GameDirectoryWriteCapability switch
         {
-            WriteCapability.Writable => "可写（已实测）",
-            WriteCapability.ReadOnly => $"游戏目录不可写：{_targetGuard.GameDirectoryWriteProblem ?? "无写入权限"}（只读查看仍可用）",
+            WriteCapability.Writable => Loc.Pick("可写（已实测）", "Write test passed"),
+            WriteCapability.ReadOnly => Loc.Pick($"游戏目录不可写：{_targetGuard.GameDirectoryWriteProblem ?? "无写入权限"}（只读查看仍可用）",
+                "Write access denied. You can still browse this library."),
             _ => IsReadOnlyMode
-                ? "游戏目录未探测（当前仅索引库处于只读模式）"
-                : "未探测（只读扫描模式）",
+                ? Loc.Pick("游戏目录未探测（当前仅索引库处于只读模式）", "Game folder not tested. The index is read-only.")
+                : Loc.Pick("未探测（只读扫描模式）", "Not tested (read-only scan)"),
         };
     }
 

@@ -26,12 +26,14 @@ public sealed partial class MainViewModel
         _ => Loc.Pick("标准用户目录 (%LOCALAPPDATA%)", "Standard User Data (%LOCALAPPDATA%)"),
     };
 
-    public string? DataRootWarningText => AppDataPaths.ResolveRoot().Warning;
+    public string? DataRootWarningText => AppDataPaths.ResolveRoot().Warning is { } warning
+        ? Loc.Pick(warning, "Portable data is not writable. Check permissions before saving changes.")
+        : null;
     public bool HasDataRootWarning => !string.IsNullOrWhiteSpace(DataRootWarningText);
-    public Tone DataRootHealthTone => HasDataRootWarning ? Tone.Pending : Tone.Ok;
+    public Tone DataRootHealthTone => HasDataRootWarning ? Tone.Pending : Tone.Neutral;
     public string DataRootHealthBadgeText => HasDataRootWarning
         ? Loc.Pick("目录受限", "Restricted")
-        : Loc.Pick("可写正常", "Writable");
+        : Loc.Pick("当前目录", "In use");
 
     private bool HasUnverifiedAccess => _targetGuard.GameDirectoryWriteCapability == WriteCapability.Unknown;
 
@@ -72,7 +74,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"无法打开数据目录：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"无法打开数据目录：{ex.Message}", $"Could not open the data folder — {ex.Message}"), "error");
         }
     }
 
@@ -89,9 +91,33 @@ public sealed partial class MainViewModel
 
     partial void OnLaunchInDebugModeChanged(bool value) => OnLaunchOptionsChanged();
 
-    public string MemoryBudgetHeadline => LatestMemoryBudget?.Headline ?? "尚未完成 32 位引擎内存健康度评估";
-    public string MemoryBudgetAdvice => LatestMemoryBudget?.Advice ?? "刷新模组库后自动评估启用体积、超大 4K 贴图与损坏/占位包。";
-    public bool HasBrokenOrPlaceholderMods => LatestMemoryBudget is { BrokenOrPlaceholderCount: > 0 };
+    public string MemoryBudgetHeadline => LatestMemoryBudget is { } b
+        ? Loc.Pick($"启用 {b.EnabledVpkCount} 个 VPK · {b.EnabledTotalBytes / 1073741824d:F2} GiB · 大型贴图 {b.OversizedTextureCount} 张",
+            $"{b.EnabledVpkCount} enabled VPKs · {b.EnabledTotalBytes / 1073741824d:F2} GiB · {b.OversizedTextureCount} large textures")
+        : Loc.Pick("尚未评估游戏负载", "Load estimate unavailable");
+
+    public string MemoryBudgetAdvice => LatestMemoryBudget is not { } b
+        ? Loc.Pick("刷新模组库后，可查看启用包体积、超大贴图与文件异常。", "Refresh the library to check enabled files, large textures and file issues.")
+        : (b.RiskLevel switch
+        {
+            MemoryRiskLevel.HighRisk => Loc.Pick("游戏为 32 位。建议先减少高分辨率贴图和模型，再测试换图。", "Try fewer high-resolution textures and models, then test map changes in the 32-bit game."),
+            MemoryRiskLevel.Caution when b.EnabledVpkCount >= 65 => Loc.Pick("启用包较多。可尝试合并外观与音效包，减少游戏挂载的文件数。", "Consider bundling cosmetic and audio mods to reduce the number of files the game mounts."),
+            MemoryRiskLevel.Caution when b.BrokenOrPlaceholderCount == 0 => Loc.Pick("建议精简大型贴图和模型，再测试换图。", "Try fewer large textures and models before changing maps."),
+            _ => Loc.Pick("此估算基于文件体积和数量，实际内存占用随场景变化。", "This estimate uses file sizes and counts. Actual memory use varies by scene."),
+        }) + (b.BrokenOrPlaceholderCount > 0
+            ? Loc.Pick($" 库内发现 {b.BrokenOrPlaceholderCount} 个异常或过小的包，请核对。小文件也可能是有效模组。",
+                $" Review {b.BrokenOrPlaceholderCount} unusual or very small files. Small mods can still be valid.")
+            : string.Empty);
+
+    private ModItemViewModel[] BrokenDraftTargets()
+    {
+        if (LatestMemoryBudget is not { BrokenModKeys.Count: > 0 } budget) return [];
+        var keys = budget.BrokenModKeys.ToHashSet(StringComparer.Ordinal);
+        // The budget also flags every package under 1 KiB. Size alone is not a reason to disable a working mod.
+        return _allMods.Where(m => m.DraftEnabled && m.HasEffectiveProblem && keys.Contains(m.StableKey)).ToArray();
+    }
+
+    public bool HasBrokenOrPlaceholderMods => BrokenDraftTargets().Length > 0;
     public string MemoryBudgetBadgeText => LatestMemoryBudget?.RiskLevel switch
     {
         MemoryRiskLevel.HighRisk => Loc.Pick("内存高风险", "High RAM Risk"),
@@ -120,44 +146,125 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task CleanupBrokenPlaceholdersAsync()
     {
-        if (IsBusy || LatestMemoryBudget is null || LatestMemoryBudget.BrokenModKeys.Count == 0) return;
-
-        var guard = _targetGuard.ValidateGameMutation("停用损坏或无效占位 MOD");
-        if (!guard.Allowed || guard.Installation is null)
+        if (IsBusy || _installation is not { } installation || !HasTrustedSnapshot) return;
+        var budget = LatestMemoryBudget;
+        var targets = BrokenDraftTargets();
+        if (targets.Length == 0)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许写入。", "warning");
+            ShowToast(Loc.Pick("草稿中没有可停用的异常包。", "No flagged mods are enabled in this draft."));
             return;
         }
 
-        var targets = _allMods
-            .Where(m => LatestMemoryBudget.BrokenModKeys.Contains(m.StableKey) && m.DraftEnabled)
-            .ToList();
-
-        if (targets.Count == 0)
+        var names = string.Join(Environment.NewLine, targets.Select(m => m.DisplayName));
+        var result = await _dialogService.ConfirmAsync(new ConfirmRequest
         {
-            ShowToast("损坏或占位 MOD 当前均未启用，不会影响游戏加载。", "info");
+            Title = Loc.Pick($"将 {targets.Length} 个异常包标记为待停用？", $"Stage {targets.Length} flagged mods for disabling?"),
+            Message = Loc.Pick("只更新草稿。已选的其他改动会保留，不会删除文件或写入游戏。请核对全部待应用项后，再点击「应用更改」。",
+                "Only the draft will change. Existing edits stay in place. No files will be deleted or written to the game. Review all pending changes before applying."),
+            DetailText = names,
+            PrimaryButtonText = Loc.Pick("标记为待停用", "Stage changes"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            DefaultFocus = ConfirmDefaultFocus.Cancel,
+            Tone = Tone.Pending,
+        });
+        if (result != ConfirmResult.Primary) return;
+        if (IsBusy || !HasTrustedSnapshot || !ReferenceEquals(installation, _installation)
+            || !ReferenceEquals(budget, LatestMemoryBudget) || !targets.SequenceEqual(BrokenDraftTargets()))
+        {
+            ShowToast(Loc.Pick("库或草稿已变化，请重新核对异常包。", "The library or draft changed. Review flagged mods again."), "warning");
             return;
         }
 
-        foreach (var m in targets)
-        {
-            m.SetDraftSilent(false);
-        }
-
+        foreach (var mod in targets) mod.SetDraftSilent(false);
         RecalculatePending();
-        await ApplyDraftAsync();
+        ShowToast(Loc.Pick($"已将 {targets.Length} 个异常包标记为待停用。请核对全部 {PendingChangeCount} 项改动后再应用。",
+            $"Staged {targets.Length} flagged mods. Review all pending changes ({PendingChangeCount}) before applying."), "info");
     }
 
-    public string LatestScanPerformanceSummary => LatestScanTelemetry?.FormatSanitizedSummary() ?? "尚未执行扫描";
+    public string LatestScanPerformanceSummary => LatestScanTelemetry is { } scan
+        ? Loc.Pick($"扫描 {scan.TotalMods} 项 · {scan.TotalMs:F0} ms · 复用 {scan.IndexReused} · 重建 {scan.IndexRebuilt} · 跳过 {scan.SkippedMods}",
+            $"{scan.TotalMods} mods · {scan.TotalMs:F0} ms · {scan.IndexReused} reused · {scan.IndexRebuilt} rebuilt · {scan.SkippedMods} skipped")
+        : Loc.Pick("尚未执行扫描", "No scan yet");
+    public string LaunchArgsSummary => Loc.Pick($"生效参数　{EffectiveLaunchArgsPreview}", $"Launch options  {EffectiveLaunchArgsPreview}");
     public bool HasLatestCrashReport => LatestCrashReport is not null;
     public bool HasCrashSuspects => LatestCrashReport is not null && LatestCrashReport.SuspectMods.Count > 0;
-    public Tone LatestCrashTone => LatestCrashReport is null
-        ? Tone.Neutral
-        : (LatestCrashReport.IsAbnormalExit ? Tone.Danger : Tone.Ok);
+    public Tone LatestCrashTone => LatestCrashReport switch
+    {
+        null => Tone.Neutral,
+        { IsAbnormalExit: true } => Tone.Danger,
+        { KeyErrorLines.Count: > 0 } or { SuspectMods.Count: > 0 } => Tone.Pending,
+        { ExitCode: null } => Tone.Neutral,
+        _ => Tone.Ok,
+    };
 
-    public string LatestCrashBadgeText => LatestCrashReport is null
-        ? Loc.Pick("无记录", "None")
-        : (LatestCrashReport.IsAbnormalExit ? Loc.Pick("异常退出", "Abnormal Exit") : Loc.Pick("体检正常", "Healthy"));
+    public string LatestCrashBadgeText => LatestCrashTone switch
+    {
+        Tone.Danger => Loc.Pick("异常退出", "Abnormal exit"),
+        Tone.Pending => Loc.Pick("日志有告警", "Warnings"),
+        Tone.Ok => Loc.Pick("正常退出", "Normal exit"),
+        _ => HasLatestCrashReport ? Loc.Pick("未见致命错误", "No fatal error found") : Loc.Pick("无记录", "None"),
+    };
+
+    // The analyzer also writes the original text to technical reports. Only project the
+    // display fields here. Unknown messages, paths, user titles and raw lines stay intact.
+    public CrashDiagnosisReport? DisplayedCrashReport => LatestCrashReport is { } report ? DescribeCrash(report) : null;
+
+    internal static CrashDiagnosisReport DescribeCrash(CrashDiagnosisReport report)
+    {
+        if (!Loc.IsEnglish) return report;
+        var first = report.SuspectMods.FirstOrDefault()?.DisplayName;
+        var firstHint = first is null ? "" : $" Start with “{first}”.";
+        var (title, explanation, advice) = report.PrimaryCauseTitle switch
+        {
+            "地图实体数超出引擎上限 (ED_Alloc)" =>
+                ("Entity limit reached (ED_Alloc)", "The map or a script tried to spawn more entities than the engine could allocate.",
+                    "Try disabling spawn or effects scripts, then test a different map."),
+            "32 位进程内存耗尽闪退 (OOM)" =>
+                ("Possible memory exhaustion", "The logs or process measurements suggest memory pressure in the 32-bit game.",
+                    "Test a smaller set of high-resolution textures and models."),
+            "3D 模型渲染异常 (studiorender.dll)" =>
+                ("Possible model rendering error", "The game reported a problem rendering model data.",
+                    "Temporarily disable recent character or weapon replacements." + firstHint),
+            "贴图材质 / DX9 渲染崩溃" =>
+                ("Material or DirectX 9 error", "The rendering module reported an error. Check texture files and video memory.",
+                    "Try disabling high-resolution textures and reducing texture detail." + firstHint),
+            "玩法脚本 / 服务端逻辑报错" =>
+                ("Gameplay or server script error", "The game reported a script or server error.",
+                    "Check recently enabled gameplay scripts for conflicts." + firstHint),
+            "联机一致性校验未通过 (sv_consistency)" =>
+                ("Server consistency check failed", "A consistency check may have rejected a modified model or script.",
+                    "Try joining with an unmodified multiplayer loadout." + firstHint),
+            "游戏正常退出（发现非致命资源告警）" =>
+                ("Resource warnings", "The log includes warnings about game assets. No fatal exit was detected.",
+                    "If you notice missing textures or stuttering, review the matching files." + firstHint),
+            "未检测到致命崩溃特征" =>
+                ("No fatal error detected", "The available records contain no clear evidence of a crash.",
+                    "If the game closed unexpectedly, enable Debug Log and reproduce the issue."),
+            var text when text.StartsWith("游戏异常退出（", StringComparison.Ordinal) =>
+                ("Unexpected exit", $"Exit code {report.ExitCode?.ToString() ?? "unknown"} · Exception {report.FaultingExceptionCode ?? "unknown"}.",
+                    "Review the log and export a redacted report." + firstHint),
+            _ => (report.PrimaryCauseTitle, report.PrimaryCauseExplanation, report.SuggestedAction),
+        };
+        return report with
+        {
+            PrimaryCauseTitle = title,
+            PrimaryCauseExplanation = explanation,
+            SuggestedAction = advice,
+            SuspectMods = report.SuspectMods.Select(mod =>
+                mod.Reason.StartsWith("崩溃前引擎报错提到的 ", StringComparison.Ordinal)
+                    ? mod with { Reason = $"Files also mentioned in the log — {mod.MatchedPaths.Count}. Check the files before disabling this mod." }
+                    : mod).ToArray(),
+        };
+    }
+
+    public string CrashPhysicalMemory => LatestCrashReport is { PeakWorkingSetMb: > 0 } report
+        ? $"{report.PeakWorkingSetMb:F0} MB" : "—";
+    public string CrashVirtualMemory => LatestCrashReport is { PeakVirtualMemoryMb: > 0 } report
+        ? $"{report.PeakVirtualMemoryMb:F0} MB" : "—";
+    public string CrashFaultModule => LatestCrashReport?.FaultingModule ?? Loc.Pick("未捕获", "Unknown");
+    public string CrashAdvice => DisplayedCrashReport is { } report
+        ? Loc.Pick($"建议　{report.SuggestedAction}", report.SuggestedAction)
+        : string.Empty;
 
     public string LatestCrashCapturedTimeText => LatestCrashReport is null
         ? Loc.Pick("尚未捕获", "Not captured")
@@ -182,7 +289,7 @@ public sealed partial class MainViewModel
                 return string.Join(Environment.NewLine, LatestCrashReport.ConsoleLogTail.TakeLast(40));
             }
 
-            return "未捕获到 console.log 报错行（建议保持「诊断模式启动」勾选以记录完整日志）。";
+            return Loc.Pick("未捕获到 console.log 报错行。可开启诊断日志后重试。", "No errors captured in console.log. Enable Debug Log and retry.");
         }
     }
 
@@ -194,7 +301,7 @@ public sealed partial class MainViewModel
         ? Loc.Pick(
             "暂无崩溃或诊断记录（游戏异常退出时会自动弹窗，也可随时点击下方手动扫描）",
             "No crash or diagnostic report yet (auto-captures on abnormal exit, or click Scan Logs below)")
-        : $"[{LatestCrashReport.CapturedUtc.ToLocalTime():MM-dd HH:mm}] {LatestCrashReport.PrimaryCauseTitle}" +
+        : $"[{LatestCrashReport.CapturedUtc.ToLocalTime():MM-dd HH:mm}] {DisplayedCrashReport!.PrimaryCauseTitle}" +
           (LatestCrashReport.FaultingModule is not null ? $" · {Loc.Pick("故障模块", "Faulting Module")} {LatestCrashReport.FaultingModule}" : string.Empty);
 
     partial void OnLatestScanTelemetryChanged(ScanPerformanceTelemetry? value) =>
@@ -208,6 +315,11 @@ public sealed partial class MainViewModel
 
     partial void OnLatestCrashReportChanged(CrashDiagnosisReport? value)
     {
+        OnPropertyChanged(nameof(DisplayedCrashReport));
+        OnPropertyChanged(nameof(CrashPhysicalMemory));
+        OnPropertyChanged(nameof(CrashVirtualMemory));
+        OnPropertyChanged(nameof(CrashFaultModule));
+        OnPropertyChanged(nameof(CrashAdvice));
         OnPropertyChanged(nameof(HasLatestCrashReport));
         OnPropertyChanged(nameof(HasCrashSuspects));
         OnPropertyChanged(nameof(LatestCrashHeadline));
@@ -224,7 +336,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ChooseGameFolderAsync()
     {
-        var folder = _fileDialogService.PickFolder("选择 Left 4 Dead 2 安装目录（或 left4dead2 子目录）");
+        var folder = _fileDialogService.PickFolder(Loc.Pick("选择 Left 4 Dead 2 安装目录（或 left4dead2 子目录）", "Choose Left 4 Dead 2 or its left4dead2 subfolder"));
         if (!string.IsNullOrWhiteSpace(folder))
         {
             await LoadAndIndexAsync(folder);
@@ -258,7 +370,8 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(WriteCapabilityTone));
         OnPropertyChanged(nameof(WriteCapabilityBadgeText));
         LoadCapabilities();
-        ShowToast(cap == WriteCapability.Writable ? "addons 目录读写权限正常。" : $"游戏目录写权限受限：{problem}（只读查看仍可正常使用）",
+        if (problem is not null) DiagnosticLogs.Add($"[write-check] {problem}");
+        ShowToast(cap == WriteCapability.Writable ? Loc.Pick("addons 目录读写权限正常。", "The addons folder passed the write test.") : WriteCapabilityText,
             cap == WriteCapability.Writable ? "success" : "warning");
     }
 
@@ -272,7 +385,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"无法打开浏览器：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"无法打开浏览器：{ex.Message}", $"Could not open the browser — {ex.Message}"), "error");
         }
     }
 
@@ -286,7 +399,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"无法打开资源管理器：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"无法打开资源管理器：{ex.Message}", $"Could not open Explorer — {ex.Message}"), "error");
         }
     }
 
@@ -295,7 +408,7 @@ public sealed partial class MainViewModel
     private async Task RunManualCrashDiagnosisAsync()
     {
         if (_installation is null || IsBusy) return;
-        var lease = BeginBusy("crash-diagnosis", "正在分析 console.log、Windows 崩溃事件与本机 VPK 索引…");
+        var lease = BeginBusy("crash-diagnosis", Loc.Pick("正在分析 console.log、Windows 崩溃事件与本机 VPK 索引…", "Checking console.log, Windows events and the local VPK index…"));
 
         try
         {
@@ -310,7 +423,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"崩溃诊断异常：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowToast(Loc.Pick($"崩溃诊断异常：{ex.GetType().Name}: {ex.Message}", $"Could not analyze the logs — {ex.Message}"), "error");
         }
         finally
         {
@@ -327,7 +440,7 @@ public sealed partial class MainViewModel
         }
         else
         {
-            ShowToast("目前还没有已保存的诊断报告，请先点击「扫描当前日志」。", "info");
+            ShowToast(Loc.Pick("目前还没有已保存的诊断报告，请先点击「扫描当前日志」。", "Use Scan Logs to create a diagnostic report first."), "info");
         }
     }
 
@@ -370,7 +483,7 @@ public sealed partial class MainViewModel
         var targetPath = _fileDialogService.PickSaveFile(
             title: includePrivateDetails ? Loc.Pick("导出完整报告", "Export full report") : Loc.Pick("导出脱敏报告", "Export redacted report"),
             defaultFileName: includePrivateDetails ? "safehouse-full-private.zip" : "safehouse-diagnostic.zip",
-            filter: "诊断报告压缩包 (*.zip)|*.zip");
+            filter: Loc.Pick("诊断报告压缩包 (*.zip)|*.zip", "Diagnostic report (*.zip)|*.zip"));
 
         if (string.IsNullOrWhiteSpace(targetPath)) return;
 
@@ -383,7 +496,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"导出报告失败：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"导出报告失败：{ex.Message}", $"Could not export report — {ex.Message}"), "error");
         }
     }
 
@@ -399,7 +512,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
-            ShowToast($"复制失败：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"复制失败：{ex.Message}", $"Could not copy — {ex.Message}"), "error");
         }
     }
 
@@ -549,15 +662,16 @@ public sealed partial class MainViewModel
         {
             Code = "ENGINE",
             Name = Loc.Pick("索引缓存与进程检测", "Index & process checks"),
-            Status = IsReadOnlyMode ? "read-only" : "active",
-            Usable = !IsReadOnlyMode,
+            Status = IsReadOnlyMode ? "read-only" : !HasTrustedSnapshot ? "pending" : "active",
+            Usable = HasTrustedSnapshot && !IsReadOnlyMode,
             Evidence = "SQLite v4",
-            CustomBadgeText = IsReadOnlyMode ? Loc.Pick("只读降级", "Read-Only") : Loc.Pick("运行正常", "Active"),
-            CustomBadgeTone = IsReadOnlyMode ? Tone.Pending : Tone.Ok,
+            CustomBadgeText = IsReadOnlyMode ? Loc.Pick("只读降级", "Read-Only") : !HasTrustedSnapshot ? Loc.Pick("等待扫描", "Pending scan") : Loc.Pick("运行正常", "Active"),
+            CustomBadgeTone = IsReadOnlyMode ? Tone.Pending : !HasTrustedSnapshot ? Tone.Neutral : Tone.Ok,
             Note = IsReadOnlyMode
                 ? Loc.Pick(
                     "当前索引库处于只读降级模式，请检查上方数据目录写入权限。",
                     "Index database is in read-only fallback mode; check data directory write permissions above.")
+                : !HasTrustedSnapshot ? Loc.Pick("库扫描完成后可查看索引使用情况。", "Index status is available after the library scan.")
                 : Loc.Pick(
                     $"SQLite v4 热缓存已启用（当前已索引 {TotalModCount} 项 MOD），仅查询游戏进程状态，不注入游戏。",
                     $"SQLite v4 warm cache active ({TotalModCount} indexed mods), read-only process checks without injection."),

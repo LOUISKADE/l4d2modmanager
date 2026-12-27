@@ -37,7 +37,7 @@ public sealed class RecoveryCandidateViewModel
     public bool CanConfirmAction => Presentation.CanConfirmAction;
     public bool HasMergedChildConfig => Presentation.HasMergedChildConfig;
     public string MergedChildNotice => Presentation.MergedChildNotice;
-    public string Summary => Candidate.Summary;
+    public string Summary => Presentation.DisplaySummary ?? Candidate.Summary;
     public string DetailText => Presentation.DetailText;
     public string StageText => string.IsNullOrWhiteSpace(Candidate.Stage) ? "-" : Candidate.Stage!;
     public string StartedText => Candidate.StartedUtc is DateTimeOffset utc

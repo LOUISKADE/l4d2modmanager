@@ -11,36 +11,33 @@ public sealed partial class MainViewModel
     // ==================== SAFEHOUSE PLUG-IN BAY (一键插拔插件舱) ====================
     [ObservableProperty] private bool _isVmtFixInstalled;
     [ObservableProperty] private CoopFastJoinState _coopFastJoinState = CoopFastJoinState.NotInstalled;
-    [ObservableProperty] private string _vmtFixStatusSummary = "可扫描启用 MOD 中错写为 LightmappedGeneric 的模型材质并一键生成独立修复 MOD。";
     [ObservableProperty] private bool _isVmtFixFilesExpanded;
     [ObservableProperty] private bool _isCoopFastJoinFilesExpanded;
 
     // 目标 1：本地化免热加载硬链接代理
     [ObservableProperty] private bool _isLocalStagingActive;
     [ObservableProperty] private int _localStagingOutOfSyncCount;
-    [ObservableProperty] private string _localStagingStatusSummary = "把已启用工坊 VPK 零空间硬链接至 addons 根目录，消除进游戏主菜单热加载等待与离线清表。";
 
     // 目标 2：外观/音效 VPK 智能合包加速
     [ObservableProperty] private bool _isVpkBundleActive;
-    [ObservableProperty] private string _vpkBundleStatusSummary = "按优先级将零散外观/音效小包无损合并为 1~2 个大包，缩短引擎挂载链，随时可一键拆包还原。";
 
     public bool IsCoopFastJoinInstalled => CoopFastJoinState == CoopFastJoinState.Installed;
     public bool IsCoopFastJoinPartial => CoopFastJoinState == CoopFastJoinState.PartiallyInstalled;
     public bool HasAnyCoopFastJoinConfig => CoopFastJoinState != CoopFastJoinState.NotInstalled;
 
-    public string VmtFixStateBadgeText => IsVmtFixInstalled ? Loc.Pick("已生效", "Active") : Loc.Pick("未安装", "Off");
+    public string VmtFixStateBadgeText => _pluginCheckFailed ? PluginUnknown : IsVmtFixInstalled ? Loc.Pick("已生效", "Active") : Loc.Pick("未安装", "Off");
 
     /// <summary>v3.0 语义状态色调（§4.6：Ok=已生效 / Neutral=未安装）。</summary>
     public Tone VmtFixStateTone => IsVmtFixInstalled ? Tone.Ok : Tone.Neutral;
 
-    public string LocalStagingBadgeText => IsLocalStagingActive
+    public string LocalStagingBadgeText => _pluginCheckFailed ? PluginUnknown : IsLocalStagingActive
         ? (LocalStagingOutOfSyncCount > 0 ? Loc.Pick($"有 {LocalStagingOutOfSyncCount} 项待同步", $"{LocalStagingOutOfSyncCount} out of sync") : Loc.Pick("免热加载中", "Active"))
         : Loc.Pick("未开启", "Off");
     public Tone LocalStagingTone => IsLocalStagingActive
         ? (LocalStagingOutOfSyncCount > 0 ? Tone.Pending : Tone.Ok)
         : Tone.Neutral;
 
-    public string VpkBundleBadgeText => IsVpkBundleActive ? Loc.Pick("合包生效中", "Bundled") : Loc.Pick("未合包", "Off");
+    public string VpkBundleBadgeText => _pluginCheckFailed ? PluginUnknown : IsVpkBundleActive ? Loc.Pick("合包生效中", "Bundled") : Loc.Pick("未合包", "Off");
     public Tone VpkBundleTone => IsVpkBundleActive ? Tone.Ok : Tone.Neutral;
 
     partial void OnIsLocalStagingActiveChanged(bool value)
@@ -63,7 +60,7 @@ public sealed partial class MainViewModel
         NotifyHomeHeroPropertiesChanged();
     }
 
-    public string CoopFastJoinStateBadgeText => CoopFastJoinState switch
+    public string CoopFastJoinStateBadgeText => _pluginCheckFailed ? PluginUnknown : CoopFastJoinState switch
     {
         CoopFastJoinState.Installed => Loc.Pick("已生效", "Active"),
         CoopFastJoinState.PartiallyInstalled => Loc.Pick("部分安装", "Partial"),
@@ -83,9 +80,13 @@ public sealed partial class MainViewModel
 
     public string VmtFixWrittenFilesText =>
         $"addons\\{SafehousePluginService.VmtFixPatchFileName}\n" +
-        "addonlist.txt（仅登记该独立修复条目；原工坊 VPK 零修改，随时可一键拔除）";
+        Loc.Pick("addonlist.txt 仅登记修复包，原工坊文件保持不变。", "Registers the patch in addonlist.txt. Original Workshop files stay untouched.");
 
-    public string CoopFastJoinWrittenFilesText =>
+    public string CoopFastJoinWrittenFilesText => Loc.IsEnglish
+        ? "cfg\\autoexec.cfg — cl_downloadfilter none + sv_consistency 0\n" +
+          "cfg\\listenserver.cfg — sv_consistency 0\n" +
+          "Removal keeps the original encoding and line endings. In-game speed has not been verified."
+        :
         "cfg\\autoexec.cfg（标记块：cl_downloadfilter none + sv_consistency 0）\n" +
         "cfg\\listenserver.cfg（标记块：sv_consistency 0）\n" +
         "说明：带起止标记块，拔除即完整保留原文件编码与换行；游戏内提速效果未实测。";
@@ -130,7 +131,68 @@ public sealed partial class MainViewModel
         }
     }
 
-    private string? _lastVmtFixDetailedSummary;
+    private LocalStagingStatus? _stagingStatus;
+    private VpkBundleStatus? _bundleStatus;
+    private string[]? _lastVmtFixFiles;
+    private bool _pluginCheckFailed;
+
+    public bool CanManagePlugins => HasTrustedSnapshot && !_pluginCheckFailed;
+    private string PluginCheckFailure => Loc.Pick("检查未完成，请刷新后重试。", "Plugin check failed. Refresh and try again.");
+    private string PluginUnknown => Loc.Pick("未确认", "Unknown");
+
+    public string LocalStagingStatusSummary => _pluginCheckFailed ? PluginCheckFailure : _stagingStatus switch
+    {
+        { IsActive: true } status => Loc.Pick(
+            $"代理 {status.StagedCount} 项 · 硬链接 {status.HardLinkCount} · 副本 {status.CopyCount} · 待同步 {status.OutOfSyncCount}",
+            $"Staged {status.StagedCount} · Hard links {status.HardLinkCount} · Copies {status.CopyCount} · Out of sync {status.OutOfSyncCount}"),
+        { } status => Loc.Pick($"可代理 {status.EligibleWorkshopCount} 个工坊包。优先使用硬链接，必要时会复制文件。",
+            $"{status.EligibleWorkshopCount} Workshop packages eligible. Uses hard links where possible and copies when needed."),
+        _ => Loc.Pick("在本地加载工坊包。优先使用硬链接，必要时会复制文件。", "Load Workshop packages locally with hard links or file copies."),
+    };
+
+    public string VpkBundleStatusSummary => _pluginCheckFailed ? PluginCheckFailure : _bundleStatus switch
+    {
+        { IsActive: true } b => Loc.Pick($"已将 {b.ConsolidatedModCount} 个 MOD 合并为 {b.BundleFileCount} 个 VPK，可随时拆包。",
+            $"Combined {b.ConsolidatedModCount} mods into {b.BundleFileCount} VPKs. Unpack to restore the originals."),
+        { } b => Loc.Pick($"可合并 {b.EligibleCandidateCount} 个外观或音效包，共 {b.EligibleCandidateBytes / 1048576d:F1} MiB。",
+            $"Eligible cosmetic or audio packages — {b.EligibleCandidateCount} · {b.EligibleCandidateBytes / 1048576d:F1} MiB."),
+        _ => Loc.Pick("合并外观与音效包，减少游戏挂载的文件数。", "Combine cosmetic and audio mods to reduce the number of files the game mounts."),
+    };
+
+    public string VmtFixStatusSummary => _pluginCheckFailed ? PluginCheckFailure
+        : !IsVmtFixInstalled ? Loc.Pick("扫描启用包中的模型材质，生成独立修复包。", "Scan enabled mods for model material errors and create a separate patch.")
+        : _lastVmtFixFiles is { Length: > 0 } files
+            ? Loc.Pick($"已修复 {files.Length} 个模型材质。", $"Repaired {files.Length} model materials. ") +
+                string.Join(" · ", files.Take(4)) + (files.Length > 4 ? " …" : "")
+            : Loc.Pick($"已检测到修复包 {SafehousePluginService.VmtFixPatchFileName}。", $"Found {SafehousePluginService.VmtFixPatchFileName}.");
+
+    private void NotifyPluginStatus()
+    {
+        OnPropertyChanged(nameof(CanManagePlugins));
+        OnPropertyChanged(nameof(VmtFixStatusSummary));
+        OnPropertyChanged(nameof(LocalStagingStatusSummary));
+        OnPropertyChanged(nameof(VpkBundleStatusSummary));
+        OnPropertyChanged(nameof(VmtFixWrittenFilesText));
+        OnPropertyChanged(nameof(CoopFastJoinWrittenFilesText));
+        OnPropertyChanged(nameof(VmtFixStateBadgeText));
+        OnPropertyChanged(nameof(CoopFastJoinStateBadgeText));
+        OnPropertyChanged(nameof(LocalStagingBadgeText));
+        OnPropertyChanged(nameof(VpkBundleBadgeText));
+    }
+
+    private void ClearPluginStatus(bool checkFailed = false)
+    {
+        _pluginCheckFailed = checkFailed;
+        _stagingStatus = null;
+        _bundleStatus = null;
+        _lastVmtFixFiles = null;
+        IsVmtFixInstalled = false;
+        CoopFastJoinState = CoopFastJoinState.NotInstalled;
+        IsLocalStagingActive = false;
+        LocalStagingOutOfSyncCount = 0;
+        IsVpkBundleActive = false;
+        NotifyPluginStatus();
+    }
 
     [RelayCommand]
     private async Task ToggleCoopFastJoinPluginAsync()
@@ -149,11 +211,7 @@ public sealed partial class MainViewModel
     {
         if (_installation is null)
         {
-            IsVmtFixInstalled = false;
-            CoopFastJoinState = CoopFastJoinState.NotInstalled;
-            IsLocalStagingActive = false;
-            LocalStagingOutOfSyncCount = 0;
-            IsVpkBundleActive = false;
+            ClearPluginStatus();
             return;
         }
 
@@ -167,33 +225,23 @@ public sealed partial class MainViewModel
                 _localStagingService.InspectStatus(installation),
                 scannedStatus ?? _vpkBundleService.InspectStatus(installation)));
             if (!ReferenceEquals(installation, _installation)) return;
+            _pluginCheckFailed = false;
+            if (!vmt) _lastVmtFixFiles = null;
             IsVmtFixInstalled = vmt;
             CoopFastJoinState = coop;
             IsLocalStagingActive = staging.IsActive;
             LocalStagingOutOfSyncCount = staging.OutOfSyncCount;
-            LocalStagingStatusSummary = staging.Summary;
+            _stagingStatus = staging;
             IsVpkBundleActive = bundle.IsActive;
-            VpkBundleStatusSummary = bundle.Summary;
+            _bundleStatus = bundle;
+            NotifyPluginStatus();
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException)
         {
             if (!ReferenceEquals(installation, _installation)) return;
             DiagnosticLogs.Add($"[plugins] {ex.Message}");
-            VpkBundleStatusSummary = LocalStagingStatusSummary = Loc.Pick("检查失败，请刷新重试。", "Check failed. Refresh and try again.");
-            return;
+            ClearPluginStatus(checkFailed: true);
         }
-        if (IsVmtFixInstalled)
-        {
-            VmtFixStatusSummary = !string.IsNullOrWhiteSpace(_lastVmtFixDetailedSummary)
-                ? _lastVmtFixDetailedSummary
-                : $"独立插件 addons\\{SafehousePluginService.VmtFixPatchFileName} 正在生效，已修正坏模型材质，随时可一键拔除。";
-        }
-        else
-        {
-            _lastVmtFixDetailedSummary = null;
-        }
-
-
     }
 
     [RelayCommand]
@@ -209,6 +257,47 @@ public sealed partial class MainViewModel
         }
     }
 
+    private void ShowPluginFailure(string? reason, string severity = "error")
+    {
+        if (!string.IsNullOrWhiteSpace(reason)) DiagnosticLogs.Add($"[plugins] {reason}");
+        var message = reason switch
+        {
+            _ when IsGameRunning || reason?.Contains("正在运行", StringComparison.Ordinal) == true =>
+                "Exit the game before changing plugins.",
+            _ when IsGameDirectoryReadOnly => "The game folder is read-only. Check write access first.",
+            _ when !HasTrustedSnapshot => "Choose a game folder and refresh the library before changing plugins.",
+            _ when reason?.Contains("至少需要 2 个", StringComparison.Ordinal) == true =>
+                "At least two eligible cosmetic or audio packages are needed to build a bundle.",
+            _ when reason?.Contains("另一个", StringComparison.Ordinal) == true =>
+                "Another operation is in progress. Wait for it to finish and retry.",
+            _ when reason?.Contains("未发现", StringComparison.Ordinal) == true =>
+                "No matching files found. Check the enabled mods and refresh the library.",
+            _ => "Could not finish the plugin operation. Review the diagnostic log before retrying.",
+        };
+        ShowToast(Loc.Pick(reason ?? "插件操作未完成，请查看诊断日志。", message), severity);
+    }
+
+    private void ShowPluginResult(string? raw, string fallback, string english, IReadOnlyList<string>? warnings = null)
+    {
+        if (raw is not null) DiagnosticLogs.Add($"[plugins] {raw}");
+        if (warnings is { Count: > 0 })
+            foreach (var warning in warnings) DiagnosticLogs.Add($"[plugins] {warning}");
+
+        if (raw?.StartsWith("配置已提交，暂存备份待确认清理", StringComparison.Ordinal) == true)
+        {
+            ShowToast(Loc.Pick(raw, "Settings were saved. Review temporary backups in recovery before cleanup."), "warning");
+        }
+        else if (warnings is { Count: > 0 })
+        {
+            ShowToast(Loc.Pick($"{raw ?? fallback} 有 {warnings.Count} 项提醒，请查看诊断日志。",
+                $"{english} Check the diagnostic log for {warnings.Count} warnings."), "warning");
+        }
+        else
+        {
+            ShowToast(Loc.Pick(raw ?? fallback, english), "success");
+        }
+    }
+
     [RelayCommand]
     private async Task SyncLocalStagingPluginAsync()
     {
@@ -216,29 +305,30 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("开启或同步本地化免热加载");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许写入。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("local-staging-sync", "正在通过 NTFS 硬链接同步工坊 MOD 至本地目录…");
+        var lease = BeginBusy("local-staging-sync", Loc.Pick("正在通过 NTFS 硬链接同步工坊 MOD 至本地目录…", "Syncing local Workshop files…"));
         try
         {
             var res = await Task.Run(() => _localStagingService.EnableAndSync(installation, requireGameStopped: true));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "开启/同步本地化免热加载", $"代理 {res.StagedCount} 个工坊 MOD");
-                ShowToast(res.Message ?? "已完成本地化免热加载同步。", "success");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("开启/同步本地化免热加载", "Synced local Workshop files"), Loc.Pick($"代理 {res.StagedCount} 个工坊 MOD", $"Staged {res.StagedCount} Workshop mods"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "已完成本地化免热加载同步。", $"Staged {res.StagedCount} Workshop mods. Updated {res.UpdatedCount}.", res.Warnings);
                 return;
             }
 
-            ShowToast(res.Error ?? "本地化同步失败。", "warning");
+            ShowPluginFailure(res.Error, "warning");
         }
         catch (Exception ex)
         {
-            ShowToast($"本地化同步异常：{ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -253,29 +343,30 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("还原标准工坊加载模式");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许还原。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("local-staging-restore", "正在还原工坊条目并清理本地硬链接代理…");
+        var lease = BeginBusy("local-staging-restore", Loc.Pick("正在还原工坊条目并清理本地硬链接代理…", "Restoring Workshop loading and removing managed copies…"));
         try
         {
             var res = await Task.Run(() => _localStagingService.DisableAndRestore(installation, requireGameStopped: true));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "还原标准工坊加载模式", $"还原 {res.RestoredCount} 项");
-                ShowToast(res.Message ?? "已还原为标准工坊加载模式。", "success");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("还原标准工坊加载模式", "Restored Workshop loading"), Loc.Pick($"还原 {res.RestoredCount} 项", $"Restored {res.RestoredCount}"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "已还原为标准工坊加载模式。", $"Restored {res.RestoredCount} Workshop mods. Unverified files were kept.", res.Warnings);
                 return;
             }
 
-            ShowToast(res.Error ?? "还原失败。", "error");
+            ShowPluginFailure(res.Error, "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"还原异常：{ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -303,29 +394,30 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("执行外观/音效 VPK 合包加速");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许合包。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("vpk-bundle-build", "正在流式无损合并安全的外观/音效小包…");
+        var lease = BeginBusy("vpk-bundle-build", Loc.Pick("正在流式无损合并安全的外观/音效小包…", "Combining eligible cosmetic and audio packages…"));
         try
         {
             var res = await Task.Run(() => _vpkBundleService.BuildBundles(installation, requireGameStopped: true));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "开启 VPK 合包加速", $"合并 {res.ConsolidatedModCount} 个小包为 {res.BundleFileCount} 个大包");
-                ShowToast(res.Message ?? "合包加速完成。", "success");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("开启 VPK 合包加速", "Bundled VPKs"), Loc.Pick($"合并 {res.ConsolidatedModCount} 个小包为 {res.BundleFileCount} 个大包", $"{res.ConsolidatedModCount} mods · {res.BundleFileCount} VPKs"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "合包加速完成。", $"Combined {res.ConsolidatedModCount} mods into {res.BundleFileCount} VPKs.");
                 return;
             }
 
-            ShowToast(res.Error ?? "合包失败。", "warning");
+            ShowPluginFailure(res.Error, "warning");
         }
         catch (Exception ex)
         {
-            ShowToast($"合包异常：{ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -340,29 +432,30 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("拆包还原原始 MOD");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许拆包。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("vpk-bundle-remove", "正在拆包并还原所有原始外观/音效 MOD…");
+        var lease = BeginBusy("vpk-bundle-remove", Loc.Pick("正在拆包并还原所有原始外观/音效 MOD…", "Restoring the original cosmetic and audio mods…"));
         try
         {
             var res = await Task.Run(() => _vpkBundleService.RemoveBundles(installation, requireGameStopped: true));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "拆包还原原始 MOD", $"还原 {res.ConsolidatedModCount} 项");
-                ShowToast(res.Message ?? "已一键拆包还原。", "success");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("拆包还原原始 MOD", "Restored original mods"), Loc.Pick($"还原 {res.ConsolidatedModCount} 项", $"Restored {res.ConsolidatedModCount}"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "已一键拆包还原。", $"Restored {res.ConsolidatedModCount} original mods.");
                 return;
             }
 
-            ShowToast(res.Error ?? "拆包还原失败。", "error");
+            ShowPluginFailure(res.Error, "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"拆包异常：{ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -378,12 +471,12 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("安装着色器修复插件");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许安装插件。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("plugin-vmt-install", "正在扫描启用 MOD 中的坏模型材质并生成安全屋修复 MOD…");
+        var lease = BeginBusy("plugin-vmt-install", Loc.Pick("正在扫描启用 MOD 中的坏模型材质并生成安全屋修复 MOD…", "Checking model materials and building a repair patch…"));
         try
         {
             var enabledVpks = _allMods
@@ -397,20 +490,21 @@ public sealed partial class MainViewModel
             var res = await Task.Run(() => _pluginService.InstallVmtFixMod(installation, enabledVpks, requireGameStopped: true));
             if (res.Success)
             {
-                _lastVmtFixDetailedSummary = $"已修复 {res.AffectedCount} 个模型材质：{string.Join("；", res.Details.Take(4))}{(res.Details.Count > 4 ? " 等" : "")}";
-                VmtFixStatusSummary = _lastVmtFixDetailedSummary;
-                Activity.Record(ActivityKind.Plugin, "安装着色器修复插件", $"修复 {res.AffectedCount} 个模型材质");
-                ShowToast(res.Message ?? "已插上安全屋着色器修复 MOD。", "success");
+                _lastVmtFixFiles = res.Details.ToArray();
+                OnPropertyChanged(nameof(VmtFixStatusSummary));
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("安装着色器修复插件", "Created shader repair patch"), Loc.Pick($"修复 {res.AffectedCount} 个模型材质", $"Repaired {res.AffectedCount} model materials"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "已插上安全屋着色器修复 MOD。", $"Repaired {res.AffectedCount} model materials.");
                 return;
             }
 
-            ShowToast(res.Error ?? "生成修复 MOD 失败。", "warning");
+            ShowPluginFailure(res.Error, "warning");
         }
         catch (Exception ex)
         {
-            ShowToast($"生成修复 MOD 异常：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -426,31 +520,32 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("拔除着色器修复插件");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许拔除插件。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("plugin-vmt-remove", "正在拔除安全屋着色器修复 MOD…");
+        var lease = BeginBusy("plugin-vmt-remove", Loc.Pick("正在拔除安全屋着色器修复 MOD…", "Removing the shader repair patch…"));
         try
         {
             var res = await Task.Run(() => _pluginService.RemoveVmtFixMod(installation, requireGameStopped: true));
             if (res.Success)
             {
-                _lastVmtFixDetailedSummary = null;
-                VmtFixStatusSummary = "已拔除修复 MOD，可随时再次扫描并插上。";
-                Activity.Record(ActivityKind.Plugin, "拔除着色器修复插件");
-                ShowToast(res.Message ?? "已拔除安全屋着色器修复 MOD。", "success");
+                _lastVmtFixFiles = null;
+                OnPropertyChanged(nameof(VmtFixStatusSummary));
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("拔除着色器修复插件", "Removed shader repair patch"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (HasTrustedSnapshot)
+                    ShowPluginResult(res.Message, "已拔除安全屋着色器修复 MOD。", "Removed the shader repair patch.");
                 return;
             }
 
-            ShowToast($"拔除失败：{res.Error}", "error");
+            ShowPluginFailure(res.Error);
         }
         catch (Exception ex)
         {
-            ShowToast($"拔除修复 MOD 异常：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -465,22 +560,26 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("开启联机秒进优化插件");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许写入插件配置。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("plugin-coop-install", "正在安全写入联机秒进配置块…");
+        var lease = BeginBusy("plugin-coop-install", Loc.Pick("正在安全写入联机秒进配置块…", "Updating co-op settings…"));
         try
         {
             var res = await Task.Run(() => _pluginService.InstallCoopFastJoin(installation, requireGameStopped: true));
             CoopFastJoinState = await Task.Run(() => _pluginService.GetCoopFastJoinState(installation));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "开启联机秒进优化插件");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("开启联机秒进优化插件", "Co-op settings applied."));
+                ShowPluginResult(res.Message, "已插上联机秒进防卡顿插件。", "Co-op settings applied.");
             }
-
-            ShowToast(res.Success ? (res.Message ?? "已插上联机秒进防卡顿插件。") : $"开启失败：{res.Error}", res.Success ? "success" : "error");
+            else ShowPluginFailure(res.Error);
+        }
+        catch (Exception ex)
+        {
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
@@ -495,22 +594,26 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("拔除联机秒进优化插件");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许拔除插件配置。", "warning");
+            ShowPluginFailure(guard.Reason, "warning");
             return;
         }
 
         var installation = guard.Installation;
-        var lease = BeginBusy("plugin-coop-remove", "正在安全拔除联机秒进配置块…");
+        var lease = BeginBusy("plugin-coop-remove", Loc.Pick("正在安全拔除联机秒进配置块…", "Removing managed co-op settings…"));
         try
         {
             var res = await Task.Run(() => _pluginService.RemoveCoopFastJoin(installation, requireGameStopped: true));
             CoopFastJoinState = await Task.Run(() => _pluginService.GetCoopFastJoinState(installation));
             if (res.Success)
             {
-                Activity.Record(ActivityKind.Plugin, "拔除联机秒进优化插件");
+                Activity.Record(ActivityKind.Plugin, Loc.Pick("拔除联机秒进优化插件", "Removed managed co-op settings."));
+                ShowPluginResult(res.Message, "已拔除联机秒进防卡顿插件。", "Removed managed co-op settings.");
             }
-
-            ShowToast(res.Success ? (res.Message ?? "已拔除联机秒进防卡顿插件。") : $"拔除失败：{res.Error}", res.Success ? "success" : "error");
+            else ShowPluginFailure(res.Error);
+        }
+        catch (Exception ex)
+        {
+            ShowPluginFailure(ex.Message);
         }
         finally
         {
