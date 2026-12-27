@@ -48,6 +48,7 @@ public sealed record ImportItemPlan
     public string? ConfigKey { get; init; }
     public bool? DesiredEnabled { get; init; }
     public bool HasSettingConflict { get; init; }
+    public bool HasPayloadConflict { get; init; }
 
     public long Bytes { get; init; }
 }
@@ -171,7 +172,6 @@ public sealed class ModPackImporter
         {
             if (item.Members.Count > 1)
             {
-                var root = item.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase) ? workshopRoot : addonsRoot;
                 var primary = item.Members.FirstOrDefault(m => m.Role == "directory") ?? item.Members[0];
                 var action = ImportAction.Reuse;
                 long missingBytes = 0;
@@ -182,7 +182,12 @@ public sealed class ModPackImporter
                         action = ImportAction.Blocked;
                         break;
                     }
-                    var memberPath = Path.Combine(root, member.Name);
+                    var memberPath = Destination(installation, item, member, installWorkshopAsLocalProxy);
+                    if (Directory.Exists(memberPath))
+                    {
+                        action = ImportAction.Blocked;
+                        break;
+                    }
                     if (File.Exists(memberPath))
                     {
                         if (!string.IsNullOrEmpty(member.Sha256) && !string.Equals(member.Sha256, TryHash(memberPath, diagnostics), StringComparison.OrdinalIgnoreCase))
@@ -204,7 +209,7 @@ public sealed class ModPackImporter
                     action = ImportAction.Blocked;
                 if (action == ImportAction.ImportFile) plannedBytes += missingBytes;
                 items.Add(Make(item, action, $"拆卷共 {item.Members.Count} 个文件，处置：{action}",
-                    action == ImportAction.Reuse ? Path.Combine(root, primary.Name) : null,
+                    action == ImportAction.Reuse ? Destination(installation, item, primary, installWorkshopAsLocalProxy) : null,
                     primary.Payload, primary.Sha256, null, missingBytes));
                 continue;
             }
@@ -214,8 +219,24 @@ public sealed class ModPackImporter
 
             // 1) 找本地候选
             string? localPath = null;
+            var mapsToProxy = installWorkshopAsLocalProxy && item.Source == "workshop"
+                && primaryMember is not null && IsSafeSimpleFileName(primaryMember.Name);
+            if (mapsToProxy)
+            {
+                var proxy = Destination(installation, item, primaryMember!, true);
+                if (Directory.Exists(proxy))
+                {
+                    items.Add(Make(item, ImportAction.Blocked, "代理目标被目录占用，已保留现场。",
+                        proxy, primaryMember!.Payload, packSha, null, bytes));
+                    continue;
+                }
+                if (File.Exists(proxy)) localPath = proxy;
+            }
+            // A payload explicitly requested as a local proxy must not be redirected to
+            // a Workshop file or a different same-content mod by the fallback search.
+            var proxyPayload = mapsToProxy && !string.IsNullOrEmpty(primaryMember?.Payload);
 
-            if (IsValidWorkshopId(item.WorkshopId))
+            if (!proxyPayload && localPath is null && IsValidWorkshopId(item.WorkshopId))
             {
                 var candidate = Path.Combine(workshopRoot, $"{item.WorkshopId}.vpk");
                 if (File.Exists(candidate))
@@ -224,7 +245,7 @@ public sealed class ModPackImporter
                 }
             }
 
-            if (localPath is null && !string.IsNullOrEmpty(primaryMember?.Name) && IsSafeSimpleFileName(primaryMember.Name))
+            if (!proxyPayload && localPath is null && !string.IsNullOrEmpty(primaryMember?.Name) && IsSafeSimpleFileName(primaryMember.Name))
             {
                 var localFirst = string.Equals(item.Source, "local", StringComparison.OrdinalIgnoreCase);
                 var byName = Path.Combine(localFirst ? addonsRoot : workshopRoot, primaryMember.Name);
@@ -243,7 +264,7 @@ public sealed class ModPackImporter
             }
 
             // 1.5) 跨来源内容指纹去重：文件名与工坊 ID 均未命中时，按精确体积 + SHA-256 检查本机是否已有不同来源的同款 MOD
-            if (localPath is null && !string.IsNullOrEmpty(packSha) && bytes > 0
+            if (!proxyPayload && localPath is null && !string.IsNullOrEmpty(packSha) && bytes > 0
                 && localVpksByLength.TryGetValue(bytes, out var sameSizeFiles))
             {
                 foreach (var candidate in sameSizeFiles)
@@ -334,6 +355,7 @@ public sealed class ModPackImporter
         // 计算预计会触发多少条 addonlist.txt 启停配置变更（包含全部复用但启停状态不同的情况）
         var desiredConfig = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var manifestMap = manifest.Items.ToDictionary(m => m.Key, StringComparer.Ordinal);
+        BlockConflictingPayloads(items, manifestMap, installation, installWorkshopAsLocalProxy);
         var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < items.Count; i++)
         {
@@ -395,6 +417,41 @@ public sealed class ModPackImporter
             Diagnostics = diagnostics,
             Issues = issues,
         };
+    }
+
+    private static void BlockConflictingPayloads(List<ImportItemPlan> items,
+        Dictionary<string, ModPackItem> definitions, GameInstallation game, bool proxy)
+    {
+        var claims = new Dictionary<string, List<(int Index, string Hash, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i].Action != ImportAction.ImportFile) continue;
+            var def = definitions[items[i].Key];
+            var primary = def.Members.FirstOrDefault(m => m.Role == "directory") ?? def.Members[0];
+            foreach (var member in def.Members)
+            {
+                var path = Destination(game, def, member, proxy);
+                if (!claims.TryGetValue(path, out var group)) claims[path] = group = [];
+                group.Add((i, member.Sha256, member == primary));
+            }
+        }
+        foreach (var group in claims.Values)
+        {
+            if (group.Count < 2 || group.All(c => string.Equals(c.Hash, group[0].Hash, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            // A conflicting split archive must not overwrite an independent primary file.
+            // If primary files themselves disagree, none of them can be chosen by order.
+            var primaryHashes = group.Where(c => c.Primary).Select(c => c.Hash).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var claim in group)
+            {
+                if (primaryHashes.Length == 1 && string.Equals(claim.Hash, primaryHashes[0], StringComparison.OrdinalIgnoreCase)) continue;
+                items[claim.Index] = items[claim.Index] with
+                {
+                    Action = ImportAction.Blocked, HasPayloadConflict = true,
+                    Reason = "多个条目要向同一位置写入不同内容，已阻止冲突文件。",
+                };
+            }
+        }
     }
 
     internal static string Destination(GameInstallation game, ModPackItem item, ModPackMember member, bool proxy)

@@ -109,5 +109,75 @@ public sealed class Rc6ImportDecisionTests : IDisposable
         Assert.Empty(Directory.GetFiles(_game.AddonsRoot, "*", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData("first")]
+    [InlineData("reverse")]
+    [InlineData("occupied")]
+    [InlineData("late")]
+    [InlineData("split")]
+    [InlineData("valid")]
+    public void R03_each_payload_uses_the_final_proxy_location_and_detects_collisions(string mode)
+    {
+        var pack = Path.Combine(_root.FullName, "proxy-map.l4d2pack");
+        var targetPath = Path.Combine(_game.AddonsRoot, "_share_123.vpk");
+        var original = File.ReadAllBytes(_game.AddonListPath);
+        var alpha = "alpha"u8.ToArray();
+        var omega = "omega"u8.ToArray();
+        if (mode == "occupied") File.WriteAllBytes(targetPath, omega);
+        if (mode == "split") File.WriteAllBytes(Path.Combine(_game.WorkshopAddonsRoot, "123_dir.vpk"), alpha);
+        using (var zip = ZipFile.Open(pack, ZipArchiveMode.Create))
+        {
+            ModPackMember Member(string name, byte[] bytes, bool include = true)
+            {
+                var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                string? path = include ? $"payload/{sha}.vpk" : null;
+                if (path is not null)
+                {
+                    using var stream = zip.CreateEntry(path).Open();
+                    stream.Write(bytes);
+                }
+                return new() { Name = name, Bytes = bytes.Length, Sha256 = sha, Payload = path };
+            }
+            var item = new ModPackItem
+            {
+                Key = "workshop:123", Source = "workshop", WorkshopId = "123",
+                Members = mode == "split"
+                    ? [Member("123_dir.vpk", alpha, false) with { Role = "directory" }, Member("123_000.vpk", omega)]
+                    : [Member("123.vpk", alpha)],
+            };
+            var entries = new List<ModPackItem> { item };
+            if (mode is "first" or "reverse")
+            {
+                entries.Add(new() { Key = "local:same", Members = [Member("_share_123.vpk", omega)] });
+                if (mode == "reverse") entries.Reverse();
+            }
+            using var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open());
+            writer.Write(ModPackExporter.SerializeManifest(new ModPackManifest { Items = entries }));
+        }
+        var plan = _planner.BuildPlan(pack, _game, installWorkshopAsLocalProxy: true);
+        Assert.NotNull(plan.Manifest);
+        if (mode == "late") File.WriteAllBytes(targetPath, omega);
+        var result = _installer.Install(pack, _game, true, requireGameStopped: false, expectedPlan: plan,
+            installWorkshopAsLocalProxy: true, cancellationToken: TestContext.Current.CancellationToken);
+        if (mode == "valid")
+        {
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(1, result.ConfigChanges);
+            Assert.Equal(alpha, File.ReadAllBytes(targetPath));
+            Assert.True(new AddonListReader().Read(_game.AddonListPath).Find("_share_123.vpk")!.Enabled);
+            return;
+        }
+        if (mode is "first" or "reverse") Assert.Equal(2, plan.BlockedCount);
+        if (mode == "occupied") Assert.Equal(1, plan.VersionDiffersCount);
+        if (mode == "late") Assert.False(result.Success);
+        else Assert.False(plan.HasEffectiveChanges);
+        if (mode == "split") Assert.Equal(1, plan.NeedDownloadCount);
+        Assert.Equal(original, File.ReadAllBytes(_game.AddonListPath));
+        Assert.Equal(0, result.FilesCopied);
+        Assert.Empty(result.AppliedAddonKeys);
+        if (mode is "occupied" or "late") Assert.Equal(omega, File.ReadAllBytes(targetPath));
+        else Assert.False(File.Exists(targetPath));
+    }
+
     public void Dispose() => _root.Delete(recursive: true);
 }

@@ -52,7 +52,7 @@ public sealed partial class MainViewModel
     public string DownloadMissingLabel => Loc.Pick($"云端下载缺失的 {MissingWorkshopCountInLoadedPack} 个工坊 MOD",
         $"Download {MissingWorkshopCountInLoadedPack} missing mods");
     public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack ||
-        (_verifiedImportPlan?.Items.Any(i => i.HasSettingConflict) == true && HasWorkshopPayload());
+        (!_confirmedCurrentPlan && ImportBlockedOrDiffCount > 0 && HasWorkshopPayload());
 
     private bool HasWorkshopPayload() => LoadedManifest?.Items.Any(item =>
         item.Source == "workshop" && item.Members.Any(member => !string.IsNullOrEmpty(member.Payload))) == true;

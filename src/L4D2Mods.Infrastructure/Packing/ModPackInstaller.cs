@@ -164,9 +164,8 @@ public sealed class ModPackInstaller
                 // A single file may have matched a differently named but identical local copy.
                 if (definition.Members.Count > 1)
                 {
-                    var baseDir = Path.GetDirectoryName(item.LocalPath)!;
                     foreach (var member in definition.Members)
-                        reusedFiles[Path.Combine(baseDir, member.Name)] = member.Sha256;
+                        reusedFiles[ModPackImporter.Destination(installation, definition, member, installWorkshopAsLocalProxy)] = member.Sha256;
                 }
                 else reusedFiles[item.LocalPath] = item.PackSha256;
                 accepted[item.Key] = key;
