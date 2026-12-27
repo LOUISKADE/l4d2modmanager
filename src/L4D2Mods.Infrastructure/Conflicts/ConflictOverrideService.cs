@@ -42,6 +42,8 @@ public sealed record OverridePreview
     public required string CoveredDetail { get; init; }
     public required string RiskWarning { get; init; }
     public string? BlockReason { get; init; }
+    // 仅当前确认会话可用。不得从共享包或历史规则反序列化为已确认的预览。
+    internal string? SelectionDigest { get; init; }
 }
 
 public sealed record OverrideRuleRecord
@@ -61,6 +63,9 @@ public sealed record OverrideApplyResult
     public string? PatchVpkPath { get; init; }
     public int TotalBundledFiles { get; init; }
     public int ActiveRuleCount { get; init; }
+    /// <summary>本次实际应用的预览组数，不包含既有规则或被跳过的预览。</summary>
+    public int AppliedPreviewCount { get; init; }
+    public DateTimeOffset? AppliedRuleTime { get; init; }
     public string? Error { get; init; }
     public string? OperationId { get; init; }
     public string? JournalPath { get; init; }
@@ -106,6 +111,11 @@ public sealed class ConflictOverrideService
 
     private readonly string _manifestPath;
     private readonly string _workDir;
+
+    // 预算按一次操作实际保留的资源计算。保留空间给游戏库索引、图像及写盘时的临时缓冲。
+    private const long MiB = 1024L * 1024;
+    internal long MaxPatchBytes { get; init; } =
+        Math.Clamp(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 8, 512 * MiB, 1536 * MiB);
 
     public ConflictOverrideService(string? manifestPath = null, string? workDirectory = null)
     {
@@ -168,6 +178,13 @@ public sealed class ConflictOverrideService
     public static OverrideTier ClassifyTier(string entryPath)
     {
         var lower = entryPath.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+        // 分组清单以 | 分隔资源。拒绝可被重新解释为其他路径的条目。
+        if (lower.IndexOfAny(['|', ':', '\0']) >= 0
+            || lower.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ')))
+        {
+            return OverrideTier.BlockedLogic;
+        }
+
         var ext = Path.GetExtension(lower);
 
         // 第三档：脚本、地图、任务、配置 —— 硬拦截
@@ -243,23 +260,39 @@ public sealed class ConflictOverrideService
                 FilesToBundle = Array.Empty<string>(),
                 RiskBadgeText = "禁止强行混盖（逻辑/地图文件）",
                 FinalEffectHeadline = "无法安全兼容共存，请二选一",
-                CoveredDetail = $"冲突文件 {normalizedPaths.FirstOrDefault()} 属于游戏脚本或地图核心文件。",
+                CoveredDetail = $"无法安全覆盖 {normalizedPaths.FirstOrDefault(p => ClassifyTier(p) == OverrideTier.BlockedLogic)}。",
                 RiskWarning = "强行用外部脚本或地图文件覆盖另一方，极易导致地图机关卡死、剧情不触发或联机失败。请直接点击「保留这个（停用其他冲突 MOD）」。",
                 BlockReason = "为防止破坏地图或脚本逻辑，已拦截对该类文件生成覆盖补丁。",
             };
         }
 
-        var allBundled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in normalizedPaths)
+        Selection selection;
+        try
         {
-            foreach (var dep in ResolveDependencyPaths(winnerVpkPath, path, ClassifyTier(path)))
+            selection = ReadSelection(winnerVpkPath, winnerStableKey, normalizedPaths, new PatchReads(MaxPatchBytes));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            return new OverridePreview
             {
-                allBundled.Add(dep);
-            }
+                Tier = tier,
+                Allowed = false,
+                ConflictPath = groupKey,
+                ConflictPaths = normalizedPaths,
+                WinnerStableKey = winnerStableKey,
+                WinnerVpkPath = winnerVpkPath,
+                WinnerDisplayName = winnerDisplayName,
+                LoserDisplayNames = loserDisplayNames,
+                FilesToBundle = Array.Empty<string>(),
+                RiskBadgeText = "无法预览",
+                FinalEffectHeadline = $"无法读取「{winnerDisplayName}」的覆盖资源",
+                CoveredDetail = ex.Message,
+                RiskWarning = "请检查文件是否仍在下载或已损坏，刷新模组库后再试。",
+                BlockReason = $"无法完整读取「{winnerDisplayName}」的资源，请刷新模组库后重新预览。{ex.Message}",
+            };
         }
 
-        var filesToBundle = allBundled.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
-
+        var filesToBundle = selection.Files;
         if (tier == OverrideTier.ModelCaution)
         {
             return new OverridePreview
@@ -273,6 +306,7 @@ public sealed class ConflictOverrideService
                 WinnerDisplayName = winnerDisplayName,
                 LoserDisplayNames = loserDisplayNames,
                 FilesToBundle = filesToBundle,
+                SelectionDigest = selection.Digest,
                 RiskBadgeText = "中等风险 · 3D 模型整套覆盖",
                 FinalEffectHeadline = $"两个 MOD 同时保留；该模型位置将强行显示「{winnerDisplayName}」的模型",
                 CoveredDetail = $"「{losersText}」中的同名 3D 模型会被盖住（其地图与其余非冲突内容保留）；已自动打包整套 {filesToBundle.Count} 个模型文件防错乱。",
@@ -291,6 +325,7 @@ public sealed class ConflictOverrideService
             WinnerDisplayName = winnerDisplayName,
             LoserDisplayNames = loserDisplayNames,
             FilesToBundle = filesToBundle,
+            SelectionDigest = selection.Digest,
             RiskBadgeText = "低风险 · 贴图/音效无损优先补丁",
             FinalEffectHeadline = $"两个 MOD 同时保留；这组 {normalizedPaths.Count} 个冲突资源将一并强行生效「{winnerDisplayName}」的版本",
             CoveredDetail = $"「{losersText}」的同名贴图/音效会被盖住，但它的地图关卡及其他内容完全不受影响。已自动识别并一揽子打包 {filesToBundle.Count} 个关联文件（含 .vmt 引用贴图防紫黑格）。",
@@ -349,6 +384,9 @@ public sealed class ConflictOverrideService
             }
 
             var existingRules = ReadRulesForUpdate(patchPath);
+            var reads = new PatchReads(MaxPatchBytes);
+            var selection = VerifyPreview(preview, incomingPaths, reads);
+            var incomingBytesByRule = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
             var incomingSet = new HashSet<string>(incomingPaths, StringComparer.OrdinalIgnoreCase);
             var nextRules = new List<OverrideRuleRecord>();
             var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -443,7 +481,8 @@ public sealed class ConflictOverrideService
             var now = DateTimeOffset.UtcNow;
             foreach (var targetPath in incomingPaths)
             {
-                var deps = ResolveDependencyPaths(preview.WinnerVpkPath, targetPath, ClassifyTier(targetPath), throwOnReadError: true);
+                var deps = selection.Dependencies[targetPath];
+                incomingBytesByRule[targetPath] = selection.BytesForRule(targetPath);
                 nextRules.Add(new OverrideRuleRecord
                 {
                     ConflictPath = targetPath,
@@ -457,7 +496,7 @@ public sealed class ConflictOverrideService
             }
 
             var finalRules = DeduplicateAndOrderRules(nextRules);
-            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
+            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch, incomingBytesByRule, reads);
 
             var kind = File.Exists(patchPath) ? OverrideOperationKind.Update : OverrideOperationKind.Create;
             var (opId, journalPath) = CommitPatchWithLocksHeld(
@@ -466,7 +505,7 @@ public sealed class ConflictOverrideService
                 kind,
                 finalRules,
                 mergedFiles,
-                requireGameStopped: false,
+                requireGameStopped,
                 faultInjector);
 
             return new OverrideApplyResult
@@ -475,6 +514,8 @@ public sealed class ConflictOverrideService
                 PatchVpkPath = patchPath,
                 TotalBundledFiles = mergedFiles.Count,
                 ActiveRuleCount = finalRules.Count,
+                AppliedPreviewCount = 1,
+                AppliedRuleTime = now,
                 OperationId = opId,
                 JournalPath = journalPath,
                 Warnings = warnings,
@@ -504,10 +545,9 @@ public sealed class ConflictOverrideService
             return new OverrideApplyResult { Success = false, Error = "没有需要应用的覆盖预览。" };
         }
 
-        var allowed = previews.Where(p => p.Allowed).ToList();
-        if (allowed.Count == 0)
+        if (previews.Any(p => !p.Allowed))
         {
-            return new OverrideApplyResult { Success = false, Error = "所选冲突项均为逻辑/脚本硬拦截，无可安全混盖项。" };
+            return new OverrideApplyResult { Success = false, Error = "所选资源中包含无法应用的预览，请刷新后重新选择。" };
         }
 
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
@@ -534,28 +574,36 @@ public sealed class ConflictOverrideService
             var existingRules = ReadRulesForUpdate(patchPath);
             var warnings = new List<string>();
             var allIncomingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var previewItems = new List<(OverridePreview Preview, List<string> Paths)>(allowed.Count);
-            foreach (var preview in allowed)
-            {
-                if (!File.Exists(preview.WinnerVpkPath)) continue;
-                var paths = ExtractNormalizedConflictPaths(preview);
-                if (paths.Count == 0) continue;
-                foreach (var p in paths) allIncomingPaths.Add(p);
-                previewItems.Add((preview, paths));
-            }
-
-            if (previewItems.Count == 0)
-            {
-                return new OverrideApplyResult { Success = false, Error = "覆盖规则路径为空或胜出方 VPK 不存在。" };
-            }
-
             var now = DateTimeOffset.UtcNow;
             var rawIncomingRules = new List<OverrideRuleRecord>();
-            foreach (var (preview, paths) in previewItems)
+            var reads = new PatchReads(MaxPatchBytes);
+            var incomingBytesByRule = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
+            var lastPreviewByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            // Last choice wins. Skip a superseded group in full, never split a model set.
+            var pathsByGroup = previews.Select(ExtractNormalizedConflictPaths).ToArray();
+            var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var superseded = new HashSet<int>();
+            for (var index = previews.Count - 1; index >= 0; index--)
             {
+                var group = pathsByGroup[index];
+                if (group.Any(claimed.Contains)) superseded.Add(index);
+                else claimed.UnionWith(group);
+            }
+            if (superseded.Count > 0)
+                warnings.Add($"有 {superseded.Count} 组混搭规则与后面的选择重复，已整组跳过。");
+
+            for (var index = 0; index < previews.Count; index++)
+            {
+                if (superseded.Contains(index)) continue;
+                var preview = previews[index];
+                var paths = pathsByGroup[index];
+                var selection = VerifyPreview(preview, paths, reads);
                 foreach (var targetPath in paths)
                 {
-                    var deps = ResolveDependencyPaths(preview.WinnerVpkPath, targetPath, ClassifyTier(targetPath), throwOnReadError: true);
+                    allIncomingPaths.Add(targetPath);
+                    lastPreviewByPath[targetPath] = index;
+                    incomingBytesByRule[targetPath] = selection.BytesForRule(targetPath);
+                    var deps = selection.Dependencies[targetPath];
                     rawIncomingRules.Add(new OverrideRuleRecord
                     {
                         ConflictPath = targetPath,
@@ -571,18 +619,13 @@ public sealed class ConflictOverrideService
 
             // 同路径多条预览以最后一条为准，再做共享依赖字节级冲突检测（R-04）
             var incomingRules = DeduplicateAndOrderRules(rawIncomingRules);
-            var incomingBytesByRule = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var rule in incomingRules)
-            {
-                incomingBytesByRule[rule.ConflictPath] = ExtractRuleBytes(rule, patchPath, fallbackFromExistingPatch: null);
-            }
 
             // 预提取所有未被覆盖的既有历史规则，检测新规则是否与历史规则产生共享依赖冲突
             var candidateOldRules = ExpandPreservedOldRules(existingRules, allIncomingPaths, patchPath, out var candidateFallback, warnings);
             var oldBytesByPath = new Dictionary<string, (OverrideRuleRecord Owner, byte[] Bytes)>(StringComparer.OrdinalIgnoreCase);
             foreach (var oldRule in candidateOldRules)
             {
-                var extractedOld = ExtractRuleBytes(oldRule, patchPath, candidateFallback);
+                var extractedOld = ExtractRuleBytes(oldRule, patchPath, candidateFallback, reads);
                 foreach (var (p, data) in extractedOld)
                 {
                     oldBytesByPath.TryAdd(p, (oldRule, data));
@@ -657,6 +700,17 @@ public sealed class ConflictOverrideService
 
             warnings.AddRange(depConflictWarnings);
 
+            // 组内某一依赖冲突时，不能把用户作为整体选择的模型或材质只装一半。
+            var rejectedGroups = rejectedIncomingPaths.Select(path => lastPreviewByPath[path]).ToHashSet();
+            foreach (var (path, group) in lastPreviewByPath)
+            {
+                if (rejectedGroups.Contains(group))
+                {
+                    rejectedIncomingPaths.Add(path);
+                    incomingBytesByRule.Remove(path); // 不可用新内容覆盖待保留的旧规则。
+                }
+            }
+
             var survivingIncoming = incomingRules
                 .Where(r => !rejectedIncomingPaths.Contains(r.ConflictPath))
                 .ToList();
@@ -680,12 +734,13 @@ public sealed class ConflictOverrideService
 
             var preservedOldWarnings = new List<string>();
             var keptOldRules = ExpandPreservedOldRules(existingRules, acceptedIncomingSet, patchPath, out var fallbackFromExistingPatch, preservedOldWarnings);
+            warnings.AddRange(preservedOldWarnings.Except(warnings).ToList());
             var nextRules = new List<OverrideRuleRecord>(keptOldRules.Count + survivingIncoming.Count);
             nextRules.AddRange(keptOldRules);
             nextRules.AddRange(survivingIncoming);
 
             var finalRules = DeduplicateAndOrderRules(nextRules);
-            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch);
+            var mergedFiles = ExtractMergedFiles(finalRules, patchPath, fallbackFromExistingPatch, incomingBytesByRule, reads);
             var kind = File.Exists(patchPath) ? OverrideOperationKind.Update : OverrideOperationKind.Create;
             var (opId, journalPath) = CommitPatchWithLocksHeld(
                 installation,
@@ -693,7 +748,7 @@ public sealed class ConflictOverrideService
                 kind,
                 finalRules,
                 mergedFiles,
-                requireGameStopped: false,
+                requireGameStopped,
                 faultInjector: null);
 
             return new OverrideApplyResult
@@ -702,6 +757,7 @@ public sealed class ConflictOverrideService
                 PatchVpkPath = patchPath,
                 TotalBundledFiles = mergedFiles.Count,
                 ActiveRuleCount = finalRules.Count,
+                AppliedPreviewCount = acceptedIncomingSet.Select(path => lastPreviewByPath[path]).Distinct().Count(),
                 OperationId = opId,
                 JournalPath = journalPath,
                 Warnings = warnings,
@@ -763,14 +819,16 @@ public sealed class ConflictOverrideService
     public OverrideApplyResult RemoveRules(
         GameInstallation installation,
         IEnumerable<string> conflictPathsToRemove,
-        bool requireGameStopped = true) =>
-        RemoveRulesInternal(installation, conflictPathsToRemove, requireGameStopped, faultInjector: null);
+        bool requireGameStopped = true,
+        DateTimeOffset? expectedRuleTime = null) =>
+        RemoveRulesInternal(installation, conflictPathsToRemove, requireGameStopped, faultInjector: null, expectedRuleTime);
 
     internal OverrideApplyResult RemoveRulesInternal(
         GameInstallation installation,
         IEnumerable<string> conflictPathsToRemove,
         bool requireGameStopped,
-        Action<CommitCheckpoint>? faultInjector)
+        Action<CommitCheckpoint>? faultInjector,
+        DateTimeOffset? expectedRuleTime = null)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -805,6 +863,15 @@ public sealed class ConflictOverrideService
             }
 
             var existingRules = ReadRulesForUpdate(patchPath);
+            if (expectedRuleTime is { } reviewed)
+            {
+                // A later import or another window may have replaced a rule at the same path.
+                var unchanged = existingRules.Where(rule => rule.CreatedUtc == reviewed)
+                    .SelectMany(rule => SplitConflictPaths(rule.ConflictPath))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (!targets.IsSubsetOf(unchanged))
+                    return new OverrideApplyResult { Success = false, Error = "补丁规则已变化，请刷新后再撤销。" };
+            }
             var remainingRules = new List<OverrideRuleRecord>();
             var fallbackFromExistingPatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var warnings = new List<string>();
@@ -912,7 +979,7 @@ public sealed class ConflictOverrideService
                     OverrideOperationKind.Clear,
                     Array.Empty<OverrideRuleRecord>(),
                     files: null,
-                    requireGameStopped: false,
+                    requireGameStopped,
                     faultInjector);
                 return new OverrideApplyResult
                 {
@@ -933,7 +1000,7 @@ public sealed class ConflictOverrideService
                 OverrideOperationKind.Update,
                 finalRules,
                 mergedFiles,
-                requireGameStopped: false,
+                requireGameStopped,
                 faultInjector);
 
             return new OverrideApplyResult
@@ -992,7 +1059,7 @@ public sealed class ConflictOverrideService
                 OverrideOperationKind.Clear,
                 Array.Empty<OverrideRuleRecord>(),
                 files: null,
-                requireGameStopped: false,
+                requireGameStopped,
                 faultInjector);
 
             return new OverrideApplyResult
@@ -1259,6 +1326,11 @@ public sealed class ConflictOverrideService
 
         try
         {
+            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+            {
+                throw new IOException("准备补丁期间 L4D2 已启动，请退出游戏后重试。");
+            }
+
             // 4. 改写 addonlist.txt（如需要）——使用锁已持有的内部路径避免同线程锁重入
             if (configChangePlanned && configEdit is not null)
             {
@@ -2100,6 +2172,11 @@ public sealed class ConflictOverrideService
             {
                 if (string.IsNullOrWhiteSpace(oldRule.WinnerVpkPath) || !File.Exists(oldRule.WinnerVpkPath))
                 {
+                    if (remaining.Count != oldPaths.Count)
+                    {
+                        throw new IOException($"旧版分组规则「{oldRule.ConflictPath}」缺少可用的胜出方 VPK，无法安全拆分。请补回原 VPK 后重试。");
+                    }
+
                     var remKey = string.Join("|", remaining);
                     fallbackFromExistingPatch.Add(remKey);
                     preserved.Add(oldRule with { ConflictPath = remKey });
@@ -2129,7 +2206,8 @@ public sealed class ConflictOverrideService
     private static Dictionary<string, byte[]> ExtractRuleBytes(
         OverrideRuleRecord rule,
         string patchPath,
-        HashSet<string>? fallbackFromExistingPatch)
+        HashSet<string>? fallbackFromExistingPatch,
+        PatchReads reads)
     {
         var usePatchFallback = (fallbackFromExistingPatch is not null && fallbackFromExistingPatch.Contains(rule.ConflictPath))
                                || string.IsNullOrWhiteSpace(rule.WinnerVpkPath);
@@ -2139,13 +2217,18 @@ public sealed class ConflictOverrideService
             throw new IOException($"找不到规则所需的源 VPK：{source}");
         }
 
+        if (rule.BundledFiles.Any(path => ClassifyTier(path) == OverrideTier.BlockedLogic))
+        {
+            throw new InvalidDataException($"历史规则包含禁止覆盖的资源，请先移除该规则：{rule.ConflictPath}");
+        }
+
         var ruleFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var expectedDistinctCount = rule.BundledFiles
             .Select(NormalizeEntryPath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Count();
 
-        if (ExtractEntries(source, rule.BundledFiles, ruleFiles) != expectedDistinctCount)
+        if (ExtractEntries(source, rule.BundledFiles, ruleFiles, reads) != expectedDistinctCount)
         {
             throw new IOException($"无法提取规则的全部文件：{rule.ConflictPath}");
         }
@@ -2153,17 +2236,22 @@ public sealed class ConflictOverrideService
         return ruleFiles;
     }
 
-    private static Dictionary<string, byte[]> ExtractMergedFiles(
+    private Dictionary<string, byte[]> ExtractMergedFiles(
         IReadOnlyList<OverrideRuleRecord> finalRules,
         string patchPath,
-        HashSet<string> fallbackFromExistingPatch)
+        HashSet<string> fallbackFromExistingPatch,
+        Dictionary<string, Dictionary<string, byte[]>>? verifiedIncoming = null,
+        PatchReads? reads = null)
     {
+        reads ??= new PatchReads(MaxPatchBytes);
         var mergedFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var ownerByPath = new Dictionary<string, OverrideRuleRecord>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rule in finalRules)
         {
-            var ruleFiles = ExtractRuleBytes(rule, patchPath, fallbackFromExistingPatch);
+            // 只合并刚才核对过的字节，避免校验完成后重新打开已被替换的来源。
+            var ruleFiles = verifiedIncoming?.GetValueOrDefault(rule.ConflictPath)
+                ?? ExtractRuleBytes(rule, patchPath, fallbackFromExistingPatch, reads);
             foreach (var (entryPath, data) in ruleFiles)
             {
                 if (mergedFiles.TryGetValue(entryPath, out var existing))
@@ -2327,116 +2415,242 @@ public sealed class ConflictOverrideService
         OverrideTier tier,
         bool throwOnReadError = false)
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalizedTarget };
-        if (!File.Exists(vpkPath))
-        {
-            if (throwOnReadError) throw new FileNotFoundException($"找不到源 VPK：{vpkPath}", vpkPath);
-            return result.ToList();
-        }
-
         try
         {
             using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
-            var allEntries = new Dictionary<string, PackageEntry>(StringComparer.OrdinalIgnoreCase);
+            return ResolveDependencyPaths(pkg, IndexEntries(pkg), normalizedTarget, tier);
+        }
+        catch when (!throwOnReadError)
+        {
+            return [normalizedTarget];
+        }
+    }
 
-            foreach (var (_, entries) in pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录索引"))
+    private sealed class PatchReads(long limit)
+    {
+        // 同路径资源可能属于不同来源。CRC 只用于缩小候选范围，必须完整读取、校验并逐字节比较才可复用。
+        private readonly Dictionary<(string Path, uint Crc, long Length), List<byte[]>> _retained = new();
+        private long _used;
+
+        public byte[] Read(Package package, PackageEntry entry, string path, bool retain)
+        {
+            var length = CheckedLength(entry, path);
+            var key = (path, entry.CRC32, length);
+            _retained.TryGetValue(key, out var candidates);
+            if (candidates is null) CheckCapacity(length);
+
+            var data = ReadVerified(package, entry, path, length);
+            if (candidates is not null)
             {
-                foreach (var entry in entries)
+                foreach (var prior in candidates)
                 {
-                    var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                    if (!string.IsNullOrEmpty(p))
-                    {
-                        allEntries.TryAdd(p, entry);
-                    }
+                    if (data.AsSpan().SequenceEqual(prior)) return prior;
                 }
+                CheckCapacity(length);
             }
 
-            if (tier == OverrideTier.ModelCaution)
+            _used += length;
+            if (retain)
             {
-                var stem = StripModelExtensions(normalizedTarget);
-                foreach (var path in allEntries.Keys)
-                {
-                    if (StripModelExtensions(path).Equals(stem, StringComparison.OrdinalIgnoreCase))
-                    {
-                        result.Add(path);
-                    }
-                }
+                if (candidates is null) _retained.Add(key, [data]);
+                else candidates.Add(data);
             }
-            else if (tier == OverrideTier.SafeCosmetic)
+            return data;
+        }
+
+        private void CheckCapacity(long length)
+        {
+            if (length > limit - _used)
+                throw new InvalidDataException($"本次补丁资源超过内存预算（{limit / MiB} MiB）。请减少覆盖规则，或改为只保留一个冲突模组。");
+        }
+
+        // .vmt 会在发现依赖时先行解码为文本，限制必须在第一次 ReadEntry 前执行。
+        public static byte[] ReadMaterial(Package package, PackageEntry entry, string path) =>
+            ReadVerified(package, entry, path, CheckedLength(entry, path));
+
+        private static long CheckedLength(PackageEntry entry, string path)
+        {
+            var length = (long)entry.Length + (entry.SmallData?.Length ?? 0);
+            var maximum = path.EndsWith(".vmt", StringComparison.OrdinalIgnoreCase) ? 4 * MiB : 512 * MiB;
+            if (length > maximum)
+                throw new InvalidDataException($"资源「{path}」超过单个文件的安全上限（{maximum / MiB} MiB）。请改为只保留一个冲突模组。");
+            return length;
+        }
+
+        private static byte[] ReadVerified(Package package, PackageEntry entry, string path, long length)
+        {
+            package.ReadEntry(entry, out var bytes, validateCrc: true);
+            if (bytes is null || bytes.LongLength != length)
+                throw new InvalidDataException($"未能完整读取资源：{path}");
+            return bytes;
+        }
+    }
+
+    private sealed record Selection(
+        Dictionary<string, IReadOnlyList<string>> Dependencies,
+        List<string> Files,
+        Dictionary<string, byte[]> Contents,
+        string Digest)
+    {
+        public Dictionary<string, byte[]> BytesForRule(string path) =>
+            Dependencies[path].ToDictionary(key => key, key => Contents[key], StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static Selection VerifyPreview(OverridePreview preview, List<string> paths, PatchReads reads)
+    {
+        if (preview.SelectionDigest is null || paths.Count == 0
+            || paths.Any(p => ClassifyTier(p) == OverrideTier.BlockedLogic)
+            || paths.Max(ClassifyTier) != preview.Tier)
+        {
+            throw new InvalidDataException("该选择与安全预览不一致，请刷新模组库后重新预览。");
+        }
+
+        var selection = ReadSelection(preview.WinnerVpkPath, preview.WinnerStableKey, paths, reads, keepBytes: true);
+        if (selection.Digest != preview.SelectionDigest)
+        {
+            throw new InvalidDataException($"「{preview.WinnerDisplayName}」的资源或依赖已变化，请刷新模组库后重新预览。");
+        }
+
+        return selection;
+    }
+
+    // 每组只打开一次包。仅核对实际将写入的资源，避免时间戳未变的替换或单纯正文损坏被漏掉。
+    private static Selection ReadSelection(
+        string path, string stableKey, List<string> targets, PatchReads reads, bool keepBytes = false)
+    {
+        using var guard = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var pkg = Package.Open(path, StringComparison.OrdinalIgnoreCase);
+        var entries = IndexEntries(pkg);
+        var dependencies = targets.ToDictionary(p => p,
+            p => ResolveDependencyPaths(pkg, entries, p, ClassifyTier(p)), StringComparer.OrdinalIgnoreCase);
+        var files = dependencies.Values.SelectMany(group => group).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var contents = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { path, stableKey, dependencies }));
+        foreach (var file in files)
+        {
+            if (ClassifyTier(file) == OverrideTier.BlockedLogic || !entries.TryGetValue(file, out var entry))
             {
-                if (normalizedTarget.EndsWith(".vtf", StringComparison.Ordinal))
+                throw new InvalidDataException($"资源丢失或无法安全覆盖，请刷新后重新预览：{file}");
+            }
+
+            var bytes = reads.Read(pkg, entry, file, keepBytes);
+            hash.AppendData(BitConverter.GetBytes(bytes.Length));
+            hash.AppendData(bytes);
+            if (keepBytes) contents.Add(file, bytes);
+        }
+
+        return new Selection(dependencies, files, contents, Convert.ToHexString(hash.GetHashAndReset()));
+    }
+
+    private static Dictionary<string, PackageEntry> IndexEntries(Package pkg)
+    {
+        var entries = new Dictionary<string, PackageEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in (pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录索引")).Values)
+        {
+            foreach (var entry in group)
+            {
+                var path = NormalizeEntryPath(entry.GetFullPath() ?? string.Empty);
+                if (path.Length > 0 && !entries.TryAdd(path, entry))
+                    throw new InvalidDataException($"VPK 中存在同名资源，无法确定使用哪一份：{path}");
+            }
+        }
+
+        return entries;
+    }
+
+    private static IReadOnlyList<string> ResolveDependencyPaths(
+        Package pkg,
+        Dictionary<string, PackageEntry> allEntries,
+        string normalizedTarget,
+        OverrideTier tier)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalizedTarget };
+        if (tier == OverrideTier.ModelCaution)
+        {
+            var stem = StripModelExtensions(normalizedTarget);
+            if (stem == normalizedTarget) return [normalizedTarget];
+            foreach (var extension in ModelExtensions)
+            {
+                var path = stem + extension;
+                if (allEntries.ContainsKey(path))
                 {
-                    var twinVmt = normalizedTarget[..^4] + ".vmt";
-                    if (allEntries.ContainsKey(twinVmt)) result.Add(twinVmt);
-                }
-
-                var vmtQueue = new Queue<(string Path, int Depth)>();
-                var visitedVmts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var vmtPath in result.Where(p => p.EndsWith(".vmt", StringComparison.Ordinal)).ToList())
-                {
-                    if (visitedVmts.Add(vmtPath))
-                    {
-                        vmtQueue.Enqueue((vmtPath, 0));
-                    }
-                }
-
-                while (vmtQueue.Count > 0)
-                {
-                    var (vmtPath, depth) = vmtQueue.Dequeue();
-                    if (!allEntries.TryGetValue(vmtPath, out var entry)) continue;
-                    pkg.ReadEntry(entry, out var bytes, validateCrc: false);
-                    if (bytes is null || bytes.Length == 0) continue;
-
-                    var text = DecodeTextWithBom(bytes);
-                    foreach (Match m in VmtTextureRefRegex.Matches(text))
-                    {
-                        var rel = m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                        if (string.IsNullOrEmpty(rel)) continue;
-                        if (!rel.StartsWith("materials/", StringComparison.Ordinal))
-                        {
-                            rel = "materials/" + rel;
-                        }
-
-                        if (!rel.EndsWith(".vtf", StringComparison.Ordinal))
-                        {
-                            rel += ".vtf";
-                        }
-
-                        if (allEntries.ContainsKey(rel))
-                        {
-                            result.Add(rel);
-                        }
-                    }
-
-                    if (depth < 4)
-                    {
-                        foreach (Match inc in VmtIncludeRefRegex.Matches(text))
-                        {
-                            var relInc = inc.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                            if (string.IsNullOrEmpty(relInc)) continue;
-                            if (!relInc.StartsWith("materials/", StringComparison.Ordinal))
-                            {
-                                relInc = "materials/" + relInc;
-                            }
-
-                            if (!relInc.EndsWith(".vmt", StringComparison.Ordinal))
-                            {
-                                relInc += ".vmt";
-                            }
-
-                            if (allEntries.ContainsKey(relInc) && visitedVmts.Add(relInc))
-                            {
-                                result.Add(relInc);
-                                vmtQueue.Enqueue((relInc, depth + 1));
-                            }
-                        }
-                    }
+                    result.Add(path);
                 }
             }
         }
-        catch
+        else if (tier == OverrideTier.SafeCosmetic)
         {
-            if (throwOnReadError) throw;
+            if (normalizedTarget.EndsWith(".vtf", StringComparison.Ordinal))
+            {
+                var twinVmt = normalizedTarget[..^4] + ".vmt";
+                if (allEntries.ContainsKey(twinVmt)) result.Add(twinVmt);
+            }
+
+            var vmtQueue = new Queue<(string Path, int Depth)>();
+            var visitedVmts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var vmtPath in result.Where(p => p.EndsWith(".vmt", StringComparison.Ordinal)).ToList())
+            {
+                if (visitedVmts.Add(vmtPath))
+                {
+                    vmtQueue.Enqueue((vmtPath, 0));
+                }
+            }
+
+            while (vmtQueue.Count > 0)
+            {
+                var (vmtPath, depth) = vmtQueue.Dequeue();
+                if (!allEntries.TryGetValue(vmtPath, out var entry)) continue;
+                var bytes = PatchReads.ReadMaterial(pkg, entry, vmtPath);
+                if (bytes.Length == 0) continue;
+
+                var text = DecodeTextWithBom(bytes);
+                foreach (Match m in VmtTextureRefRegex.Matches(text))
+                {
+                    var rel = m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                    if (string.IsNullOrEmpty(rel)) continue;
+                    if (!rel.StartsWith("materials/", StringComparison.Ordinal))
+                    {
+                        rel = "materials/" + rel;
+                    }
+
+                    if (!rel.EndsWith(".vtf", StringComparison.Ordinal))
+                    {
+                        rel += ".vtf";
+                    }
+
+                    if (allEntries.ContainsKey(rel))
+                    {
+                        result.Add(rel);
+                    }
+                }
+
+                if (depth < 4)
+                {
+                    foreach (Match inc in VmtIncludeRefRegex.Matches(text))
+                    {
+                        var relInc = inc.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (string.IsNullOrEmpty(relInc)) continue;
+                        if (!relInc.StartsWith("materials/", StringComparison.Ordinal))
+                        {
+                            relInc = "materials/" + relInc;
+                        }
+
+                        if (!relInc.EndsWith(".vmt", StringComparison.Ordinal))
+                        {
+                            relInc += ".vmt";
+                        }
+
+                        if (allEntries.ContainsKey(relInc) && visitedVmts.Add(relInc))
+                        {
+                            result.Add(relInc);
+                            vmtQueue.Enqueue((relInc, depth + 1));
+                        }
+                    }
+                }
+            }
         }
 
         return result.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
@@ -2458,9 +2672,13 @@ public sealed class ConflictOverrideService
         return Encoding.UTF8.GetString(bytes);
     }
 
+    // 先匹配复合扩展名，避免把 weapon.dx90.vtx 误识别成另一个模型 weapon.dx90。
+    private static readonly string[] ModelExtensions =
+        [".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".vtx", ".mdl", ".vvd", ".phy", ".ani"];
+
     private static string StripModelExtensions(string path)
     {
-        foreach (var suffix in new[] { ".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".mdl", ".vvd", ".phy", ".ani" })
+        foreach (var suffix in ModelExtensions)
         {
             if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
@@ -2471,7 +2689,7 @@ public sealed class ConflictOverrideService
         return path;
     }
 
-    private static int ExtractEntries(string vpkPath, IReadOnlyList<string> paths, Dictionary<string, byte[]> target)
+    private static int ExtractEntries(string vpkPath, IReadOnlyList<string> paths, Dictionary<string, byte[]> target, PatchReads reads)
     {
         var wanted = new HashSet<string>(paths.Select(p => p.Replace('\\', '/').TrimStart('/').ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
         var count = 0;
@@ -2484,12 +2702,8 @@ public sealed class ConflictOverrideService
                 var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
                 if (!wanted.Contains(p)) continue;
 
-                pkg.ReadEntry(entry, out var data, validateCrc: false);
-                if (data is not null)
-                {
-                    target[p] = data;
-                    count++;
-                }
+                target[p] = reads.Read(pkg, entry, p, retain: true);
+                count++;
             }
         }
 
