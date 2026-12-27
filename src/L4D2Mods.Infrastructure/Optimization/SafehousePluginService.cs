@@ -96,6 +96,10 @@ public sealed class SafehousePluginService
     }
 
     public IReadOnlyList<BrokenVmtEntry> ScanBrokenModelVmts(IReadOnlyList<string> vpkPaths)
+        => ScanBrokenModelVmts(vpkPaths, null);
+
+    private static IReadOnlyList<BrokenVmtEntry> ScanBrokenModelVmts(
+        IReadOnlyList<string> vpkPaths, VmtSources? sources)
     {
         ArgumentNullException.ThrowIfNull(vpkPaths);
         var found = new Dictionary<string, BrokenVmtEntry>(StringComparer.OrdinalIgnoreCase);
@@ -104,12 +108,13 @@ public sealed class SafehousePluginService
 
         foreach (var vpkPath in vpkPaths)
         {
-            if (string.IsNullOrWhiteSpace(vpkPath) || !File.Exists(vpkPath)) continue;
+            if (sources is null && (string.IsNullOrWhiteSpace(vpkPath) || !File.Exists(vpkPath))) continue;
             var fileName = Path.GetFileName(vpkPath);
             if (IsManagedPluginFileName(fileName)) continue;
 
             try
             {
+                sources?.HoldEnabledPackage(vpkPath);
                 using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
                 if (pkg.Entries is null) continue;
 
@@ -131,7 +136,9 @@ public sealed class SafehousePluginService
                         if (!resolvedHighestPriorityPaths.Add(path)) continue;
                         if (entry.TotalLength is 0 or > 65536) continue;
 
-                        pkg.ReadEntry(entry, out var bytes, validateCrc: false);
+                        if (sources is not null && entry.ArchiveIndex != 0x7FFF && entry.Length > 0)
+                            sources.HoldFile(pkg.GetChunkFilePath(entry.ArchiveIndex));
+                        pkg.ReadEntry(entry, out var bytes, validateCrc: sources is not null);
                         if (bytes is null || bytes.Length == 0) continue;
 
                         var text = DecodeVmtText(bytes);
@@ -162,9 +169,10 @@ public sealed class SafehousePluginService
                     }
                 }
             }
-            catch
+            catch when (sources is null)
             {
-                // 单个损坏 VPK 不阻断其余扫描
+                // A read-only scan can skip bad packages. An installation cannot silently
+                // fall through to a lower-priority material after a source read failed.
             }
         }
 
@@ -172,6 +180,40 @@ public sealed class SafehousePluginService
             .OrderBy(x => x.SourceVpkName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.EntryPath, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    // Keep package directories, winning materials and any higher-priority providers
+    // stable through the config and ownership commit without loading entire VPKs.
+    private sealed class VmtSources(GameInstallation game, AddonListDocument config) : IDisposable
+    {
+        private readonly Dictionary<string, FileStream> _handles = new(StringComparer.OrdinalIgnoreCase);
+
+        public void HoldEnabledPackage(string path)
+        {
+            var key = Path.GetRelativePath(game.AddonsRoot, path);
+            if (config.Find(key)?.Enabled != true)
+                throw new IOException($"磁盘配置未启用 {key}，请先刷新或应用草稿再生成补丁。");
+            HoldFile(path);
+        }
+
+        public void HoldFile(string path)
+        {
+            path = Path.GetFullPath(path);
+            if (_handles.ContainsKey(path)) return;
+            var parent = Path.GetDirectoryName(path)!;
+            if ((!parent.Equals(Path.GetFullPath(game.AddonsRoot), StringComparison.OrdinalIgnoreCase)
+                && !parent.Equals(Path.GetFullPath(game.WorkshopAddonsRoot), StringComparison.OrdinalIgnoreCase))
+                || !path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)
+                || File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint)
+                || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("材质来源不属于当前游戏库或已被重定向。");
+            _handles.Add(path, new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+        }
+
+        public void Dispose()
+        {
+            foreach (var handle in _handles.Values) handle.Dispose();
+        }
     }
 
     private static string DecodeVmtText(byte[] bytes)
@@ -221,21 +263,19 @@ public sealed class SafehousePluginService
             return new PluginOperationResult { Success = false, Error = config.Problem ?? "缺少 addonlist.txt，无法登记修复 MOD。" };
         }
 
-        // 按 addonlist.txt 生效优先级从高到低排序扫描，避免低优先级坏材质覆盖高优先级正常材质
-        var orderedVpks = OrderVpksByAddonListPriority(installation, config, enabledVpkPaths);
-        var broken = ScanBrokenModelVmts(orderedVpks);
-        if (broken.Count == 0)
-        {
-            return new PluginOperationResult
-            {
-                Success = false,
-                Error = "当前启用的 MOD 未扫描到错写 LightmappedGeneric 的模型材质，无需生成修复补丁。",
-            };
-        }
-
         var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
         try
         {
+            using var sources = new VmtSources(installation, config);
+            var orderedVpks = OrderVpksByAddonListPriority(installation, config, enabledVpkPaths);
+            var broken = ScanBrokenModelVmts(orderedVpks, sources);
+            if (broken.Count == 0)
+                return new PluginOperationResult
+                {
+                    Success = false,
+                    Error = "当前启用的 MOD 未扫描到错写 LightmappedGeneric 的模型材质，无需生成修复补丁。",
+                };
+
             var prior = ReadVmtState(installation, patchPath);
             using var tx = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.VmtFix, requireGameStopped);
             var generated = tx.Stage(patchPath, temp => WriteVmtPatch(temp, broken), prior.Patch);

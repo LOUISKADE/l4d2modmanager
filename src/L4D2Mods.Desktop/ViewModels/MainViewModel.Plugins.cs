@@ -160,7 +160,7 @@ public sealed partial class MainViewModel
     };
 
     public string VmtFixStatusSummary => _pluginCheckFailed ? PluginCheckFailure
-        : !IsVmtFixInstalled ? Loc.Pick("扫描启用包中的模型材质，生成独立修复包。", "Scan enabled mods for model material errors and create a separate patch.")
+        : !IsVmtFixInstalled ? Loc.Pick("扫描磁盘上已启用的 MOD，立即安装独立修复包。", "Scan mods enabled on disk and install a separate patch immediately.")
         : _lastVmtFixFiles is { Length: > 0 } files
             ? Loc.Pick($"已修复 {files.Length} 个模型材质。", $"Repaired {files.Length} model materials. ") +
                 string.Join(" · ", files.Take(4)) + (files.Length > 4 ? " …" : "")
@@ -478,13 +478,20 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (HasPendingChanges)
+        {
+            ShowLocalizedToast("材质补丁只使用磁盘上已启用的 MOD。请先应用或放弃草稿。",
+                "The patch uses mods enabled on disk. Apply or discard your draft first.", "warning");
+            return;
+        }
         var installation = guard.Installation;
         var lease = BeginBusy("plugin-vmt-install", Loc.Pick("正在扫描启用 MOD 中的坏模型材质并生成安全屋修复 MOD…", "Checking model materials and building a repair patch…"));
         try
         {
             var enabledVpks = _allMods
-                .Where(m => m.DraftEnabled
+                .Where(m => m.DiskEnabled
                             && !m.IsSafehousePlugin
+                            && !m.HasProblem
                             && !string.IsNullOrWhiteSpace(m.PrimaryPath)
                             && OperationTargetGuard.IsPathInsideRoot(installation.InstallRoot, m.PrimaryPath))
                 .Select(m => m.PrimaryPath!)
