@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.2「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.3「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.2-C8372D?style=flat-square" alt="v3.5.1-rc.2" />
+  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.3-C8372D?style=flat-square" alt="v3.5.1-rc.3" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,13 +21,15 @@
 
 ---
 
-## 3.5.1-rc.2 本地试用版
+## 3.5.1-rc.3 本地试用版
 
-RC2 在本地分支 `work/rc2` 上开发。GitHub 的 `dev` 保留 RC1，`master` 保留原有稳定版。没有发布新的 Release。查看 [试用结果和限制](docs/REVIEW-3.5.1-rc.2.md)、[工程接续](STATUS.md) 和 [上一轮审查](docs/REVIEW-3.5.1-rc.1.md)。
+当前工作分支为 `work/rc3`，本地候选版尚未发布。详见 [RC3 优化与验证](docs/REVIEW-3.5.1-rc.3.md)、[工程接续](STATUS.md) 和 [RC2 记录](docs/REVIEW-3.5.1-rc.2.md)。
+
+本版重点是让预览、应用和撤销始终对应你看到的那次选择。确认前若源资源有变化，请刷新模组库后重新选择。导入联机包时请留意被跳过的规则。中断后先核对恢复提示，保留外部改过的文件。
 
 1. 把便携包解压到新目录，保留同级 `portable_data`，启动 `L4D2Mods.Desktop.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
 2. 在“插件与诊断”核对游戏目录。工坊自动查询默认关闭，手动同步仍可用。默认导出的诊断摘要和 ZIP 不含原始日志、个人路径、账号和 MOD 名称。完整报告需要另行确认。
-3. 用 `Ctrl+1` 至 `Ctrl+5` 切换页面，`Ctrl+K` 查找 MOD 或命令。`F6` 可切换列表与详情，在窄屏上可跳转到冲突矩阵、导出选项。首页分别显示磁盘与草稿启用量，底部可检查本次变更。
+3. 用 `Ctrl+1` 至 `Ctrl+5` 切换页面，`Ctrl+K` 查找 MOD 或命令。`Ctrl+F` 搜索当前页面，模组列表聚焦时按空格切换草稿。`F6` 可切换列表与详情，在窄屏上可跳转到冲突矩阵、导出选项。首页分别显示磁盘与草稿启用量，底部可检查本次变更。
 4. 导入前核对缺件、版本差异和受阻项。导入后查看文件、启停、顺序及规则回执。加载顺序与规则是后续步骤，撤销最近一次配置写入不会删除 MOD 或补丁。
 5. 遇到中断先退出游戏，在诊断页检查恢复记录。若文件已由外部编辑，程序保留现场。不要在恢复前删除备份、快照或程序数据目录。
 
@@ -39,7 +41,7 @@ RC2 在本地分支 `work/rc2` 上开发。GitHub 的 `dev` 保留 RC1，`master
 
 > 核心工作台实机画面（1360×820），涵盖 Safehouse（暖炭）与 CEDA（冷石板）双同构主题、隐私模糊模式、3 方冲突混搭矩阵与全局命令面板。
 
-| 首页 · 排版式 Hero 与配装方案 | 附加内容库 · 48px 紧凑行与悬浮 Pending Dock |
+| 首页 · 草稿差异与配装方案 | 附加内容库 · 筛选和待应用操作 |
 | :---: | :---: |
 | ![首页方案](docs/screenshots/01-safehouse-home.png) | ![附加内容库](docs/screenshots/02-safehouse-library.png) |
 
@@ -52,6 +54,14 @@ RC2 在本地分支 `work/rc2` 上开发。GitHub 的 `dev` 保留 RC1，`master
 | ![联机分享](docs/screenshots/04-safehouse-share.png) | ![命令面板](docs/screenshots/08-safehouse-command-palette.png) |
 
 ---
+
+### 小窗口和大字号
+
+在 780×520、140% 字号下，资源选择按类型分组。展开覆盖清单后，底部仍保留取消和确认操作。
+
+| 冲突资源选择 | 覆盖前核对文件 |
+| :---: | :---: |
+| ![紧凑窗口选择](docs/screenshots/10-compact-matrix.png) | ![确认补丁](docs/screenshots/11-compact-review.png) |
 
 ### 导入结果
 
