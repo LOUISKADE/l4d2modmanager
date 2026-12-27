@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Steam;
 
 namespace L4D2Mods.Infrastructure.Operations;
@@ -39,6 +40,8 @@ public sealed record ApplyJournal
     public string? AfterSha256 { get; init; }
     public string? SnapshotPath { get; init; }
     public string? StagedPath { get; init; }
+    public string? ReplaceBackupPath { get; init; }
+    public string? BeforeFileIdentity { get; init; }
     public string? Error { get; init; }
     public IReadOnlyList<string> Log { get; init; } = Array.Empty<string>();
 }
@@ -222,6 +225,7 @@ public sealed class AddonListApplier
         bool beforeExists = File.Exists(target);
         byte[]? beforeBytes = null;
         string? beforeSha = null;
+        string? beforeIdentity = null;
 
         try
         {
@@ -229,6 +233,7 @@ public sealed class AddonListApplier
             {
                 beforeBytes = File.ReadAllBytes(target);
                 beforeSha = Convert.ToHexString(SHA256.HashData(beforeBytes));
+                beforeIdentity = LocalStagingService.IdentityOf(target);
                 log.Add($"原文件 {beforeBytes.Length} 字节，sha256={Short(beforeSha)}");
             }
             else
@@ -316,19 +321,32 @@ public sealed class AddonListApplier
         }
 
         var stagedPath = Path.Combine(targetDir, $".l4d2mods-{operationId}.tmp");
+        var backup = beforeIdentity is null ? null : Path.Combine(targetDir, $".l4d2mods-{operationId}.bak");
+        var created = false;
 
         try
         {
-            File.WriteAllBytes(stagedPath, edit.Bytes);
+            if (backup is not null && (LibraryStamp.Read(backup) is not null || new FileInfo(backup).LinkTarget is not null))
+                throw new IOException("替换备份路径已被占用。");
+            using (var stream = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(edit.Bytes);
+                stream.Flush(flushToDisk: true);
+            }
             log.Add($"已暂存 {edit.Bytes.Length} 字节 → {Path.GetFileName(stagedPath)}");
         }
         catch (Exception ex)
         {
             return FailWithRollback(ApplyStage.Staged, $"暂存失败：{ex.GetType().Name}: {ex.Message}",
-                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath);
+                log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, created ? stagedPath : null);
         }
 
-        journal = journal with { Stage = ApplyStage.Staged, StagedPath = stagedPath, Log = log.ToArray() };
+        journal = journal with
+        {
+            Stage = ApplyStage.Staged, StagedPath = stagedPath, Log = log.ToArray(),
+            BeforeFileIdentity = beforeIdentity, ReplaceBackupPath = backup,
+        };
         if (SaveProgress(journal) is { } stageFailure) return stageFailure;
 
         // 3) 校验暂存内容
@@ -374,7 +392,8 @@ public sealed class AddonListApplier
             {
                 var currentBeforeReplace = File.ReadAllBytes(target);
                 var currentSha = Convert.ToHexString(SHA256.HashData(currentBeforeReplace));
-                if (!string.Equals(currentSha, beforeSha, StringComparison.Ordinal))
+                if (!string.Equals(currentSha, beforeSha, StringComparison.Ordinal)
+                    || (beforeIdentity is not null && LocalStagingService.IdentityOf(target) != beforeIdentity))
                 {
                     TryDelete(stagedPath);
                     return FailWithRollback(ApplyStage.StagedVerified,
@@ -382,10 +401,10 @@ public sealed class AddonListApplier
                         log, operationId, journalPath, target, snapshotPath, beforeExists, beforeSha, stagedPath, edit.NewSha256);
                 }
 
-                // File.Replace 在同卷上是原子的，且会保留一份备份
-                var backup = Path.Combine(targetDir, $".l4d2mods-{operationId}.bak");
+                // 无稳定文件标识时只使用已核对的快照，不创建无法验证归属的额外备份。
+                if (backup is not null && (LibraryStamp.Read(backup) is not null || new FileInfo(backup).LinkTarget is not null))
+                    throw new IOException("替换备份路径已被占用。");
                 File.Replace(stagedPath, target, backup, ignoreMetadataErrors: true);
-                TryDelete(backup);
             }
             else
             {
@@ -409,7 +428,16 @@ public sealed class AddonListApplier
         }
 
         journal = journal with { Stage = ApplyStage.ConfigWritten, Log = log.ToArray() };
-        if (SaveProgress(journal) is { } configFailure) return configFailure;
+        var configFailure = SaveProgress(journal);
+        if (backup is not null && (configFailure is null || configFailure.RolledBack))
+        {
+            try { DeleteVerifiedBackup(journal, target, _workDir); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                log.Add($"替换备份留待复查：{ex.Message}");
+            }
+        }
+        if (configFailure is not null) return configFailure;
 
         // 5) 读回校验
         try
@@ -859,6 +887,28 @@ public sealed class AddonListApplier
             RolledBack = rollbackSucceeded,
             Log = log,
         };
+    }
+
+    // 仅清理本次原子替换移出的旧文件。独立快照仍保留，供日后撤销。
+    internal static void VerifyBackup(ApplyJournal journal, string target, string work)
+    {
+        var id = journal.OperationId;
+        if (string.IsNullOrWhiteSpace(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ||
+            !journal.BeforeExists || string.IsNullOrEmpty(journal.BeforeFileIdentity) ||
+            journal.BeforeSha256 is not { Length: 64 } ||
+            !string.Equals(journal.TargetPath, target, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(journal.ReplaceBackupPath, Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-{id}.bak"), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(journal.SnapshotPath, Path.Combine(work, "snapshots", id + ".addonlist.txt"), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("替换备份记录与安装位置不匹配。");
+        if (LibraryStamp.Read(journal.ReplaceBackupPath!) != new LibraryStamp(journal.BeforeSha256, journal.BeforeFileIdentity)
+            || LibraryStamp.Read(journal.SnapshotPath!)?.Digest != journal.BeforeSha256)
+            throw new IOException("备份或配置快照已更改，保留原件。");
+    }
+
+    internal static void DeleteVerifiedBackup(ApplyJournal journal, string target, string work)
+    {
+        VerifyBackup(journal, target, work);
+        File.Delete(journal.ReplaceBackupPath!);
     }
 
     private static void TryDelete(string? path)

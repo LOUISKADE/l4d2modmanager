@@ -210,6 +210,10 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             foreach (var file in EnumerateJsonFiles(configJournalDir))
             {
                 var fullFile = Path.GetFullPath(file);
+                var journal = AddonListApplier.ReadJournal(fullFile);
+                // 父操作认领配置回滚；替换副本有独立的归属校验，不重放配置。
+                var backup = InspectReplaceBackup(installation, fullFile, journal);
+                if (backup is not null) inspected.Add(backup);
                 if (claimedChildPaths.Contains(fullFile))
                 {
                     continue;
@@ -217,6 +221,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
                 var candidate = InspectStandaloneConfigJournalFile(
                     installation,
+                    journal,
                     normalizedAddonListPath,
                     fullFile,
                     claimedChildOpIds);
@@ -549,13 +554,41 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         return Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { journal, staged })));
     }
 
+    private const string BackupCleanup = "replace-backup";
+
+    private RecoveryCandidate? InspectReplaceBackup(GameInstallation game, string path, ApplyJournal? journal)
+    {
+        if (journal?.ReplaceBackupPath is null || journal.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack)
+            || !string.Equals(journal.TargetPath, game.AddonListPath, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetFileName(path), journal.OperationId + ".json", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetDirectoryName(path), Path.Combine(_workDir, "journal"), StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetDirectoryName(journal.ReplaceBackupPath), game.GameDataRoot, StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(journal.ReplaceBackupPath)) return null;
+        var item = new RecoveryCandidate
+        {
+            Kind = RecoveryItemKind.AddonListOperation, Stage = BackupCleanup,
+            OperationId = journal.OperationId + "-backup", StartedUtc = journal.StartedUtc,
+            JournalPath = path, Status = RecoveryItemStatus.CleanupOnly,
+            Summary = "配置替换备份", Detail = "只清理已核对的替换副本，保留撤销快照和当前配置。",
+        };
+        try
+        {
+            AddonListApplier.VerifyBackup(journal, game.AddonListPath, _workDir);
+            return item with { ReviewFingerprint = ConfigReviewFingerprint(journal, false), ReviewFile = journal.ReplaceBackupPath };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return item with { Status = RecoveryItemStatus.ExternalModified, Detail = ex.Message };
+        }
+    }
+
     private RecoveryCandidate? InspectStandaloneConfigJournalFile(
         GameInstallation installation,
+        ApplyJournal? journal,
         string normalizedAddonListPath,
         string journalPath,
         HashSet<string> claimedChildOpIds)
     {
-        var journal = AddonListApplier.ReadJournal(journalPath);
         if (journal is null
             || string.IsNullOrWhiteSpace(journal.OperationId)
             || string.IsNullOrWhiteSpace(journal.TargetPath)
@@ -819,6 +852,33 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 RequiresRefresh = false,
                 Message = "配置操作日志损坏或无法解析，已保留现场。",
             };
+        }
+
+        if (candidate.Stage == BackupCleanup)
+        {
+            var rejected = new RecoveryExecutionResult
+            {
+                Success = false, FinalStatus = RecoveryItemStatus.ExternalModified,
+                OperationId = candidate.OperationId, RequiresRefresh = true,
+                ChangedTargetFiles = false, CleanedUpArtifacts = false,
+                Message = "替换备份已变化或正在使用，请复查。",
+            };
+            var current = InspectReplaceBackup(installation, journalPath, journal);
+            if (current is null || !current.CanAutoRecover || !current.MatchesReview(candidate)) return rejected;
+            try
+            {
+                AddonListApplier.DeleteVerifiedBackup(journal, installation.AddonListPath, _workDir);
+                return rejected with
+                {
+                    Success = true, FinalStatus = RecoveryItemStatus.Completed,
+                    CleanedUpArtifacts = true, RequiresRefresh = false,
+                    Message = "已清理配置替换副本，保留当前配置与撤销快照。",
+                };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                return rejected with { Message = ex.Message };
+            }
         }
 
         var normalizedAddonListPath = GameInstallation.NormalizeInstallRoot(installation.AddonListPath);

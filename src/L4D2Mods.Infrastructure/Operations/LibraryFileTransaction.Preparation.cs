@@ -104,7 +104,7 @@ internal sealed partial class LibraryFileTransaction
                 var header = JsonSerializer.Deserialize<PreparationHeader>(reader.ReadLine() ?? "");
                 if (header is null || header.Id != id ||
                     !string.Equals(header.Root, GameInstallation.NormalizeInstallRoot(game.InstallRoot), StringComparison.OrdinalIgnoreCase)
-                    || header.Kind is not (LibraryOperation.Import or LibraryOperation.Bundle or LibraryOperation.Staging))
+                    || header.Kind is not (LibraryOperation.Import or LibraryOperation.Bundle or LibraryOperation.Staging or LibraryOperation.VmtFix))
                     throw new InvalidDataException("暂存记录与游戏目录不匹配。");
                 item = item with { StartedUtc = header.Started, ReviewFingerprint = fingerprint };
                 using var tx = new LibraryFileTransaction(game, work, header);

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
@@ -233,95 +234,104 @@ public sealed class SafehousePluginService
         }
 
         var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
-        var staged = patchPath + $".{Guid.NewGuid():N}.tmp";
-        var backup = staged + ".bak";
-        var applier = new AddonListApplier(_workRoot);
-        string? journal = null;
-        bool replaced = false;
-
         try
         {
-            var vpkEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["addoninfo.txt"] = new UTF8Encoding(false).GetBytes(
-                    "\"AddonInfo\"\r\n" +
-                    "{\r\n" +
-                    "\taddonSteamAppID\t\t550\r\n" +
-                    "\taddontitle\t\t\"[安全屋插件] 3D模型材质着色器无损修复补丁\"\r\n" +
-                    "\taddonversion\t\t\"1.0\"\r\n" +
-                    "\taddonauthor\t\t\"L4D2ModManager\"\r\n" +
-                    $"\taddondescription\t\"自动无损修正 {broken.Count} 个错写为 LightmappedGeneric 的模型材质，消除刷屏报错与不渲染问题，可随时一键拔除。\"\r\n" +
-                    "}\r\n"),
-            };
+            var prior = ReadVmtState(installation, patchPath);
+            using var tx = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.VmtFix, requireGameStopped);
+            var generated = tx.Stage(patchPath, temp => WriteVmtPatch(temp, broken), prior.Patch);
+            if (prior.Patch is not null && prior.Record is null && prior.Patch.Digest != generated.Digest)
+                throw new IOException("同名文件与当前模组生成的补丁不一致。请先备份并移走原文件。");
 
-            foreach (var item in broken)
-            {
-                vpkEntries[item.EntryPath] = item.FixedBytes;
-            }
-
-            VpkPatchWriter.WriteVpk1(staged, vpkEntries);
-            var verify = new ValvePakVpkReader().Read(staged);
-            if (!verify.Succeeded || verify.EntryCount != vpkEntries.Count)
-            {
-                throw new IOException($"修复 MOD 校验失败：{verify.Error}");
-            }
-
-            // 严格遵守「先落盘 VPK，后更新 addonlist.txt」：防止移包失败留下悬空配置条目
-            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
-                throw new IOException("游戏已启动，未替换材质补丁。");
-            if (File.Exists(patchPath))
-            {
-                File.Replace(staged, patchPath, backup);
-            }
-            else
-            {
-                File.Move(staged, patchPath);
-            }
-            replaced = true;
-
-            // 新条目置顶插入，确保 _01_l4d2mods_vmt_fix.vpk 立即具备高优先级
-            var editor = new AddonListEditor();
-            var edit = editor.Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = true }, insertAtTop: true);
-            if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
-            if (edit.Changed)
-            {
-                var applyRes = applier.Apply(installation, edit, requireGameStopped);
-                if (!applyRes.Success) throw new IOException(applyRes.Error);
-                journal = applyRes.JournalPath;
-            }
+            var edit = new AddonListEditor().Compute(config,
+                new Dictionary<string, bool> { [VmtFixPatchFileName] = true }, insertAtTop: true);
+            var inserted = edit.InsertedLines.GetValueOrDefault(VmtFixPatchFileName) ?? prior.Record?.InsertedLine;
+            var record = new VmtRecord(GameInstallation.NormalizeInstallRoot(installation.InstallRoot), generated, inserted);
+            tx.ReplaceManifest(record, prior.Manifest, VmtJson);
+            tx.Commit(edit, checkpoint: VmtCheckpoint);
 
             return new PluginOperationResult
             {
                 Success = true,
                 AffectedCount = broken.Count,
-                Message = $"已插上安全屋着色器修复 MOD（修复 {broken.Count} 个坏材质），原 MOD 未改动。",
+                Message = $"已安装材质修复补丁，修复 {broken.Count} 个材质。{tx.CleanupWarning}",
                 Details = broken.Select(b => $"{b.SourceVpkName} → {b.EntryPath}").ToList(),
             };
         }
         catch (Exception ex)
         {
-            if (replaced)
-            {
-                try
-                {
-                    if (File.Exists(backup)) File.Move(backup, patchPath, overwrite: true);
-                    else File.Delete(patchPath);
-                }
-                catch { }
-            }
-
-            if (journal is not null)
-            {
-                try { applier.Revert(journal); } catch { }
-            }
-
             return new PluginOperationResult { Success = false, Error = $"{ex.GetType().Name}: {ex.Message}" };
         }
-        finally
+    }
+
+    internal Action<LibraryStep>? VmtCheckpoint { get; init; }
+    private static readonly JsonSerializerOptions VmtJson = new();
+    private sealed record VmtRecord(string Root, LibraryStamp Patch, string? InsertedLine);
+
+    internal string ResolveVmtManifestPath(GameInstallation installation)
+    {
+        var root = GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
+        var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root)))[..16];
+        return Path.GetFullPath(Path.Combine(_workRoot, $"vmt_fix_manifest.{id}.json"));
+    }
+
+    private (LibraryStamp? Patch, LibraryStamp? Manifest, VmtRecord? Record) ReadVmtState(
+        GameInstallation installation, string patchPath)
+    {
+        var patch = LibraryStamp.Read(patchPath);
+        var path = ResolveVmtManifestPath(installation);
+        var manifest = LibraryStamp.Read(path);
+        if (manifest is null) return (patch, null, null);
+        var bytes = File.ReadAllBytes(path);
+        var record = JsonSerializer.Deserialize<VmtRecord>(bytes, VmtJson);
+        if (record?.Patch is null || Convert.ToHexString(SHA256.HashData(bytes)) != manifest.Digest ||
+            !string.Equals(record.Root, GameInstallation.NormalizeInstallRoot(installation.InstallRoot), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("无法核对材质修复记录，已保留现有文件。");
+        if (patch is not null && patch != record.Patch)
+            throw new IOException("材质修复补丁在安装后已被替换或修改，已保留现有文件。请备份并移走修改后的文件，再重新安装。");
+        return (patch, manifest, record);
+    }
+
+    private static void WriteVmtPatch(string staged, IReadOnlyList<BrokenVmtEntry> broken)
+    {
+        var vpkEntries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
-            try { File.Delete(staged); } catch { }
-            try { File.Delete(backup); } catch { }
+            ["addoninfo.txt"] = new UTF8Encoding(false).GetBytes(
+                "\"AddonInfo\"\r\n" +
+                "{\r\n" +
+                "\taddonSteamAppID\t\t550\r\n" +
+                "\taddontitle\t\t\"[安全屋插件] 3D模型材质着色器无损修复补丁\"\r\n" +
+                "\taddonversion\t\t\"1.0\"\r\n" +
+                "\taddonauthor\t\t\"L4D2ModManager\"\r\n" +
+                $"\taddondescription\t\"自动无损修正 {broken.Count} 个错写为 LightmappedGeneric 的模型材质，消除刷屏报错与不渲染问题，可随时一键拔除。\"\r\n" +
+                "}\r\n"),
+        };
+
+        foreach (var item in broken)
+        {
+            vpkEntries[item.EntryPath] = item.FixedBytes;
         }
+
+        VpkPatchWriter.WriteVpk1(staged, vpkEntries);
+        using (var file = new FileStream(staged, FileMode.Open, FileAccess.Write, FileShare.None))
+            file.Flush(flushToDisk: true);
+        var verify = new ValvePakVpkReader().Read(staged);
+        if (!verify.Succeeded || verify.EntryCount != vpkEntries.Count)
+            throw new IOException($"修复 MOD 校验失败：{verify.Error}");
+    }
+
+    // 旧版本没有归属记录。只有按当前启用顺序重新生成的内容与旧补丁完全一致时才允许移除。
+    private bool MatchesLegacyVmt(GameInstallation installation, AddonListDocument config, string path, LibraryStamp patch)
+    {
+        if (config.Find(VmtFixPatchFileName) is null) return false;
+        var files = new[] { installation.AddonsRoot, installation.WorkshopAddonsRoot }
+            .Where(Directory.Exists)
+            .SelectMany(dir => Directory.EnumerateFiles(dir, "*.vpk", SearchOption.TopDirectoryOnly))
+            .Where(p => config.Find(Path.GetRelativePath(installation.AddonsRoot, p))?.Enabled == true)
+            .ToArray();
+        var broken = ScanBrokenModelVmts(OrderVpksByAddonListPriority(installation, config, files));
+        if (broken.Count == 0) return false;
+        using var check = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.VmtFix, false);
+        return check.Stage(path, temp => WriteVmtPatch(temp, broken), patch).Digest == patch.Digest;
     }
 
     private static IReadOnlyList<string> OrderVpksByAddonListPriority(
@@ -373,32 +383,31 @@ public sealed class SafehousePluginService
         }
 
         var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
-        var applier = new AddonListApplier(_workRoot);
         try
         {
-            var reader = new AddonListReader();
-            var config = reader.Read(installation.AddonListPath);
+            var config = new AddonListReader().Read(installation.AddonListPath);
             if (!config.Exists || config.Problem is not null)
                 throw new IOException(config.Problem ?? "找不到 addonlist.txt，已保留材质补丁。");
-            if (config.Find(VmtFixPatchFileName)?.Enabled == true)
-            {
-                var edit = new AddonListEditor().Compute(config, new Dictionary<string, bool> { [VmtFixPatchFileName] = false });
-                if (edit.Changed)
-                {
-                    var res = applier.Apply(installation, edit, requireGameStopped);
-                    if (!res.Success) throw new IOException(res.Error);
-                }
-            }
 
-            if (File.Exists(patchPath))
+            var prior = ReadVmtState(installation, patchPath);
+            using var tx = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.VmtFix, requireGameStopped);
+            if (prior.Patch is { } patch)
             {
-                File.Delete(patchPath);
+                if (prior.Record is null && !MatchesLegacyVmt(installation, config, patchPath, patch))
+                    throw new IOException("无法确认同名文件是本工具生成的材质补丁。请先备份并移走该文件。");
+                tx.Remove(patchPath, patch);
             }
+            if (prior.Manifest is not null) tx.Remove(ResolveVmtManifestPath(installation), prior.Manifest);
+            var desired = new Dictionary<string, bool>();
+            if (config.Find(VmtFixPatchFileName) is not null) desired[VmtFixPatchFileName] = false;
+            var inserted = new Dictionary<string, string>();
+            if (prior.Record?.InsertedLine is { } line) inserted[VmtFixPatchFileName] = line;
+            tx.Commit(new AddonListEditor().ComputeManagedRestore(config, desired, inserted), checkpoint: VmtCheckpoint);
 
             return new PluginOperationResult
             {
                 Success = true,
-                Message = "已一键拔除安全屋着色器修复 MOD，原游戏与原 MOD 均保持完好。",
+                Message = $"已移除材质修复补丁。{tx.CleanupWarning}",
             };
         }
         catch (Exception ex)

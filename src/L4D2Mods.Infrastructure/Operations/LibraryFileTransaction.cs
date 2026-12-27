@@ -12,6 +12,7 @@ namespace L4D2Mods.Infrastructure.Operations;
 // file with an identical copy or edit it in place. Neither case authorizes removing it.
 internal sealed record LibraryStamp(string Digest, string? Identity)
 {
+    internal string Fingerprint => Digest + ":" + Identity;
     internal static LibraryStamp? Read(string path)
     {
         if (Directory.Exists(path)) throw new IOException($"目标被目录占用：{Path.GetFileName(path)}");
@@ -28,7 +29,7 @@ internal sealed record LibraryStamp(string Digest, string? Identity)
     }
 }
 
-internal enum LibraryOperation { Import, Bundle, Staging, WorkshopCleanup }
+internal enum LibraryOperation { Import, Bundle, Staging, WorkshopCleanup, VmtFix }
 internal enum LibraryStep { Prepared, FilesPlaced, ConfigApplied, ManifestApplied, Committed }
 internal sealed record LibraryChange(string Key, LibraryStamp? Before, LibraryStamp? After);
 internal sealed record LibraryJournal(
@@ -50,6 +51,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     private readonly LibraryOperation _kind;
     private bool _planned;
     private bool _disposed;
+    private string? _journalFingerprint;
 
     private void EnsurePreparing()
     {
@@ -96,6 +98,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             {
                 LibraryOperation.Bundle => new VpkBundleService(_work).ResolveManifestPath(_game),
                 LibraryOperation.Staging => new LocalStagingService(_work).ResolveManifestPath(_game),
+                LibraryOperation.VmtFix => new SafehousePluginService(_work).ResolveVmtManifestPath(_game),
                 _ => throw new InvalidDataException("导入记录不能指定管理清单。"),
             };
 
@@ -108,6 +111,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         bool valid = _kind switch
         {
             LibraryOperation.WorkshopCleanup => segments.Length == 2 && IsWorkshopPayload(name),
+            LibraryOperation.VmtFix => name.Equals(SafehousePluginService.VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase),
             LibraryOperation.Import => vpk && !SafehousePluginService.IsManagedPluginFileName(name),
             LibraryOperation.Staging => (vpk || name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
                 && LocalStagingService.TryExtractWorkshopId(Path.ChangeExtension(name, ".vpk")) is not null,
@@ -142,7 +146,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     private string KeyFor(string target)
     {
         EnsurePreparing();
-        string key = _kind is LibraryOperation.Bundle or LibraryOperation.Staging &&
+        string key = _kind is LibraryOperation.Bundle or LibraryOperation.Staging or LibraryOperation.VmtFix &&
             string.Equals(Path.GetFullPath(target), Resolve(Manifest), StringComparison.OrdinalIgnoreCase)
             ? Manifest : Path.GetRelativePath(_game.AddonsRoot, target).Replace('\\', '/');
         if (!string.Equals(Path.GetFullPath(target), Resolve(key), StringComparison.OrdinalIgnoreCase)
@@ -182,7 +186,12 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         _changes.Add(new LibraryChange(KeyFor(target), expected, null));
 
     internal void ReplaceManifest<T>(T data, LibraryStamp? expected, JsonSerializerOptions options) =>
-        Stage(Resolve(Manifest), path => File.WriteAllText(path, JsonSerializer.Serialize(data, options)), expected);
+        Stage(Resolve(Manifest), path =>
+        {
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            JsonSerializer.Serialize(stream, data, options);
+            stream.Flush(flushToDisk: true);
+        }, expected);
 
     internal void DropStaged(string target)
     {
@@ -195,7 +204,14 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         _changes.Remove(change);
     }
 
-    private static void Save(string path, LibraryJournal journal)
+    private void VerifyJournalOwnership()
+    {
+        var current = LibraryStamp.Read(PathOfJournal);
+        if (current is null || current.Fingerprint != _journalFingerprint)
+            throw new IOException("恢复记录已被移走或替换，请重新检查。");
+    }
+
+    private void Save(string path, LibraryJournal journal)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -206,7 +222,10 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                 JsonSerializer.Serialize(stream, journal);
                 stream.Flush(true);
             }
-            File.Move(temp, path, overwrite: true);
+            var staged = LibraryStamp.Read(temp) ?? throw new IOException("恢复记录暂存失败。");
+            if (_journalFingerprint is not null) VerifyJournalOwnership();
+            File.Move(temp, path, overwrite: _journalFingerprint is not null);
+            _journalFingerprint = staged.Fingerprint;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
@@ -238,8 +257,23 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         using var gate = WriteLock.TryAcquire(LockTarget, "library-" + _kind);
         if (!gate.IsHeld) throw new IOException("其他操作正在更新游戏配置，请稍后重试。");
         var dir = JournalDirectory(_work, _game);
-        if (Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.json").Any())
-            throw new IOException("发现未完成的库操作，请先到「插件与诊断」检查恢复记录。");
+        // 已提交记录只管理自己带操作 ID 的残留，不再拥有当前游戏库。保留给用户确认清理。
+        if (OperationRecoveryService.HasJournalDirectory(Path.Combine(_work, "library-journal")) &&
+            OperationRecoveryService.HasJournalDirectory(dir))
+        {
+            foreach (var previous in Directory.EnumerateFiles(dir, "*.json"))
+            {
+                try
+                {
+                    if (Read(previous, _work, _game, out _).Step == LibraryStep.Committed) continue;
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    throw new IOException("无法核对库操作记录，请先到「插件与诊断」检查恢复记录。", ex);
+                }
+                throw new IOException("发现未完成的库操作，请先到「插件与诊断」检查恢复记录。");
+            }
+        }
 
         var baseline = edit.BaselineSha256 ?? edit.NewSha256;
         if (string.IsNullOrEmpty(baseline) || LibraryStamp.Read(_game.AddonListPath)?.Digest != baseline)
@@ -320,12 +354,8 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         var staged = LibraryStamp.Read(SidePath(change.Key, "new"));
         if (old is not null && old != change.Before || staged is not null && staged != change.After)
             throw new IOException($"备份或暂存文件被修改：{change.Key}");
+        if (committed) return false;
         var current = LibraryStamp.Read(target);
-        if (committed)
-        {
-            if (current != change.After) throw new IOException($"提交后文件已由外部更改：{change.Key}");
-            return false;
-        }
         if (current == change.Before && old is null) return false;
         if (current == change.After && staged is null && old == change.Before) return true;
         throw new IOException($"文件已改变或缺少备份，保留现场：{change.Key}");
@@ -336,10 +366,11 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         var committed = journal.Step == LibraryStep.Committed;
         bool restoreFiles = false;
         foreach (var file in journal.Changes) restoreFiles |= CheckOne(file, committed);
+        if (committed) return false;
         var current = LibraryStamp.Read(_game.AddonListPath)?.Digest;
-        if (current == journal.BeforeConfig && !committed) return restoreFiles;
+        if (current == journal.BeforeConfig) return restoreFiles;
         if (current != journal.AfterConfig) throw new IOException("addonlist.txt 有外部改动。");
-        if (committed || journal.BeforeConfig == journal.AfterConfig) return restoreFiles;
+        if (journal.BeforeConfig == journal.AfterConfig) return restoreFiles;
 
         var child = AddonListApplier.ReadJournal(ChildPath);
         var expectedSnapshot = Path.Combine(_work, "snapshots", ChildId + ".addonlist.txt");
@@ -355,6 +386,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     private void Restore(LibraryJournal journal)
     {
         EnsureStopped();
+        VerifyJournalOwnership();
         Verify(journal);
         if (journal.Step != LibraryStep.Committed)
         {
@@ -390,6 +422,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
 
     private void Cleanup(LibraryJournal journal)
     {
+        VerifyJournalOwnership();
         foreach (var change in journal.Changes)
         {
             var staged = SidePath(change.Key, "new");
@@ -406,6 +439,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                 File.Delete(backup);
             }
         }
+        VerifyJournalOwnership();
         File.Delete(PathOfJournal);
     }
 
@@ -418,7 +452,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             throw new InvalidDataException("恢复记录路径无效。");
         var bytes = File.ReadAllBytes(path);
-        fingerprint = Convert.ToHexString(SHA256.HashData(bytes));
+        fingerprint = new LibraryStamp(Convert.ToHexString(SHA256.HashData(bytes)), LocalStagingService.IdentityOf(path)).Fingerprint;
         var journal = JsonSerializer.Deserialize<LibraryJournal>(bytes);
         if (journal is null || journal.Id != id.ToString("N") ||
             !string.Equals(journal.Root, GameInstallation.NormalizeInstallRoot(game.InstallRoot), StringComparison.OrdinalIgnoreCase)
@@ -464,6 +498,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                     {
                         LibraryOperation.Staging => "本地工坊代理", LibraryOperation.Bundle => "外观与音效合包",
                         LibraryOperation.WorkshopCleanup => "退订后的本地清理（不改变 Steam 订阅）",
+                        LibraryOperation.VmtFix => "材质着色器修复",
                         _ => "联机包导入",
                     },
                 };
@@ -511,7 +546,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             if (journal.Id != candidate.OperationId || journal.Step.ToString() != candidate.Stage ||
                 candidate.ReviewFingerprint != fingerprint || !candidate.CanAutoRecover)
                 return failure with { Message = "记录已变化，请重新检查。" };
-            using var tx = new LibraryFileTransaction(game, work, journal, requireStopped);
+            using var tx = new LibraryFileTransaction(game, work, journal, requireStopped) { _journalFingerprint = fingerprint };
             tx.EnsureStopped();
             var changed = tx.Verify(journal);
             if (changed && candidate.Status != RecoveryItemStatus.Recoverable)
