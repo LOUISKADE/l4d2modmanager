@@ -550,51 +550,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 workspaceLoad = _workspaceAutoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
                 var savedWorkspace = workspaceLoad.Snapshot ?? new WorkspaceStateSnapshot();
-                _ignoredConflictKeys.Clear();
-                foreach (var k in savedWorkspace.IgnoredConflictKeys)
-                {
-                    _ignoredConflictKeys.Add(k);
-                }
-
-                _whitelistedNonVpkKeys.Clear();
-                foreach (var k in savedWorkspace.WhitelistedNonVpkKeys)
-                {
-                    _whitelistedNonVpkKeys.Add(k);
-                }
-
-                _manualCampaignFamilyGroups.Clear();
-                foreach (var g in savedWorkspace.ManualCampaignFamilyGroups)
-                {
-                    _manualCampaignFamilyGroups.Add(g);
-                }
-
-                var prunedStaleWhitelistCount = 0;
-                foreach (var m in _allMods)
-                {
-                    if (_whitelistedNonVpkKeys.Contains(m.StableKey))
-                    {
-                        if (m.IsNonVpkArchive)
-                        {
-                            m.IsPersistedInNonVpkWhitelist = true;
-                        }
-                        else
-                        {
-                            // R-02：该条目已变为正常可读 VPK 或标准坏包，自动清理过期白名单键，防止静默漏检与隐藏退订入口
-                            _whitelistedNonVpkKeys.Remove(m.StableKey);
-                            m.IsPersistedInNonVpkWhitelist = false;
-                            prunedStaleWhitelistCount++;
-                        }
-                    }
-                    else
-                    {
-                        m.IsPersistedInNonVpkWhitelist = false;
-                    }
-                }
-
-                if (prunedStaleWhitelistCount > 0)
-                {
-                    DiagnosticLogs.Add($"[whitelist] 已自动清理 {prunedStaleWhitelistCount} 项不再为非 VPK 容器的过期白名单记录。");
-                }
+                RestoreWorkspaceCollections(savedWorkspace);
 
                 if (savedWorkspace.DraftOverrides.Count > 0)
                 {

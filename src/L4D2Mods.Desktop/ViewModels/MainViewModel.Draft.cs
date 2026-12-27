@@ -153,6 +153,27 @@ public sealed partial class MainViewModel
         mod.DraftEnabled = mod.DiskEnabled;
     }
 
+    // Loading and confirmed replacement must restore the same sets that the next autosave will capture.
+    private void RestoreWorkspaceCollections(WorkspaceStateSnapshot snapshot)
+    {
+        _ignoredConflictKeys.Clear();
+        _ignoredConflictKeys.UnionWith(snapshot.IgnoredConflictKeys);
+        _manualCampaignFamilyGroups.Clear();
+        _manualCampaignFamilyGroups.UnionWith(snapshot.ManualCampaignFamilyGroups);
+        _whitelistedNonVpkKeys.Clear();
+        _whitelistedNonVpkKeys.UnionWith(snapshot.WhitelistedNonVpkKeys);
+
+        var pruned = 0;
+        foreach (var mod in _allMods)
+        {
+            // Preserve unknown keys, but drop a stale exemption when the file is no longer an archive.
+            if (!mod.IsNonVpkArchive && _whitelistedNonVpkKeys.Remove(mod.StableKey)) pruned++;
+            mod.IsPersistedInNonVpkWhitelist = _whitelistedNonVpkKeys.Contains(mod.StableKey);
+        }
+        if (pruned > 0)
+            DiagnosticLogs.Add($"[whitelist] 已自动清理 {pruned} 项不再为非 VPK 容器的过期白名单记录。");
+    }
+
     private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot()
     {
         var drafts = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -287,14 +308,11 @@ public sealed partial class MainViewModel
         if (result.Succeeded && result.SavedSnapshot is { } imported)
         {
             var anyDraftChanged = false;
+            var whitelistChanged = !_whitelistedNonVpkKeys.SetEquals(imported.WhitelistedNonVpkKeys);
             _suppressWorkspaceAutoSave = true;
             try
             {
-                _ignoredConflictKeys.Clear();
-                foreach (var key in imported.IgnoredConflictKeys)
-                {
-                    _ignoredConflictKeys.Add(key);
-                }
+                RestoreWorkspaceCollections(imported);
 
                 foreach (var mod in _allMods)
                 {
@@ -323,7 +341,12 @@ public sealed partial class MainViewModel
                 RefreshConflictBannerPresentation();
             }
 
-            if (_previewCoordinator.ActiveReport is not null)
+            if (whitelistChanged)
+            {
+                UpdateStats();
+                await RefreshConflictReportWithCurrentWhitelistAsync();
+            }
+            else if (_previewCoordinator.ActiveReport is not null)
             {
                 await RebuildConflictsFromActiveReportAsync(migrateMatchedLegacyKeys: true);
             }
