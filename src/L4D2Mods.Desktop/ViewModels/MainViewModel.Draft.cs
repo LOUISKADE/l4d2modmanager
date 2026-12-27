@@ -58,18 +58,27 @@ public sealed partial class MainViewModel
 
     private void RefreshWorkspacePersistenceProperties()
     {
-        WorkspacePersistenceStatusText = _workspaceAutoSave.GetShortPersistenceLabel();
+        WorkspacePersistenceStatusText = _workspaceAutoSave.GetShortPersistenceLabel(Loc.IsEnglish);
         HasWorkspaceConcurrencyConflict = _workspaceAutoSave.HasConcurrencyConflict;
         HasUnassignedLegacyWorkspace = _workspaceAutoSave.HasUnassignedLegacyState;
         if (_workspaceAutoSave.HasUnassignedLegacyState && _workspaceAutoSave.UnassignedLegacySnapshot is { } legacy)
         {
             UnassignedLegacySummaryText =
-                $"发现旧版未归属工作区（{legacy.DraftOverrides.Count} 项草稿 / {legacy.IgnoredConflictKeys.Count} 项已忽略冲突）";
+                Loc.Pick($"发现旧版未归属工作区（{legacy.DraftOverrides.Count} 项草稿 / {legacy.IgnoredConflictKeys.Count} 项已忽略冲突）",
+                    $"Legacy workspace · {legacy.DraftOverrides.Count} drafts · {legacy.IgnoredConflictKeys.Count} ignored conflicts");
         }
         else
         {
             UnassignedLegacySummaryText = string.Empty;
         }
+    }
+
+    private void ShowWorkspaceOutcome(string chinese, string english, string severity = "info",
+        string? savedNote = null, string? englishNote = null)
+    {
+        var (zh, tone) = _workspaceAutoSave.FormatActionOutcome(chinese, severity, savedNote);
+        var (en, _) = _workspaceAutoSave.FormatActionOutcome(english, severity, englishNote, english: true);
+        ShowLocalizedToast(zh, en, tone);
     }
 
     private void RecalculatePending()
@@ -121,7 +130,7 @@ public sealed partial class MainViewModel
                     RefreshConflictBannerPresentation();
                     if (_lastToastWasFreshDraftPreviewSuccess)
                     {
-                        ShowToast("草稿已变化，请重新预检。", "warning");
+                        ShowLocalizedToast("草稿已变化，请重新预检。", "The draft changed. Check conflicts again.", "warning");
                     }
                 }
             }
@@ -219,33 +228,47 @@ public sealed partial class MainViewModel
         await LoadAndIndexInternalAsync(_installation.InstallRoot, skipPreFlush: true);
     }
 
+    private void ShowOperationError(string chinese, string english, string? original, string severity = "error")
+    {
+        if (!string.IsNullOrWhiteSpace(original)) DiagnosticLogs.Add($"[operation] {original}");
+        ShowLocalizedToast($"{chinese}：{original}", english + " Check the diagnostic log for details.", severity);
+    }
+
     [RelayCommand]
     private async Task ImportLegacyWorkspaceAsync()
     {
         if (!_targetGuard.HasTrustedSnapshot || _installation is null)
         {
-            ShowToast("请先成功加载当前游戏目录后再导入旧版草稿。", "warning");
+            ShowLocalizedToast("请先成功加载当前游戏目录后再导入旧版草稿。", "Load a game folder before importing a legacy draft.", "warning");
             return;
         }
 
         var result = _workspaceAutoSave.ImportLegacyToCurrent(overwriteExisting: false);
         if (result.Status == WorkspaceSaveStatus.ConcurrencyConflict)
         {
-            var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+            var installation = _installation;
+            var digest = _lastObservedDraftDigest;
+            var confirm = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
-                Title = "确认覆盖导入旧版草稿",
-                Message = "当前游戏目录已经存在独立的工作区草稿。\n\n是否用旧版全局工作区草稿覆盖当前目录的工作区进度？（旧版文件已永久备份为 .v1.legacy.bak）",
-                PrimaryButtonText = "覆盖导入",
-                CancelButtonText = "取消",
+                Title = Loc.Pick("确认覆盖导入旧版草稿", "Replace the current draft?"),
+                Message = Loc.Pick("当前目录已有独立草稿。导入旧版全局草稿将替换本目录的工作区进度。\n旧版文件的备份后缀为 .v1.legacy.bak。",
+                    "This folder already has a draft. Importing the legacy draft will replace the current workspace progress.\nThe legacy backup has the suffix .v1.legacy.bak."),
+                PrimaryButtonText = Loc.Pick("覆盖导入", "Replace and import"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
                 Tone = Tone.Pending,
-                IsDestructive = false,
-                DefaultFocus = ConfirmDefaultFocus.Primary,
+                IsDestructive = true,
+                DefaultFocus = ConfirmDefaultFocus.Cancel,
             });
             if (confirm != ConfirmResult.Primary)
             {
                 return;
             }
 
+            if (IsBusy || !_targetGuard.HasTrustedSnapshot || !ReferenceEquals(installation, _installation) || digest != _lastObservedDraftDigest)
+            {
+                ShowLocalizedToast("目录或草稿已变化，请重新确认导入。", "The folder or draft changed. Review it before importing again.", "warning");
+                return;
+            }
             result = _workspaceAutoSave.ImportLegacyToCurrent(overwriteExisting: true);
         }
 
@@ -297,13 +320,15 @@ public sealed partial class MainViewModel
             _modSearchDebouncer.CancelPending();
             ApplyFilter();
             var staleSuffix = _previewCoordinator.IsDraftPreviewStale ? "；草稿已变化，请重新预检冲突" : string.Empty;
-            ShowToast(
+            ShowLocalizedToast(
                 $"已将旧版工作区进度导入当前目录（{imported.DraftOverrides.Count} 项草稿 / {imported.IgnoredConflictKeys.Count} 项已忽略冲突{staleSuffix}）。",
+                $"Imported {imported.DraftOverrides.Count} draft changes and {imported.IgnoredConflictKeys.Count} ignored conflicts." +
+                    (_previewCoordinator.IsDraftPreviewStale ? " Check conflicts again." : ""),
                 _previewCoordinator.IsDraftPreviewStale ? "warning" : "success");
             return;
         }
 
-        ShowToast($"导入旧版工作区失败：{result.ErrorMessage}", "error");
+        ShowOperationError("导入旧版工作区失败", "Could not import the legacy workspace.", result.ErrorMessage, "error");
     }
 
     [RelayCommand]
@@ -311,11 +336,11 @@ public sealed partial class MainViewModel
     {
         var result = _workspaceAutoSave.DismissLegacyState();
         RefreshWorkspacePersistenceProperties();
-        ShowToast(
-            result.Succeeded
-                ? "已忽略旧版未归属工作区提示（原文件已保留为 .v1.legacy.bak 备份）。"
-                : $"清理旧版提示失败：{result.ErrorMessage}",
-            result.Succeeded ? "info" : "error");
+        if (result.Succeeded)
+            ShowLocalizedToast("已忽略旧版未归属工作区提示（原文件已保留为 .v1.legacy.bak 备份）。",
+                "Dismissed the legacy draft notice. The .v1.legacy.bak backup was kept.");
+        else
+            ShowOperationError("清理旧版提示失败", "Could not dismiss the legacy draft notice.", result.ErrorMessage);
     }
 
     [RelayCommand]
@@ -326,12 +351,11 @@ public sealed partial class MainViewModel
         RecalculatePending();
         if (_targetGuard.HasTrustedSnapshot && _installation is not null)
         {
-            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome("已放弃所有未应用的草稿更改", "info");
-            ShowToast(msg, sev);
+            ShowWorkspaceOutcome("已放弃所有未应用的草稿更改", "Discarded all pending changes");
             return;
         }
 
-        ShowToast("已放弃所有未应用的草稿更改。", "info");
+        ShowLocalizedToast("已放弃所有未应用的草稿更改。", "Discarded all pending changes.", "info");
     }
 
     [RelayCommand]
@@ -339,7 +363,7 @@ public sealed partial class MainViewModel
     {
         if (!IsDraftPreviewRunning) return;
         _previewCoordinator.CancelActivePreview();
-        ShowToast("已取消草稿冲突预检。", "info");
+        ShowLocalizedToast("已取消草稿冲突预检。", "Draft conflict check canceled.", "info");
     }
 
     [RelayCommand]
@@ -348,7 +372,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("按当前草稿预检冲突");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法执行草稿预检。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前尚无可信目录快照，无法执行草稿预检。", "Refresh the library before checking the draft.", "warning");
             return;
         }
 
@@ -396,13 +420,18 @@ public sealed partial class MainViewModel
 
             if (!string.IsNullOrWhiteSpace(runResult.ToastMessage))
             {
-                ShowToast(runResult.ToastMessage, runResult.ToastSeverity);
+                var report = applied.Report;
+                var summary = $"Draft preview · {report.AnalyzedMods} checked · {report.DifferingCount} conflicts.";
+                if (report.SkippedMods > 0)
+                    summary += $" {report.SkippedMods} skipped. Other conflicts may remain.";
+                ShowLocalizedToast(runResult.ToastMessage, summary, runResult.ToastSeverity);
                 _lastToastWasFreshDraftPreviewSuccess = string.Equals(runResult.ToastSeverity, "success", StringComparison.Ordinal);
             }
         }
         else if (runResult.Outcome == DraftPreviewOutcome.Failed && !string.IsNullOrWhiteSpace(runResult.ToastMessage))
         {
-            ShowToast(runResult.ToastMessage, "error");
+            DiagnosticLogs.Add($"[draft-preview] {runResult.ToastMessage}");
+            ShowLocalizedToast(runResult.ToastMessage, "Could not check draft conflicts. Review the diagnostic log.", "error");
         }
     }
 
@@ -414,13 +443,13 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("应用更改", requireBaselineMatch: true);
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许写入配置。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许写入配置。", "The current folder cannot be updated. Check its permissions and refresh.", "warning");
             return;
         }
 
         var installation = guard.Installation;
         var baseline = _baselineDocument;
-        var lease = BeginBusy("apply-draft", "正在执行三方合并与原子写入（含快照备份）…");
+        var lease = BeginBusy("apply-draft", Loc.Pick("正在执行三方合并与原子写入（含快照备份）…", "Checking changes, backing up and saving the configuration…"));
 
         try
         {
@@ -436,7 +465,7 @@ public sealed partial class MainViewModel
 
             if (desired.Count == 0)
             {
-                ShowToast("没有可以写入的 MOD 条目，请刷新后重试。", "warning");
+                ShowLocalizedToast("没有可以写入的 MOD 条目，请刷新后重试。", "No mod entries to write. Refresh and retry.", "warning");
                 return;
             }
             var (merge, result) = await Task.Run(() =>
@@ -456,7 +485,7 @@ public sealed partial class MainViewModel
                 {
                     _targetGuard.RecordLastJournal(installation);
                     LastJournalPath = result.JournalPath;
-                    Activity.Record(ActivityKind.Apply, $"应用启停配置（{merge.ChangeCount} 项变更）");
+                    Activity.Record(ActivityKind.Apply, Loc.Pick($"应用启停配置（{merge.ChangeCount} 项变更）", $"Applied {merge.ChangeCount} mod changes"));
                 }
 
                 // 只移除本次已落盘或本来就匹配的草稿。撤销时不能让旧草稿重新套回。
@@ -482,21 +511,21 @@ public sealed partial class MainViewModel
                 EndBusy(ref lease);
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
                 if (!saved.Succeeded)
-                    ShowToast($"已核对游戏配置，但更新工作区失败：{saved.ErrorMessage}", "warning");
+                    ShowOperationError("已核对游戏配置，但更新工作区失败", "Checked game settings but could not save the workspace.", saved.ErrorMessage, "warning");
                 else if (remaining.Count > 0)
-                    ShowToast($"本次写入 {merge.ChangeCount} 项，保留 {remaining.Count} 项未解决草稿，请检查外部变更。", "warning");
+                    ShowLocalizedToast($"本次写入 {merge.ChangeCount} 项，保留 {remaining.Count} 项未解决草稿，请检查外部变更。", $"Applied {merge.ChangeCount} changes. Review external changes for {remaining.Count} remaining drafts.", "warning");
                 else if (written)
-                    ShowToast($"已应用 {merge.ChangeCount} 项更改，可撤销本次写入。", "success");
+                    ShowLocalizedToast($"已应用 {merge.ChangeCount} 项更改，可撤销本次写入。", $"Applied {merge.ChangeCount} changes. Undo is available.", "success");
                 else
-                    ShowToast("磁盘已与草稿一致，无需写入。", "info");
+                    ShowLocalizedToast("磁盘已与草稿一致，无需写入。", "The saved configuration already matches the draft.", "info");
                 return;
             }
 
-            ShowToast($"写入未执行：{result.Error}", "error");
+            ShowOperationError("写入未执行", "Could not apply the changes.", result.Error, "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"写入异常：{ex.Message}", "error");
+            ShowOperationError("写入异常", "Could not apply the changes.", ex.Message, "error");
         }
         finally
         {
@@ -516,13 +545,13 @@ public sealed partial class MainViewModel
             requireScopedArtifactPresent: true);
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录与上次写入快照不匹配，已阻止回滚。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录与上次写入快照不匹配，已阻止回滚。", "The previous snapshot cannot be restored in this game folder.", "warning");
             return;
         }
 
         var installation = guard.Installation;
         var journal = LastJournalPath!;
-        var lease = BeginBusy("revert-apply", "正在按快照逐字节回滚 addonlist.txt…");
+        var lease = BeginBusy("revert-apply", Loc.Pick("正在按快照逐字节回滚 addonlist.txt…", "Restoring addonlist.txt from the previous snapshot…"));
 
         try
         {
@@ -536,18 +565,18 @@ public sealed partial class MainViewModel
                 LastAppliedUtc = null;
                 ActiveProfileId = null;
                 OnPropertyChanged(nameof(CanUndoLastApply));
-                Activity.Record(ActivityKind.Revert, "撤销上次配置写入");
-                ShowToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "success");
+                Activity.Record(ActivityKind.Revert, Loc.Pick("撤销上次配置写入", "Restored the previous configuration"));
+                ShowLocalizedToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "Restored the previous addonlist.txt snapshot byte for byte.", "success");
                 EndBusy(ref lease);
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
                 return;
             }
 
-            ShowToast($"回滚失败：{result.Error}", "error");
+            ShowOperationError("回滚失败", "Could not restore the previous configuration.", result.Error, "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"回滚异常：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowOperationError("回滚异常", "Could not restore the previous configuration.", ex.Message, "error");
         }
         finally
         {

@@ -51,7 +51,7 @@ public partial class MainWindow : Window
         {
             _vm.UpdateViewportSize(RootFrameBorder.ActualWidth, RootFrameBorder.ActualHeight);
             UpdateMaximizeStateVisual();
-            ReconcileDisplay(initial: true);
+            ReconcileDisplay(initial: false);
             VerifyAttributionAndWatermarks();
             if (enableAutoLoad)
             {
@@ -90,6 +90,12 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.CurrentLanguage))
+        {
+            RefreshTrayText();
+            return;
+        }
+
         if (e.PropertyName == nameof(MainViewModel.IsPrefetching))
         {
             if (_closeRequested && !_vm.IsPrefetching)
@@ -147,7 +153,8 @@ public partial class MainWindow : Window
             {
                 _closeRequested = true;
                 _vm.CancelPrefetchCommand.Execute(null);
-                _vm.ShowToast("正在安全取消下载并清理临时文件，完成后自动关闭…", "info");
+                _vm.ShowToast(Loc.Pick("正在安全取消下载并清理临时文件，完成后自动关闭…",
+                    "Canceling downloads and cleaning up temporary files before closing…"), "info");
             }
 
             return;
@@ -284,24 +291,35 @@ public partial class MainWindow : Window
         return SystemIcons.Shield;
     }
 
-    private void SetupTrayIcon()
+    private void RefreshTrayText()
     {
+        if (_trayIcon?.ContextMenuStrip is not { } menu) return;
+        _trayIcon.Text = Loc.Pick($"L4D2 安全屋 MOD 管理器 {AppVersionInfo.DisplayTag}",
+            $"L4D2 Safehouse Mod Manager {AppVersionInfo.DisplayTag}");
+        menu.Items[0].Text = Loc.Pick("显示主窗口", "Show main window");
+        menu.Items[1].Text = Loc.Pick("启动 Left 4 Dead 2", "Launch Left 4 Dead 2");
+        menu.Items[3].Text = Loc.Pick("退出", "Exit");
+    }
+
+    internal void SetupTrayIcon(bool visible = true)
+    {
+        if (_trayIcon is not null) return;
         try
         {
             var menu = new System.Windows.Forms.ContextMenuStrip();
-            menu.Items.Add("显示主窗口", null, (_, _) => Dispatcher.Invoke(RestoreWindow));
-            menu.Items.Add("启动 Left 4 Dead 2", null, (_, _) => Dispatcher.Invoke(() => _vm.LaunchGameCommand.Execute(null)));
+            menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(RestoreWindow));
+            menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(() => _vm.LaunchGameCommand.Execute(null)));
             menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-            menu.Items.Add("退出", null, (_, _) => Dispatcher.Invoke(Close));
+            menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(Close));
 
             _trayIcon = new System.Windows.Forms.NotifyIcon
             {
-                Text = $"L4D2 安全屋 MOD 管理器 {AppVersionInfo.DisplayTag}",
                 Icon = LoadCustomAppIcon(),
                 ContextMenuStrip = menu,
-                Visible = true,
             };
+            RefreshTrayText();
             _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreWindow);
+            _trayIcon.Visible = visible;
         }
         catch
         {
@@ -326,6 +344,7 @@ public partial class MainWindow : Window
         if (_trayIcon is not null)
         {
             _trayIcon.Visible = false;
+            _trayIcon.ContextMenuStrip?.Dispose();
             _trayIcon.Dispose();
             _trayIcon = null;
         }
@@ -439,7 +458,8 @@ public partial class MainWindow : Window
         }
         else
         {
-            _vm.ShowToast($"暂不支持直接拖入 {ext} 文件；请拖入 .l4d2pack 或 .l4d2mods.json 联机包。", "warning");
+            _vm.ShowToast(Loc.Pick($"暂不支持直接拖入 {ext} 文件。请拖入 .l4d2pack 或 .l4d2mods.json 联机包。",
+                $"Cannot import {ext} files. Drop a .l4d2pack or .l4d2mods.json mod pack."), "warning");
         }
     }
 

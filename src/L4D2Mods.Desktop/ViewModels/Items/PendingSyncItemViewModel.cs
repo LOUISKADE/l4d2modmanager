@@ -1,11 +1,19 @@
 namespace L4D2Mods.Desktop.ViewModels;
 
-public sealed class PendingSyncItemViewModel
+public sealed class PendingSyncItemViewModel : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
 {
     public bool RegisterNewSubscription { get; init; }
     public required string WorkshopId { get; init; }
     public required string Title { get; init; }
-    public required string KindText { get; init; }
+    internal bool IsWorkshopUpdate { get; init; }
+    public required string KindText
+    {
+        get => IsWorkshopUpdate && Services.Loc.IsEnglish
+            ? RegisterNewSubscription ? "New subscription" : "Update available"
+            : field;
+        init;
+    }
+    internal void RefreshKind() => OnPropertyChanged(nameof(KindText));
     public long SizeBytes { get; init; }
     public L4D2Mods.Infrastructure.Steam.WorkshopItemMetadata? Metadata { get; set; }
     public bool HasDirectUrl { get; init; }

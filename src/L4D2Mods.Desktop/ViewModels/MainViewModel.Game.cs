@@ -130,13 +130,13 @@ public sealed partial class MainViewModel
         if (IsGameRunning)
         {
             IsLaunchPending = false;
-            ShowToast(Loc.Pick("检测到游戏进程，已开始监控。", "Game process detected. Monitoring started."), "success");
+            ShowLocalizedToast("检测到游戏进程，已开始监控。", "Game process detected. Monitoring started.", "success");
         }
         else if (now - _launchRequestedAt >= 45000)
         {
             IsLaunchPending = false;
-            ShowToast(Loc.Pick("尚未检测到游戏进程。请检查 Steam 登录、启动确认或下载队列后重试。",
-                "Game process not detected. Check Steam sign-in, launch prompts and downloads before retrying."), "warning");
+            ShowLocalizedToast("尚未检测到游戏进程。请检查 Steam 登录、启动确认或下载队列后重试。",
+                "Game process not detected. Check Steam sign-in, launch prompts and downloads before retrying.", "warning");
         }
     }
 
@@ -148,12 +148,12 @@ public sealed partial class MainViewModel
             _shellService.OpenUri(BuildGameLaunchUri());
             _launchRequestedAt = System.Environment.TickCount64;
             IsLaunchPending = true;
-            ShowToast(Loc.Pick("已发送启动请求，正在等待 Steam 启动游戏。", "Launch requested. Waiting for Steam to start the game."), "info");
+            ShowLocalizedToast("已发送启动请求，正在等待 Steam 启动游戏。", "Launch requested. Waiting for Steam to start the game.", "info");
         }
         catch (Exception ex)
         {
             IsLaunchPending = false;
-            ShowToast(Loc.Pick($"无法向 Steam 发送请求。{ex.Message}", $"Could not contact Steam. {ex.Message}"), "error");
+            ShowOperationError("无法向 Steam 发送请求", "Could not contact Steam.", ex.Message);
         }
     }
 
@@ -163,7 +163,7 @@ public sealed partial class MainViewModel
         if (IsLaunchPending) return;
         if (!HasInstallation)
         {
-            ShowToast(Loc.Pick("请先在插件与诊断中定位游戏目录。", "Select the game folder in Diagnostics first."), "warning");
+            ShowLocalizedToast("请先在插件与诊断中定位游戏目录。", "Select the game folder in Diagnostics first.", "warning");
             return;
         }
         if (IsBusy || IsGameRunning)
@@ -174,22 +174,31 @@ public sealed partial class MainViewModel
         }
         if (HasPendingChanges)
         {
-            var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+            var count = PendingChangeCount;
+            var enabled = PendingEnableCount;
+            var disabled = PendingDisableCount;
+            var digest = _lastObservedDraftDigest;
+            var installation = _installation;
+            var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
-                Title = "启动前确认",
-                Message = $"当前有 {PendingChangeCount} 项未应用的 MOD 更改（启用 +{PendingEnableCount} / 停用 -{PendingDisableCount}）。\n\n" +
-                          "• 点击「应用并启动」：先应用更改，再启动 Left 4 Dead 2\n" +
-                          "• 点击「直接启动」：保持磁盘当前配置直接启动\n" +
-                          "• 点击「取消」：返回继续编辑",
-                PrimaryButtonText = "应用并启动",
-                SecondaryButtonText = "直接启动",
-                CancelButtonText = "取消",
+                Title = Loc.Pick("启动前确认", "Before launch"),
+                Message = Loc.Pick(
+                    $"当前有 {count} 项 MOD 更改待应用（启用 {enabled} 项，停用 {disabled} 项）。\n\n选择「应用并启动」会先写入配置。选择「直接启动」将沿用磁盘配置，保留草稿。",
+                    $"{count} pending changes · Enable {enabled} · Disable {disabled}\n\nApply the changes before launching, or launch with the saved configuration and keep the draft."),
+                PrimaryButtonText = Loc.Pick("应用并启动", "Apply and launch"),
+                SecondaryButtonText = Loc.Pick("直接启动", "Launch without applying"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
                 Tone = Tone.Pending,
                 IsDestructive = false,
                 DefaultFocus = ConfirmDefaultFocus.Primary,
             });
 
             if (choice == ConfirmResult.Cancel) return;
+            if (IsBusy || IsGameRunning || !ReferenceEquals(installation, _installation) || digest != _lastObservedDraftDigest)
+            {
+                ShowLocalizedToast("游戏状态或草稿已变化，请核对后重新启动。", "The game or draft changed. Review it before launching again.", "warning");
+                return;
+            }
             if (choice == ConfirmResult.Primary)
             {
                 await ApplyDraftAsync();
@@ -397,8 +406,8 @@ public sealed partial class MainViewModel
                                 !string.Equals(_installation?.InstallRoot, inst.InstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                             LatestCrashReport = report;
                             if (!report.IsAbnormalExit && duration.TotalSeconds < 15)
-                                ShowToast(Loc.Pick("游戏进程很快退出。请核对 Steam 登录和启动选项。",
-                                    "Game process exited quickly. Check Steam sign-in and launch options."), "warning");
+                                ShowLocalizedToast("游戏进程很快退出。请核对 Steam 登录和启动选项。",
+                                    "Game process exited quickly. Check Steam sign-in and launch options.", "warning");
                             if (report.IsAbnormalExit)
                             {
                                 IsCrashDialogOpen = true;

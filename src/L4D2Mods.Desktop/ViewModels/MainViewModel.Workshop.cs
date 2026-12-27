@@ -20,6 +20,35 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _prefetchProgressText = string.Empty;
     [ObservableProperty] private string _pendingSyncBannerText = string.Empty;
 
+    private string? _pendingSizeText;
+
+    private void RefreshWorkshopLabels()
+    {
+        if (_workshopFailure is { } failure && !string.IsNullOrEmpty(BackgroundStatusText))
+            BackgroundStatusText = failure.Text;
+        if (_pendingSizeText is not { } size || PendingSyncItems.Count == 0) return;
+        foreach (var item in PendingSyncItems) item.RefreshKind();
+        PendingSyncBannerText = Loc.Pick(
+            $"有 {PendingSyncItems.Count} 项新订阅或更新可下载，共 {size}。",
+            $"{PendingSyncItems.Count} new subscriptions or updates ready to download · {size}.");
+    }
+
+    private UiMessage? _workshopFailure;
+
+    private void ReportWorkshopFailure(string original)
+    {
+        _workshopFailure = new UiMessage(original, "Workshop sync failed. Check your connection or the diagnostic log.");
+        ReportBackgroundFailure(_workshopFailure.Value.Text);
+    }
+
+    private static string PrefetchStage(string stage) => !Loc.IsEnglish ? stage : stage switch
+    {
+        "连接 Valve 官方 CDN…" => "Connecting to Valve…",
+        "正在从 Steam CDN 预下载…" => "Downloading…",
+        "校验 VPK 结构…" => "Checking VPK…",
+        _ => stage,
+    };
+
     public bool HasPendingSync => PendingSyncItems.Count > 0;
     public bool IsNotPrefetching => !IsPrefetching;
 
@@ -106,7 +135,7 @@ public sealed partial class MainViewModel
 
         if (ids.Count == 0)
         {
-            ShowToast("已刷新本地 MOD 列表（当前库里没有可查询的 Steam 工坊条目）。", "info");
+            ShowLocalizedToast("已刷新本地 MOD 列表（当前库里没有可查询的 Steam 工坊条目）。", "Library refreshed. No Workshop items to check.", "info");
             return;
         }
 
@@ -119,7 +148,8 @@ public sealed partial class MainViewModel
 
         if (!silent)
         {
-            StatusLine = $"正在向 Steam 工坊同步 {ids.Count} 项名称与更新状态…";
+            SetStatus($"正在向 Steam 工坊同步 {ids.Count} 项名称与更新状态…",
+                $"Checking names and updates for {ids.Count} Workshop items…");
         }
 
         try
@@ -181,7 +211,7 @@ public sealed partial class MainViewModel
             else
             {
                 // v3.0 B4：后台同步失败不再静默吞掉，统一挂到状态胶囊与诊断日志
-                ReportBackgroundFailure($"工坊同步失败：{sync.Error}");
+                ReportWorkshopFailure($"工坊同步失败：{sync.Error}");
 
                 DiagnosticLogs.Add($"[workshop-sync] 同步失败：{sync.Error}");
             }
@@ -204,14 +234,20 @@ public sealed partial class MainViewModel
                         : PendingSyncItems.Count > 0
                             ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}；发现 {PendingSyncItems.Count} 个游戏外新订阅待预下载。"
                             : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}，全部订阅均已就绪。";
-                    ShowToast(msg, (RemoteUpdateCount > 0 || PendingSyncItems.Count > 0) ? "warning" : "success");
-                    StatusLine = msg;
+                    var missingNames = Math.Max(0, sync.Requested - sync.UpdatedCount);
+                    if (missingNames > 0)
+                        msg = $"已同步 {sync.UpdatedCount}/{sync.Requested} 项工坊名称，另有 {missingNames} 项未更新，已保留原有信息。";
+                    var english = $"Workshop names updated {sync.UpdatedCount}/{sync.Requested}. " +
+                        (missingNames > 0 ? "Previous details were kept for remaining items. " : "") +
+                        $"New versions {RemoteUpdateCount} · Ready to download {PendingSyncItems.Count}.";
+                    SetStatus(msg, english);
+                    ShowStatusToast(missingNames > 0 || RemoteUpdateCount > 0 || PendingSyncItems.Count > 0 ? "warning" : "success");
                 }
                 else
                 {
                     var warn = $"已刷新本地目录，但连接 Steam 工坊 API 失败（已保留本地离线效果标注）：{sync.Error}";
-                    ShowToast(warn, "warning");
-                    StatusLine = warn;
+                    SetStatus(warn, "Could not sync Workshop details. Local data was kept. Check the diagnostic log.");
+                    ShowStatusToast("warning");
                 }
             }
         }
@@ -220,14 +256,14 @@ public sealed partial class MainViewModel
         {
             if (token.IsCancellationRequested || generation != Volatile.Read(ref _workshopSyncGeneration)) return;
             // v3.0 B4：后台异常显式进入状态胶囊与诊断日志，不静默吞掉
-            ReportBackgroundFailure($"工坊同步异常：{ex.Message}");
+            ReportWorkshopFailure($"工坊同步异常：{ex.Message}");
 
             DiagnosticLogs.Add($"[workshop-sync] 同步异常：{ex.GetType().Name}: {ex.Message}");
             if (!silent)
             {
                 var warn = $"连接 Steam 工坊 API 异常（已保留本地列表）：{ex.Message}";
-                ShowToast(warn, "warning");
-                StatusLine = warn;
+                SetStatus(warn, "Could not sync Workshop details. Local data was kept. Check the diagnostic log.");
+                ShowStatusToast("warning");
             }
         }
     }
@@ -253,6 +289,8 @@ public sealed partial class MainViewModel
         }
 
         PendingSyncItems.Clear();
+        _pendingSizeText = null;
+        PendingSyncBannerText = string.Empty;
         _targetGuard.ClearPendingSync();
 
         if (!snapshot.Found)
@@ -301,12 +339,13 @@ public sealed partial class MainViewModel
             sync.Items.TryGetValue(id, out var meta);
             var isNew = missingIds.Contains(id);
             var size = meta?.FileSize ?? 0;
-            totalBytes += size;
+            totalBytes = totalBytes + Math.Min(long.MaxValue - totalBytes, Math.Max(0, size));
 
             PendingSyncItems.Add(new PendingSyncItemViewModel
             {
                 WorkshopId = id,
-                Title = meta?.Title ?? $"工坊 #{id}",
+                Title = string.IsNullOrWhiteSpace(meta?.Title) ? $"Workshop #{id}" : meta.Title,
+                IsWorkshopUpdate = true,
                 RegisterNewSubscription = isNew,
                 KindText = isNew ? "游戏外新订阅" : "工坊有新版",
                 SizeBytes = size,
@@ -321,7 +360,8 @@ public sealed partial class MainViewModel
             ? $"{totalBytes / 1024.0 / 1024.0 / 1024.0:F2} GB"
             : $"{totalBytes / 1024.0 / 1024.0:F1} MB";
 
-        PendingSyncBannerText = $"检测到 {PendingSyncItems.Count} 个游戏外订阅 / 待更新 MOD（共 {sizeText}）—— 可直接预下载到游戏目录，启动 L4D2 免等待！";
+        _pendingSizeText = sizeText;
+        RefreshWorkshopLabels();
         OnPropertyChanged(nameof(HasPendingSync));
     }
 
@@ -337,14 +377,14 @@ public sealed partial class MainViewModel
             requireScopedArtifactPresent: true);
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许执行预下载。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许执行预下载。", "Check the game folder and refresh before downloading.", "warning");
             return;
         }
 
         var installation = guard.Installation;
 
         // 与扫描/写配置/导入共用 BusyLease 互斥：下载期间禁止另一条路径改 addonlist。
-        var lease = BeginBusy("prefetch", "正在从 Steam 官方 CDN 预下载并校验 MOD…");
+        var lease = BeginBusy("prefetch", Loc.Pick("正在从 Steam 官方 CDN 预下载并校验 MOD…", "Downloading and verifying Workshop mods…"));
         IsPrefetching = true;
         PrefetchPercent = 0;
         _prefetchCts = new CancellationTokenSource();
@@ -384,7 +424,7 @@ public sealed partial class MainViewModel
                     var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
                     var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
                     var speed = p.BytesPerSecond / 1024.0 / 1024.0;
-                    PrefetchProgressText = $"[{index}/{total}] {p.Title} · {p.Stage} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
+                    PrefetchProgressText = $"[{index}/{total}] {p.Title} · {PrefetchStage(p.Stage)} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
                 });
 
                 var res = await _prefetcher.DownloadAndInstallAsync(
@@ -413,15 +453,18 @@ public sealed partial class MainViewModel
             }
 
             var feedback = SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(succeeded, unverified, failed);
-            ShowToast(feedback.Message, feedback.Severity);
+            if (failed.Count > 0) DiagnosticLogs.Add($"[prefetch] {feedback.Message}");
+            ShowLocalizedToast(feedback.Message,
+                $"Installed {succeeded} · Unverified {unverified} · Failed {failed.Count}." +
+                (failed.Count > 0 ? " See the diagnostic log." : ""), feedback.Severity);
         }
         catch (OperationCanceledException)
         {
-            ShowToast("已取消预下载（未完成的临时文件已清理）。", "info");
+            ShowLocalizedToast("已取消预下载（未完成的临时文件已清理）。", "Download cancelled. Incomplete temporary files were cleaned up.", "info");
         }
         catch (Exception ex)
         {
-            ShowToast($"预下载异常：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowLocalizedToast($"预下载异常：{ex.GetType().Name}: {ex.Message}", $"Download failed — {ex.Message}", "error");
         }
         finally
         {
@@ -451,7 +494,7 @@ public sealed partial class MainViewModel
         if (IsPrefetching) return;
         if (IsBusy)
         {
-            ShowToast("当前有扫描或写入操作正在进行，请稍候再下载缺失 MOD。", "warning");
+            ShowLocalizedToast("当前有扫描或写入操作正在进行，请稍候再下载缺失 MOD。", "Wait for the current scan or write to finish before downloading.", "warning");
             return;
         }
 
@@ -462,7 +505,7 @@ public sealed partial class MainViewModel
             requireScopedArtifactPresent: true);
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许下载缺失 MOD。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许下载缺失 MOD。", "The current game folder is unavailable for downloads.", "warning");
             return;
         }
 
@@ -476,20 +519,20 @@ public sealed partial class MainViewModel
 
         if (missingIds.Count == 0)
         {
-            ShowToast("没有需要云端下载的工坊 MOD。", "info");
+            ShowLocalizedToast("没有需要云端下载的工坊 MOD。", "There are no missing Workshop mods to download.", "info");
             return;
         }
 
         if (SteamLocator.IsProcessRunning("left4dead2"))
         {
-            ShowToast("L4D2 正在运行，请先退出游戏后再一键下载缺失的工坊 MOD。", "warning");
+            ShowLocalizedToast("L4D2 正在运行，请先退出游戏后再一键下载缺失的工坊 MOD。", "Exit the game before downloading missing mods.", "warning");
             return;
         }
 
-        var lease = BeginBusy("prefetch-pack", "正在从 Steam 官方 CDN 下载缺失的工坊 MOD…");
+        var lease = BeginBusy("prefetch-pack", Loc.Pick("正在从 Steam 官方 CDN 下载缺失的工坊 MOD…", "Downloading missing Workshop mods…"));
         IsPrefetching = true;
         PrefetchPercent = 0;
-        PrefetchProgressText = $"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…";
+        PrefetchProgressText = Loc.Pick($"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…", $"Looking up download links for {missingIds.Count} missing mods…");
         _prefetchCts = new CancellationTokenSource();
 
         try
@@ -534,7 +577,7 @@ public sealed partial class MainViewModel
                     var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
                     var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
                     var speed = p.BytesPerSecond / 1024.0 / 1024.0;
-                    PrefetchProgressText = $"[{idx}/{total}] {p.Title} · {p.Stage} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
+                    PrefetchProgressText = $"[{idx}/{total}] {p.Title} · {PrefetchStage(p.Stage)} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
                 });
 
                 var res = await _prefetcher.DownloadAndInstallAsync(
@@ -580,7 +623,10 @@ public sealed partial class MainViewModel
                 mismatched,
                 fail,
                 failedNames);
-            ShowToast(packPrefetchFeedback.Message, packPrefetchFeedback.Severity);
+            if (failedNames.Count > 0) DiagnosticLogs.Add($"[prefetch] {packPrefetchFeedback.Message}");
+            ShowLocalizedToast(packPrefetchFeedback.Message,
+                $"Downloaded {ok} · Settings applied {configApplied} · Unverified {unverified} · Version conflicts {mismatched} · Failed {fail}." +
+                (failedNames.Count > 0 ? " See the diagnostic log." : ""), packPrefetchFeedback.Severity);
 
             IsPrefetching = false;
             EndBusy(ref lease);
@@ -593,11 +639,11 @@ public sealed partial class MainViewModel
         }
         catch (OperationCanceledException)
         {
-            ShowToast("已取消云端下载。", "info");
+            ShowLocalizedToast("已取消云端下载。", "Download cancelled.", "info");
         }
         catch (Exception ex)
         {
-            ShowToast($"云端下载失败：{ex.Message}", "error");
+            ShowLocalizedToast($"云端下载失败：{ex.Message}", $"Download failed — {ex.Message}", "error");
         }
         finally
         {
@@ -618,13 +664,13 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("云端退订并清理本地 MOD");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许退订清理。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许退订清理。", "The current game folder is unavailable for cleanup.", "warning");
             return;
         }
 
         if (!_allMods.Contains(mod))
         {
-            ShowToast("该 MOD 不属于当前已加载的游戏目录快照，已阻止退订清理。", "warning");
+            ShowLocalizedToast("该 MOD 不属于当前已加载的游戏目录快照，已阻止退订清理。", "This mod is no longer in the current library. Refresh before unsubscribing.", "warning");
             return;
         }
 
@@ -670,7 +716,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var lease = BeginBusy("unsubscribe", $"正在三阶段确认退订「{mod.DisplayName}」(#{mod.WorkshopId})…");
+        var lease = BeginBusy("unsubscribe", Loc.Pick($"正在三阶段确认退订「{mod.DisplayName}」(#{mod.WorkshopId})…", $"Confirming unsubscription for {mod.DisplayName} (#{mod.WorkshopId})…"));
 
         try
         {
@@ -688,15 +734,17 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Unsubscribe, status, $"Workshop #{mod.WorkshopId} · {res.LocalCleanupStatus}");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                ShowToast(res.Success ? status : $"{status} · {res.Error}", res.Success ? "success" : "warning");
+                if (!res.Success) DiagnosticLogs.Add($"[unsubscribe] {res.Error}");
+                ShowToast(res.Success || Loc.IsEnglish ? status : $"{status} · {res.Error}", res.Success ? "success" : "warning");
                 return;
             }
 
-            ShowToast($"云端退订未完成（未修改本地文件）：{res.Error}", "error");
+            DiagnosticLogs.Add($"[unsubscribe] {res.Error}");
+            ShowLocalizedToast($"云端退订未完成（未修改本地文件）：{res.Error}", "Unsubscription was not confirmed. No local files changed. Check the diagnostic log.", "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"云端退订异常（请重新扫描确认订阅与本地状态）：{ex.GetType().Name}: {ex.Message}", "error");
+            ShowLocalizedToast($"云端退订异常（请重新扫描确认订阅与本地状态）：{ex.GetType().Name}: {ex.Message}", $"Unsubscription failed. Refresh to check subscriptions and local files. {ex.Message}", "error");
         }
         finally
         {

@@ -253,6 +253,24 @@ public sealed partial class MainViewModel
             : (_previewCoordinator.IsDraftPreviewActive ? Tone.Patched : Tone.Neutral);
 
         ConflictEmptyStateText = presentation.EmptyStateText;
+        if (Loc.IsEnglish)
+        {
+            var active = _previewCoordinator.ActiveReport;
+            var skipped = _previewCoordinator.UncheckedModCount;
+            (ConflictReportBannerText, ConflictEmptyStateText) = active switch
+            {
+                null => ("", "Select a conflict to review its sources."),
+                { IsStale: true } => ("Draft changed. Check conflicts again before relying on this preview." +
+                    (skipped == 0 ? "" : $" Previously unchecked mods — {skipped}."),
+                    "The preview is out of date. Check the current draft again."),
+                _ when skipped > 0 => ($"{(IsDraftConflictPreview ? "Draft" : "Saved settings")} · Checked {active.Report.AnalyzedMods} of {active.Report.EnabledMods} mods. Skipped {skipped}.",
+                    $"Cannot rule out conflicts. Check the {skipped} unreadable mods for missing files or parts."),
+                _ when IsDraftConflictPreview => ($"Draft preview · Checked {active.Report.AnalyzedMods} mods. No settings changed.",
+                    "No unresolved conflicts found in this draft."),
+                _ => ($"Saved settings · Checked {active.Report.AnalyzedMods} mods.",
+                    "No pending conflicts here. Select a conflict to see its sources."),
+            };
+        }
         ConflictEmptyStateGlyph = presentation.EmptyStateGlyph;
         ConflictEmptyStateTone = presentation.IsStaleDraftPreview || _previewCoordinator.UncheckedModCount > 0
             ? Tone.Pending
@@ -443,10 +461,11 @@ public sealed partial class MainViewModel
             await RebuildConflictsFromActiveReportAsync();
         }
 
-        var (msg, sev) = markIgnored
-            ? _workspaceAutoSave.FormatActionOutcome($"已忽略对象「{subject.Title}」的全部冲突", "info", "可切换至「已忽略」随时恢复")
-            : _workspaceAutoSave.FormatActionOutcome($"已恢复对象「{subject.Title}」的冲突提醒", "info");
-        ShowToast(msg, sev);
+        if (markIgnored)
+            ShowWorkspaceOutcome($"已忽略对象「{subject.Title}」的全部冲突", "Ignored all conflicts for this item",
+                "info", "可切换至「已忽略」随时恢复", "Restore them from Ignored.");
+        else
+            ShowWorkspaceOutcome($"已恢复对象「{subject.Title}」的冲突提醒", "Restored conflict alerts for this item");
     }
 
     /// <summary>v3.4：将当前冲突对象的参与 MOD 手动标记为「同地图分 P 配套包」，自动折叠它们之间的内部资源重叠。</summary>
@@ -492,24 +511,15 @@ public sealed partial class MainViewModel
             await RebuildConflictsFromActiveReportAsync();
         }
 
-        var (msg, sev) = added
-            ? _workspaceAutoSave.FormatActionOutcome(
-                Loc.Pick(
-                    $"已将这 {subject.Columns.Count} 个 MOD 标记为「同地图分 P 配套包」，内部重叠已自动折叠",
-                    $"Marked these {subject.Columns.Count} mods as companion campaign parts (overlaps folded)"),
-                "success")
-            : stillAutoGrouped
-                ? _workspaceAutoSave.FormatActionOutcome(
-                    Loc.Pick(
-                        "已移除手动分P标记（这些分包仍命中同战役自动归组规则，纯资源共享继续保持折叠）",
-                        "Removed manual tag (auto campaign-part detection still folds shared assets)"),
-                    "info")
-                : _workspaceAutoSave.FormatActionOutcome(
-                    Loc.Pick(
-                        $"已取消这 {subject.Columns.Count} 个 MOD 的「同地图分 P」标记",
-                        $"Removed companion campaign-part tag from these {subject.Columns.Count} mods"),
-                    "info");
-        ShowToast(msg, sev);
+        if (added)
+            ShowWorkspaceOutcome($"已将这 {subject.Columns.Count} 个 MOD 标记为「同地图分 P 配套包」，内部重叠已自动折叠",
+                $"Grouped {subject.Columns.Count} mods as parts of one campaign", "success");
+        else if (stillAutoGrouped)
+            ShowWorkspaceOutcome("已移除手动分P标记（这些分包仍命中同战役自动归组规则，纯资源共享继续保持折叠）",
+                "Removed the manual tag. Automatic grouping still folds shared campaign assets");
+        else
+            ShowWorkspaceOutcome($"已取消这 {subject.Columns.Count} 个 MOD 的「同地图分 P」标记",
+                $"Removed the campaign tag from {subject.Columns.Count} mods");
     }
 
     private static int CategorySortWeight(string topLevel) => topLevel.ToLowerInvariant() switch
@@ -533,10 +543,11 @@ public sealed partial class MainViewModel
         if (mod is null) return;
 
         mod.DraftEnabled = !mod.DraftEnabled;
-        var (msg, sev) = mod.DraftEnabled
-            ? _workspaceAutoSave.FormatActionOutcome($"已恢复「{mod.DisplayName}」为启用状态", "success")
-            : _workspaceAutoSave.FormatActionOutcome($"已将「{mod.DisplayName}」标为待停用", "warning", "可继续给其余 MOD 选择无损优先补丁");
-        ShowToast(msg, sev);
+        if (mod.DraftEnabled)
+            ShowWorkspaceOutcome($"已恢复「{mod.DisplayName}」为启用状态", $"Enabled “{mod.DisplayName}” in the draft", "success");
+        else
+            ShowWorkspaceOutcome($"已将「{mod.DisplayName}」标为待停用", $"Staged “{mod.DisplayName}” for disabling",
+                "warning", "可继续给其余 MOD 选择无损优先补丁", "You can still select overrides for other mods.");
     }
 
     [RelayCommand]
@@ -569,10 +580,11 @@ public sealed partial class MainViewModel
             await RebuildConflictsFromActiveReportAsync();
         }
 
-        var (msg, sev) = nowIgnored
-            ? _workspaceAutoSave.FormatActionOutcome("已忽略此冲突", "info", "不再计入冲突红标，随时可点「取消忽略」恢复")
-            : _workspaceAutoSave.FormatActionOutcome("已取消忽略此冲突，重新纳入冲突提醒", "info");
-        ShowToast(msg, sev);
+        if (nowIgnored)
+            ShowWorkspaceOutcome("已忽略此冲突", "Ignored this conflict", "info",
+                "不再计入冲突红标，随时可点「取消忽略」恢复", "Undo from Ignored to restore the alert.");
+        else
+            ShowWorkspaceOutcome("已取消忽略此冲突，重新纳入冲突提醒", "Restored this conflict alert");
     }
 
     /// <summary>冲突聚焦对比一键决策：保留用户选中的这一个 MOD，并把同一冲突中的其他 MOD 全部加入待停用草稿。</summary>
@@ -602,11 +614,9 @@ public sealed partial class MainViewModel
         }
 
         RecalculatePending();
-        var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-            $"已保留「{keptName}」并将另外 {disabledCount} 个冲突项标为待停用",
-            "success",
-            "点底部「应用更改」生效");
-        ShowToast(msg, sev);
+        ShowWorkspaceOutcome($"已保留「{keptName}」并将另外 {disabledCount} 个冲突项标为待停用",
+            $"Kept “{keptName}” and staged {disabledCount} other mods for disabling",
+            "success", "点底部「应用更改」生效", "Choose Apply Changes to update the game.");
     }
 
     /// <summary>v3.0 混搭矩阵显式对象版「只留这个」：对该对象下全部类别的其余提供者做草稿停用（§6.7）。</summary>
@@ -647,10 +657,11 @@ public sealed partial class MainViewModel
         var suffix = hasPatchedFromDisabled
             ? "点底部「应用更改」生效（注意：已有覆盖补丁副本仍将继续生效，可随时撤销或换边）"
             : "点底部「应用更改」生效";
-        var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-            $"已为「{subject.Title}」保留「{keptName}」并将另外 {disabledCount} 个 MOD 标为待停用",
-            hasPatchedFromDisabled ? "warning" : "success",
-            suffix);
-        ShowToast(msg, sev);
+        ShowWorkspaceOutcome($"已为「{subject.Title}」保留「{keptName}」并将另外 {disabledCount} 个 MOD 标为待停用",
+            $"Kept “{keptName}” and staged {disabledCount} other mods for disabling",
+            hasPatchedFromDisabled ? "warning" : "success", suffix,
+            hasPatchedFromDisabled
+                ? "Choose Apply Changes. Existing patch copies remain active until removed or replaced."
+                : "Choose Apply Changes to update the game.");
     }
 }

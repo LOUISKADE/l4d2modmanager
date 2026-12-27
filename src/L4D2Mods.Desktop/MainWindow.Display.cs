@@ -38,6 +38,17 @@ internal static class WindowDisplayLayout
             Math.Max(0, work.Top - client.Top) / dpi.DpiScaleY,
             Math.Max(0, client.Right - work.Right) / dpi.DpiScaleX,
             Math.Max(0, client.Bottom - work.Bottom) / dpi.DpiScaleY);
+
+    // A snapped window may intentionally extend past rcWork. Only recover a lost drag target.
+    internal static bool CanDragCaption(Rectangle bounds, Rectangle work, DpiScale dpi, double captionHeight)
+    {
+        int px(double dip) => (int)Math.Ceiling(dip * dpi.DpiScaleX);
+        int py(double dip) => (int)Math.Ceiling(dip * dpi.DpiScaleY);
+        var caption = Rectangle.FromLTRB(bounds.Left + px(6), bounds.Top + py(6),
+            bounds.Right - px(144), bounds.Top + py(captionHeight));
+        var visible = Rectangle.Intersect(caption, work);
+        return visible.Width >= px(48) && visible.Height >= py(Math.Min(12, captionHeight / 2));
+    }
 }
 
 public partial class MainWindow
@@ -58,10 +69,13 @@ public partial class MainWindow
             if (WindowStartupLocation == WindowStartupLocation.Manual && !ShowActivated && !ShowInTaskbar) return;
             _displaySource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             _displaySource?.AddHook(OnDisplayMessage);
+            // Size the HWND before the first visible frame. Avoid measuring an unarranged maximized client.
+            if (WindowState == WindowState.Normal) ReconcileDisplay(initial: true);
         };
         DpiChanged += (_, _) => ScheduleDisplayCheck();
         LocationChanged += (_, _) => ScheduleDisplayCheck(force: false);
         TitleBarHost.SizeChanged += (_, _) => SyncScaledCaption();
+        RootFrameBorder.SizeChanged += (_, _) => SyncScaledCaption();
         Closed += (_, _) =>
         {
             if (_displaySource is { IsDisposed: false }) _displaySource.RemoveHook(OnDisplayMessage);
@@ -118,17 +132,11 @@ public partial class MainWindow
         if (_displaySource is not { IsDisposed: false } source || WindowState == WindowState.Minimized) return;
         var hwnd = source.Handle;
         if (!TryMeasureWindow(hwnd, out var bounds, out var work)) return;
-        if (!initial && !_displayChanged && _lastWorkArea == work)
-        {
-            if (work.Contains(bounds)) return;
-            // Keep deliberate spans across live displays, but pull back an unreachable single-screen window.
-            if (Screen.AllScreens.Any(s => s.WorkingArea != work && s.WorkingArea.IntersectsWith(bounds))) return;
-        }
-
+        var refreshScale = initial || _displayChanged || _lastWorkArea != work;
         _displayChanged = false;
         _lastWorkArea = work;
         var dpi = VisualTreeHelper.GetDpi(this);
-        ApplyDisplayScale(work, dpi);
+        if (refreshScale) ApplyDisplayScale(work, dpi);
 
         if (WindowState == WindowState.Maximized)
         {
@@ -139,7 +147,15 @@ public partial class MainWindow
                 (int)Math.Round(end.X), (int)Math.Round(end.Y));
             if (client.IntersectsWith(work))
                 RootFrameBorder.Margin = WindowDisplayLayout.MaximizeInsets(client, work, dpi);
+            SyncScaledCaption();
             return;
+        }
+
+        if (!initial)
+        {
+            double caption = _vm.TitleBarHeight * RootFrameBorder.LayoutTransform.Value.M22;
+            if (work.Contains(bounds) || WindowDisplayLayout.CanDragCaption(bounds, work, dpi, caption)) return;
+            if (Screen.AllScreens.Any(s => WindowDisplayLayout.CanDragCaption(bounds, s.WorkingArea, dpi, caption))) return;
         }
 
         var target = WindowDisplayLayout.Fit(bounds, work, dpi, MinWidth, MinHeight,
@@ -163,9 +179,12 @@ public partial class MainWindow
 
     private void SyncScaledCaption()
     {
-        if (_displaySource is null || WindowChrome.GetWindowChrome(this) is not { IsFrozen: false } chrome) return;
+        if (WindowChrome.GetWindowChrome(this) is not { IsFrozen: false } chrome) return;
         double factor = RootFrameBorder.LayoutTransform.Value.M22;
-        chrome.SetCurrentValue(WindowChrome.CaptionHeightProperty, _vm.TitleBarHeight * factor);
+        double title = TitleBarHost.ActualHeight > 0 ? TitleBarHost.ActualHeight : _vm.TitleBarHeight;
+        double bottom = RootFrameBorder.Margin.Top + (RootFrameBorder.BorderThickness.Top + title) * factor;
+        if (Math.Abs(chrome.CaptionHeight - bottom) > 0.01)
+            chrome.SetCurrentValue(WindowChrome.CaptionHeightProperty, bottom);
     }
 
     [StructLayout(LayoutKind.Sequential)]

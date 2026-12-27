@@ -374,6 +374,7 @@ public sealed class StartupRecoveryCoordinator
                 {
                     "本地工坊代理" => "Local Workshop staging",
                     "外观与音效合包" => "Cosmetic and audio bundles",
+                    "材质着色器修复" => "VMT shader fix",
                     "退订后的本地清理（不改变 Steam 订阅）" => "Local cleanup after unsubscribing. Steam subscriptions stay unchanged.",
                     "联机包导入" => "Mod pack import",
                     _ => "Library operation",

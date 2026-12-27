@@ -158,8 +158,8 @@ public sealed partial class MainViewModel : ObservableObject
         _syncPreferences = new UiPreferencesStore(Path.Combine(_workDirectory, UiPreferencesStore.FileName));
         _autoSyncWorkshop = _syncPreferences.Load().AutoSyncWorkshop;
         _pluginService = new SafehousePluginService(_workDirectory);
-        _localStagingService = new LocalStagingService(_workDirectory);
-        _vpkBundleService = new VpkBundleService(_workDirectory);
+        _localStagingService = new LocalStagingService(_workDirectory, diskSpaceProbe);
+        _vpkBundleService = new VpkBundleService(_workDirectory, diskSpaceProbe);
         _usesDefaultConflictAnalyzer = conflictAnalyzer is null;
         _conflictAnalyzer = conflictAnalyzer ?? new ConflictAnalyzer();
         _scanCoordinator = scanCoordinator ?? new LibraryScanCoordinator();
@@ -338,7 +338,7 @@ public sealed partial class MainViewModel : ObservableObject
         _conflictRebuildCoordinator.CancelActive();
         CancelAutomaticSync();
         var lease = BeginBusy("load-index", Loc.Pick("正在定位 Left 4 Dead 2 安装与索引库…", "Locating Left 4 Dead 2 and its library index…"));
-        StatusLine = Loc.Pick("正在扫描…", "Scanning…");
+        SetStatus("正在扫描…", "Scanning…");
 
         var swTotal = Stopwatch.StartNew();
         var switchedDirectory = false;
@@ -384,10 +384,12 @@ public sealed partial class MainViewModel : ObservableObject
                 InstallRootText = Loc.Pick("未找到 Left 4 Dead 2。请手动选择游戏目录。", "No installation found. Choose the game folder manually.");
                 GameDataText = "-";
                 BuildIdText = "-";
-                StatusLine = Loc.Pick("未找到游戏目录", "Game folder not found");
-                ShowToast(manualPath is null
-                    ? Loc.Pick("未找到游戏，请在「插件与诊断」中选择游戏目录。", "Game not found. Choose a game folder in Diagnostics.")
-                    : Loc.Pick("所选目录无效。请重新选择包含 left4dead2 的安装目录，未切换到其他游戏库。", "Invalid folder. Select the L4D2 installation. No other library was selected."), "warning");
+                SetStatus("未找到游戏目录", "Game folder not found");
+                if (manualPath is null)
+                    ShowLocalizedToast("未找到游戏，请在「插件与诊断」中选择游戏目录。", "Game not found. Choose a game folder in Diagnostics.", "warning");
+                else
+                    ShowLocalizedToast("所选目录无效。请重新选择包含 left4dead2 的安装目录，未切换到其他游戏库。",
+                        "Invalid folder. Select the L4D2 installation. No other library was selected.", "warning");
                 return;
             }
 
@@ -480,8 +482,8 @@ public sealed partial class MainViewModel : ObservableObject
                 GameDataText = installation.GameDataRoot;
                 BuildIdText = installation.BuildId ?? Loc.Pick("未知（手工路径）", "Unknown (manual path)");
                 DatabasePathText = dbPath;
-                StatusLine = readOnlyReason ?? Loc.Pick(OperationTargetGuard.ReadOnlyMissingIndexMessage, "No usable index. Refresh and retry.");
-                ShowToast(StatusLine, "warning");
+                SetStatus(OperationTargetGuard.ReadOnlyMissingIndexMessage, "No usable index. Refresh and retry.");
+                ShowStatusToast("warning");
 
                 swTotal.Stop();
                 LatestScanTelemetry = scanOutcome.BuildTelemetry(
@@ -701,12 +703,13 @@ public sealed partial class MainViewModel : ObservableObject
 
             if (readOnlyReason is not null)
             {
-                StatusLine = readOnlyReason;
-                ShowToast(readOnlyReason, "warning");
+                SetStatus($"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照",
+                    "Another process is updating the index. Showing a read-only snapshot of this library.");
+                ShowStatusToast("warning");
             }
             else if (indexResult is not null)
             {
-                StatusLine = Loc.Pick($"库内 {mods.Count} 项（解析 {indexResult.Inspected} / 复用 {indexResult.Reused}，{indexResult.Elapsed.TotalMilliseconds:F0} ms）",
+                SetStatus($"库内 {mods.Count} 项（解析 {indexResult.Inspected} / 复用 {indexResult.Reused}，{indexResult.Elapsed.TotalMilliseconds:F0} ms）",
                     $"{mods.Count} mods · {indexResult.Inspected} inspected · {indexResult.Reused} reused · {indexResult.Elapsed.TotalMilliseconds:F0} ms");
                 foreach (var d in indexResult.Diagnostics)
                 {
@@ -717,11 +720,11 @@ public sealed partial class MainViewModel : ObservableObject
             if (verifyDigests && !isIndexReadOnly && indexResult is not null)
             {
                 var problems = mods.Count(m => m.IsBroken);
-                StatusLine = Loc.Pick(
+                SetStatus(
                     $"目录复核结束 · 对比 {indexResult.DigestVerified} 项 · 发现变化 {indexResult.DigestMismatched} 项 · 异常 {problems} 项",
                     $"Directory check finished · {indexResult.DigestVerified} compared · {indexResult.DigestMismatched} changed · {problems} issues");
                 DiagnosticLogs.Add(StatusLine);
-                ShowToast(StatusLine, problems > 0 || indexResult.RejectedStaleWrites > 0 ? "warning" : "info");
+                ShowStatusToast(problems > 0 || indexResult.RejectedStaleWrites > 0 ? "warning" : "info");
             }
             LoadCapabilities();
 
@@ -748,8 +751,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            StatusLine = Loc.Pick("已取消 VPK 目录复核。", "Directory check canceled.");
-            ShowToast(StatusLine, "info");
+            SetStatus("已取消 VPK 目录复核。", "Directory check canceled.");
+            ShowStatusToast("info");
         }
         catch (Exception ex)
         {
@@ -764,8 +767,8 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             DiagnosticLogs.Add($"[scan] {ex.GetType().Name}: {ex.Message}");
-            StatusLine = Loc.Pick($"扫描失败：{ex.Message}", "Scan failed. Review the diagnostic log and retry.");
-            ShowToast(StatusLine, "error");
+            SetStatus($"扫描失败：{ex.Message}", "Scan failed. Review the diagnostic log and retry.");
+            ShowStatusToast("error");
         }
         finally
         {
@@ -888,7 +891,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (_installation is null)
         {
-            InstallRootText = Loc.Pick("尚未选择游戏目录", "No game folder selected");
+            InstallRootText = _lastDetection is { Preferred: null }
+                ? Loc.Pick("未找到 Left 4 Dead 2。请手动选择游戏目录。", "No installation found. Choose the game folder manually.")
+                : Loc.Pick("尚未选择游戏目录", "No game folder selected");
         }
         else if (_installation.BuildId is null)
         {

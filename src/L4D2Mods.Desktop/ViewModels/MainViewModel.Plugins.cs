@@ -267,6 +267,8 @@ public sealed partial class MainViewModel
                 "Exit the game before changing plugins.",
             _ when IsGameDirectoryReadOnly => "The game folder is read-only. Check write access first.",
             _ when !HasTrustedSnapshot => "Choose a game folder and refresh the library before changing plugins.",
+            _ when detail.Contains("空间不足", StringComparison.Ordinal) =>
+                "Insufficient disk space. Check the diagnostic log for the affected drive and free up space before retrying.",
             _ when detail.Contains("至少需要 2 个", StringComparison.Ordinal) =>
                 "At least two eligible cosmetic or audio packages are needed to build a bundle.",
             _ when detail.Contains("另一个", StringComparison.Ordinal) =>
@@ -275,7 +277,7 @@ public sealed partial class MainViewModel
                 "No matching files found. Check the enabled mods and refresh the library.",
             _ => "Could not finish the plugin operation. Review the diagnostic log before retrying.",
         };
-        ShowToast(Loc.Pick(string.IsNullOrWhiteSpace(detail) ? "插件操作未完成，请查看诊断日志。" : detail, message), severity);
+        ShowLocalizedToast(string.IsNullOrWhiteSpace(detail) ? "插件操作未完成，请查看诊断日志。" : detail, message, severity);
     }
 
     private void ShowPluginResult(string? raw, string fallback, string english, IReadOnlyList<string>? warnings = null)

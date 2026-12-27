@@ -479,7 +479,7 @@ public sealed partial class MainViewModel
             LoadCapabilities();
             SelectedMod = FilteredMods.FirstOrDefault();
             SelectedConflict = FilteredConflicts.FirstOrDefault();
-            StatusLine = $"演示库 {_allMods.Count} 项（隔离模式）";
+            SetStatus($"演示库 {_allMods.Count} 项（隔离模式）", $"Demo library · {_allMods.Count} mods (isolated)");
         }
         finally
         {

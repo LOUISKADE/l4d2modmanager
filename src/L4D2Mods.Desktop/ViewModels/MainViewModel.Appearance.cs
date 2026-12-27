@@ -120,7 +120,7 @@ public sealed partial class MainViewModel
         var next = FontScaleService.StepBy(FontScaleService.StepPercent, persist: true);
         if (next != prev)
         {
-            ShowToast(Loc.Pick($"界面字体已调整至 {next}%", $"Font scale set to {next}%"), "info");
+            ShowLocalizedToast($"界面字体已调整至 {next}%", $"Font scale set to {next}%", "info");
         }
     }
 
@@ -131,7 +131,7 @@ public sealed partial class MainViewModel
         var next = FontScaleService.StepBy(-FontScaleService.StepPercent, persist: true);
         if (next != prev)
         {
-            ShowToast(Loc.Pick($"界面字体已调整至 {next}%", $"Font scale set to {next}%"), "info");
+            ShowLocalizedToast($"界面字体已调整至 {next}%", $"Font scale set to {next}%", "info");
         }
     }
 
@@ -139,7 +139,7 @@ public sealed partial class MainViewModel
     private void ResetFontScale()
     {
         FontScaleService.Reset(persist: true);
-        ShowToast(Loc.Pick("界面字体大小已重置为 100% 标准比例。", "Font scale reset to 100% default."), "info");
+        ShowLocalizedToast("界面字体大小已重置为 100% 标准比例。", "Font scale reset to 100% default.", "info");
     }
 
     // 自定义背景图片（跨全主题通用）
@@ -329,8 +329,9 @@ public sealed partial class MainViewModel
     {
         EnsureAppearanceSubscriptions();
         var picked = _fileDialogService.PickOpenFile(
-            title: "选择自定义背景图片",
-            filter: "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*");
+            title: Loc.Pick("选择自定义背景图片", "Choose a background image"),
+            filter: Loc.Pick("图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*",
+                "Image files (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files (*.*)|*.*"));
         if (string.IsNullOrWhiteSpace(picked))
         {
             return;
@@ -340,11 +341,11 @@ public sealed partial class MainViewModel
         var (ok, err) = BackgroundService.SetBackgroundImageFromFile(picked, copyToManagedStore: true, persist: true);
         if (ok)
         {
-            ShowToast($"已应用自定义背景图片「{Path.GetFileName(picked)}」，切换任意预设主题时均会联动遮罩与面板通透度。", "success");
+            ShowLocalizedToast($"已应用自定义背景图片「{Path.GetFileName(picked)}」。", $"Applied background image “{Path.GetFileName(picked)}”.", "success");
         }
         else
         {
-            ShowToast(err ?? "无法应用该背景图片。", "error");
+            ShowOperationError("无法应用该背景图片", "Could not apply this image.", err);
         }
     }
 
@@ -361,11 +362,12 @@ public sealed partial class MainViewModel
         var wasBrokenOnly = !BackgroundService.HasBackground && BackgroundService.HasBrokenSavedBackground;
         if (BackgroundService.ClearBackground(persist: true))
         {
-            ShowToast(wasBrokenOnly ? "已清除失效的背景图片记录。" : "已清除自定义背景图片，恢复纯色主题界面。", "info");
+            ShowLocalizedToast(wasBrokenOnly ? "已清除失效的背景图片记录。" : "已清除自定义背景图片，恢复纯色主题界面。",
+                wasBrokenOnly ? "Cleared the missing background reference." : "Removed the custom background.");
         }
         else
         {
-            ShowToast("保存偏好失败，未能清除自定义背景设置（配置目录可能只读）。", "error");
+            ShowLocalizedToast("保存偏好失败，未能清除自定义背景设置（配置目录可能只读）。", "Could not remove the background. Check write access to the settings folder.", "error");
         }
     }
 
@@ -381,7 +383,7 @@ public sealed partial class MainViewModel
         CancelPendingBackgroundPersist();
         if (!BackgroundService.UpdateDisplaySettings(stretchKey: stretchKey, persist: true))
         {
-            ShowToast("保存背景铺放模式失败（配置目录可能只读）。", "error");
+            ShowLocalizedToast("保存背景铺放模式失败（配置目录可能只读）。", "Could not save background placement. Check write access to the settings folder.", "error");
         }
     }
 
@@ -392,11 +394,11 @@ public sealed partial class MainViewModel
         CancelPendingBackgroundPersist();
         if (BackgroundService.ResetDisplaySettings(persist: true))
         {
-            ShowToast("已重置自定义背景图片的可见度、遮罩、面板通透度与柔化参数。", "info");
+            ShowLocalizedToast("已重置自定义背景图片的可见度、遮罩、面板通透度与柔化参数。", "Reset background opacity, shading, panel opacity and blur.", "info");
         }
         else
         {
-            ShowToast("保存重置后的背景参数失败（配置目录可能只读）。", "error");
+            ShowLocalizedToast("保存重置后的背景参数失败（配置目录可能只读）。", "Could not reset the background settings. Check write access to the data folder.", "error");
         }
     }
 
@@ -455,7 +457,7 @@ public sealed partial class MainViewModel
         var saved = BackgroundService.PersistCurrent();
         if (!saved && notifyOnError)
         {
-            DispatchToUi(() => ShowToast("保存背景显示参数失败（配置目录可能只读或被占用）。", "error"));
+            DispatchToUi(() => ShowLocalizedToast("保存背景显示参数失败（配置目录可能只读或被占用）。", "Could not save the background settings. Check write access to the data folder.", "error"));
         }
     }
 

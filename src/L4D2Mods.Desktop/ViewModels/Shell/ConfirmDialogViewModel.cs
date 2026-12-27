@@ -34,6 +34,16 @@ public sealed partial class ConfirmDialogViewModel : ObservableObject
     partial void OnDetailTextChanged(string? value) => OnPropertyChanged(nameof(HasDetailText));
     partial void OnSecondaryButtonTextChanged(string? value) => OnPropertyChanged(nameof(HasSecondaryButton));
 
+    internal void RefreshLabels(ConfirmRequest request)
+    {
+        Title = request.Title;
+        Message = request.Message;
+        DetailText = request.DetailText;
+        PrimaryButtonText = string.IsNullOrWhiteSpace(request.PrimaryButtonText) ? Loc.Pick("确认", "Confirm") : request.PrimaryButtonText;
+        SecondaryButtonText = request.SecondaryButtonText;
+        CancelButtonText = string.IsNullOrWhiteSpace(request.CancelButtonText) ? Loc.Pick("取消", "Cancel") : request.CancelButtonText;
+    }
+
     public Task<ConfirmResult> ShowAsync(ConfirmRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -46,12 +56,7 @@ public sealed partial class ConfirmDialogViewModel : ObservableObject
             return Task.FromResult(ConfirmResult.Cancel);
         }
 
-        Title = request.Title;
-        Message = request.Message;
-        DetailText = request.DetailText;
-        PrimaryButtonText = string.IsNullOrWhiteSpace(request.PrimaryButtonText) ? "确认" : request.PrimaryButtonText;
-        SecondaryButtonText = request.SecondaryButtonText;
-        CancelButtonText = string.IsNullOrWhiteSpace(request.CancelButtonText) ? "取消" : request.CancelButtonText;
+        RefreshLabels(request);
         Tone = request.IsDestructive ? Tone.Danger : request.Tone;
         IsDestructive = request.IsDestructive;
         DefaultFocus = request.EffectiveDefaultFocus;

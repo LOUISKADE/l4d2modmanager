@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using L4D2Mods.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -12,7 +13,7 @@ public sealed class PendingChangeEntry
     public required bool DesiredEnabled { get; init; }
     public required IRelayCommand RevertCommand { get; init; }
 
-    public string ActionLabel => DesiredEnabled ? "待启用" : "待停用";
+    public string ActionLabel => DesiredEnabled ? Loc.Pick("待启用", "Enable") : Loc.Pick("待停用", "Disable");
     public Tone ActionTone => Tone.Pending;
 }
 
@@ -25,7 +26,7 @@ public sealed partial class PendingChangeListViewModel : ObservableObject
     public ObservableCollection<PendingChangeEntry> Items { get; } = new();
 
     [ObservableProperty] private bool _isExpanded;
-    [ObservableProperty] private string _headerText = "暂无待应用变更";
+    [ObservableProperty] private string _headerText = Loc.Pick("暂无待应用变更", "No pending changes");
 
     public int Count => Items.Count;
     public bool HasItems => Items.Count > 0;
@@ -72,14 +73,15 @@ public sealed partial class PendingChangeListViewModel : ObservableObject
         if (Items.Count == 0)
         {
             IsExpanded = false;
-            HeaderText = "暂无待应用变更";
+            HeaderText = Loc.Pick("暂无待应用变更", "No pending changes");
         }
         else
         {
             var profilePrefix = string.IsNullOrWhiteSpace(pendingProfileTitle)
                 ? string.Empty
                 : $"{pendingProfileTitle} · ";
-            HeaderText = $"{profilePrefix}启用 +{enableCount} · 停用 −{disableCount}（共 {Items.Count} 项）";
+            HeaderText = profilePrefix + Loc.Pick($"启用 +{enableCount} · 停用 −{disableCount}（共 {Items.Count} 项）",
+                $"Enable {enableCount} · Disable {disableCount} · Total {Items.Count}");
         }
 
         OnPropertyChanged(nameof(Count));

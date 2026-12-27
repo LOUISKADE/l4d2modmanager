@@ -57,7 +57,44 @@ public sealed partial class MainViewModel
     // ==================== BUSY & TOAST ====================
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _busyMessage = string.Empty;
-    [ObservableProperty] private string _statusLine = "准备就绪";
+    // Store display variants when the operation finishes. Never try to translate a rendered line,
+    // which may legitimately contain a Chinese mod name, path or original error message.
+    private readonly record struct UiMessage(string Chinese, string English)
+    {
+        public string Text => Loc.Pick(Chinese, English);
+    }
+
+    private UiMessage _status = new("准备就绪", "Ready");
+    private UiMessage? _localizedToast;
+    public string StatusLine => _status.Text;
+
+    private void SetStatus(string chinese, string english)
+    {
+        _status = new(chinese, english);
+        OnPropertyChanged(nameof(StatusLine));
+    }
+
+    private void ShowStatusToast(string severity = "info") =>
+        ShowLocalizedToast(_status.Chinese, _status.English, severity);
+
+    private void ShowLocalizedToast(string chinese, string english, string severity = "info")
+    {
+        ShowToast(Loc.Pick(chinese, english), severity);
+        _localizedToast = new UiMessage(chinese, english);
+    }
+
+    private async Task<ConfirmResult> ConfirmLocalizedAsync(Func<ConfirmRequest> buildRequest)
+    {
+        void RefreshPrompt(object? sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(CurrentLanguage) && Confirm.IsOpen)
+                Confirm.RefreshLabels(buildRequest());
+        }
+
+        PropertyChanged += RefreshPrompt;
+        try { return await _dialogService.ConfirmAsync(buildRequest()); }
+        finally { PropertyChanged -= RefreshPrompt; }
+    }
     [ObservableProperty] private string? _toastMessage;
     [ObservableProperty] private Tone _toastTone = Tone.Ok;
 
@@ -79,12 +116,14 @@ public sealed partial class MainViewModel
     private void DismissToast()
     {
         _lastToastWasFreshDraftPreviewSuccess = false;
+        _localizedToast = null;
         ToastMessage = null;
     }
 
     public void ShowToast(string message, string severity = "info")
     {
         _lastToastWasFreshDraftPreviewSuccess = false;
+        _localizedToast = null;
         ToastMessage = message;
         ToastTone = severity switch
         {
@@ -345,6 +384,14 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        RefreshWorkshopLabels();
+        OnPropertyChanged(nameof(StatusLine));
+        OnPropertyChanged(nameof(LastApplySummaryText));
+        OnPropertyChanged(nameof(ProfileEditorTitle));
+        OnPropertyChanged(nameof(ExportPackName));
+        OnPropertyChanged(nameof(PendingProfileBannerText));
+        RefreshWorkspacePersistenceProperties();
+        if (HasToast && _localizedToast is { } toast) ToastMessage = toast.Text;
         OnPropertyChanged(nameof(LocalizedOverridePreview));
         if (_recoveryCoordinator.ActionableItems.Count > 0) RefreshRecoveryText();
         NotifyLibraryZeroState();
@@ -415,6 +462,9 @@ public sealed partial class MainViewModel
         {
             mod.RefreshLocalizedLabels();
         }
+
+        PendingChanges.Refresh(_allMods, RevertSingleModDraft, HasPendingProfile ? PendingProfileBannerText : null);
+        RefreshConflictBannerPresentation();
 
         if (_allConflicts.Count > 0)
         {
@@ -498,7 +548,10 @@ public sealed partial class MainViewModel
 
     // ==================== PENDING DOCK RECEIPT & VISIBILITY ====================
     [ObservableProperty] private bool _isApplyReceiptVisible;
-    [ObservableProperty] private string _lastApplySummaryText = string.Empty;
+    private bool _lastApplyWasReorder;
+    public string LastApplySummaryText => LastAppliedUtc is null ? string.Empty
+        : _lastApplyWasReorder ? Loc.Pick("加载顺序已更改，可撤销。", "Load order changed. Undo is available.")
+        : Loc.Pick("配置已应用，已保留备份", "Changes applied. Backup saved.");
     [ObservableProperty] private DateTimeOffset? _lastAppliedUtc;
 
     public bool ShouldShowPendingDock =>
@@ -524,10 +577,13 @@ public sealed partial class MainViewModel
         }
     }
 
-    internal void NotifyDraftAppliedForShell()
+    internal void NotifyDraftAppliedForShell() => ShowApplyReceipt(reordered: false);
+
+    private void ShowApplyReceipt(bool reordered)
     {
+        _lastApplyWasReorder = reordered;
         LastAppliedUtc = DateTimeOffset.UtcNow;
-        LastApplySummaryText = Loc.Pick("配置已应用，已保留备份", "Changes applied. Backup saved.");
+        OnPropertyChanged(nameof(LastApplySummaryText));
         IsApplyReceiptVisible = true;
     }
 

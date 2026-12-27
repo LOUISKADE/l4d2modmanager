@@ -330,7 +330,15 @@ public sealed class WorkspaceAutoSaveCoordinator
         return result;
     }
 
-    public string GetShortPersistenceLabel() => Status switch
+    public string GetShortPersistenceLabel(bool english = false) => english ? Status switch
+    {
+        WorkspacePersistenceStatus.Saved => "Draft saved",
+        WorkspacePersistenceStatus.PendingSave => "Draft awaiting save",
+        WorkspacePersistenceStatus.ConcurrencyConflict => "Another window updated this workspace. Reload to review your local draft.",
+        WorkspacePersistenceStatus.CorruptedDiskBlocked => "Workspace unreadable. Changes kept for this session only.",
+        WorkspacePersistenceStatus.Failed => "Save failed. Changes kept for this session only.",
+        _ => string.Empty,
+    } : Status switch
     {
         WorkspacePersistenceStatus.Saved => "草稿已自动保存",
         WorkspacePersistenceStatus.PendingSave => "草稿待保存",
@@ -343,8 +351,28 @@ public sealed class WorkspaceAutoSaveCoordinator
     public (string Message, string Severity) FormatActionOutcome(
         string actionDescription,
         string successSeverity = "info",
-        string? savedExtraNote = null)
+        string? savedExtraNote = null,
+        bool english = false)
     {
+        if (english)
+        {
+            var action = actionDescription.TrimEnd('.', ' ') + ". ";
+            return Status switch
+            {
+                WorkspacePersistenceStatus.Saved => (
+                    action + "Draft saved." + (string.IsNullOrWhiteSpace(savedExtraNote) ? "" : " " + savedExtraNote),
+                    successSeverity),
+                WorkspacePersistenceStatus.PendingSave => (action + "Draft awaiting save.", "warning"),
+                WorkspacePersistenceStatus.ConcurrencyConflict => (action +
+                    "Another window changed the workspace. Your edits are local to this session. Review them before reloading.", "warning"),
+                WorkspacePersistenceStatus.CorruptedDiskBlocked => (action +
+                    "Could not read the workspace or its backups. Files were preserved. Edits are local to this session.", "error"),
+                WorkspacePersistenceStatus.Failed => (action +
+                    "Could not save the draft. Changes are local to this session. Check the diagnostic log.", "error"),
+                _ => (action + "Draft awaiting save.", "info"),
+            };
+        }
+
         return Status switch
         {
             WorkspacePersistenceStatus.Saved => (

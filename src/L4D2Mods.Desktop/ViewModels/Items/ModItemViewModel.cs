@@ -69,9 +69,9 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public string DisplayName =>
         string.Equals(AddonListKey, SafehousePluginService.VmtFixPatchFileName, StringComparison.OrdinalIgnoreCase)
-            ? "[安全屋插件] 3D模型材质着色器无损修复补丁"
+            ? Loc.Pick("[安全屋插件] 3D模型材质着色器无损修复补丁", "[Safehouse] Model material shader repair")
             : string.Equals(AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)
-                ? "[安全屋插件] 冲突无损优先覆盖补丁"
+                ? Loc.Pick("[安全屋插件] 冲突无损优先覆盖补丁", "[Safehouse] Conflict override patch")
                 : !string.IsNullOrWhiteSpace(WorkshopMeta?.Title)
                     ? WorkshopMeta!.Title!
                     : Mod.DisplayName;
@@ -324,6 +324,8 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public void RefreshLocalizedLabels()
     {
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(DirectoryDigestShort));
         OnPropertyChanged(nameof(ProblemGuidance));
         OnPropertyChanged(nameof(EffectSubtitle));
         OnPropertyChanged(nameof(NonVpkWhitelistButtonText));
@@ -341,7 +343,7 @@ public sealed partial class ModItemViewModel : ObservableObject
     public IReadOnlyList<CachedMember> Members => Mod.Members;
 
     public string DirectoryDigestShort => string.IsNullOrEmpty(Mod.DirectoryDigest)
-        ? "无"
+        ? Loc.Pick("无", "None")
         : Mod.DirectoryDigest.Length > 16 ? Mod.DirectoryDigest[..16] + "…" : Mod.DirectoryDigest;
 
     public void SetDraftSilent(bool enabled)

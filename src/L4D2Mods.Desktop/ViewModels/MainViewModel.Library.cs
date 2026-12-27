@@ -114,7 +114,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("调整 MOD 加载优先级顺序");
         if (!guard.Allowed || guard.Installation is null)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许调整加载顺序。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许调整加载顺序。", "Check write access to the current game folder before reordering mods.", "warning");
             return;
         }
 
@@ -122,7 +122,7 @@ public sealed partial class MainViewModel
         var targetKey = SelectedMod.AddonListKey!;
         var targetName = SelectedMod.DisplayName;
         string? journal = null;
-        var lease = BeginBusy("reorder-addonlist", $"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…");
+        var lease = BeginBusy("reorder-addonlist", Loc.Pick($"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…", $"Updating the load order for “{targetName}”…"));
 
         try
         {
@@ -132,7 +132,7 @@ public sealed partial class MainViewModel
                 var doc = reader.Read(installation.AddonListPath);
                 if (!doc.Exists || doc.Problem is not null)
                 {
-                    return (Ok: false, Changed: false, Message: doc.Problem ?? "缺少 addonlist.txt");
+                    return (Ok: false, Changed: false, Message: new UiMessage(doc.Problem ?? "缺少 addonlist.txt", "Cannot read addonlist.txt. Check the diagnostic log."));
                 }
 
                 var keys = doc.Entries.Select(e => e.Key).ToList();
@@ -142,7 +142,7 @@ public sealed partial class MainViewModel
 
                 if (currentIdx < 0)
                 {
-                    return (Ok: false, Changed: false, Message: "该 MOD 尚未登记在 addonlist.txt 中，请先启用并应用更改。");
+                    return (Ok: false, Changed: false, Message: new UiMessage("该 MOD 尚未登记在 addonlist.txt 中，请先启用并应用更改。", "Enable the mod and apply changes before reordering it."));
                 }
 
                 var newIdx = delta == int.MinValue
@@ -151,7 +151,7 @@ public sealed partial class MainViewModel
 
                 if (newIdx == currentIdx)
                 {
-                    return (Ok: true, Changed: false, Message: newIdx == 0 ? "该 MOD 已在加载顺序最顶部。" : "该 MOD 已在加载顺序最底部。");
+                    return (Ok: true, Changed: false, Message: new UiMessage(newIdx == 0 ? "该 MOD 已在加载顺序最顶部。" : "该 MOD 已在加载顺序最底部。", newIdx == 0 ? "This mod is already first." : "This mod is already last."));
                 }
 
                 var item = keys[currentIdx];
@@ -161,15 +161,15 @@ public sealed partial class MainViewModel
                 var edit = new L4D2Mods.Infrastructure.Configuration.AddonListEditor().ComputeReorder(doc, keys);
                 if (!edit.Changed)
                 {
-                    return (Ok: true, Changed: false, Message: "加载顺序未发生变化。");
+                    return (Ok: true, Changed: false, Message: new UiMessage("加载顺序未发生变化。", "Load order unchanged."));
                 }
 
                 var apply = new L4D2Mods.Infrastructure.Operations.AddonListApplier(
                     _workDirectory).Apply(installation, edit, requireGameStopped: true);
                 if (apply.Success) journal = apply.JournalPath;
                 return apply.Success
-                    ? (Ok: true, Changed: true, Message: $"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。")
-                    : (Ok: false, Changed: false, Message: apply.Error ?? "写入 addonlist.txt 失败。");
+                    ? (Ok: true, Changed: true, Message: new UiMessage($"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。", $"Moved “{targetName}” to position {newIdx + 1}. Earlier entries have higher priority."))
+                    : (Ok: false, Changed: false, Message: new UiMessage(apply.Error ?? "写入 addonlist.txt 失败。", "Could not update addonlist.txt. Check the diagnostic log."));
             });
 
             EndBusy(ref lease);
@@ -179,17 +179,16 @@ public sealed partial class MainViewModel
                 {
                     _targetGuard.RecordLastJournal(installation);
                     LastJournalPath = journal;
-                    LastAppliedUtc = DateTimeOffset.UtcNow;
-                    LastApplySummaryText = Loc.Pick("加载顺序已更改，可撤销。", "Load order changed. Undo is available.");
-                    IsApplyReceiptVisible = true;
+                    ShowApplyReceipt(reordered: true);
                 }
-                Activity.Record(Services.ActivityKind.Apply, $"调整加载顺序：{targetName}", outcome.Message);
+                Activity.Record(Services.ActivityKind.Apply, Loc.Pick($"调整加载顺序：{targetName}", $"Reordered “{targetName}”"), outcome.Message.Text);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                ShowToast(outcome.Message, "success");
+                ShowLocalizedToast(outcome.Message.Chinese, outcome.Message.English, "success");
             }
             else
             {
-                ShowToast(outcome.Message, outcome.Ok ? "info" : "warning");
+                if (!outcome.Ok) DiagnosticLogs.Add($"[order] {outcome.Message.Chinese}");
+                ShowLocalizedToast(outcome.Message.Chinese, outcome.Message.English, outcome.Ok ? "info" : "warning");
             }
         }
         catch (Exception ex)
@@ -546,8 +545,8 @@ public sealed partial class MainViewModel
         }
 
         var action = enabled ? "启用" : "停用";
-        var change = Loc.Pick($"已将 {batch.ChangedCount} 项设为{action}",
-            $"{(enabled ? "Enabled" : "Disabled")} {batch.ChangedCount} in the draft");
+        var change = $"已将 {batch.ChangedCount} 项设为{action}";
+        var english = $"{(enabled ? "Enabled" : "Disabled")} {batch.ChangedCount} in the draft";
         if (batch.ChangedCount == 0)
         {
             ShowToast(Loc.Pick($"当前筛选中没有需要{action}的项。", "All matching mods already have this setting."), "info");
@@ -556,12 +555,11 @@ public sealed partial class MainViewModel
 
         if (_targetGuard.HasTrustedSnapshot && _installation is not null)
         {
-            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(change, "info");
-            ShowToast(msg, sev);
+            ShowWorkspaceOutcome(change, english);
             return;
         }
 
-        ShowToast(change + Loc.Pick("（草稿待保存）。", " (not saved yet)."), "info");
+        ShowLocalizedToast(change + "（草稿待保存）。", english + " (not saved yet).");
     }
 
     [RelayCommand]
@@ -572,10 +570,7 @@ public sealed partial class MainViewModel
         if (mod is null) return;
 
         mod.DraftEnabled = false;
-        var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-            $"已将「{mod.DisplayName}」标为待停用",
-            "warning",
-            "点底部「应用更改」写入配置");
-        ShowToast(msg, sev);
+        ShowWorkspaceOutcome($"已将「{mod.DisplayName}」标为待停用", $"Staged “{mod.DisplayName}” for disabling",
+            "warning", "点底部「应用更改」写入配置", "Choose Apply Changes to update the game.");
     }
 }

@@ -24,8 +24,19 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _profilePickerFilter = "All"; // All | Picked | Maps
     [ObservableProperty] private int _pickedModCount;
     [ObservableProperty] private string _pickedTotalSizeText = "0 MB";
-    [ObservableProperty] private string _profileEditorTitle = "新建配装方案";
-    [ObservableProperty] private string _exportPackName = "我的联机方案";
+    private string? _editingProfileName;
+    public string ProfileEditorTitle => _editingProfileName is { } name
+        ? Loc.Pick($"编辑方案「{name}」", $"Edit loadout · {name}")
+        : Loc.Pick("新建配装方案", "Create loadout");
+
+    // Only the initial suggestion follows the UI language. A manually entered name can
+    // happen to equal that suggestion and still belongs to the user.
+    private string? _exportPackName;
+    public string ExportPackName
+    {
+        get => _exportPackName ?? Loc.Pick("我的联机方案", "My co-op loadout");
+        set => SetProperty(ref _exportPackName, value);
+    }
     [ObservableProperty] private string _shareSubTab = "Export"; // Export | Import
 
     // v3.0 方案切换走草稿状态（§6.10；B3）
@@ -38,8 +49,8 @@ public sealed partial class MainViewModel
     public string PendingProfileBannerText => PendingProfile is null
         ? string.Empty
         : PendingProfileDiverged
-            ? $"切换方案「{PendingProfile.Name}」（含手动调整）"
-            : $"切换方案「{PendingProfile.Name}」";
+            ? Loc.Pick($"切换方案「{PendingProfile.Name}」（含手动调整）", $"Loadout “{PendingProfile.Name}” with manual edits")
+            : Loc.Pick($"切换方案「{PendingProfile.Name}」", $"Loadout “{PendingProfile.Name}”");
 
     public bool HasNoProfiles => ProfileCards.Count == 0;
     public bool CanCreateLoadout => HasTrustedSnapshot && TotalModCount > 0;
@@ -358,7 +369,7 @@ public sealed partial class MainViewModel
 
                     if (m.Mod.HasMissions && highlights.Count < 2)
                     {
-                        highlights.Add($"地图：{m.DisplayName}");
+                        highlights.Add(Loc.Pick($"地图：{m.DisplayName}", $"Map · {m.DisplayName}"));
                     }
                 }
             }
@@ -433,7 +444,7 @@ public sealed partial class MainViewModel
         }
 
         RecalculatePickedCount();
-        ShowToast($"已自动勾选 {PickedModCount} 个联机必需/地图 MOD（跳过个人外观，预计 {PickedTotalSizeText}）。", "info");
+        ShowLocalizedToast($"已自动勾选 {PickedModCount} 个联机必需/地图 MOD（跳过个人外观，预计 {PickedTotalSizeText}）。", $"Selected {PickedModCount} multiplayer or map mods · {PickedTotalSizeText}. Skipped personal cosmetics.", "info");
     }
 
     [RelayCommand]
@@ -453,7 +464,7 @@ public sealed partial class MainViewModel
 
         ExportPackName = profile.Name;
         RecalculatePickedCount();
-        ShowToast($"已套用方案「{profile.Name}」的 {PickedModCount} 个 MOD（预计 {PickedTotalSizeText}）。", "info");
+        ShowLocalizedToast($"已套用方案「{profile.Name}」的 {PickedModCount} 个 MOD（预计 {PickedTotalSizeText}）。", $"Selected {PickedModCount} mods from “{profile.Name}” · {PickedTotalSizeText}.", "info");
     }
 
     [RelayCommand]
@@ -464,7 +475,8 @@ public sealed partial class MainViewModel
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
         NewProfileRole = "coop";
-        ProfileEditorTitle = Loc.Pick("新建配装方案", "Create loadout");
+        _editingProfileName = null;
+        OnPropertyChanged(nameof(ProfileEditorTitle));
         _suppressFilterRefresh = true;
         try
         {
@@ -488,7 +500,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("保存当前配装方案");
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "Refresh the library before saving a loadout.", "warning");
             return;
         }
 
@@ -509,12 +521,12 @@ public sealed partial class MainViewModel
             }
         }
 
-        var name = Profiles.Count == 0 ? "日常默认配置" : $"当前快照 {DateTime.Now:MM-dd HH:mm}";
+        var name = Profiles.Count == 0 ? Loc.Pick("日常默认配置", "Default loadout") : Loc.Pick($"当前快照 {DateTime.Now:MM-dd HH:mm}", $"Snapshot {DateTime.Now:MM-dd HH:mm}");
         var profile = new ModProfile
         {
             Id = Guid.NewGuid().ToString("N")[..12],
             Name = name,
-            Description = $"保存自当前启用的 {states.Values.Count(v => v)} 个 MOD",
+            Description = Loc.Pick($"保存自当前启用的 {states.Values.Count(v => v)} 个 MOD", $"Saved with {states.Values.Count(v => v)} enabled mods"),
             Role = "personal",
             States = states,
         };
@@ -527,13 +539,13 @@ public sealed partial class MainViewModel
                 DiagnosticLogs.Add(saveOutcome.DiagnosticLine);
             }
 
-            ShowToast(saveOutcome.ErrorMessage ?? "保存方案失败，已保留原文件未覆盖。", "error");
+            ShowOperationError("保存方案失败，已保留原文件未覆盖", "Could not save this loadout. The original file was kept.", saveOutcome.ErrorMessage);
             return;
         }
 
         LoadProfiles();
         Activity.Record(ActivityKind.Profile, $"创建快照方案「{profile.Name}」");
-        ShowToast($"已一键保存当前配置为方案「{profile.Name}」，随时可一键切回！", "success");
+        ShowLocalizedToast($"已一键保存当前配置为方案「{profile.Name}」，随时可一键切回！", $"Saved current settings as “{profile.Name}”.", "success");
     }
 
     [RelayCommand]
@@ -575,7 +587,8 @@ public sealed partial class MainViewModel
         NewProfileName = profile.Name;
         NewProfileDescription = profile.Description ?? string.Empty;
         NewProfileRole = profile.Role;
-        ProfileEditorTitle = Loc.Pick($"编辑方案「{profile.Name}」", $"Edit loadout · {profile.Name}");
+        _editingProfileName = profile.Name;
+        OnPropertyChanged(nameof(ProfileEditorTitle));
         _suppressFilterRefresh = true;
         try
         {
@@ -611,7 +624,7 @@ public sealed partial class MainViewModel
         var copy = profile with
         {
             Id = Guid.NewGuid().ToString("N")[..12],
-            Name = $"{profile.Name} (副本)",
+            Name = Loc.Pick($"{profile.Name} (副本)", $"{profile.Name} (copy)"),
             CreatedUtc = DateTimeOffset.UtcNow,
             UpdatedUtc = DateTimeOffset.UtcNow,
         };
@@ -623,13 +636,13 @@ public sealed partial class MainViewModel
                 DiagnosticLogs.Add(saveOutcome.DiagnosticLine);
             }
 
-            ShowToast(saveOutcome.ErrorMessage ?? "复制方案失败，已保留原文件未覆盖。", "error");
+            ShowOperationError("复制方案失败，已保留原文件未覆盖", "Could not duplicate this loadout. The original was kept.", saveOutcome.ErrorMessage);
             return;
         }
 
         LoadProfiles();
         Activity.Record(ActivityKind.Profile, $"复制方案「{copy.Name}」");
-        ShowToast($"已复制方案为「{copy.Name}」，可点击「编辑」微调。", "success");
+        ShowLocalizedToast($"已复制方案为「{copy.Name}」，可点击「编辑」微调。", $"Created “{copy.Name}”. Choose Edit to adjust it.", "success");
     }
 
     [RelayCommand]
@@ -638,14 +651,14 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("保存配装方案");
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前尚无可信目录快照，无法保存方案。", "Refresh the library before saving a loadout.", "warning");
             return;
         }
 
         var name = NewProfileName.Trim();
         if (string.IsNullOrWhiteSpace(name))
         {
-            ShowToast("请先输入方案名称（例如「周五战役开黑」或「纯净高清外观」）。", "warning");
+            ShowLocalizedToast("请先输入方案名称（例如「周五战役开黑」或「纯净高清外观」）。", "Enter a name for this loadout first.", "warning");
             return;
         }
 
@@ -684,7 +697,7 @@ public sealed partial class MainViewModel
             }
 
             // 保留编辑弹窗与用户输入内容，绝不丢失未保存修改，也不覆盖已损坏原件
-            ShowToast(saveOutcome.ErrorMessage ?? "保存方案失败，已保留原文件未覆盖。", "error");
+            ShowOperationError("保存方案失败，已保留原文件未覆盖", "Could not save this loadout. The original file was kept.", saveOutcome.ErrorMessage);
             return;
         }
 
@@ -694,7 +707,7 @@ public sealed partial class MainViewModel
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
         IsProfileEditorOpen = false;
-        ShowToast($"方案「{profile.Name}」已保存（包含 {profile.EnabledCount} 项启用 MOD）。", "success");
+        ShowLocalizedToast($"方案「{profile.Name}」已保存（包含 {profile.EnabledCount} 项启用 MOD）。", $"Saved “{profile.Name}” with {profile.EnabledCount} enabled mods.", "success");
     }
 
     /// <summary>
@@ -718,7 +731,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("切换方案到草稿");
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法切换方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前尚无可信目录快照，无法切换方案。", "Refresh this game folder before switching loadouts.", "warning");
             return;
         }
 
@@ -733,24 +746,21 @@ public sealed partial class MainViewModel
             ActiveProfileId = profile.Id;
             PendingProfile = null;
             RebuildProfileCards();
-            ShowToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", "success");
+            ShowLocalizedToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", $"The game already uses the settings from “{profile.Name}”.", "success");
             return;
         }
 
         if (IsGameRunning)
         {
-            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-                $"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后在底部确认应用）",
-                "warning");
-            ShowToast(msg, sev);
+            ShowWorkspaceOutcome($"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后在底部确认应用）",
+                $"Loaded “{profile.Name}” as a draft. Exit the game before applying", "warning");
             return;
         }
 
-        var (draftMsg, draftSev) = _workspaceAutoSave.FormatActionOutcome(
+        ShowWorkspaceOutcome(
             $"已将方案「{profile.Name}」载入草稿（启用 +{PendingEnableCount} / 停用 -{PendingDisableCount}）",
-            "info",
-            "在底部确认应用即可生效");
-        ShowToast(draftMsg, draftSev);
+            $"Loaded “{profile.Name}” as a draft. Enable {PendingEnableCount} · Disable {PendingDisableCount}",
+            "info", "在底部确认应用即可生效", "Choose Apply Changes to save it to the game.");
     }
 
     /// <summary>一键切换至此方案（保留既有 v2 契约命令，直接安全写入并保留快照）。</summary>
@@ -760,14 +770,14 @@ public sealed partial class MainViewModel
         if (profile is null) return;
         if (IsBusy)
         {
-            ShowToast("当前有扫描/写入操作正在进行，请稍候再切换方案。", "warning");
+            ShowLocalizedToast("当前有扫描/写入操作正在进行，请稍候再切换方案。", "Wait for the current operation to finish before switching loadouts.", "warning");
             return;
         }
 
         var guard = _targetGuard.ValidateGameMutation("套用方案", requireBaselineMatch: true);
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许套用方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许套用方案。", "Check the game folder and write access before applying this loadout.", "warning");
             return;
         }
 
@@ -779,16 +789,14 @@ public sealed partial class MainViewModel
         {
             ActiveProfileId = profile.Id;
             PendingProfile = null;
-            ShowToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", "success");
+            ShowLocalizedToast($"当前游戏配置已经与「{profile.Name}」完全一致，无需重复写入。", $"The game already uses the settings from “{profile.Name}”.", "success");
             return;
         }
 
         if (IsGameRunning)
         {
-            var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-                $"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后点击底部「应用更改」生效）",
-                "warning");
-            ShowToast(msg, sev);
+            ShowWorkspaceOutcome($"已将「{profile.Name}」载入草稿（游戏运行中，退出游戏后点击底部「应用更改」生效）",
+                $"Loaded “{profile.Name}” as a draft. Exit the game before applying", "warning");
             return;
         }
 
@@ -802,7 +810,7 @@ public sealed partial class MainViewModel
         if (profile is null || IsLaunchPending) return;
         if (IsBusy)
         {
-            ShowToast("当前有扫描/写入操作正在进行，请稍候再启动游戏。", "warning");
+            ShowLocalizedToast("当前有扫描/写入操作正在进行，请稍候再启动游戏。", "Wait for the current operation to finish before launching the game.", "warning");
             return;
         }
 
@@ -814,7 +822,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateGameMutation("套用方案并启动游戏", requireBaselineMatch: true);
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许套用方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许套用方案。", "Check the game folder and write access before applying this loadout.", "warning");
             return;
         }
 
@@ -843,7 +851,7 @@ public sealed partial class MainViewModel
         var guard = _targetGuard.ValidateReadOnlyView("载入方案到草稿");
         if (!guard.Allowed)
         {
-            ShowToast(guard.Reason ?? "当前尚无可信目录快照，无法载入方案。", "warning");
+            ShowLocalizedToast(guard.Reason ?? "当前尚无可信目录快照，无法载入方案。", "Refresh the library before loading this draft.", "warning");
             return;
         }
 
@@ -851,11 +859,9 @@ public sealed partial class MainViewModel
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
         ActiveSection = "Mods";
-        var (msg, sev) = _workspaceAutoSave.FormatActionOutcome(
-            $"已将方案「{profile.Name}」载入草稿（{PendingChangeCount} 项差异）",
-            "info",
-            "确认后点底部「应用更改」");
-        ShowToast(msg, sev);
+        ShowWorkspaceOutcome($"已将方案「{profile.Name}」载入草稿（{PendingChangeCount} 项差异）",
+            $"Loaded “{profile.Name}” as a draft with {PendingChangeCount} changes",
+            "info", "确认后点底部「应用更改」", "Choose Apply Changes to save it to the game.");
     }
 
     private void ApplyProfileToDraftInternal(ModProfile profile)
@@ -882,12 +888,13 @@ public sealed partial class MainViewModel
     private async Task DeleteProfileAsync(ModProfile? profile)
     {
         if (profile is null) return;
-        var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+        var confirm = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
-            Title = "删除方案确认",
-            Message = $"确定要删除本地方案「{profile.Name}」吗？（不会删除任何 MOD 文件）",
-            PrimaryButtonText = "删除方案",
-            CancelButtonText = "取消",
+            Title = Loc.Pick("删除方案确认", "Delete loadout?"),
+            Message = Loc.Pick($"确定要删除本地方案「{profile.Name}」吗？（不会删除任何 MOD 文件）",
+                $"Delete the local loadout “{profile.Name}”? All mod files will be kept."),
+            PrimaryButtonText = Loc.Pick("删除方案", "Delete loadout"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
             Tone = Tone.Danger,
             IsDestructive = true,
             DefaultFocus = ConfirmDefaultFocus.Cancel,
@@ -902,7 +909,7 @@ public sealed partial class MainViewModel
                 DiagnosticLogs.Add(deleteOutcome.DiagnosticLine);
             }
 
-            ShowToast(deleteOutcome.ErrorMessage ?? "删除方案失败，已保留原文件未覆盖。", "error");
+            ShowOperationError("删除方案失败，已保留原文件未覆盖", "Could not delete this loadout. The original file was kept.", deleteOutcome.ErrorMessage);
             return;
         }
 
@@ -914,7 +921,7 @@ public sealed partial class MainViewModel
 
         LoadProfiles();
         Activity.Record(ActivityKind.Profile, $"删除方案「{profile.Name}」");
-        ShowToast($"已删除方案「{profile.Name}」。", "info");
+        ShowLocalizedToast($"已删除方案「{profile.Name}」。", $"Deleted “{profile.Name}”.", "info");
     }
 
     [RelayCommand]
