@@ -130,10 +130,9 @@ public sealed class CrashAnalyzer
         var (faultModule, faultException) = TryQueryWindowsCrashEvent(sessionStartUtc);
         var latestMdmp = FindRecentMdmp(installation.InstallRoot, sessionStartUtc);
 
-        var abnormal = (exitCode.HasValue && exitCode.Value != 0)
-                       || latestMdmp is not null
-                       || faultModule is not null
-                       || HasEngineFailure(keyErrors);
+        var abnormal = HasAbnormalEvidence(exitCode, latestMdmp, faultModule, keyErrors);
+        peakWorkingSetMb = Math.Round(peakWorkingSetMb, 1);
+        peakVirtualMb = Math.Round(peakVirtualMb, 1);
 
         // 反查肇事 MOD（把报错行里出现的资源路径反查本机已启用的 VPK）
         var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors.Count > 0 ? keyErrors : tail.TakeLast(60).ToList(), titleByKey);
@@ -147,8 +146,8 @@ public sealed class CrashAnalyzer
             CapturedUtc = DateTimeOffset.UtcNow,
             IsAbnormalExit = abnormal,
             ExitCode = exitCode,
-            PeakWorkingSetMb = Math.Round(peakWorkingSetMb, 1),
-            PeakVirtualMemoryMb = Math.Round(peakVirtualMb, 1),
+            PeakWorkingSetMb = peakWorkingSetMb,
+            PeakVirtualMemoryMb = peakVirtualMb,
             RunDurationSeconds = Math.Round(runDuration.TotalSeconds, 1),
             FaultingModule = faultModule,
             FaultingExceptionCode = faultException,
@@ -184,13 +183,15 @@ public sealed class CrashAnalyzer
     /// <summary>默认只包含由固定枚举和数值构成的诊断信息。原始日志、名称与路径不参与序列化。</summary>
     public string FormatPlainTextSummary(CrashDiagnosisReport r, bool includePrivateDetails = false)
     {
+        r = ConsistentDiagnosis(r);
         if (!includePrivateDetails) return ShareableDiagnosis.From(r).AsText();
         var sb = new StringBuilder(2048);
         sb.AppendLine("================ L4D2 崩溃与运行诊断报告 ================");
         sb.AppendLine(CultureInfo.InvariantCulture, $"报告编号   : {r.ReportId}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"捕获时间   : {r.CapturedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"退出状态   : {(r.IsAbnormalExit ? "异常退出 / 崩溃" : "正常退出 / 手动体检")}" +
-                      (r.ExitCode.HasValue ? $" (ExitCode=0x{r.ExitCode.Value:X8} / {r.ExitCode.Value})" : string.Empty));
+        sb.Append($"退出状态   : {(r.IsAbnormalExit ? "异常退出 / 崩溃" : "正常退出 / 手动体检")}");
+        if (r.ExitCode is int code) sb.Append(CultureInfo.InvariantCulture, $" (ExitCode=0x{code:X8} / {code})");
+        sb.AppendLine();
         sb.AppendLine(CultureInfo.InvariantCulture, $"运行时长   : {r.RunDurationSeconds:F0} 秒");
         sb.AppendLine(CultureInfo.InvariantCulture, $"内存峰值   : 物理 {r.PeakWorkingSetMb:F0} MB / 虚拟 {r.PeakVirtualMemoryMb:F0} MB（32位进程上限约 3200 MB）");
         if (!string.IsNullOrWhiteSpace(r.FaultingModule))
@@ -246,6 +247,7 @@ public sealed class CrashAnalyzer
     public void ExportReportZip(CrashDiagnosisReport report, string outputZipPath, bool includePrivateDetails = false)
     {
         ArgumentNullException.ThrowIfNull(report);
+        report = ConsistentDiagnosis(report);
         if (!string.Equals(Path.GetExtension(outputZipPath), ".zip", StringComparison.OrdinalIgnoreCase))
             throw new IOException("诊断文件只能另存为 ZIP。");
         var dir = Path.GetDirectoryName(Path.GetFullPath(outputZipPath));
@@ -282,22 +284,41 @@ public sealed class CrashAnalyzer
         }
     }
 
+    public const string MemoryWarningTitle = "内存压力提示";
+    private const string Marker = @"\b(?:engine\s+error|host_error|ed_alloc)\b";
+    private const RegexOptions MarkerOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+    private static readonly Regex EngineMarker = new(Marker, MarkerOptions);
+    private static readonly Regex NegatedMarker = new(
+        @"\b(?:no|without|zero|0|not(?:\s+an?)?)\s+" + Marker + "|" +
+        Marker + @"(?:\s+|:\s*)(?:none|not\s+(?:detected|found|reported))\b", MarkerOptions);
+
+    // Remove only the negated phrase. A separate real error on that line remains evidence.
+    private static string Evidence(string line) => NegatedMarker.Replace(line, "");
     private static bool HasEngineFailure(IReadOnlyList<string> lines) =>
-        lines.Any(line => line.Contains("engine error", StringComparison.OrdinalIgnoreCase)
-                       || line.Contains("host_error", StringComparison.OrdinalIgnoreCase)
-                       || line.Contains("ed_alloc", StringComparison.OrdinalIgnoreCase));
+        lines.Any(line => EngineMarker.IsMatch(Evidence(line)));
+
+    private static bool HasAbnormalEvidence(int? exitCode, string? dump, string? module, IReadOnlyList<string> errors) =>
+        exitCode is not null and not 0 || !string.IsNullOrWhiteSpace(dump)
+        || !string.IsNullOrWhiteSpace(module) || HasEngineFailure(errors);
 
     // Old reports can have a fatal status with a nonfatal summary. Repair the presentation
     // only; never rewrite the user's saved report or the original lines.
     public static CrashDiagnosisReport ConsistentDiagnosis(CrashDiagnosisReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (!report.IsAbnormalExit || report.PrimaryCauseTitle is not
-            ("游戏正常退出（发现非致命资源告警）" or "未检测到致命崩溃特征")) return report;
+        var errors = report.KeyErrorLines ?? [];
+        var abnormal = HasAbnormalEvidence(report.ExitCode, report.LatestMdmpPath, report.FaultingModule, errors)
+            || (report.IsAbnormalExit && !errors.Any(line => NegatedMarker.IsMatch(line)));
+        var conflict = abnormal
+            ? report.PrimaryCauseTitle is "游戏正常退出（发现非致命资源告警）" or "未检测到致命崩溃特征" or MemoryWarningTitle
+            : report.PrimaryCauseTitle is "32 位进程内存耗尽闪退 (OOM)" or "3D 模型渲染异常 (studiorender.dll)"
+                or "游戏引擎报错，异常退出" or "地图实体数超出引擎上限 (ED_Alloc)";
+        if (abnormal == report.IsAbnormalExit && !conflict) return report;
         var result = DiagnoseRootCause(report.ExitCode, report.PeakWorkingSetMb, report.PeakVirtualMemoryMb,
-            report.FaultingModule, report.FaultingExceptionCode, report.KeyErrorLines, report.SuspectMods,
-            report.LatestMdmpPath, true);
-        return report with { PrimaryCauseTitle = result.Title, PrimaryCauseExplanation = result.Explanation, SuggestedAction = result.Advice };
+            report.FaultingModule, report.FaultingExceptionCode, errors, report.SuspectMods ?? [],
+            report.LatestMdmpPath, abnormal);
+        return report with { IsAbnormalExit = abnormal, PrimaryCauseTitle = result.Title,
+            PrimaryCauseExplanation = result.Explanation, SuggestedAction = result.Advice };
     }
 
     internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
@@ -318,9 +339,7 @@ public sealed class CrashAnalyzer
             keyErrors,
             suspects,
             latestMdmp,
-            isAbnormalExit: (exitCode.HasValue && exitCode.Value != 0)
-                            || latestMdmp is not null
-                            || faultModule is not null || HasEngineFailure(keyErrors));
+            isAbnormalExit: HasAbnormalEvidence(exitCode, latestMdmp, faultModule, keyErrors));
 
     internal static (string Title, string Explanation, string Advice) DiagnoseRootCause(
         int? exitCode,
@@ -335,7 +354,7 @@ public sealed class CrashAnalyzer
     {
         var joined = string.Join("\n", keyErrors);
 
-        if (joined.Contains("ED_Alloc: no free edicts", StringComparison.OrdinalIgnoreCase))
+        if (isAbnormalExit && joined.Contains("ED_Alloc: no free edicts", StringComparison.OrdinalIgnoreCase))
         {
             return (
                 "地图实体数超出引擎上限 (ED_Alloc)",
@@ -349,6 +368,10 @@ public sealed class CrashAnalyzer
             || joined.Contains("failed to lock vertex buffer", StringComparison.OrdinalIgnoreCase)
             || string.Equals(faultModule, "tier0.dll", StringComparison.OrdinalIgnoreCase))
         {
+            if (!isAbnormalExit)
+                return (MemoryWarningTitle,
+                    "检测到较高的内存占用或内存相关告警。没有足够证据认定游戏异常退出。",
+                    "若游戏卡顿，可尝试减少高清模型或贴图，并对比下次运行的内存峰值。");
             return (
                 "32 位进程内存耗尽闪退 (OOM)",
                 $"L4D2 是 32 位游戏，可用虚拟内存上限约 3.2 GB（本次峰值：物理 {peakWorkingSetMb:F0} MB / 虚拟 {peakVirtualMb:F0} MB）。同时启用过多高精度 3D 模型或 4K 贴图极易触发闪退。",
@@ -356,9 +379,9 @@ public sealed class CrashAnalyzer
             );
         }
 
-        if (string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase)
+        if (isAbnormalExit && (string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase)
             || joined.Contains("bad inline", StringComparison.OrdinalIgnoreCase)
-            || (isAbnormalExit && joined.Contains("vertex", StringComparison.OrdinalIgnoreCase)))
+            || joined.Contains("vertex", StringComparison.OrdinalIgnoreCase)))
         {
             return (
                 "3D 模型渲染异常 (studiorender.dll)",
@@ -414,7 +437,7 @@ public sealed class CrashAnalyzer
             );
         }
 
-        if (isAbnormalExit || (exitCode.HasValue && exitCode.Value != 0) || latestMdmp is not null || faultModule is not null)
+        if (isAbnormalExit)
         {
             return (
                 $"游戏异常退出（{faultModule ?? (exitCode is not null and not 0 ? $"代码 0x{exitCode:X8}" : "原因未确定")}）",
@@ -585,7 +608,8 @@ public sealed class CrashAnalyzer
         foreach (var line in tail)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            if (!ErrorKeywords.Any(k => line.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
+            var evidence = Evidence(line);
+            if (!ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 
             var trimmed = line.Trim();
             if (counts.TryGetValue(trimmed, out var count))

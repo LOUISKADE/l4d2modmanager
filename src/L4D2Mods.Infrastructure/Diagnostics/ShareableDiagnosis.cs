@@ -28,7 +28,8 @@ internal sealed record ShareableDiagnosis(bool Abnormal, int? ExitCode, int Dura
         var virtualMb = Rounded(report.PeakVirtualMemoryMb);
         var hasDump = !string.IsNullOrWhiteSpace(report.LatestMdmpPath);
         // Recompute the category, never copy generated advice or arbitrary text from the local file.
-        var category = CrashAnalyzer.DiagnoseRootCause(report.ExitCode, workingSet, virtualMb,
+        // Classify with the same readings as the UI. Integer rounding is for display only.
+        var category = CrashAnalyzer.DiagnoseRootCause(report.ExitCode, report.PeakWorkingSetMb, report.PeakVirtualMemoryMb,
             module == "unknown" ? null : module, null, errors, [], hasDump ? "present" : null, report.IsAbnormalExit).Title;
         return new ShareableDiagnosis(report.IsAbnormalExit, report.ExitCode, Rounded(report.RunDurationSeconds),
             workingSet, virtualMb, category, module, report.EnabledModNames?.Count ?? 0,

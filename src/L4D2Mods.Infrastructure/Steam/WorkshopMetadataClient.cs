@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -80,6 +81,7 @@ public sealed class WorkshopMetadataClient
 
     private static readonly TimeSpan DefaultPerAttemptTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromMilliseconds(400);
+    private static readonly JsonDocumentOptions ResponseOptions = new() { AllowDuplicateProperties = false };
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -157,27 +159,25 @@ public sealed class WorkshopMetadataClient
 
     private static long ReadNonNegativeInteger(JsonElement item, string key)
     {
-        if (!item.TryGetProperty(key, out var property)) return 0;
+        if (!item.TryGetProperty(key, out var property) || property.ValueKind == JsonValueKind.Null) return 0;
         if (property.ValueKind == JsonValueKind.Number && property.TryGetInt64(out var number))
             return Math.Max(0, number);
         if (property.ValueKind == JsonValueKind.String &&
             long.TryParse(property.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out number))
             return number;
-        return 0;
+        throw new JsonException($"工坊字段 {key} 不是有效的整数。");
     }
 
-    public Dictionary<string, WorkshopItemMetadata> LoadCache()
+    public Dictionary<string, WorkshopItemMetadata> LoadCache() => ReadCache(forMerge: false);
+
+    private Dictionary<string, WorkshopItemMetadata> ReadCache(bool forMerge)
     {
         var result = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
-        if (!File.Exists(_cachePath))
-        {
-            return result;
-        }
-
         try
         {
-            var json = File.ReadAllText(_cachePath, Encoding.UTF8);
-            var list = JsonSerializer.Deserialize<List<WorkshopItemMetadata>>(json, JsonOptions);
+            // Readers see the complete old or new file and do not block an atomic replacement.
+            using var file = new FileStream(_cachePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var list = JsonSerializer.Deserialize<List<WorkshopItemMetadata>>(file, JsonOptions);
             if (list is not null)
             {
                 foreach (var item in list)
@@ -189,9 +189,10 @@ public sealed class WorkshopMetadataClient
                 }
             }
         }
-        catch
+        catch (Exception ex) when (!forMerge || ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // 缓存损坏时忽略并重新拉取
+            // An unreadable file is not an empty cache. During a merge let I/O failures
+            // propagate so a writer will not replace records it could not read.
         }
 
         return result;
@@ -218,8 +219,7 @@ public sealed class WorkshopMetadataClient
             };
         }
 
-        var updated = 0;
-        var cacheDirty = false;
+        var changes = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
         var succeededBatches = 0;
         var failedBatches = 0;
         var consecutiveFailedBatches = 0;
@@ -266,7 +266,7 @@ public sealed class WorkshopMetadataClient
 
             try
             {
-                using var doc = JsonDocument.Parse(postResult.Payload);
+                using var doc = JsonDocument.Parse(postResult.Payload, ResponseOptions);
                 if (doc.RootElement.TryGetProperty("response", out var resp)
                     && resp.TryGetProperty("publishedfiledetails", out var details)
                     && details.ValueKind == JsonValueKind.Array)
@@ -277,32 +277,13 @@ public sealed class WorkshopMetadataClient
                     foreach (var el in details.EnumerateArray())
                     {
                         var wid = el.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid)) continue;
+                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid))
+                            throw new JsonException("工坊返回了未请求或无编号的条目。");
                         if (!received.Add(wid)) throw new JsonException("工坊返回了重复的条目。");
 
                         var resultCode = el.TryGetProperty("result", out var resProp) && resProp.TryGetInt32(out var rc) ? rc : 0;
-                        if (resultCode == 0) throw new JsonException("缺少有效的工坊返回状态。");
-                        if (resultCode != 1)
-                        {
-                            // 已下架/私密/不存在条目：绝不覆盖已有历史标题；若从未有标题则记 24h 负缓存避免自动后台死循环弹失败
-                            if (!cache.TryGetValue(wid, out var existing) || string.IsNullOrWhiteSpace(existing.Title))
-                            {
-                                pending[wid] = new WorkshopItemMetadata
-                                {
-                                    WorkshopId = wid,
-                                    IsUnavailable = true,
-                                    FetchedUtc = DateTimeOffset.UtcNow,
-                                };
-                            }
-
-                            continue;
-                        }
-
+                        if (resultCode <= 0) throw new JsonException("缺少有效的工坊返回状态。");
                         var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
-                        cache.TryGetValue(wid, out var prior);
-                        // A successful transport can still return an incomplete item. Never use a
-                        // blank name to replace a previously usable record or clear a cooldown.
-                        if (string.IsNullOrWhiteSpace(title) && prior is not null) continue;
                         var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
                         if (desc is not null && desc.Length > 260)
                         {
@@ -316,8 +297,9 @@ public sealed class WorkshopMetadataClient
                         var previewUrl = el.TryGetProperty("preview_url", out var puProp) ? puProp.GetString()?.Trim() : null;
 
                         var tags = new List<string>();
-                        if (el.TryGetProperty("tags", out var tagsProp) && tagsProp.ValueKind == JsonValueKind.Array)
+                        if (el.TryGetProperty("tags", out var tagsProp) && tagsProp.ValueKind != JsonValueKind.Null)
                         {
+                            if (tagsProp.ValueKind != JsonValueKind.Array) throw new JsonException("工坊标签格式错误。");
                             foreach (var tagEl in tagsProp.EnumerateArray())
                             {
                                 var tag = tagEl.TryGetProperty("tag", out var tv) ? tv.GetString() : null;
@@ -328,6 +310,16 @@ public sealed class WorkshopMetadataClient
                             }
                         }
 
+                        // Every record must pass validation before cache policy can skip it.
+                        cache.TryGetValue(wid, out var prior);
+                        if (resultCode != 1)
+                        {
+                            // Preserve known names. Unavailable unnamed items get a 24-hour cooldown.
+                            if (string.IsNullOrWhiteSpace(prior?.Title))
+                                pending[wid] = new WorkshopItemMetadata { WorkshopId = wid, IsUnavailable = true };
+                            continue;
+                        }
+                        if (string.IsNullOrWhiteSpace(title) && prior is not null) continue;
                         if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(desc) && timeUpdated == 0
                             && fileSize == 0 && string.IsNullOrWhiteSpace(fileUrl) && string.IsNullOrWhiteSpace(previewUrl) && tags.Count == 0)
                             continue;
@@ -348,12 +340,7 @@ public sealed class WorkshopMetadataClient
 
                     if (received.Count != batch.Count)
                         throw new JsonException($"返回条目不完整（{received.Count}/{batch.Count}）。");
-                    foreach (var (id, item) in pending)
-                    {
-                        cache[id] = item;
-                        if (!item.IsUnavailable && !string.IsNullOrWhiteSpace(item.Title)) updated++;
-                    }
-                    cacheDirty |= pending.Count > 0;
+                    foreach (var (id, item) in pending) changes[id] = item;
                 }
                 else throw new JsonException("找不到工坊详情列表。");
                 succeededBatches++;
@@ -371,10 +358,13 @@ public sealed class WorkshopMetadataClient
             }
         }
 
-        if (cacheDirty)
-        {
-            SaveCache(cache);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        var updated = 0;
+        if (changes.Count != 0)
+            (cache, updated) = await Task.Run(
+                () => MergeCache(cache, changes, cancellationToken), cancellationToken);
+        else if (succeededBatches > 0)
+            cache = LoadCache(); // A blank-only response may overlap another client's successful update.
 
         var networkOk = failedBatches == 0;
         var finalError = networkOk
@@ -451,38 +441,34 @@ public sealed class WorkshopMetadataClient
 
         try
         {
-            using var doc = JsonDocument.Parse(postResult.Payload);
+            using var doc = JsonDocument.Parse(postResult.Payload, ResponseOptions);
 
             var childIds = new List<string>();
-            if (doc.RootElement.TryGetProperty("response", out var resp)
-                && resp.TryGetProperty("collectiondetails", out var colls)
-                && colls.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var el in colls.EnumerateArray())
-                {
-                    var rc = el.TryGetProperty("result", out var rp) && rp.TryGetInt32(out var code) ? code : 0;
-                    if (rc != 1)
-                    {
-                        return new WorkshopCollectionResult
-                        {
-                            Success = false,
-                            CollectionId = collectionId,
-                            UsedEndpointHost = postResult.UsedHost,
-                            Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
-                        };
-                    }
+            if (!doc.RootElement.TryGetProperty("response", out var resp)
+                || !resp.TryGetProperty("collectiondetails", out var colls)
+                || colls.ValueKind != JsonValueKind.Array || colls.GetArrayLength() != 1)
+                throw new JsonException("工坊没有返回唯一的合集记录。");
 
-                    if (el.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var child in children.EnumerateArray())
-                        {
-                            var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsAsciiDigit))
-                            {
-                                childIds.Add(cid);
-                            }
-                        }
-                    }
+            var el = colls[0];
+            if (!el.TryGetProperty("publishedfileid", out var owner) ||
+                !string.Equals(owner.GetString(), collectionId, StringComparison.Ordinal))
+                throw new JsonException("工坊返回的合集编号不明确或与请求不一致。");
+            if (!el.TryGetProperty("result", out var rp) || !rp.TryGetInt32(out var code) || code != 1)
+            {
+                return new WorkshopCollectionResult
+                {
+                    Success = false,
+                    CollectionId = collectionId,
+                    UsedEndpointHost = postResult.UsedHost,
+                    Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
+                };
+            }
+            if (el.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var child in children.EnumerateArray())
+                {
+                    var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsAsciiDigit)) childIds.Add(cid);
                 }
             }
 
@@ -747,6 +733,62 @@ public sealed class WorkshopMetadataClient
 
         found = null!;
         return false;
+    }
+
+    private (Dictionary<string, WorkshopItemMetadata> Items, int Updated) MergeCache(
+        Dictionary<string, WorkshopItemMetadata> baseline,
+        Dictionary<string, WorkshopItemMetadata> changes, CancellationToken token)
+    {
+        // Lock only the read/merge/replace step. Requests for one cache must be able to overlap.
+        try
+        {
+            var path = Path.GetFullPath(_cachePath).ToUpperInvariant();
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+            using var gate = new Mutex(false, "Safehouse.Workshop." + key);
+            bool acquired;
+            try { acquired = gate.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (acquired)
+            {
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    var latest = ReadCache(forMerge: true);
+                    var count = 0;
+                    var dirty = false;
+                    foreach (var (id, incoming) in changes)
+                    {
+                        baseline.TryGetValue(id, out var before);
+                        latest.TryGetValue(id, out var now);
+                        // A different writer already touched this entry. Its title wins unless
+                        // the server supplies an explicitly newer revision with a usable name.
+                        if (!SameDetails(before, now) && (now is null || string.IsNullOrWhiteSpace(incoming.Title)
+                            || incoming.TimeUpdatedUnix <= now.TimeUpdatedUnix)) continue;
+                        latest[id] = incoming;
+                        dirty = true;
+                        if (!string.IsNullOrWhiteSpace(incoming.Title)) count++;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    if (dirty) SaveCache(latest);
+                    return (latest, count);
+                }
+                finally { gate.ReleaseMutex(); }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or WaitHandleCannotBeOpenedException)
+        {
+            // Keep usable network results in memory only if the file cannot be safely updated.
+        }
+        foreach (var (id, item) in changes) baseline[id] = item;
+        return (baseline, changes.Values.Count(item => !string.IsNullOrWhiteSpace(item.Title)));
+    }
+
+    private static bool SameDetails(WorkshopItemMetadata? before, WorkshopItemMetadata? now)
+    {
+        if (before is null || now is null) return before is null && now is null;
+        // Older caches lack FetchedUtc and the tag collections are deserialized separately.
+        return before.Tags.SequenceEqual(now.Tags, StringComparer.Ordinal)
+            && before with { Tags = now.Tags, FetchedUtc = now.FetchedUtc } == now;
     }
 
     private void SaveCache(Dictionary<string, WorkshopItemMetadata> cache)

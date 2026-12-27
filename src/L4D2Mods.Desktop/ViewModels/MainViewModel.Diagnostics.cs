@@ -188,10 +188,14 @@ public sealed partial class MainViewModel
     public string LaunchArgsSummary => Loc.Pick($"生效参数　{EffectiveLaunchArgsPreview}", $"Launch options  {EffectiveLaunchArgsPreview}");
     public bool HasLatestCrashReport => LatestCrashReport is not null;
     public bool HasCrashSuspects => LatestCrashReport is not null && LatestCrashReport.SuspectMods.Count > 0;
-    public Tone LatestCrashTone => LatestCrashReport switch
+    private CrashDiagnosisReport? CurrentDiagnosis => LatestCrashReport is { } report
+        ? CrashAnalyzer.ConsistentDiagnosis(report) : null;
+
+    public Tone LatestCrashTone => CurrentDiagnosis switch
     {
         null => Tone.Neutral,
         { IsAbnormalExit: true } => Tone.Danger,
+        { PrimaryCauseTitle: CrashAnalyzer.MemoryWarningTitle } => Tone.Pending,
         { KeyErrorLines.Count: > 0 } or { SuspectMods.Count: > 0 } => Tone.Pending,
         { ExitCode: null } => Tone.Neutral,
         _ => Tone.Ok,
@@ -200,6 +204,8 @@ public sealed partial class MainViewModel
     public string LatestCrashBadgeText => LatestCrashTone switch
     {
         Tone.Danger => Loc.Pick("异常退出", "Abnormal exit"),
+        Tone.Pending when CurrentDiagnosis?.PrimaryCauseTitle == CrashAnalyzer.MemoryWarningTitle =>
+            Loc.Pick("内存压力提示", "Memory warning"),
         Tone.Pending => Loc.Pick("日志有告警", "Warnings"),
         Tone.Ok => Loc.Pick("正常退出", "Normal exit"),
         _ => HasLatestCrashReport ? Loc.Pick("未见致命错误", "No fatal error found") : Loc.Pick("无记录", "None"),
@@ -223,6 +229,9 @@ public sealed partial class MainViewModel
             "32 位进程内存耗尽闪退 (OOM)" =>
                 ("Possible memory exhaustion", "The logs or process measurements suggest memory pressure in the 32-bit game.",
                     "Test a smaller set of high-resolution textures and models."),
+            CrashAnalyzer.MemoryWarningTitle =>
+                ("Memory warning", "High memory usage or a memory warning was detected. There is no clear evidence of an abnormal exit.",
+                    "If the game stutters, try fewer high-resolution models or textures and compare the next peak reading."),
             "3D 模型渲染异常 (studiorender.dll)" =>
                 ("Possible model rendering error", "The game reported a problem rendering model data.",
                     "Temporarily disable recent character or weapon replacements." + firstHint),
