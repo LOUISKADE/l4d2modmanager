@@ -12,6 +12,7 @@ public sealed class ImportItemViewModel : ObservableObject
         Title = item.Title;
         Action = item.Action;
         _reason = item.Reason;
+        _settingConflict = item.HasSettingConflict;
         _hasDigest = !string.IsNullOrWhiteSpace(item.PackSha256);
         Bytes = item.Bytes;
         WorkshopId = workshopId;
@@ -22,6 +23,7 @@ public sealed class ImportItemViewModel : ObservableObject
     public string Title { get; }
     public ImportAction Action { get; }
     private readonly string _reason;
+    private readonly bool _settingConflict;
     private readonly bool _hasDigest;
     public string Reason => !Loc.IsEnglish ? _reason : Action switch
     {
@@ -30,6 +32,7 @@ public sealed class ImportItemViewModel : ObservableObject
         ImportAction.ImportFile => "The pack contains the missing files.",
         ImportAction.NeedDownload => "Missing locally and not included in this pack.",
         ImportAction.VersionDiffers => "The local version differs and will be preserved.",
+        ImportAction.Blocked when _settingConflict => "Conflicting settings for the same local file. Its current state will be kept.",
         _ => "Import blocked. Check the size limit and file access.",
     };
     internal void RefreshLabels()

@@ -50,7 +50,18 @@ public sealed partial class MainViewModel
     partial void OnLoadedPackPathChanged(string? value) => OnPropertyChanged(nameof(LoadedPackFileName));
     public string DownloadMissingLabel => Loc.Pick($"云端下载缺失的 {MissingWorkshopCountInLoadedPack} 个工坊 MOD",
         $"Download {MissingWorkshopCountInLoadedPack} missing mods");
-    public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack;
+    public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack ||
+        (_verifiedImportPlan?.Items.Any(i => i.HasSettingConflict) == true && HasWorkshopPayload());
+
+    private bool HasWorkshopPayload() => LoadedManifest?.Items.Any(item =>
+        item.Source == "workshop" && item.Members.Any(member => !string.IsNullOrEmpty(member.Payload))) == true;
+
+    partial void OnImportWorkshopAsLocalProxyChanged(bool value)
+    {
+        // A proxy maps to another configuration key. Do not reuse the old confirmation.
+        if (!IsBusy && HasWorkshopPayload() && LoadedPackPath is { Length: > 0 } path)
+            _ = LoadPackForImportAsync(path);
+    }
     partial void OnCanCommitImportChanged(bool value) => OnPropertyChanged(nameof(ShowImportActions));
     public bool HasMissingWorkshopInLoadedPack => MissingWorkshopCountInLoadedPack > 0;
     public bool HasLoadedPackSpaceSummary => !string.IsNullOrWhiteSpace(LoadedPackSpaceSummary);
@@ -227,9 +238,11 @@ public sealed partial class MainViewModel
             }
 
             // 复用已校验的 Manifest 生成计划并执行多卷磁盘空间预估（目标卷 / 暂存卷 / 备份卷）
+            var proxy = ImportWorkshopAsLocalProxy;
             var (plan, spaceEstimate) = await Task.Run(() =>
             {
-                var builtPlan = new ModPackImporter().BuildPlan(packPath, installation, inspection.Manifest);
+                var builtPlan = new ModPackImporter().BuildPlan(packPath, installation, inspection.Manifest,
+                    installWorkshopAsLocalProxy: proxy);
                 var estimate = SharePackFeedbackCoordinator.EstimateImportPlanSpace(
                     builtPlan,
                     installation,
@@ -306,6 +319,7 @@ public sealed partial class MainViewModel
             LoadedPackSummary = Loc.Pick("本轮导入完成。重新选择文件可再次预检。", "Import complete. Choose the file again to review it.");
 
         CanCommitImport = !_confirmedCurrentPlan && !report.HasInsufficientSpace && (plan.HasEffectiveChanges || extras);
+        OnPropertyChanged(nameof(ShowImportActions));
         CommitImportButtonLabel = plan.ImportCount > 0
             ? Loc.Pick($"安装 {plan.ImportCount} 项并应用设置", $"Install {plan.ImportCount} and apply settings")
             : plan.PlannedConfigChanges > 0

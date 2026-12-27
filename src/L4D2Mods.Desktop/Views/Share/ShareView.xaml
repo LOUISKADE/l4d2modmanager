@@ -936,6 +936,7 @@
                             <StackPanel Margin="0,0,0,8">
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
                                           AutomationProperties.Name="{DynamicResource Str.Action.Proxy}"
+                                          IsEnabled="{Binding IsNotBusy}"
                                           IsChecked="{Binding ImportWorkshopAsLocalProxy, Mode=TwoWay}"
                                           Margin="0,0,0,6">
                                     <TextBlock Text="{DynamicResource Str.Action.Proxy}" TextWrapping="Wrap" />

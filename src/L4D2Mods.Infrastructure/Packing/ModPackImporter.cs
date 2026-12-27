@@ -43,6 +43,12 @@ public sealed record ImportItemPlan
 
     public string? LocalSha256 { get; init; }
 
+    // The receiving installation's key can differ from the pack name after content
+    // matching or local-proxy mapping. Include the actual decision in preview equality.
+    public string? ConfigKey { get; init; }
+    public bool? DesiredEnabled { get; init; }
+    public bool HasSettingConflict { get; init; }
+
     public long Bytes { get; init; }
 }
 
@@ -98,18 +104,20 @@ public sealed class ModPackImporter
 {
     private readonly AddonListReader _addonListReader = new();
 
-    public ImportPlan BuildPlan(string packPath, GameInstallation installation, long maxBytes = 0)
+    public ImportPlan BuildPlan(string packPath, GameInstallation installation, long maxBytes = 0,
+        bool installWorkshopAsLocalProxy = false)
     {
         ArgumentNullException.ThrowIfNull(installation);
         var inspection = new ModPackInspector().Inspect(packPath, Math.Max(maxBytes, ModPackInspector.DefaultMaxTotalBytes), verifyPayloadStreams: false);
         if (!inspection.Ok || inspection.Manifest is null)
             return EmptyPlan(packPath, installation, inspection.Issues.Select(i => i.Message).ToList(), inspection.Issues.ToList());
 
-        return BuildPlan(packPath, installation, inspection.Manifest, maxBytes);
+        return BuildPlan(packPath, installation, inspection.Manifest, maxBytes, installWorkshopAsLocalProxy);
     }
 
     /// <summary>基于已通过 <see cref="ModPackInspector"/> 校验的清单生成导入计划（避免重复读取不受信任文件）。</summary>
-    public ImportPlan BuildPlan(string packPath, GameInstallation installation, ModPackManifest manifest, long maxBytes = 0)
+    public ImportPlan BuildPlan(string packPath, GameInstallation installation, ModPackManifest manifest, long maxBytes = 0,
+        bool installWorkshopAsLocalProxy = false)
     {
         ArgumentNullException.ThrowIfNull(installation);
         var diagnostics = new List<string>();
@@ -326,19 +334,40 @@ public sealed class ModPackImporter
         // 计算预计会触发多少条 addonlist.txt 启停配置变更（包含全部复用但启停状态不同的情况）
         var desiredConfig = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var manifestMap = manifest.Items.ToDictionary(m => m.Key, StringComparer.Ordinal);
-        foreach (var itemPlan in items)
+        var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < items.Count; i++)
         {
+            var itemPlan = items[i];
             if (!manifestMap.TryGetValue(itemPlan.Key, out var def)) continue;
+            string target;
             if (itemPlan.Action == ImportAction.Reuse && itemPlan.LocalPath is not null)
             {
-                desiredConfig[Path.GetRelativePath(addonsRoot, itemPlan.LocalPath)] = def.Enabled;
+                target = itemPlan.LocalPath;
             }
             else if (itemPlan.Action == ImportAction.ImportFile && def.Members.Count > 0)
             {
-                var root = def.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase) ? workshopRoot : addonsRoot;
                 var primary = def.Members.FirstOrDefault(m => m.Role == "directory") ?? def.Members[0];
-                desiredConfig[Path.GetRelativePath(addonsRoot, Path.Combine(root, primary.Name))] = def.Enabled;
+                target = Destination(installation, def, primary, installWorkshopAsLocalProxy);
             }
+            else continue;
+
+            var key = Path.GetRelativePath(addonsRoot, target);
+            items[i] = itemPlan with { ConfigKey = key, DesiredEnabled = def.Enabled };
+            if (!desiredConfig.TryAdd(key, def.Enabled) && desiredConfig[key] != def.Enabled)
+                conflicts.Add(key);
+        }
+
+        // No winner by row order. Reject every contradictory alias but allow unrelated items.
+        foreach (var key in conflicts) desiredConfig.Remove(key);
+        for (var i = 0; i < items.Count && conflicts.Count > 0; i++)
+        {
+            var item = items[i];
+            if (item.ConfigKey is not { } key || !conflicts.Contains(key)) continue;
+            items[i] = item with
+            {
+                Action = ImportAction.Blocked, HasSettingConflict = true,
+                Reason = $"多个条目对同一文件 {key} 的启停要求冲突，保留本机状态。",
+            };
         }
 
         var plannedConfigChanges = 0;
@@ -366,6 +395,14 @@ public sealed class ModPackImporter
             Diagnostics = diagnostics,
             Issues = issues,
         };
+    }
+
+    internal static string Destination(GameInstallation game, ModPackItem item, ModPackMember member, bool proxy)
+    {
+        var workshop = item.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase);
+        var root = workshop && !proxy ? game.WorkshopAddonsRoot : game.AddonsRoot;
+        var name = workshop && proxy ? Prefetch.WorkshopPrefetcher.SharedLocalPrefix + member.Name : member.Name;
+        return Path.GetFullPath(Path.Combine(root, name));
     }
 
     private static bool IsSafeSimpleFileName(string name) =>

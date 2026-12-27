@@ -65,9 +65,11 @@ public static class SharePackFeedbackCoordinator
                 continue;
             }
 
-            var root = def.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase)
-                ? installation.WorkshopAddonsRoot
-                : installation.AddonsRoot;
+            var root = item.ConfigKey is { } key
+                ? Path.GetDirectoryName(Path.Combine(installation.AddonsRoot, key))!
+                : def.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase)
+                    ? installation.WorkshopAddonsRoot
+                    : installation.AddonsRoot;
 
             foreach (var member in def.Members)
             {

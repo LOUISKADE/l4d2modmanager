@@ -120,7 +120,7 @@ public sealed class ModPackInstaller
             return Fail("inspect", "联机包文件在预览后发生了变化（SHA-256 不一致），请重新加载并校验后再导入。", steps, log);
         }
 
-        var plan = _importer.BuildPlan(packPath, installation, inspection.Manifest, maxBytes);
+        var plan = _importer.BuildPlan(packPath, installation, inspection.Manifest, maxBytes, installWorkshopAsLocalProxy);
         if (plan.Manifest is null)
         {
             return Fail("plan", string.Join("; ", plan.Diagnostics), steps, log);
@@ -160,13 +160,7 @@ public sealed class ModPackInstaller
             var definition = definitions[item.Key];
             if (item.Action == ImportAction.Reuse && item.LocalPath is not null)
             {
-                var key = Path.GetRelativePath(installation.AddonsRoot, item.LocalPath);
-                if (desired.TryGetValue(key, out var earlier) && earlier != definition.Enabled)
-                {
-                    unresolvedCount++;
-                    steps.Add(new InstallStep { Kind = "skip", Target = key, Success = false, Note = "复用同一文件的启停要求冲突。" });
-                    continue;
-                }
+                var key = item.ConfigKey!;
                 // A single file may have matched a differently named but identical local copy.
                 if (definition.Members.Count > 1)
                 {
@@ -177,7 +171,7 @@ public sealed class ModPackInstaller
                 else reusedFiles[item.LocalPath] = item.PackSha256;
                 accepted[item.Key] = key;
                 reused++;
-                desired[key] = definition.Enabled;
+                desired[key] = item.DesiredEnabled!.Value;
                 continue;
             }
             if (item.Action != ImportAction.ImportFile) continue;
@@ -187,25 +181,17 @@ public sealed class ModPackInstaller
                 ? installation.WorkshopAddonsRoot
                 : installation.AddonsRoot;
             var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawRoot));
-            var primary = definition.Members.FirstOrDefault(m => m.Role == "directory") ?? definition.Members[0];
             var memberTargets = new List<(ModPackMember Member, string TargetPath)>(definition.Members.Count);
             foreach (var member in definition.Members)
             {
-                var targetFileName = useLocalProxy
-                    ? $"{Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{member.Name}"
-                    : member.Name;
-                var target = Path.GetFullPath(Path.Combine(normalizedRoot, targetFileName));
+                var target = ModPackImporter.Destination(installation, definition, member, installWorkshopAsLocalProxy);
                 var targetDir = Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(target) ?? string.Empty);
                 if (!string.Equals(targetDir, normalizedRoot, StringComparison.OrdinalIgnoreCase))
                     return Fail("plan", $"无效的目标文件：{member.Name}", steps, log);
                 memberTargets.Add((member, target));
             }
 
-            var primaryFileName = useLocalProxy
-                ? $"{Prefetch.WorkshopPrefetcher.SharedLocalPrefix}{primary.Name}"
-                : primary.Name;
-            var configRelKey = Path.GetRelativePath(installation.AddonsRoot, Path.Combine(normalizedRoot, primaryFileName));
-            importWorkItems.Add(new InstallItemWork(item.Key, configRelKey, definition.Enabled, memberTargets));
+            importWorkItems.Add(new InstallItemWork(item.Key, item.ConfigKey!, item.DesiredEnabled!.Value, memberTargets));
         }
 
         var allTargets = importWorkItems.SelectMany(w => w.Members).ToList();
@@ -288,14 +274,6 @@ public sealed class ModPackInstaller
             foreach (var workItem in importWorkItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                if (desired.TryGetValue(workItem.ConfigRelKey, out var previous) && previous != workItem.DesiredEnabled)
-                {
-                    unresolvedCount++;
-                    steps.Add(new InstallStep { Kind = "skip", Target = workItem.ConfigRelKey,
-                        Success = false, Note = "同一文件的启停要求互相冲突，保留先前条目的设置。" });
-                    continue;
-                }
 
                 var itemCreatedFiles = new List<string>();
                 var itemCopiedBytes = 0L;
@@ -443,6 +421,8 @@ public sealed class ModPackInstaller
             if (current.Sha256 != plan.ConfigSha256)
                 throw new IOException("配置在预检后发生变化，请重新加载联机包。");
             var merge = new AddonListMerger().Compute(null, current, desired);
+            if (merge.ChangeCount > plan.PlannedConfigChanges)
+                throw new IOException("实际启停变更超出预检范围，请重新核对联机包。");
             var edit = new AddonListEditor().Compute(current, merge.Effective);
 
             if (edit.Warnings.Count > 0) throw new IOException(string.Join("；", edit.Warnings));
