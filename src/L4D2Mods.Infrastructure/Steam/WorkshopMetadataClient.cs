@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -154,6 +155,17 @@ public sealed class WorkshopMetadataClient
     public static string DefaultCachePath =>
         L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("workshop_meta.json");
 
+    private static long ReadNonNegativeInteger(JsonElement item, string key)
+    {
+        if (!item.TryGetProperty(key, out var property)) return 0;
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt64(out var number))
+            return Math.Max(0, number);
+        if (property.ValueKind == JsonValueKind.String &&
+            long.TryParse(property.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out number))
+            return number;
+        return 0;
+    }
+
     public Dictionary<string, WorkshopItemMetadata> LoadCache()
     {
         var result = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
@@ -221,7 +233,7 @@ public sealed class WorkshopMetadataClient
 
             var fields = new List<KeyValuePair<string, string>>(batch.Count + 1)
             {
-                new("itemcount", batch.Count.ToString()),
+                new("itemcount", batch.Count.ToString(CultureInfo.InvariantCulture)),
             };
 
             for (var j = 0; j < batch.Count; j++)
@@ -259,11 +271,14 @@ public sealed class WorkshopMetadataClient
                     && resp.TryGetProperty("publishedfiledetails", out var details)
                     && details.ValueKind == JsonValueKind.Array)
                 {
+                    // Publish cache changes only after the complete response has been validated.
+                    var pending = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
                     var received = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var el in details.EnumerateArray())
                     {
                         var wid = el.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid) || !received.Add(wid)) continue;
+                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid)) continue;
+                        if (!received.Add(wid)) throw new JsonException("工坊返回了重复的条目。");
 
                         var resultCode = el.TryGetProperty("result", out var resProp) && resProp.TryGetInt32(out var rc) ? rc : 0;
                         if (resultCode == 0) throw new JsonException("缺少有效的工坊返回状态。");
@@ -272,13 +287,12 @@ public sealed class WorkshopMetadataClient
                             // 已下架/私密/不存在条目：绝不覆盖已有历史标题；若从未有标题则记 24h 负缓存避免自动后台死循环弹失败
                             if (!cache.TryGetValue(wid, out var existing) || string.IsNullOrWhiteSpace(existing.Title))
                             {
-                                cache[wid] = new WorkshopItemMetadata
+                                pending[wid] = new WorkshopItemMetadata
                                 {
                                     WorkshopId = wid,
                                     IsUnavailable = true,
                                     FetchedUtc = DateTimeOffset.UtcNow,
                                 };
-                                cacheDirty = true;
                             }
 
                             continue;
@@ -291,19 +305,8 @@ public sealed class WorkshopMetadataClient
                             desc = desc[..260].TrimEnd() + "…";
                         }
 
-                        var timeUpdated = el.TryGetProperty("time_updated", out var uProp) && uProp.TryGetInt64(out var tu) ? tu : 0;
-                        var fileSize = 0L;
-                        if (el.TryGetProperty("file_size", out var fsProp))
-                        {
-                            if (fsProp.ValueKind == JsonValueKind.String)
-                            {
-                                long.TryParse(fsProp.GetString(), out fileSize);
-                            }
-                            else if (fsProp.ValueKind == JsonValueKind.Number)
-                            {
-                                fsProp.TryGetInt64(out fileSize);
-                            }
-                        }
+                        var timeUpdated = ReadNonNegativeInteger(el, "time_updated");
+                        var fileSize = ReadNonNegativeInteger(el, "file_size");
 
                         var fileUrl = el.TryGetProperty("file_url", out var fuProp) ? fuProp.GetString()?.Trim() : null;
                         var previewUrl = el.TryGetProperty("preview_url", out var puProp) ? puProp.GetString()?.Trim() : null;
@@ -321,7 +324,7 @@ public sealed class WorkshopMetadataClient
                             }
                         }
 
-                        cache[wid] = new WorkshopItemMetadata
+                        pending[wid] = new WorkshopItemMetadata
                         {
                             WorkshopId = wid,
                             Title = string.IsNullOrWhiteSpace(title) ? null : title,
@@ -334,12 +337,16 @@ public sealed class WorkshopMetadataClient
                             IsUnavailable = false,
                             FetchedUtc = DateTimeOffset.UtcNow,
                         };
-                        updated++;
-                        cacheDirty = true;
                     }
 
                     if (received.Count != batch.Count)
                         throw new JsonException($"返回条目不完整（{received.Count}/{batch.Count}）。");
+                    foreach (var (id, item) in pending)
+                    {
+                        cache[id] = item;
+                        if (!item.IsUnavailable) updated++;
+                    }
+                    cacheDirty |= pending.Count > 0;
                 }
                 else throw new JsonException("找不到工坊详情列表。");
                 succeededBatches++;

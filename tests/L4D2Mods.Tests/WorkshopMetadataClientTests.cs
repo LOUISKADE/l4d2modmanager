@@ -447,4 +447,46 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         Assert.Null(meta.TimeUpdatedUtc);
         Assert.Empty(meta.Tags);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(",{\"publishedfileid\":\"1002\",\"result\":\"bad\"}")]
+    [InlineData(",{\"publishedfileid\":\"1001\",\"result\":1},{\"publishedfileid\":\"1002\",\"result\":1}")]
+    public async Task Incomplete_or_ambiguous_batch_keeps_preexisting_metadata(string tail)
+    {
+        const string original = """[{"workshopId":"1001","title":"Original"}]""";
+        File.WriteAllText(_cachePath, original);
+        var payload = """{"response":{"publishedfiledetails":[{"publishedfileid":"1001","result":1,"title":"Replacement"}""" + tail + "]}}";
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://workshop.test.invalid"],
+            TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        var result = await client.FetchAndCacheAsync(["1001", "1002"], TestContext.Current.CancellationToken);
+        Assert.False(result.NetworkSucceeded);
+        Assert.Equal(0, result.UpdatedCount);
+        Assert.Equal("Original", result.Items["1001"].Title);
+        Assert.Equal(original, File.ReadAllText(_cachePath));
+    }
+
+    [Fact]
+    public async Task Optional_numeric_fields_use_invariant_decimals_and_reject_negative_size()
+    {
+        const string payload = """
+            {"response":{"publishedfiledetails":[
+            {"publishedfileid":"1001","result":1,"time_updated":"123","file_size":-1},
+            {"publishedfileid":"1002","result":1,"time_updated":null,"file_size":"9876543210"}]}}
+            """;
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) }));
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://workshop.test.invalid"],
+            TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        var result = await client.FetchAndCacheAsync(["1001", "1002"], TestContext.Current.CancellationToken);
+        Assert.True(result.NetworkSucceeded);
+        Assert.Equal(123, result.Items["1001"].TimeUpdatedUnix);
+        Assert.Equal(0, result.Items["1001"].FileSize);
+        Assert.Equal(0, result.Items["1002"].TimeUpdatedUnix);
+        Assert.Equal(9876543210, result.Items["1002"].FileSize);
+    }
 }
