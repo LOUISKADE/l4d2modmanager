@@ -193,6 +193,7 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
         CancellationToken cancellationToken = default,
         IReadOnlySet<string>? whitelistedNonVpkKeys = null)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         cancellationToken.ThrowIfCancellationRequested();
         var sw = Stopwatch.StartNew();
         var diagnostics = new List<string>();
@@ -332,7 +333,7 @@ public sealed class ConflictAnalyzer : IConflictAnalyzer
                 EntryPath = path,
                 Providers = providers,
                 SameContent = same,
-                TopLevel = path.Contains('/') ? path[..path.IndexOf('/')] : "(root)",
+                TopLevel = path.Contains('/', StringComparison.Ordinal) ? path[..path.IndexOf('/', StringComparison.Ordinal)] : "(root)",
                 IsMetadata = IsMetadataPath(path),
             });
         }

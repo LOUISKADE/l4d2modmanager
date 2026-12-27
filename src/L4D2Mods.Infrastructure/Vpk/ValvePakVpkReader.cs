@@ -1,3 +1,4 @@
+using System.Globalization;
 using L4D2Mods.Core.Mods;
 using L4D2Mods.Core.Vpk;
 using System.Security.Cryptography;
@@ -73,7 +74,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
                         archiveIndices.Add(entry.ArchiveIndex);
                     }
 
-                    var slash = fullPath.IndexOf('/');
+                    var slash = fullPath.IndexOf('/', StringComparison.Ordinal);
                     var top = slash > 0 ? fullPath[..slash] : "(root)";
                     topLevel[top] = topLevel.GetValueOrDefault(top) + 1;
 
@@ -191,7 +192,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
         foreach (var (lower, crc, length, preloadHash) in normalized)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            buffer.Append($"{lower.Length}:{lower}|{crc:X8}|{length:D12}|{preloadHash ?? "-"}\n");
+            buffer.Append(CultureInfo.InvariantCulture, $"{lower.Length}:{lower}|{crc:X8}|{length:D12}|{preloadHash ?? "-"}\n");
             if (buffer.Length >= 4096) Flush();
         }
 
@@ -295,7 +296,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
             var root = document.Root;
             var container = root.Children.FirstOrDefault(c => c.Key.Equals("AddonInfo", StringComparison.OrdinalIgnoreCase)).Value ?? root;
             var titleNode = container.Children.FirstOrDefault(c => c.Key.Equals("addonTitle", StringComparison.OrdinalIgnoreCase)).Value;
-            var title = titleNode?.ToString()?.Trim();
+            var title = titleNode?.ToString(CultureInfo.InvariantCulture)?.Trim();
             if (!string.IsNullOrWhiteSpace(title))
             {
                 return title;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using Microsoft.Data.Sqlite;
@@ -385,6 +386,7 @@ public sealed class IndexStore : IDisposable
     /// <summary>登记或更新安装记录，返回其 id。</summary>
     public long EnsureInstallation(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var conn = RequireWritableConnection();
         var normalized = NormalizeRoot(installation.InstallRoot);
         var now = DateTimeOffset.UtcNow.ToString("O");
@@ -735,6 +737,7 @@ public sealed class IndexStore : IDisposable
     /// <summary>批量写入新解析的 VPK 条目清单与 addoninfo 缓存。</summary>
     public void SaveVpkEntryCache(long installationId, IReadOnlyList<CachedVpkEntryData> items)
     {
+        ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0 || IsReadOnly || _connection is null || !_hasSchema)
         {
             return;
@@ -804,8 +807,8 @@ public sealed class IndexStore : IDisposable
             if (string.IsNullOrEmpty(line)) continue;
             var parts = line.Split('\t');
             if (parts.Length < 3) continue;
-            if (!uint.TryParse(parts[1], out var crc)) continue;
-            if (!uint.TryParse(parts[2], out var len)) continue;
+            if (!uint.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var crc)) continue;
+            if (!uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var len)) continue;
             var preload = parts.Length >= 4 && !string.IsNullOrEmpty(parts[3]) ? parts[3] : null;
             list.Add(new VpkEntryRef
             {
@@ -855,7 +858,7 @@ public sealed class IndexStore : IDisposable
             Unlisted = reader.GetInt32(4),
             Broken = reader.GetInt32(5),
             TotalBytes = reader.GetInt64(6),
-            LastIndexedUtc = reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7)),
+            LastIndexedUtc = reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture),
         };
     }
 
@@ -904,7 +907,7 @@ public sealed class IndexStore : IDisposable
                     RelativeName = reader.GetString(1),
                     Role = reader.GetString(2),
                     Bytes = reader.GetInt64(3),
-                    LastWriteUtc = DateTimeOffset.Parse(reader.GetString(4)),
+                    LastWriteUtc = DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
                 });
             }
         }
@@ -930,7 +933,7 @@ public sealed class IndexStore : IDisposable
         StatFingerprint = reader.GetString(14),
         DirectoryDigest = reader.IsDBNull(15) ? null : reader.GetString(15),
         Epoch = reader.GetInt64(16),
-        IndexedUtc = DateTimeOffset.Parse(reader.GetString(17)),
+        IndexedUtc = DateTimeOffset.Parse(reader.GetString(17), CultureInfo.InvariantCulture),
     };
 
     private static IEnumerable<List<T>> Chunk<T>(IReadOnlyList<T> source, int size)

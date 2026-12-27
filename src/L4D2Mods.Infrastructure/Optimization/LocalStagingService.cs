@@ -107,6 +107,7 @@ public sealed class LocalStagingService
 
     public string ResolveManifestPath(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var normalized = GameInstallation.NormalizeInstallRoot(installation.InstallRoot).ToLowerInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8].ToLowerInvariant();
         return Path.Combine(_workRoot, $"local_staging_manifest.{hash}.json");
@@ -114,6 +115,7 @@ public sealed class LocalStagingService
 
     public LocalStagingStatus InspectStatus(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var manifest = LoadManifest(installation);
         var addonList = new AddonListReader().Read(installation.AddonListPath);
 
@@ -426,6 +428,7 @@ public sealed class LocalStagingService
         GameInstallation installation,
         bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new LocalStagingOperationResult

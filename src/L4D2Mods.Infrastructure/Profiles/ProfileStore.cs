@@ -90,6 +90,7 @@ public sealed class ProfileStore
 
     public ModProfile Upsert(ModProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(profile);
         using var writeLock = AcquireLock("profiles-upsert");
         var load = LoadAllWithStatus();
         if (load.IsAllCorrupted)

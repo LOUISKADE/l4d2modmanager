@@ -93,6 +93,7 @@ public sealed class VpkBundleService
 
     public string ResolveManifestPath(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var normalized = GameInstallation.NormalizeInstallRoot(installation.InstallRoot).ToLowerInvariant();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8].ToLowerInvariant();
         return Path.Combine(_workRoot, $"vpk_bundle_manifest.{hash}.json");
@@ -100,6 +101,7 @@ public sealed class VpkBundleService
 
     public static bool IsSafeCosmeticBundleEntryPath(string normalizedPath)
     {
+        ArgumentNullException.ThrowIfNull(normalizedPath);
         var lower = normalizedPath.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
         var ext = Path.GetExtension(lower);
 
@@ -634,6 +636,7 @@ public sealed class VpkBundleService
 
     public VpkBundleOperationResult RemoveBundles(GameInstallation installation, bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new VpkBundleOperationResult
@@ -749,7 +752,7 @@ public sealed class VpkBundleService
 
     private static bool IsPackageRootMetadata(string normPath)
     {
-        if (normPath.Contains('/')) return false;
+        if (normPath.Contains('/', StringComparison.Ordinal)) return false;
         return normPath == "addoninfo.txt"
                || normPath.StartsWith("addonimage", StringComparison.OrdinalIgnoreCase)
                || normPath == "addonicon.jpg"

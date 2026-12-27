@@ -668,8 +668,8 @@ public sealed class CustomBackgroundService
     private string? TryResolveInsideManagedDirectory(string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)
-            || fileName.Contains('/')
-            || fileName.Contains('\\')
+            || fileName.Contains('/', StringComparison.Ordinal)
+            || fileName.Contains('\\', StringComparison.Ordinal)
             || fileName.Contains("..", StringComparison.Ordinal))
         {
             return null;

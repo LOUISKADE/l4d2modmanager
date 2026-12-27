@@ -132,6 +132,8 @@ public sealed class WorkshopPrefetcher
         bool allowVersionMismatch = false,
         bool installAsLocalProxy = false)
     {
+        ArgumentNullException.ThrowIfNull(installation);
+        ArgumentNullException.ThrowIfNull(meta);
         // 工坊 ID 会直接拼进目标文件名；只接受规范十进制 ID，避免元数据/缓存被改写后逃逸出 workshop 目录。
         if (!ulong.TryParse(meta.WorkshopId?.Trim(), out var numericWorkshopId) || numericWorkshopId == 0)
         {

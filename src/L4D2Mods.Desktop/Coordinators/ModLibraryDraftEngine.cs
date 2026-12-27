@@ -82,6 +82,7 @@ public static class ModLibraryDraftEngine
 
     public static PendingDraftSummary ComputePending(IEnumerable<(bool DiskEnabled, bool DraftEnabled)> items)
     {
+        ArgumentNullException.ThrowIfNull(items);
         var enabledCount = 0;
         var enables = 0;
         var disables = 0;

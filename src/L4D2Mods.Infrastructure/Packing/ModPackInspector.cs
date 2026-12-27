@@ -719,7 +719,7 @@ public sealed class ModPackInspector
             return false;
         }
 
-        if (name.Contains('/') || name.Contains('\\'))
+        if (name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal))
         {
             // 只允许纯文件名，不允许带目录
             return false;
@@ -816,7 +816,7 @@ public sealed class ModPackInspector
             foreach (var member in item.Members)
             {
                 if (member.Name is null) continue;
-                if (member.Name.Contains(':') || member.Name.StartsWith(@"\\", StringComparison.Ordinal))
+                if (member.Name.Contains(':', StringComparison.Ordinal) || member.Name.StartsWith(@"\\", StringComparison.Ordinal))
                 {
                     issues.Add(Error("member-absolute", $"成员名像绝对路径：{member.Name}", item.Key));
                 }

@@ -84,6 +84,7 @@ public sealed class IncrementalIndexer
         int maxDegreeOfParallelism = 1,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         cancellationToken.ThrowIfCancellationRequested();
         var sw = Stopwatch.StartNew();
         var diagnostics = new List<string>();

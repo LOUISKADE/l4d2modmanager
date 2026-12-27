@@ -49,6 +49,7 @@ public static class MemoryBudgetAnalyzer
         IReadOnlyDictionary<string, IReadOnlyList<VpkEntryRef>>? entriesByKey,
         IReadOnlyDictionary<string, string>? titleByKey = null)
     {
+        ArgumentNullException.ThrowIfNull(mods);
         var enabledCount = 0;
         long totalBytes = 0;
         long textureBytes = 0;

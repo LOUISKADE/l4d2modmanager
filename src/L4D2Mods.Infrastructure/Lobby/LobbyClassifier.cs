@@ -136,6 +136,7 @@ public sealed class LobbyClassifier
         AddonListDocument? preReadAddonList = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         cancellationToken.ThrowIfCancellationRequested();
         var diagnostics = new List<string>();
         var groups = preDiscovered?.Groups ?? _scanner.Discover(installation, diagnostics);
@@ -207,7 +208,7 @@ public sealed class LobbyClassifier
         foreach (var entry in entries)
         {
             var path = entry.Path.Replace('\\', '/');
-            var slash = path.IndexOf('/');
+            var slash = path.IndexOf('/', StringComparison.Ordinal);
             var top = slash > 0 ? path[..slash] : "(root)";
             if (!buckets.TryGetValue(top, out var bucket))
             {

@@ -103,6 +103,7 @@ public sealed class StartupTrial
         string? steamRoot,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var files = new List<StartupFileEntry>();
 
         if (Directory.Exists(installation.AddonsRoot))
@@ -151,6 +152,7 @@ public sealed class StartupTrial
         int appId = 550,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(baseline);
         var diagnostics = new List<string>();
         var now = Capture(installation, steamRoot, cancellationToken);
 

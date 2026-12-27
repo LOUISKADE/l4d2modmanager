@@ -1101,7 +1101,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         {
             if (File.Exists(_filePath))
             {
-                var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+                var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
                 File.Copy(_filePath, $"{_filePath}.corrupted.{stamp}.bak", overwrite: false);
             }
         }

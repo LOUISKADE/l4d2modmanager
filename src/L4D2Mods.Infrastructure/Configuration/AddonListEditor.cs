@@ -149,7 +149,7 @@ public sealed class AddonListEditor
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var key in desired.Keys)
         {
-            if (string.IsNullOrWhiteSpace(key) || key.Contains('"') || key.Any(char.IsControl)
+            if (string.IsNullOrWhiteSpace(key) || key.Contains('"', StringComparison.Ordinal) || key.Any(char.IsControl)
                 || key.EndsWith('\\') || !seen.Add(AddonListDocument.Normalize(key)))
             {
                 return new AddonEditResult
@@ -303,6 +303,8 @@ public sealed class AddonListEditor
         IReadOnlyList<string> orderedKeys,
         string? newline = null)
     {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(orderedKeys);
         if (!document.Exists)
         {
             return new AddonEditResult
@@ -446,7 +448,7 @@ public sealed class AddonListEditor
             // 键结束到值开始的中间部分。ValueColumn 指向值**引号内**的第一个字符，
             // 所以这段里还带着值的左引号，要剥掉，否则拼出来会变成 ""0""。
             escapeBackslash = sampleLine.Contains("\\\\", StringComparison.Ordinal);
-            var keyEnd = sampleLine.IndexOf('"', sampleLine.IndexOf('"') + 1) + 1;
+            var keyEnd = sampleLine.IndexOf('"', sampleLine.IndexOf('"', StringComparison.Ordinal) + 1) + 1;
             if (keyEnd > 0 && sample.ValueColumn > keyEnd)
             {
                 var between = sampleLine[keyEnd..sample.ValueColumn];
@@ -501,7 +503,7 @@ public sealed class AddonListEditor
         var additions = new List<string>(toAdd.Count);
         foreach (var (key, enabled) in toAdd)
         {
-            var written = escapeBackslash ? key.Replace("\\", "\\\\") : key;
+            var written = escapeBackslash ? key.Replace("\\", "\\\\", StringComparison.Ordinal) : key;
             additions.Add($"{indent}\"{written}\"{separator}\"{(enabled ? 1 : 0)}\"{cr}");
             insertedLines[key] = additions[^1];
         }

@@ -220,7 +220,7 @@ public static class ModEffectAnalyzer
         {
             if (IsMetadataFile(path)) continue;
 
-            var slash = path.IndexOf('/');
+            var slash = path.IndexOf('/', StringComparison.Ordinal);
             var top = slash > 0 ? path[..slash] : "(root)";
 
             switch (top)
@@ -351,13 +351,13 @@ public static class ModEffectAnalyzer
                 var samples = g.SelectMany(x => x.Value.Samples).Distinct().Take(3).ToList();
                 var kindText = string.Join(" / ", kinds);
 
-                var summary = kinds.Any(k => k.Contains("脚本") || k.Contains("战役") || k.Contains("地图"))
+                var summary = kinds.Any(k => k.Contains("脚本", StringComparison.Ordinal) || k.Contains("战役", StringComparison.Ordinal) || k.Contains("地图", StringComparison.Ordinal))
                     ? $"{g.Key}（{kindText}，{totalFiles} 个文件）"
                     : $"替换「{g.Key}」的{kindText}";
 
                 var targetEn = TranslateTargetToEnglish(g.Key);
                 var kindTextEn = string.Join(" / ", kinds.Select(TranslateKindToEnglish).Distinct());
-                var summaryEn = kinds.Any(k => k.Contains("脚本") || k.Contains("战役") || k.Contains("地图"))
+                var summaryEn = kinds.Any(k => k.Contains("脚本", StringComparison.Ordinal) || k.Contains("战役", StringComparison.Ordinal) || k.Contains("地图", StringComparison.Ordinal))
                     ? $"{targetEn} ({kindTextEn}, {totalFiles} file{(totalFiles == 1 ? "" : "s")})"
                     : $"Replaces {targetEn} ({kindTextEn})";
 
@@ -420,6 +420,7 @@ public static class ModEffectAnalyzer
     /// <summary>根据冲突路径返回通俗中文解释，帮助不懂行的玩家一眼看懂冲突改了什么。</summary>
     public static string DescribeConflictPath(string entryPath)
     {
+        ArgumentNullException.ThrowIfNull(entryPath);
         var lower = entryPath.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
 
         if (lower == "sound/sound.cache")
@@ -620,12 +621,12 @@ public static class ModEffectAnalyzer
 
     private static int PriorityWeight(string kind)
     {
-        if (kind.Contains("战役") || kind.Contains("地图")) return 100;
-        if (kind.Contains("玩法脚本") || kind.Contains("数值")) return 90;
-        if (kind.Contains("模型")) return 80;
-        if (kind.Contains("贴图")) return 70;
-        if (kind.Contains("音乐") || kind.Contains("语音") || kind.Contains("音效")) return 60;
-        if (kind.Contains("界面")) return 50;
+        if (kind.Contains("战役", StringComparison.Ordinal) || kind.Contains("地图", StringComparison.Ordinal)) return 100;
+        if (kind.Contains("玩法脚本", StringComparison.Ordinal) || kind.Contains("数值", StringComparison.Ordinal)) return 90;
+        if (kind.Contains("模型", StringComparison.Ordinal)) return 80;
+        if (kind.Contains("贴图", StringComparison.Ordinal)) return 70;
+        if (kind.Contains("音乐", StringComparison.Ordinal) || kind.Contains("语音", StringComparison.Ordinal) || kind.Contains("音效", StringComparison.Ordinal)) return 60;
+        if (kind.Contains("界面", StringComparison.Ordinal)) return 50;
         return 10;
     }
 

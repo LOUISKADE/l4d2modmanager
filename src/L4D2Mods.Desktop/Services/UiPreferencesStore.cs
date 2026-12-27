@@ -195,6 +195,7 @@ public sealed class UiPreferencesStore
 
     public static UiPreferences Normalize(UiPreferences prefs)
     {
+        ArgumentNullException.ThrowIfNull(prefs);
         var theme = ThemeService.NormalizeThemeName(prefs.Theme);
 
         var previewMode = prefs.PreviewMode?.Trim().ToLowerInvariant() switch

@@ -100,6 +100,7 @@ public sealed class ModPackImporter
 
     public ImportPlan BuildPlan(string packPath, GameInstallation installation, long maxBytes = 0)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var inspection = new ModPackInspector().Inspect(packPath, Math.Max(maxBytes, ModPackInspector.DefaultMaxTotalBytes), verifyPayloadStreams: false);
         if (!inspection.Ok || inspection.Manifest is null)
             return EmptyPlan(packPath, installation, inspection.Issues.Select(i => i.Message).ToList(), inspection.Issues.ToList());
@@ -110,6 +111,7 @@ public sealed class ModPackImporter
     /// <summary>基于已通过 <see cref="ModPackInspector"/> 校验的清单生成导入计划（避免重复读取不受信任文件）。</summary>
     public ImportPlan BuildPlan(string packPath, GameInstallation installation, ModPackManifest manifest, long maxBytes = 0)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var diagnostics = new List<string>();
         var issues = new List<ManifestIssue>();
 
@@ -369,9 +371,9 @@ public sealed class ModPackImporter
     private static bool IsSafeSimpleFileName(string name) =>
         !string.IsNullOrWhiteSpace(name)
         && !name.Contains("..", StringComparison.Ordinal)
-        && !name.Contains('/')
-        && !name.Contains('\\')
-        && !name.Contains(':')
+        && !name.Contains('/', StringComparison.Ordinal)
+        && !name.Contains('\\', StringComparison.Ordinal)
+        && !name.Contains(':', StringComparison.Ordinal)
         && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 
     private static bool IsValidWorkshopId(string? workshopId) =>

@@ -99,6 +99,7 @@ public sealed class ModPackExporter
             IReadOnlyList<ModPackOverrideRule>? overrideRules = null,
             IReadOnlyList<string>? loadOrder = null)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var log = new List<string>();
         var groups = _scanner.Discover(installation, log);
         var addonList = _addonListReader.Read(installation.AddonListPath);
@@ -225,6 +226,7 @@ public sealed class ModPackExporter
         IReadOnlyList<ModPackOverrideRule>? overrideRules = null,
         IReadOnlyList<string>? loadOrder = null)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var log = new List<string>();
         var (manifest, payloads, buildLog) = BuildManifest(
             installation, name, mode, selectedStableKeys, titleByKey, overrideRules, loadOrder);

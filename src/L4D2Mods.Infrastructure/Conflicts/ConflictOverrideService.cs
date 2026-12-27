@@ -177,6 +177,7 @@ public sealed class ConflictOverrideService
 
     public static OverrideTier ClassifyTier(string entryPath)
     {
+        ArgumentNullException.ThrowIfNull(entryPath);
         var lower = entryPath.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
         // 分组清单以 | 分隔资源。拒绝可被重新解释为其他路径的条目。
         if (lower.IndexOfAny(['|', ':', '\0']) >= 0
@@ -540,6 +541,7 @@ public sealed class ConflictOverrideService
         IReadOnlyList<OverridePreview> previews,
         bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (previews is null || previews.Count == 0)
         {
             return new OverrideApplyResult { Success = false, Error = "没有需要应用的覆盖预览。" };
@@ -772,6 +774,7 @@ public sealed class ConflictOverrideService
     /// <summary>强制把管理器托管补丁（_00_l4d2mods_override.vpk 与 _01_l4d2mods_vmt_fix.vpk）置顶至 addonlist.txt 首部。</summary>
     public bool PromoteManagedPatchesToTop(GameInstallation installation, out string? error, bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         error = null;
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {

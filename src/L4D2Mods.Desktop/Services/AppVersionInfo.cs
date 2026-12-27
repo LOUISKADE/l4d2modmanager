@@ -20,7 +20,7 @@ public static class AppVersionInfo
         if (!string.IsNullOrWhiteSpace(informationalVersion))
         {
             var raw = informationalVersion.Trim();
-            var plusIdx = raw.IndexOf('+');
+            var plusIdx = raw.IndexOf('+', StringComparison.Ordinal);
             if (plusIdx > 0)
             {
                 raw = raw[..plusIdx].Trim();

@@ -72,6 +72,7 @@ public static class ProfileStateResolver
         string? addonListKey,
         IReadOnlySet<string>? activeStagedWorkshopIds)
     {
+        ArgumentNullException.ThrowIfNull(normalizedStates);
         if (string.IsNullOrWhiteSpace(addonListKey))
         {
             return false;

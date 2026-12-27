@@ -1,3 +1,4 @@
+using System.Globalization;
 using L4D2Mods.Core.Environment;
 using ValveKeyValue;
 
@@ -60,7 +61,7 @@ public sealed class SteamSubscriptionReader
             return Empty(null, "无法确定当前 Steam 账号，拒绝读取其他账号的订阅清单。");
         }
 
-        var accountId32 = (sid64 - SteamId64Base).ToString();
+        var accountId32 = (sid64 - SteamId64Base).ToString(CultureInfo.InvariantCulture);
         var direct = Path.Combine(steamRoot, "userdata", accountId32, "ugc", $"{appId}_subscriptions.vdf");
         if (!File.Exists(direct))
         {
@@ -94,7 +95,7 @@ public sealed class SteamSubscriptionReader
             var flat = string.Equals(document.Name, "subscribedfiles", StringComparison.OrdinalIgnoreCase);
             var apps = root.Children.Where(c => c.Key.Equals("appid", StringComparison.OrdinalIgnoreCase)).ToArray();
             if ((flat || apps.Length > 0) && (apps.Length != 1 ||
-                apps[0].Value?.ToString() != expectedAppId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                apps[0].Value?.ToString(CultureInfo.InvariantCulture) != expectedAppId.ToString(CultureInfo.InvariantCulture)))
                 return Empty(vdfPath, "订阅记录缺少有效的游戏编号或与当前游戏不符。");
             if (requireValidContainer && (flat || isRootList ? nested.Count != 0 : nested.Count != 1))
                 return Empty(vdfPath, "订阅节点缺失或重复，无法确认退订。");
@@ -115,7 +116,7 @@ public sealed class SteamSubscriptionReader
                 if (flat && (child.Key.Equals("appid", StringComparison.OrdinalIgnoreCase) ||
                              child.Key.Equals("time_last_updated", StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (requireValidContainer && !ulong.TryParse(node.ToString(), out _))
+                    if (requireValidContainer && !ulong.TryParse(node.ToString(CultureInfo.InvariantCulture), out _))
                         return Empty(vdfPath, "订阅记录元数据无效。");
                     continue;
                 }
@@ -128,10 +129,10 @@ public sealed class SteamSubscriptionReader
                     return Empty(vdfPath, "订阅条目缺少工坊 ID 或含重复字段，无法确认退订。");
                 var id = node.Children
                     .FirstOrDefault(c => c.Key.Equals("publishedfileid", StringComparison.OrdinalIgnoreCase))
-                    .Value?.ToString()?.Trim();
+                    .Value?.ToString(CultureInfo.InvariantCulture)?.Trim();
 
                 if (requireValidContainer && (string.IsNullOrWhiteSpace(id) || !id.All(char.IsAsciiDigit)
-                    || !ulong.TryParse(id, out var numericId) || numericId == 0 || id != numericId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                    || !ulong.TryParse(id, out var numericId) || numericId == 0 || id != numericId.ToString(CultureInfo.InvariantCulture)))
                     return Empty(vdfPath, "订阅记录缺少有效工坊 ID，无法确认退订。");
                 if (requireValidContainer && id is not null && seen.Contains(id))
                     return Empty(vdfPath, "订阅条目重复，无法确认退订。");
@@ -142,12 +143,14 @@ public sealed class SteamSubscriptionReader
 
                 var tsStr = node.Children
                     .FirstOrDefault(c => c.Key.Equals("time_subscribed", StringComparison.OrdinalIgnoreCase))
-                    .Value?.ToString();
-                long.TryParse(tsStr, out var ts);
+                    .Value?.ToString(CultureInfo.InvariantCulture);
+                if (!long.TryParse(tsStr, NumberStyles.None,
+                        CultureInfo.InvariantCulture, out var ts))
+                    ts = 0;
 
                 var disabled = node.Children
                     .FirstOrDefault(c => c.Key.Equals("disabled_locally", StringComparison.OrdinalIgnoreCase))
-                    .Value?.ToString() == "1";
+                    .Value?.ToString(CultureInfo.InvariantCulture) == "1";
 
                 items.Add(new SubscribedWorkshopItem
                 {
@@ -182,7 +185,7 @@ public sealed class SteamSubscriptionReader
         // 1) 优先用已推断出的 SteamID64 转 32 位 AccountID
         if (account?.IsKnown == true && long.TryParse(account.SteamId64, out var sid64) && sid64 > SteamId64Base)
         {
-            var accountId32 = (sid64 - SteamId64Base).ToString();
+            var accountId32 = (sid64 - SteamId64Base).ToString(CultureInfo.InvariantCulture);
             var direct = Path.Combine(userdataDir, accountId32, "ugc", $"{appId}_subscriptions.vdf");
             return File.Exists(direct) ? direct : null;
         }

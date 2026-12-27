@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
@@ -119,6 +120,7 @@ public sealed class CrashAnalyzer
         IReadOnlyDictionary<string, string>? titleByKey = null,
         ConsoleCheckpoint? consoleCheckpoint = null)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var consoleLogPath = Path.Combine(installation.GameDataRoot, "console.log");
         var tail = File.GetLastWriteTimeUtc(consoleLogPath) >= sessionStartUtc.UtcDateTime
             ? ReadTailLines(consoleLogPath, 200, consoleCheckpoint)
@@ -186,41 +188,41 @@ public sealed class CrashAnalyzer
         if (!includePrivateDetails) return ShareableDiagnosis.From(r).AsText();
         var sb = new StringBuilder(2048);
         sb.AppendLine("================ L4D2 崩溃与运行诊断报告 ================");
-        sb.AppendLine($"报告编号   : {r.ReportId}");
-        sb.AppendLine($"捕获时间   : {r.CapturedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"报告编号   : {r.ReportId}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"捕获时间   : {r.CapturedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"退出状态   : {(r.IsAbnormalExit ? "异常退出 / 崩溃" : "正常退出 / 手动体检")}" +
                       (r.ExitCode.HasValue ? $" (ExitCode=0x{r.ExitCode.Value:X8} / {r.ExitCode.Value})" : string.Empty));
-        sb.AppendLine($"运行时长   : {r.RunDurationSeconds:F0} 秒");
-        sb.AppendLine($"内存峰值   : 物理 {r.PeakWorkingSetMb:F0} MB / 虚拟 {r.PeakVirtualMemoryMb:F0} MB（32位进程上限约 3200 MB）");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"运行时长   : {r.RunDurationSeconds:F0} 秒");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"内存峰值   : 物理 {r.PeakWorkingSetMb:F0} MB / 虚拟 {r.PeakVirtualMemoryMb:F0} MB（32位进程上限约 3200 MB）");
         if (!string.IsNullOrWhiteSpace(r.FaultingModule))
         {
-            sb.AppendLine($"故障模块   : {r.FaultingModule} ({r.FaultingExceptionCode ?? "-"})");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"故障模块   : {r.FaultingModule} ({r.FaultingExceptionCode ?? "-"})");
         }
         if (!string.IsNullOrWhiteSpace(r.LatestMdmpPath))
         {
-            sb.AppendLine($"崩溃转储   : {Path.GetFileName(r.LatestMdmpPath)}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"崩溃转储   : {Path.GetFileName(r.LatestMdmpPath)}");
         }
 
         sb.AppendLine();
-        sb.AppendLine($"【初步结论】 {r.PrimaryCauseTitle}");
-        sb.AppendLine($"【原因分析】 {r.PrimaryCauseExplanation}");
-        sb.AppendLine($"【建议操作】 {r.SuggestedAction}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"【初步结论】 {r.PrimaryCauseTitle}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"【原因分析】 {r.PrimaryCauseExplanation}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"【建议操作】 {r.SuggestedAction}");
 
         if (r.SuspectMods.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine($"【反查到的嫌疑 MOD ({r.SuspectMods.Count} 个)】");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"【反查到的嫌疑 MOD ({r.SuspectMods.Count} 个)】");
             foreach (var s in r.SuspectMods)
             {
-                sb.AppendLine($"  - {s.DisplayName} [{s.StableKey}]");
-                sb.AppendLine($"    证据：{s.Reason}（涉及：{string.Join(", ", s.MatchedPaths.Take(3))}）");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  - {s.DisplayName} [{s.StableKey}]");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"    证据：{s.Reason}（涉及：{string.Join(", ", s.MatchedPaths.Take(3))}）");
             }
         }
 
         if (r.KeyErrorLines.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine($"【console.log 关键报错行 (最近 {Math.Min(25, r.KeyErrorLines.Count)} 条)】");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"【console.log 关键报错行 (最近 {Math.Min(25, r.KeyErrorLines.Count)} 条)】");
             foreach (var line in r.KeyErrorLines.TakeLast(25))
             {
                 sb.AppendLine("  " + line);
@@ -228,14 +230,14 @@ public sealed class CrashAnalyzer
         }
 
         sb.AppendLine();
-        sb.AppendLine($"【本次启用的 MOD 共 {r.EnabledModNames.Count} 项】");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"【本次启用的 MOD 共 {r.EnabledModNames.Count} 项】");
         foreach (var name in r.EnabledModNames.Take(40))
         {
             sb.AppendLine("  • " + name);
         }
         if (r.EnabledModNames.Count > 40)
         {
-            sb.AppendLine($"  … 其余 {r.EnabledModNames.Count - 40} 项见压缩包内 03-enabled-mods.txt");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  … 其余 {r.EnabledModNames.Count - 40} 项见压缩包内 03-enabled-mods.txt");
         }
 
         return sb.ToString();
@@ -244,6 +246,7 @@ public sealed class CrashAnalyzer
     /// <summary>仅显式选择完整模式时写出本机路径、MOD 名称及原始日志。</summary>
     public void ExportReportZip(CrashDiagnosisReport report, string outputZipPath, bool includePrivateDetails = false)
     {
+        ArgumentNullException.ThrowIfNull(report);
         if (!string.Equals(Path.GetExtension(outputZipPath), ".zip", StringComparison.OrdinalIgnoreCase))
             throw new IOException("诊断文件只能另存为 ZIP。");
         var dir = Path.GetDirectoryName(Path.GetFullPath(outputZipPath));
@@ -389,7 +392,7 @@ public sealed class CrashAnalyzer
         {
             return (
                 $"游戏异常退出（{(faultModule ?? $"代码 0x{exitCode ?? 0:X8}")}）",
-                $"检测到游戏非正常退出（退出码 {exitCode?.ToString() ?? "未知"}，故障模块 {faultModule ?? "未记录"}，异常 {faultException ?? "-"}）。",
+                $"检测到游戏非正常退出（退出码 {exitCode?.ToString(CultureInfo.InvariantCulture) ?? "未知"}，故障模块 {faultModule ?? "未记录"}，异常 {faultException ?? "-"}）。",
                 suspects.Count > 0
                     ? $"日志尾部指向嫌疑 MOD「{suspects[0].DisplayName}」，建议先停用它并导出一份报错压缩包留档。"
                     : "建议导出报错压缩包，并在下次启动时保持「诊断模式启动」勾选，以便捕获更详细的 console.log。"
@@ -597,7 +600,7 @@ public sealed class CrashAnalyzer
     {
         try
         {
-            var sinceIso = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z");
+            var sinceIso = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z", CultureInfo.InvariantCulture);
             var psi = new ProcessStartInfo("wevtutil.exe")
             {
                 UseShellExecute = false,

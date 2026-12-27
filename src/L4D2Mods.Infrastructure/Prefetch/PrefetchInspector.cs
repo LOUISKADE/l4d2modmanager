@@ -63,6 +63,8 @@ public sealed class PrefetchInspector
 
     public LocalItemState Inspect(GameInstallation installation, string workshopId)
     {
+        ArgumentNullException.ThrowIfNull(installation);
+        ArgumentNullException.ThrowIfNull(workshopId);
         var notes = new List<string>();
         var normalized = workshopId.Trim();
 

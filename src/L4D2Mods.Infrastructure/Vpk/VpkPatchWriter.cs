@@ -26,6 +26,7 @@ public static class VpkPatchWriter
 
     public static void WriteVpk1(string outputPath, IReadOnlyDictionary<string, byte[]> files)
     {
+        ArgumentNullException.ThrowIfNull(files);
         if (files.Count == 0)
         {
             throw new InvalidOperationException("无法写入空 VPK 补丁。");
@@ -163,6 +164,7 @@ public static class VpkPatchWriter
         IReadOnlyList<VpkStreamingSource> sources,
         CancellationToken cancellationToken = default, bool overwrite = true)
     {
+        ArgumentNullException.ThrowIfNull(sources);
         if (sources.Count == 0)
         {
             throw new InvalidOperationException("无法写入空 VPK 文件。");

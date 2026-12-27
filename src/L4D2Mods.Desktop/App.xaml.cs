@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -119,12 +120,12 @@ public partial class App : System.Windows.Application
 
             var sb = new StringBuilder(1024);
             sb.AppendLine("============================================================");
-            sb.AppendLine($"TimestampUtc : {DateTimeOffset.UtcNow:O}");
-            sb.AppendLine($"TimestampLoc : {DateTimeOffset.Now:O}");
-            sb.AppendLine($"AppVersion   : {version}");
-            sb.AppendLine($"Language     : {language}");
-            sb.AppendLine($"ThemeSlot    : {themeSlot}");
-            sb.AppendLine($"BgSlotKeys   : {bgOverlayKeys}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"TimestampUtc : {DateTimeOffset.UtcNow:O}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"TimestampLoc : {DateTimeOffset.Now:O}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"AppVersion   : {version}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Language     : {language}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"ThemeSlot    : {themeSlot}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"BgSlotKeys   : {bgOverlayKeys}");
             sb.AppendLine("Exception    :");
             sb.AppendLine(exception.ToString());
             sb.AppendLine();

@@ -44,6 +44,7 @@ public sealed record ModGroup
 
     public static string ComputeStatFingerprint(ModGroup group)
     {
+        ArgumentNullException.ThrowIfNull(group);
         var sb = new StringBuilder(256);
         sb.Append(group.Key.ToLowerInvariant()).Append('\n');
 
@@ -98,7 +99,7 @@ public sealed record ModDiscoveryResult
 /// </summary>
 public sealed class ModScanner
 {
-    private static readonly Regex VolumeRegex = new(@"^(?<base>.+)_(?<seq>\d{3})$", RegexOptions.Compiled);
+    private static readonly Regex VolumeRegex = new(@"^(?<base>.+)_(?<seq>[0-9]{3})$", RegexOptions.Compiled);
     private static readonly Regex DirRegex = new(@"^(?<base>.+)_dir$", RegexOptions.Compiled);
     private static readonly Regex WorkshopIdRegex = new(@"^\d+$", RegexOptions.Compiled);
 
@@ -116,6 +117,7 @@ public sealed class ModScanner
     /// <summary>全量扫描：全部分组都解析。保留给测试与一次性诊断。</summary>
     public ModScanResult Scan(GameInstallation installation, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var startedUtc = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
         var diagnostics = new List<string>();
@@ -177,6 +179,7 @@ public sealed class ModScanner
     /// </summary>
     public ModDiscoveryResult DiscoverDetailed(GameInstallation installation, List<string>? diagnostics = null)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var groups = new List<ModGroup>();
         var localRootExists = Directory.Exists(installation.AddonsRoot);
         var workshopRootExists = Directory.Exists(installation.WorkshopAddonsRoot);
@@ -229,6 +232,9 @@ public sealed class ModScanner
         List<string>? diagnostics,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(addonList);
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(installation);
         cancellationToken.ThrowIfCancellationRequested();
         var members = new List<ModMember>();
         ModPackageShape shape;
@@ -355,7 +361,7 @@ public sealed class ModScanner
             if (volMatch.Success)
             {
                 var group = groups.GetOrAdd(volMatch.Groups["base"].Value);
-                group.Volumes.Add((int.Parse(volMatch.Groups["seq"].Value), file));
+                group.Volumes.Add((int.Parse(volMatch.Groups["seq"].Value, System.Globalization.CultureInfo.InvariantCulture), file));
                 continue;
             }
 

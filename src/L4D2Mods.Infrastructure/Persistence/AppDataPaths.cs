@@ -205,7 +205,7 @@ public static class AppDataPaths
                     var backupDir = Path.Combine(dir, "backups");
                     Directory.CreateDirectory(backupDir);
                     var baseName = Path.GetFileName(fullTarget);
-                    var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+                    var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
                     var rolled = Path.Combine(backupDir, $"{baseName}.{stamp}.bak");
                     File.Copy(fullTarget, rolled, overwrite: true);
 

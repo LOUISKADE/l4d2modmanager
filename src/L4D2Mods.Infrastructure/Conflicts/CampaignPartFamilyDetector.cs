@@ -69,6 +69,7 @@ public sealed class CampaignPartFamilyMap
         out string? familyLabel,
         out bool isManualFamily)
     {
+        ArgumentNullException.ThrowIfNull(providerStableKeys);
         familyLabel = null;
         isManualFamily = false;
         string? firstFamily = null;
@@ -111,6 +112,7 @@ public sealed class CampaignPartFamilyMap
     /// <summary>判断一组提供者是否已命中自动归组规则（供 UI 取消手动标记时给出诚实提示）。</summary>
     public bool AreAllAutoGrouped(IEnumerable<string> providerStableKeys)
     {
+        ArgumentNullException.ThrowIfNull(providerStableKeys);
         string? firstAuto = null;
         var count = 0;
         foreach (var key in providerStableKeys)
@@ -194,7 +196,7 @@ public static class CampaignPartFamilyDetector
         }
 
         var norm = WhitespaceAndPunctRegex.Replace(working, " ").Trim().ToLowerInvariant();
-        var compactLen = norm.Replace(" ", string.Empty).Length;
+        var compactLen = norm.Replace(" ", string.Empty, StringComparison.Ordinal).Length;
         if (compactLen < 3)
         {
             return false;

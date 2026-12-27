@@ -132,8 +132,8 @@ public sealed class AddonListReader
 
         var (text, encodingName, decodeProblem) = Decode(raw);
         var newlineStyle = text.Contains("\r\n", StringComparison.Ordinal)
-            ? (text.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\n') ? "MIXED" : "CRLF")
-            : (text.Contains('\n') ? "LF" : "NONE");
+            ? (text.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\n', StringComparison.Ordinal) ? "MIXED" : "CRLF")
+            : (text.Contains('\n', StringComparison.Ordinal) ? "LF" : "NONE");
 
         var entries = new List<AddonListEntry>();
         var duplicates = new List<string>();
@@ -165,7 +165,7 @@ public sealed class AddonListReader
                 continue;
             }
 
-            var key = match.Groups["key"].Value.Replace("\\\\", "\\");
+            var key = match.Groups["key"].Value.Replace("\\\\", "\\", StringComparison.Ordinal);
             var rawValue = match.Groups["value"].Value.Trim();
             if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl)
                 || rawValue is not ("0" or "1") || withoutComment.AsSpan(match.Index + match.Length).Trim().Length != 0)

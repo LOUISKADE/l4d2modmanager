@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
@@ -93,14 +94,14 @@ public sealed class SteamLocator
                 // 新格式：数字键 -> { "path" "..." }
                 if (node.ValueType == ValveKeyValue.KVValueType.String)
                 {
-                    AddLibrary(result, node.ToString(), "legacy");
+                    AddLibrary(result, node.ToString(CultureInfo.InvariantCulture), "legacy");
                     continue;
                 }
 
                 var pathNode = node.Children.FirstOrDefault(c => c.Key.Equals("path", StringComparison.OrdinalIgnoreCase)).Value;
                 if (pathNode is not null)
                 {
-                    AddLibrary(result, pathNode.ToString(), child.Key);
+                    AddLibrary(result, pathNode.ToString(CultureInfo.InvariantCulture), child.Key);
                 }
             }
         }
@@ -139,7 +140,7 @@ public sealed class SteamLocator
 
             string? Get(string name) => state.Children
                 .FirstOrDefault(c => c.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
-                .Value?.ToString();
+                .Value?.ToString(CultureInfo.InvariantCulture);
 
             var appId = Get("appid");
             if (appId is not null && appId != "550")
@@ -202,7 +203,7 @@ public sealed class SteamLocator
         // 折叠重复分隔符，但保留 UNC 前缀（\\server\share）。
         if (!trimmed.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            trimmed = trimmed.Replace(@"\\", @"\");
+            trimmed = trimmed.Replace(@"\\", @"\", StringComparison.Ordinal);
         }
 
         return Path.TrimEndingDirectorySeparator(trimmed.Replace('/', '\\'));

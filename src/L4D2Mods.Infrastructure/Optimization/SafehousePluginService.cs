@@ -87,6 +87,7 @@ public sealed class SafehousePluginService
 
     public bool IsVmtFixInstalled(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var patchPath = Path.Combine(installation.AddonsRoot, VmtFixPatchFileName);
         if (!File.Exists(patchPath)) return false;
         var doc = new AddonListReader().Read(installation.AddonListPath);
@@ -95,6 +96,7 @@ public sealed class SafehousePluginService
 
     public IReadOnlyList<BrokenVmtEntry> ScanBrokenModelVmts(IReadOnlyList<string> vpkPaths)
     {
+        ArgumentNullException.ThrowIfNull(vpkPaths);
         var found = new Dictionary<string, BrokenVmtEntry>(StringComparer.OrdinalIgnoreCase);
         // 记录高优先级 VPK 已声明的 VMT 路径（无论好坏），避免低优先级坏材质反盖高优先级正常材质
         var resolvedHighestPriorityPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -199,6 +201,7 @@ public sealed class SafehousePluginService
         IReadOnlyList<string> enabledVpkPaths,
         bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再插上修复 MOD。" };
@@ -357,6 +360,7 @@ public sealed class SafehousePluginService
 
     public PluginOperationResult RemoveVmtFixMod(GameInstallation installation, bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除修复 MOD。" };
@@ -405,6 +409,7 @@ public sealed class SafehousePluginService
 
     public CoopFastJoinState GetCoopFastJoinState(GameInstallation installation)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         var autoexec = Path.Combine(installation.GameDataRoot, "cfg", "autoexec.cfg");
         var listen = Path.Combine(installation.GameDataRoot, "cfg", "listenserver.cfg");
         var hasAuto = HasMarkerBlock(autoexec);
@@ -419,6 +424,7 @@ public sealed class SafehousePluginService
 
     public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再修改联机配置插件。" };
@@ -443,6 +449,7 @@ public sealed class SafehousePluginService
 
     public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除联机配置插件。" };
@@ -698,7 +705,7 @@ public sealed class SafehousePluginService
             // 标记和新增命令均为 ASCII。无 BOM 时使用单字节映射，原样保留 UTF-8、GBK 等字节。
             : Encoding.Latin1;
         var text = encoding.GetString(bytes[encoding.Preamble.Length..]);
-        if (text.Contains('\0')) throw new InvalidDataException("CFG 含空字符，无法确认编码。");
+        if (text.Contains('\0', StringComparison.Ordinal)) throw new InvalidDataException("CFG 含空字符，无法确认编码。");
         return (text, encoding);
     }
 

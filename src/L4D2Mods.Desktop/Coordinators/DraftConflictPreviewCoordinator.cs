@@ -449,6 +449,7 @@ public sealed class DraftConflictPreviewCoordinator
 
     public static (string Message, string Severity) FormatPreviewCompletionToast(ConflictReport report)
     {
+        ArgumentNullException.ThrowIfNull(report);
         var skipped = report.SkippedMods;
         var differing = report.DifferingCount;
         var ms = report.Elapsed.TotalMilliseconds;

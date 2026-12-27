@@ -120,7 +120,7 @@ public sealed class DiscoveryTrial
             var initial = _logReader.Scan(logPath, appId, cancellationToken: externalToken);
             startCount = initial.LastKnownItemCount;
             logOffset = new FileInfo(logPath).Length;
-            diagnostics.Add($"L1 起点：偏移 {logOffset} 字节，Steam 记录的订阅条目数 {startCount?.ToString() ?? "(未知)"}");
+            diagnostics.Add($"L1 起点：偏移 {logOffset} 字节，Steam 记录的订阅条目数 {startCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "(未知)"}");
         }
         else
         {

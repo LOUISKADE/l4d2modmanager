@@ -445,6 +445,7 @@ public sealed class SteamWorkshopUnsubscriber
         bool requireGameStopped = true,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (!ulong.TryParse(workshopIdText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var workshopId) || workshopId == 0)
         {
             return Fail("无效的创意工坊 ID。");

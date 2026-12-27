@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.Versioning;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Steam;
@@ -148,7 +149,7 @@ public sealed class GameProbe
             GameDataRoot = gameDataRoot,
             InstallDirectoryName = manifest.InstallDir,
             BuildId = manifest.BuildId,
-            ManifestValid = manifest.AppId is null || manifest.AppId == AppId.ToString(),
+            ManifestValid = manifest.AppId is null || manifest.AppId == AppId.ToString(CultureInfo.InvariantCulture),
             LastOwner = manifest.LastOwner,
             WriteCapability = capability,
             WriteProblem = problem,
@@ -291,10 +292,10 @@ public sealed class GameProbe
                         continue;
                     }
 
-                    var autoLogin = userNode.Children.FirstOrDefault(c => c.Key.Equals("AutoLogin", StringComparison.OrdinalIgnoreCase)).Value?.ToString() == "1";
-                    var mostRecent = userNode.Children.FirstOrDefault(c => c.Key.Equals("MostRecent", StringComparison.OrdinalIgnoreCase)).Value?.ToString() == "1";
+                    var autoLogin = userNode.Children.FirstOrDefault(c => c.Key.Equals("AutoLogin", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture) == "1";
+                    var mostRecent = userNode.Children.FirstOrDefault(c => c.Key.Equals("MostRecent", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture) == "1";
                     var preferredFlag = mostRecent || autoLogin;
-                    var timestampText = userNode.Children.FirstOrDefault(c => c.Key.Equals("timestamp", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
+                    var timestampText = userNode.Children.FirstOrDefault(c => c.Key.Equals("timestamp", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture);
                     var timestamp = long.TryParse(timestampText, out var ts) ? ts : 0;
 
                     candidates.Add($"{MaskSteamId(user.Key)}(recent={mostRecent}, auto={autoLogin}, ts={timestamp})");

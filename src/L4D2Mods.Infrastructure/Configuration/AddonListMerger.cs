@@ -77,6 +77,8 @@ public sealed class AddonListMerger
         AddonListDocument current,
         IReadOnlyDictionary<string, bool> desired)
     {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(desired);
         var decisions = new List<MergeDecision>(desired.Count);
         var effective = new Dictionary<string, bool>(StringComparer.Ordinal);
 

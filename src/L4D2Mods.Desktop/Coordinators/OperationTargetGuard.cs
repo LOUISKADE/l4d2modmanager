@@ -224,6 +224,7 @@ public sealed class OperationTargetGuard
         WriteCapability capability,
         string? problem)
     {
+        ArgumentNullException.ThrowIfNull(installation);
         if (CurrentInstallation is null || !PathsEqual(CurrentInstallation.InstallRoot, installation.InstallRoot))
         {
             return;
