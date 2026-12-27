@@ -157,6 +157,43 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Import_reports_only_the_rules_committed_after_shared_dependency_filtering()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateConflictingSharedDependencyMods();
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                var a = MakeWorkshopItem("8200001", "Atlas A", env.ModAVpkPath);
+                var b = MakeWorkshopItem("8200002", "Atlas B", env.ModBVpkPath);
+                var manifest = new ModPackManifest
+                {
+                    SchemaVersion = 2, PackId = "v2-partial", Name = "Partial",
+                    Items = new[] { a, b },
+                    OverrideRules = new[]
+                    {
+                        new ModPackOverrideRule { ConflictPaths = new[] { "materials/atlas_a.vmt" }, WinnerKey = "workshop:8200001" },
+                        new ModPackOverrideRule { ConflictPaths = new[] { "materials/atlas_b.vmt" }, WinnerKey = "workshop:8200002" },
+                        new ModPackOverrideRule { ConflictPaths = new[] { "materials/independent.vtf" }, WinnerKey = "workshop:8200001" },
+                    },
+                };
+                var result = vm.ApplyImportedV2OrderAndOverrides(env.Installation, manifest, false, false);
+                Assert.Empty(result.Errors);
+                Assert.NotEmpty(result.Warnings);
+                Assert.Equal(1, result.AppliedOverrideRuleCount);
+                Assert.Equal(2, result.SkippedOverrideRuleCount);
+                using var patch = Package.Open(Path.Combine(env.Installation.AddonsRoot,
+                    ConflictOverrideService.PatchFileName), StringComparison.OrdinalIgnoreCase);
+                Assert.NotNull(patch.FindEntry("materials/independent.vtf"));
+                Assert.Null(patch.FindEntry("materials/shared_atlas.vtf"));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void R06_v2_override_failure_is_not_swallowed_and_surfaces_error_toast_and_diagnostic_log()
     {
         RunOnStaAndWait(async () =>
@@ -435,6 +472,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 ["materials/atlas_a.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
                 ["materials/atlas_b.vmt"] = Encoding.UTF8.GetBytes("VertexLitGeneric\n{\n\t\"$basetexture\" \"shared_atlas\"\n}\n"),
                 ["materials/shared_atlas.vtf"] = Encoding.UTF8.GetBytes("ATLAS-FROM-A"),
+                ["materials/independent.vtf"] = Encoding.UTF8.GetBytes("INDEPENDENT"),
             });
             VpkPatchWriter.WriteVpk1(modB, new Dictionary<string, byte[]>
             {
@@ -1380,4 +1418,48 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             finally { vm.ShutdownOnExit(); }
         });
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PatchGuard_a_new_import_or_another_writer_invalidates_the_old_undo(bool viaImport) =>
+        WithPatchScenario(async (env, _) =>
+        {
+            var vm = env.ViewModel;
+            await vm.RequestOverridePatchForAsync(PatchConflict(vm), PatchSource(vm).StableKey);
+            var undo = Assert.IsAssignableFrom<CommunityToolkit.Mvvm.Input.IAsyncRelayCommand>(vm.LatestPatchReceipt?.UndoRuleCommand);
+            var manifest = new ModPackManifest
+            {
+                SchemaVersion = 2, PackId = "replacement", Name = "Replacement",
+                Items = new[] { MakeWorkshopItem("8100001", "Mod A", env.ModAVpkPath),
+                    MakeWorkshopItem("8100002", "Mod B", env.ModBVpkPath) },
+                OverrideRules = new[]
+                {
+                    new ModPackOverrideRule { WinnerKey = "workshop:8100001", ConflictPaths = new[] { "materials/weapons/skin.vmt" } },
+                    new ModPackOverrideRule { WinnerKey = "workshop:8100002", ConflictPaths = new[] { "materials/weapons/skin.vmt" } },
+                },
+            };
+            if (viaImport)
+            {
+                var path = Path.Combine(env.RootDir, "mixed.l4d2mods.json");
+                File.WriteAllText(path, JsonSerializer.Serialize(manifest, ManifestJson), new UTF8Encoding(false));
+                await vm.LoadPackForImportAsync(path);
+                Assert.True(vm.CanCommitImport);
+                await vm.CommitLoadedPackCommand.ExecuteAsync(null);
+                Assert.Null(vm.LatestPatchReceipt);
+                Assert.True(vm.LastImportReceipt!.RequiresAttention);
+                Assert.Equal(1, vm.LastImportReceipt.RulesApplied);
+            }
+            else
+            {
+                var outcome = vm.ApplyImportedV2OrderAndOverrides(env.Installation, manifest, false, false);
+                Assert.Equal(1, outcome.AppliedOverrideRuleCount);
+                Assert.Equal(1, outcome.SkippedOverrideRuleCount);
+                Assert.True(outcome.HasProblems);
+                Assert.NotEmpty(outcome.Warnings);
+            }
+            var expected = File.ReadAllBytes(PatchFile(env));
+            await undo.ExecuteAsync(null);
+            Assert.Equal(expected, File.ReadAllBytes(PatchFile(env)));
+        });
 }

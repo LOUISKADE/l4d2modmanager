@@ -187,6 +187,51 @@ public sealed partial class MainViewModel
     partial void OnPendingOverridePreviewChanged(OverridePreview? value)
     {
         OnPropertyChanged(nameof(OverrideRiskTone));
+        OnPropertyChanged(nameof(LocalizedOverridePreview));
+    }
+
+    // Keep the original review object for validation. Only the view consumes this copy.
+    public OverridePreview? LocalizedOverridePreview =>
+        PendingOverridePreview is { } preview ? DescribeOverride(preview) : null;
+
+    internal static OverridePreview DescribeOverride(OverridePreview preview)
+    {
+        if (!preview.Allowed)
+        {
+            if (!Loc.IsEnglish) return preview;
+            var blocked = preview.Tier == OverrideTier.BlockedLogic;
+            return preview with
+            {
+                RiskBadgeText = blocked ? "Protected resource" : "Preview unavailable",
+                FinalEffectHeadline = blocked ? "Choose one provider for this resource."
+                    : $"Could not read all files in {preview.WinnerDisplayName}.",
+                CoveredDetail = preview.ConflictPath,
+                RiskWarning = blocked
+                    ? "Replacing map logic or scripts can break events and multiplayer sessions. Keep one mod and disable the others."
+                    : "Check for unfinished downloads or damaged files, then refresh the library and preview again.",
+            };
+        }
+        var model = preview.Tier == OverrideTier.ModelCaution;
+        var name = preview.WinnerDisplayName;
+        var others = string.Join(Loc.Pick("、", ", "), preview.LoserDisplayNames);
+        var count = preview.FilesToBundle.Count;
+        return preview with
+        {
+            RiskBadgeText = model ? Loc.Pick("中风险 · 模型替换", "Model · moderate risk")
+                : Loc.Pick("低风险 · 外观或音效", "Cosmetic · low risk"),
+            FinalEffectHeadline = Loc.Pick($"优先使用「{name}」的资源，保留其他 MOD。",
+                $"Use files from {name} and keep the other mods enabled."),
+            CoveredDetail = Loc.Pick($"补丁包含 {count} 个文件。", count == 1 ? "The patch includes one file." : $"The patch includes {count} files.") +
+                (others.Length == 0 ? "" : Loc.Pick($"以下 MOD 的同名资源会被覆盖，其余内容保留。\n{others}",
+                    $" Only matching resources from these mods will be replaced.\n{others}")),
+            RiskWarning = (model
+                ? Loc.Pick("不同骨骼可能导致动作错位或贴图缺失。启用一致性检查的服务器可能拒绝连接。",
+                    "Different skeletons may cause broken animations or missing textures. Servers enforcing consistency may reject the model.")
+                : Loc.Pick("新贴图可能遮住地图中的提示文字。",
+                    "New textures can hide clues or instructions in maps.")) +
+                Loc.Pick("原 MOD 文件不变，可清除覆盖补丁还原。",
+                    " Remove the patch to restore the original resources. The source files stay intact."),
+        };
     }
 
     partial void OnIsOverrideConfirmOpenChanged(bool value) => OnPropertyChanged(nameof(IsAnyModalOpen));

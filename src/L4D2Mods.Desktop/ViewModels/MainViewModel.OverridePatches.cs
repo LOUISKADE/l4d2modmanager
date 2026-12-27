@@ -1,147 +1,194 @@
-using System.IO;
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Desktop.Coordinators;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Conflicts;
-using L4D2Mods.Infrastructure.Profiles;
+using L4D2Mods.Infrastructure.Configuration;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
-    /// <summary>
-    /// 弹出强注意力确认窗（旧 v2 入口，仍保持签名与行为完全兼容）。
-    /// </summary>
-    [RelayCommand]
-    private void RequestOverridePatch(string? winnerStableKey)
+    // 同一个窗口只允许一项补丁操作（含确认对话框）。不排队，避免旧点击在重新扫描后写入。
+    private async Task RunPatchOperationAsync(string action, Func<GameInstallation, Task> execute)
     {
-        if (SelectedConflict is null || string.IsNullOrWhiteSpace(winnerStableKey)) return;
-
-        var guard = _targetGuard.ValidateGameMutation("生成覆盖补丁预览");
-        if (!guard.Allowed || guard.Installation is null)
-        {
-            ShowToast(guard.Reason ?? "当前目录状态不允许生成覆盖补丁预览。", "warning");
-            return;
-        }
-
-        var winnerMod = _allMods.FirstOrDefault(m => m.StableKey == winnerStableKey);
-        if (winnerMod is null || string.IsNullOrWhiteSpace(winnerMod.PrimaryPath))
-        {
-            ShowToast("无法定位胜出 MOD 的 VPK 文件。", "error");
-            return;
-        }
-
-        var pathCheck = OperationTargetGuard.ValidateModPathForInstallation(guard.Installation, winnerMod.PrimaryPath, winnerMod.DisplayName);
-        if (!pathCheck.Allowed)
-        {
-            ShowToast(pathCheck.Reason ?? "胜出 MOD 路径不属于当前游戏目录。", "error");
-            return;
-        }
-
-        var losers = SelectedConflict.Providers
-            .Where(p => !string.Equals(p.StableKey, winnerStableKey, StringComparison.Ordinal))
-            .Select(p => p.DisplayName)
-            .ToList();
-
-        PendingOverridePreview = _overrideService.BuildGroupPreview(
-            SelectedConflict.EntryPaths,
-            winnerMod.StableKey,
-            winnerMod.PrimaryPath,
-            winnerMod.DisplayName,
-            losers);
-        _targetGuard.RecordPendingOverride(guard.Installation);
-        IsOverrideConfirmOpen = true;
-    }
-
-    /// <summary>
-    /// v3.0 混搭矩阵显式目标补丁入口（§6.7）：
-    /// - <see cref="OverrideTier.SafeCosmetic"/>：免弹窗立即串行写入并展示 <see cref="LatestPatchReceipt"/>；
-    /// - <see cref="OverrideTier.ModelCaution"/>：走应用内精简确认框（默认焦点=确认），确认后写入；
-    /// - <see cref="OverrideTier.BlockedLogic"/>：直接拦截并给出原因。
-    /// </summary>
-    public async Task RequestOverridePatchForAsync(ConflictItemViewModel? conflict, string? winnerStableKey)
-    {
-        if (conflict is null || string.IsNullOrWhiteSpace(winnerStableKey)) return;
-
         if (IsGameRunning)
         {
-            ShowToast("L4D2 正在运行，补丁写入已锁定；请退出游戏后再调整混搭。", "warning");
+            ShowToast(Loc.Pick("游戏正在运行，请退出后再修改补丁。", "Exit the game before changing patches."), "warning");
             return;
         }
 
-        var guard = _targetGuard.ValidateGameMutation("生成覆盖补丁");
-        if (!guard.Allowed || guard.Installation is null)
+        if (IsBusy || IsOverrideConfirmOpen || !_overrideApplyGate.Wait(0))
         {
-            ShowToast(guard.Reason ?? "当前目录状态不允许生成覆盖补丁。", "warning");
+            ShowToast(Loc.Pick("请先完成当前操作，再修改补丁。", "Finish the current operation before changing patches."), "warning");
             return;
         }
 
-        var winnerMod = _allMods.FirstOrDefault(m => m.StableKey == winnerStableKey);
-        if (winnerMod is null || string.IsNullOrWhiteSpace(winnerMod.PrimaryPath))
+        try
         {
-            ShowToast("无法定位胜出 MOD 的 VPK 文件。", "error");
-            return;
-        }
-
-        // §6.7：已标为待停用的 MOD 不允许选为新的补丁胜出方
-        if (!winnerMod.DraftEnabled)
-        {
-            ShowToast($"「{winnerMod.DisplayName}」当前处于待停用状态，请先恢复启用再选为胜出方。", "warning");
-            return;
-        }
-
-        var pathCheck = OperationTargetGuard.ValidateModPathForInstallation(guard.Installation, winnerMod.PrimaryPath, winnerMod.DisplayName);
-        if (!pathCheck.Allowed)
-        {
-            ShowToast(pathCheck.Reason ?? "胜出 MOD 路径不属于当前游戏目录。", "error");
-            return;
-        }
-
-        var losers = conflict.Providers
-            .Where(p => !string.Equals(p.StableKey, winnerStableKey, StringComparison.Ordinal))
-            .Select(p => p.DisplayName)
-            .ToList();
-
-        var preview = _overrideService.BuildGroupPreview(
-            conflict.EntryPaths,
-            winnerMod.StableKey,
-            winnerMod.PrimaryPath,
-            winnerMod.DisplayName,
-            losers);
-
-        if (!preview.Allowed || preview.Tier == OverrideTier.BlockedLogic)
-        {
-            ShowToast(preview.BlockReason ?? "逻辑/地图文件禁止强行混盖，请改用「只留这个」。", "warning");
-            return;
-        }
-
-        if (preview.Tier == OverrideTier.ModelCaution)
-        {
-            var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+            var guard = _targetGuard.ValidateGameMutation(action);
+            if (!guard.Allowed || guard.Installation is null)
             {
-                Title = $"确认优先「{preview.WinnerDisplayName}」的 {conflict.CategoryLabel}",
-                Message = preview.FinalEffectHeadline,
-                DetailText = $"{preview.RiskWarning}\n将打包 {preview.FilesToBundle.Count} 个关联模型文件至 {ConflictOverrideService.PatchFileName}（不修改任何原 MOD）。",
-                PrimaryButtonText = "生成覆盖补丁",
-                CancelButtonText = "取消",
-                Tone = Tone.Pending,
-                IsDestructive = false,
-                DefaultFocus = ConfirmDefaultFocus.Primary,
-            });
-            if (confirm != ConfirmResult.Primary)
-            {
+                ShowToast(guard.Reason ?? Loc.Pick("当前无法修改补丁。", "Cannot update the patch right now."), "warning");
                 return;
             }
+            await execute(guard.Installation);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Loc.Pick($"{action}失败：{ex.Message}", $"Could not update the patch: {ex.Message}"), "error");
+        }
+        finally
+        {
+            _overrideApplyGate.Release();
+        }
+    }
+
+    // 混搭行和即时回执会在重新扫描结束前创建。显式通知 WPF，否则按钮会停留在创建时的禁用状态。
+    partial void OnIsBusyChanged(bool oldValue, bool newValue)
+    {
+        (LatestPatchReceipt?.UndoRuleCommand as IRelayCommand)?.NotifyCanExecuteChanged();
+        ConflictSubjectViewModel[] subjects;
+        lock (_conflictUiSyncGate) subjects = ConflictSubjects.ToArray();
+        foreach (var subject in subjects)
+        {
+            foreach (var row in subject.Rows)
+                (row.UndoRuleCommand as IRelayCommand)?.NotifyCanExecuteChanged();
+        }
+    }
+
+    partial void OnIsGameRunningChanged(bool oldValue, bool newValue) =>
+        (LatestPatchReceipt?.UndoRuleCommand as IRelayCommand)?.NotifyCanExecuteChanged();
+
+    private sealed record PatchContext(GameInstallation Installation, AddonListDocument? Baseline, string DraftDigest);
+    private sealed record PatchRequest(string[] Paths, string Key, string Path, string Name, string[] Losers)
+    {
+        public OverridePreview Build(ConflictOverrideService service) =>
+            service.BuildGroupPreview(Paths, Key, Path, Name, Losers);
+    }
+
+    private (PatchContext Context, ConflictItemViewModel Conflict, OverridePreview Preview)? _pendingPatch;
+
+    private PatchContext CapturePatchContext(GameInstallation installation) =>
+        new(installation, _baselineDocument, _lastObservedDraftDigest);
+
+    private bool IsCurrentPatchContext(PatchContext context)
+    {
+        if (IsGameRunning || IsBusy ||
+            !ReferenceEquals(_installation, context.Installation) ||
+            !ReferenceEquals(_baselineDocument, context.Baseline) ||
+            _lastObservedDraftDigest != context.DraftDigest ||
+            !_targetGuard.ValidateGameMutation("更新补丁", scopedArtifactInstallRoot: context.Installation.InstallRoot).Allowed)
+        {
+            WarnStalePatch();
+            return false;
+        }
+        return true;
+    }
+
+    private void WarnStalePatch() => ShowToast(Loc.Pick(
+        "游戏状态、草稿或冲突列表已变化。请检查当前选择后重试。",
+        "The game, draft or conflict list changed. Review the current selection and try again."), "warning");
+
+    private bool IsAvailableWinner(GameInstallation installation, ConflictItemViewModel conflict, string key,
+        [NotNullWhen(true)] out ModItemViewModel? winner, string? expectedPath = null)
+    {
+        winner = _allMods.FirstOrDefault(m => m.StableKey == key);
+        bool current;
+        lock (_conflictUiSyncGate) current = _allConflicts.Contains(conflict);
+        if (!current || winner is null || !conflict.Providers.Any(p => p.StableKey == key) ||
+            (expectedPath is not null && !OperationTargetGuard.PathsEqual(expectedPath, winner.PrimaryPath)))
+        {
+            WarnStalePatch();
+            return false;
         }
 
-        var subjectTitle = ConflictSubjectKey.Resolve(conflict).DisplayName;
-        await ApplyOverridePreviewInternalAsync(
-            guard.Installation,
-            preview,
-            subjectTitle,
-            conflict.CategoryLabel,
-            requireGameStopped: true);
+        if (!winner.DraftEnabled)
+        {
+            ShowToast(Loc.Pick($"「{winner.DisplayName}」已在草稿中停用，请先启用再生成补丁。",
+                $"Enable {winner.DisplayName} in your draft before creating a patch."), "warning");
+            return false;
+        }
+
+        var check = OperationTargetGuard.ValidateModPathForInstallation(installation, winner.PrimaryPath, winner.DisplayName);
+        if (!check.Allowed)
+        {
+            ShowToast(check.Reason ?? Loc.Pick("补丁来源路径无效。", "Invalid patch source path."), "error");
+            return false;
+        }
+        return true;
+    }
+
+    [RelayCommand]
+    private Task RequestOverridePatchAsync(string? winnerStableKey) =>
+        RequestPatchAsync(SelectedConflict, winnerStableKey, showFullPreview: true);
+
+    public Task RequestOverridePatchForAsync(ConflictItemViewModel? conflict, string? winnerStableKey) =>
+        RequestPatchAsync(conflict, winnerStableKey, showFullPreview: false);
+
+    private Task RequestPatchAsync(ConflictItemViewModel? conflict, string? winnerStableKey, bool showFullPreview)
+    {
+        if (conflict is null || string.IsNullOrWhiteSpace(winnerStableKey)) return Task.CompletedTask;
+
+        return RunPatchOperationAsync("生成覆盖补丁", async installation =>
+        {
+            if (!IsAvailableWinner(installation, conflict, winnerStableKey, out var winner)) return;
+            var context = CapturePatchContext(installation);
+            var request = new PatchRequest(conflict.EntryPaths.ToArray(), winnerStableKey, winner.PrimaryPath!, winner.DisplayName,
+                conflict.Providers.Where(p => p.StableKey != winnerStableKey && p.IsCurrentlyEnabled)
+                    .Select(p => p.DisplayName).ToArray());
+            var service = _overrideService;
+            var lease = BeginBusy("override-preview", Loc.Pick("正在核对补丁来源和关联文件…", "Checking patch source and dependencies…"));
+            OverridePreview preview;
+            try
+            {
+                preview = await Task.Run(() => request.Build(service));
+            }
+            finally { EndBusy(ref lease); }
+
+            if (!IsCurrentPatchContext(context) || !IsAvailableWinner(installation, conflict, winnerStableKey, out _, request.Path))
+                return;
+
+            if (showFullPreview)
+            {
+                _pendingPatch = (context, conflict, preview);
+                PendingOverridePreview = preview;
+                _targetGuard.RecordPendingOverride(installation);
+                IsOverrideConfirmOpen = true;
+                return;
+            }
+
+            if (!preview.Allowed || preview.Tier == OverrideTier.BlockedLogic)
+            {
+                ShowToast(preview.BlockReason ?? Loc.Pick("此冲突无法生成覆盖补丁。", "This conflict cannot be patched."), "warning");
+                return;
+            }
+
+            if (preview.Tier == OverrideTier.ModelCaution)
+            {
+                var display = DescribeOverride(preview);
+                var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+                {
+                    Title = Loc.Pick($"确认优先「{preview.WinnerDisplayName}」的 {conflict.CategoryLabel}",
+                        $"Use {conflict.CategoryLabel} from {preview.WinnerDisplayName}?"),
+                    Message = display.FinalEffectHeadline,
+                    DetailText = display.RiskWarning + "\n" + Loc.Pick(
+                        $"将 {preview.FilesToBundle.Count} 个关联模型文件打包到 {ConflictOverrideService.PatchFileName}。原 MOD 文件保持不变。",
+                        $"Bundle {preview.FilesToBundle.Count} model files into {ConflictOverrideService.PatchFileName}. The original mods stay untouched."),
+                    PrimaryButtonText = Loc.Pick("生成覆盖补丁", "Create patch"),
+                    CancelButtonText = Loc.Pick("取消", "Cancel"),
+                    Tone = Tone.Pending,
+                    IsDestructive = false,
+                    DefaultFocus = ConfirmDefaultFocus.Primary,
+                });
+                if (confirm != ConfirmResult.Primary) return;
+                if (!IsCurrentPatchContext(context) || !IsAvailableWinner(installation, conflict, winnerStableKey, out _, request.Path))
+                    return;
+            }
+
+            await ApplyOverridePreviewInternalAsync(installation, preview, conflict);
+        });
     }
 
     [RelayCommand]
@@ -149,113 +196,58 @@ public sealed partial class MainViewModel
     {
         IsOverrideConfirmOpen = false;
         PendingOverridePreview = null;
+        _pendingPatch = null;
         _targetGuard.ClearPendingOverride();
     }
 
     [RelayCommand]
-    private async Task ConfirmOverridePatchAsync()
+    private Task ConfirmOverridePatchAsync()
     {
-        if (PendingOverridePreview is null || !PendingOverridePreview.Allowed)
+        if (_pendingPatch is not { } pending || !IsOverrideConfirmOpen ||
+            !ReferenceEquals(PendingOverridePreview, pending.Preview) || !pending.Preview.Allowed ||
+            !OperationTargetGuard.PathsEqual(_targetGuard.PendingOverrideInstallRoot, pending.Context.Installation.InstallRoot))
         {
-            ShowToast("当前没有可生成的覆盖补丁预览，请重新点击卡片上的优先按钮。", "warning");
-            return;
+            CancelOverridePatch();
+            WarnStalePatch();
+            return Task.CompletedTask;
         }
 
-        var guard = _targetGuard.ValidateGameMutation(
-            "生成覆盖补丁",
-            scopedArtifactInstallRoot: _targetGuard.PendingOverrideInstallRoot,
-            scopedArtifactLabel: "覆盖补丁预览",
-            requireScopedArtifactPresent: true);
-        if (!guard.Allowed || guard.Installation is null)
+        CancelOverridePatch();
+        return RunPatchOperationAsync("生成覆盖补丁", async installation =>
         {
-            IsOverrideConfirmOpen = false;
-            PendingOverridePreview = null;
-            _targetGuard.ClearPendingOverride();
-            ShowToast(guard.Reason ?? "当前目录状态不允许生成覆盖补丁。", "warning");
-            return;
-        }
+            if (!IsCurrentPatchContext(pending.Context) ||
+                !IsAvailableWinner(installation, pending.Conflict, pending.Preview.WinnerStableKey, out _, pending.Preview.WinnerVpkPath))
+                return;
+            await ApplyOverridePreviewInternalAsync(installation, pending.Preview, pending.Conflict);
+        });
+    }
 
-        var pathCheck = OperationTargetGuard.ValidateModPathForInstallation(
-            guard.Installation,
-            PendingOverridePreview.WinnerVpkPath,
-            PendingOverridePreview.WinnerDisplayName);
-        if (!pathCheck.Allowed)
-        {
-            IsOverrideConfirmOpen = false;
-            PendingOverridePreview = null;
-            _targetGuard.ClearPendingOverride();
-            ShowToast(pathCheck.Reason ?? "补丁源文件路径不属于当前游戏目录。", "error");
-            return;
-        }
-
-        var preview = PendingOverridePreview;
-        var installation = guard.Installation;
-        var subjectTitle = SelectedConflict is not null
-            ? ConflictSubjectKey.Resolve(SelectedConflict).DisplayName
-            : "冲突资源";
-        var categoryLabel = SelectedConflict?.CategoryLabel ?? "资源";
-
-        IsOverrideConfirmOpen = false;
-        PendingOverridePreview = null;
-        _targetGuard.ClearPendingOverride();
-
-        await ApplyOverridePreviewInternalAsync(
-            installation,
-            preview,
-            subjectTitle,
-            categoryLabel,
-            requireGameStopped: true);
+    // 不在“生成补丁”的操作中先删后建。旧补丁缺少清单时，请用户先确认备份并单独清除。
+    private bool ReportOrphanPatch(OverrideApplyResult result)
+    {
+        if (result.Success || result.Error?.Contains("已有同名补丁但缺少规则清单", StringComparison.Ordinal) != true)
+            return false;
+        HasOrphanOverridePatchFile = true;
+        ActiveOverrideRuleCount = 0;
+        LatestPatchReceipt = null;
+        ShowToast(Loc.Pick(
+            $"已保留缺少规则清单的 {ConflictOverrideService.PatchFileName}。请先备份，再选择「清除残留覆盖补丁」并重试。",
+            $"Kept {ConflictOverrideService.PatchFileName} because its rules are missing. Back it up, choose Clear Orphan Patch and try again."), "warning");
+        return true;
     }
 
     private async Task ApplyOverridePreviewInternalAsync(
-        GameInstallation installation,
-        OverridePreview preview,
-        string subjectTitle,
-        string categoryLabel,
-        bool requireGameStopped)
+        GameInstallation installation, OverridePreview preview, ConflictItemViewModel conflict)
     {
-        if (IsBusy)
-        {
-            ShowToast("当前正在执行扫描或同步，请稍候片刻再点击生成覆盖补丁。", "warning");
-            return;
-        }
-
-        await _overrideApplyGate.WaitAsync();
+        var subjectTitle = ConflictSubjectKey.Resolve(conflict).DisplayName;
+        var categoryLabel = conflict.CategoryLabel;
         IsPatchApplyInProgress = true;
         var targetEntryPath = preview.ConflictPaths.FirstOrDefault() ?? preview.ConflictPath;
-        var lease = BeginBusy("override-patch", "正在提取冲突文件并生成无损覆盖补丁 VPK…");
-
+        var lease = BeginBusy("override-patch", Loc.Pick("正在生成覆盖补丁…", "Creating override patch…"));
         try
         {
-            var res = await Task.Run(() => _overrideService.ApplyOverride(installation, preview, requireGameStopped: requireGameStopped));
-
-            // 若游戏目录中残留了缺少规则清单的旧补丁，提供一键安全覆盖重建，避免界面卡死
-            if (!res.Success && (res.Error?.Contains("已有同名补丁但缺少规则清单", StringComparison.Ordinal) == true))
-            {
-                var rebuild = await _dialogService.ConfirmAsync(new ConfirmRequest
-                {
-                    Title = "发现残留覆盖补丁 · 确认重建",
-                    Message = $"检测到游戏目录存在旧版残留补丁 addons\\{ConflictOverrideService.PatchFileName}，但本地缺少对应的规则清单。\n\n是否清除该残留补丁并按当前选择重新生成？（不会影响任何原 MOD 文件）",
-                    PrimaryButtonText = "清除并重建",
-                    CancelButtonText = "取消",
-                    Tone = Tone.Pending,
-                    IsDestructive = false,
-                    DefaultFocus = ConfirmDefaultFocus.Primary,
-                });
-                if (rebuild == ConfirmResult.Primary)
-                {
-                    UpdateBusy(lease, "正在清理残留补丁并重新生成无损覆盖补丁…");
-                    var clearRes = await Task.Run(() => _overrideService.ClearAllOverrides(installation, requireGameStopped: requireGameStopped));
-                    if (clearRes.Success)
-                    {
-                        res = await Task.Run(() => _overrideService.ApplyOverride(installation, preview, requireGameStopped: requireGameStopped));
-                    }
-                    else
-                    {
-                        res = new OverrideApplyResult { Success = false, Error = $"清理残留补丁失败：{clearRes.Error}" };
-                    }
-                }
-            }
+            var res = await Task.Run(() => _overrideService.ApplyOverride(installation, preview, requireGameStopped: true));
+            if (ReportOrphanPatch(res)) return;
 
             if (res.Success)
             {
@@ -264,6 +256,15 @@ public sealed partial class MainViewModel
                 var rulePaths = preview.ConflictPaths.Count > 0
                     ? preview.ConflictPaths
                     : new[] { preview.ConflictPath };
+
+                bool IsCurrentReceipt() => ReferenceEquals(LatestPatchReceipt?.RuleConflictPaths, rulePaths);
+                Task UndoFromReceiptAsync()
+                {
+                    if (IsCurrentReceipt())
+                        return RemoveOverridePathsAsync(rulePaths, $"{subjectTitle} · {categoryLabel}", expectedRuleTime: res.AppliedRuleTime);
+                    WarnStalePatch();
+                    return Task.CompletedTask;
+                }
 
                 LatestPatchReceipt = new PatchReceiptViewModel
                 {
@@ -274,7 +275,7 @@ public sealed partial class MainViewModel
                     ActiveRuleCount = res.ActiveRuleCount,
                     RuleConflictPaths = rulePaths,
                     Warnings = res.Warnings,
-                    UndoRuleCommand = new AsyncRelayCommand(() => RemoveOverridePathsAsync(rulePaths, $"{subjectTitle} · {categoryLabel}"), () => !IsGameRunning && !IsBusy),
+                    UndoRuleCommand = new AsyncRelayCommand(UndoFromReceiptAsync, () => !IsGameRunning && !IsBusy && IsCurrentReceipt()),
                     ClearAllPatchesCommand = ClearAllOverridePatchesCommand,
                 };
 
@@ -302,58 +303,49 @@ public sealed partial class MainViewModel
                 return;
             }
 
-            ShowToast($"生成覆盖补丁失败：{res.Error}", "error");
+            ShowToast(Loc.Pick($"生成覆盖补丁失败：{res.Error}", $"Patch failed: {res.Error}"), "error");
         }
         catch (Exception ex)
         {
-            ShowToast($"生成覆盖补丁发生异常：{ex.Message}", "error");
+            ShowToast(Loc.Pick($"生成覆盖补丁发生异常：{ex.Message}", $"Patch failed: {ex.Message}"), "error");
         }
         finally
         {
-            PendingOverridePreview = null;
-            _targetGuard.ClearPendingOverride();
             EndBusy(ref lease);
             IsPatchApplyInProgress = false;
-            _overrideApplyGate.Release();
         }
     }
 
-    /// <summary>
-    /// v3.0 实接 G1 <see cref="ConflictOverrideService.RemoveRules"/>：安全撤销单条/单类覆盖规则（其余规则原样保留）。
-    /// </summary>
     [RelayCommand]
-    public async Task RemoveOverrideRuleAsync(ConflictItemViewModel? conflict)
+    public Task RemoveOverrideRuleAsync(ConflictItemViewModel? conflict)
     {
-        if (conflict is null || conflict.EntryPaths.Count == 0) return;
+        if (conflict is null || conflict.EntryPaths.Count == 0) return Task.CompletedTask;
+        bool current;
+        lock (_conflictUiSyncGate) current = _allConflicts.Contains(conflict);
+        if (!current || !conflict.IsOverridden)
+        {
+            WarnStalePatch();
+            return Task.CompletedTask;
+        }
         var label = $"{ConflictSubjectKey.Resolve(conflict).DisplayName} · {conflict.CategoryLabel}";
-        await RemoveOverridePathsAsync(conflict.EntryPaths, label);
+        return RemoveOverridePathsAsync(conflict.EntryPaths, label);
     }
 
-    public async Task RemoveOverridePathsAsync(IReadOnlyList<string> conflictPaths, string label, bool requireGameStopped = true)
+    public Task RemoveOverridePathsAsync(IReadOnlyList<string> conflictPaths, string label, bool requireGameStopped = true, DateTimeOffset? expectedRuleTime = null)
     {
-        if (conflictPaths is null || conflictPaths.Count == 0) return;
+        if (conflictPaths is null || conflictPaths.Count == 0) return Task.CompletedTask;
+        var paths = conflictPaths.ToArray();
+        return RunPatchOperationAsync("撤销覆盖规则", installation => RemoveOverridePathsCoreAsync(installation, paths, label, requireGameStopped, expectedRuleTime));
+    }
 
-        var guard = _targetGuard.ValidateGameMutation("撤销单条覆盖补丁规则");
-        if (!guard.Allowed || guard.Installation is null)
-        {
-            ShowToast(guard.Reason ?? "当前目录状态不允许撤销补丁规则。", "warning");
-            return;
-        }
-
-        if (IsBusy)
-        {
-            ShowToast("当前正在执行扫描或同步，请稍候片刻再撤销补丁规则。", "warning");
-            return;
-        }
-
-        await _overrideApplyGate.WaitAsync();
+    private async Task RemoveOverridePathsCoreAsync(GameInstallation installation, string[] conflictPaths, string label, bool requireGameStopped, DateTimeOffset? expectedRuleTime)
+    {
         IsPatchApplyInProgress = true;
-        var installation = guard.Installation;
         var lease = BeginBusy("override-remove", $"正在撤销「{label}」覆盖规则并重建补丁…");
 
         try
         {
-            var res = await Task.Run(() => _overrideService.RemoveRules(installation, conflictPaths, requireGameStopped: requireGameStopped));
+            var res = await Task.Run(() => _overrideService.RemoveRules(installation, conflictPaths, requireGameStopped, expectedRuleTime));
             if (res.Success)
             {
                 ActiveOverrideRuleCount = res.ActiveRuleCount;
@@ -385,177 +377,133 @@ public sealed partial class MainViewModel
         {
             EndBusy(ref lease);
             IsPatchApplyInProgress = false;
-            _overrideApplyGate.Release();
         }
     }
 
     [RelayCommand]
-    private async Task AutoResolveSafeConflictsAsync(string? strategy)
+    private Task AutoResolveSafeConflictsAsync(string? strategy) =>
+        RunPatchOperationAsync("一键解决安全冲突", installation =>
+            AutoResolveSafeConflictsCoreAsync(installation, string.Equals(strategy, "Focused", StringComparison.OrdinalIgnoreCase)));
+
+    private async Task AutoResolveSafeConflictsCoreAsync(GameInstallation installation, bool useFocused)
     {
-        if (IsBusy) return;
-        var guard = _targetGuard.ValidateGameMutation("一键智能解决全部安全冲突");
-        if (!guard.Allowed || guard.Installation is null)
-        {
-            ShowToast(guard.Reason ?? "当前目录状态不允许生成覆盖补丁。", "warning");
-            return;
-        }
-
-        var installation = guard.Installation;
-        var useFocused = string.Equals(strategy, "Focused", StringComparison.OrdinalIgnoreCase);
-
-        // 收集所有尚未解决、未忽略、非无害、非逻辑阻断的可安全混盖冲突组
-        var candidates = _allConflicts
-            .Where(c => !c.IsOverridden && !c.IsIgnored && !c.IsBenign && !c.IsBlockedLogic && c.Providers.Count >= 2)
-            .ToList();
-
-        if (candidates.Count == 0)
-        {
-            ShowToast("当前没有待处理的安全资源冲突（贴图/材质/音效/模型）。", "info");
-            return;
-        }
-
-        // 建立加载顺序排名（addonlist.txt 越靠前优先级越高）与 MOD 查表
+        var context = CapturePatchContext(installation);
         var rankByAddonKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (_baselineDocument is { Exists: true })
         {
             for (var i = 0; i < _baselineDocument.Entries.Count; i++)
-            {
                 rankByAddonKey.TryAdd(_baselineDocument.Entries[i].NormalizedKey, i);
-            }
         }
+
+        int GetRank(ModItemViewModel mod) => !string.IsNullOrWhiteSpace(mod.AddonListKey) &&
+            rankByAddonKey.TryGetValue(AddonListDocument.Normalize(mod.AddonListKey), out var rank) ? rank : int.MaxValue;
 
         var modsByKey = _allMods.ToDictionary(m => m.StableKey, StringComparer.Ordinal);
-        var previews = new List<OverridePreview>();
+        var requests = new List<PatchRequest>();
+        ConflictItemViewModel[] groups;
+        lock (_conflictUiSyncGate) groups = _allConflicts.ToArray();
 
-        foreach (var group in candidates)
+        foreach (var group in groups)
         {
-            var validProviders = group.Providers
-                .Select(p => (Provider: p, Mod: modsByKey.TryGetValue(p.StableKey, out var m) ? m : null))
-                .Where(x => x.Mod is not null
-                            && !string.IsNullOrWhiteSpace(x.Mod.PrimaryPath)
-                            && File.Exists(x.Mod.PrimaryPath))
-                .ToList();
+            if (group.IsOverridden || group.IsIgnored || group.IsBenign || group.IsBlockedLogic ||
+                group.EntryPaths.Count == 0 ||
+                group.EntryPaths.Any(p => ConflictOverrideService.ClassifyTier(p) != OverrideTier.SafeCosmetic)) continue;
 
-            if (validProviders.Count < 2) continue;
+            var enabled = group.Providers.Select(p => modsByKey.GetValueOrDefault(p.StableKey))
+                .OfType<ModItemViewModel>().Where(m => m.DraftEnabled).ToArray();
+            if (enabled.Length < 2) continue;
 
-            // 仅自动解决纯外观/音效类（SafeCosmetic），避免静默强混高风险 3D 骨骼模型
-            var tier = group.EntryPaths.Select(ConflictOverrideService.ClassifyTier).DefaultIfEmpty(OverrideTier.BlockedLogic).Max();
-            if (tier != OverrideTier.SafeCosmetic) continue;
-
-            (ConflictProviderViewModel Provider, ModItemViewModel? Mod) winner;
-            if (useFocused)
+            var winner = enabled.OrderBy(m => useFocused && m.Mod.EntryCount > 0 ? m.Mod.EntryCount : int.MaxValue)
+                .ThenBy(GetRank).First();
+            var check = OperationTargetGuard.ValidateModPathForInstallation(installation, winner.PrimaryPath, winner.DisplayName);
+            if (!check.Allowed)
             {
-                // 专项小包优先策略：条目数越少越专一（例如单把武器皮肤胜过全武器合集）
-                winner = validProviders
-                    .OrderBy(x => x.Mod!.Mod.EntryCount > 0 ? x.Mod!.Mod.EntryCount : int.MaxValue)
-                    .ThenBy(x => GetRank(x.Mod!.AddonListKey))
-                    .First();
-            }
-            else
-            {
-                // 加载顺序高位优先策略：按 addonlist.txt 靠前条目胜出
-                winner = validProviders
-                    .OrderBy(x => GetRank(x.Mod!.AddonListKey))
-                    .First();
+                ShowToast(check.Reason ?? Loc.Pick("补丁来源路径无效。", "Invalid patch source path."), "error");
+                return;
             }
 
-            var losers = validProviders
-                .Where(x => !string.Equals(x.Provider.StableKey, winner.Provider.StableKey, StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.Provider.DisplayName)
-                .ToList();
-
-            var preview = _overrideService.BuildGroupPreview(
-                group.EntryPaths,
-                winner.Provider.StableKey,
-                winner.Mod!.PrimaryPath!,
-                winner.Provider.DisplayName,
-                losers);
-
-            if (preview.Allowed)
-            {
-                previews.Add(preview);
-            }
+            requests.Add(new PatchRequest(group.EntryPaths.ToArray(), winner.StableKey, winner.PrimaryPath!, winner.DisplayName,
+                enabled.Where(m => m != winner).Select(m => m.DisplayName).ToArray()));
         }
 
-        if (previews.Count == 0)
+        if (requests.Count == 0)
         {
-            ShowToast("未找到可一键无损解决的纯贴图/音效安全冲突（3D 模型冲突请在矩阵中手动确认）。", "info");
+            ShowToast(Loc.Pick("当前草稿没有需要自动处理的贴图、材质或音效冲突。模型冲突请手动选择。",
+                "No texture, material or sound conflicts to resolve in this draft. Choose models manually."), "info");
             return;
         }
 
-        await _overrideApplyGate.WaitAsync();
-        IsPatchApplyInProgress = true;
-        var lease = BeginBusy("override-auto-resolve", $"正在一次性批量打包 {previews.Count} 组安全冲突的覆盖补丁…");
-
+        var service = _overrideService;
+        var lease = BeginBusy("override-preview", Loc.Pick($"正在核对 {requests.Count} 组补丁来源…",
+            $"Checking sources for {requests.Count} patch groups…"));
+        OverridePreview[] previews;
         try
         {
-            var res = await Task.Run(() => _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped: true));
+            previews = await Task.Run(() => requests.Select(r => r.Build(service)).ToArray());
+        }
+        finally { EndBusy(ref lease); }
+
+        if (!IsCurrentPatchContext(context)) return;
+        bool sameGroups;
+        lock (_conflictUiSyncGate) sameGroups = _allConflicts.SequenceEqual(groups);
+        if (!sameGroups)
+        {
+            WarnStalePatch();
+            return;
+        }
+
+        if (previews.FirstOrDefault(p => !p.Allowed || p.Tier != OverrideTier.SafeCosmetic) is { } blocked)
+        {
+            var reason = blocked.BlockReason ?? Loc.Pick("请刷新后重新选择。", "Refresh and choose a source again.");
+            ShowToast(Loc.Pick($"未生成补丁。「{blocked.WinnerDisplayName}」预览失败：{reason}",
+                $"No patch created. Could not preview {blocked.WinnerDisplayName}: {reason}"), "warning");
+            return;
+        }
+
+        IsPatchApplyInProgress = true;
+        lease = BeginBusy("override-auto-resolve", Loc.Pick($"正在合并 {previews.Length} 组覆盖规则…",
+            $"Applying {previews.Length} patch groups…"));
+        try
+        {
+            var res = await Task.Run(() => service.ApplyOverridesBatch(installation, previews, requireGameStopped: true));
+            if (ReportOrphanPatch(res)) return;
+
             if (res.Success)
             {
                 ActiveOverrideRuleCount = res.ActiveRuleCount;
                 HasOrphanOverridePatchFile = false;
-                var strategyName = useFocused ? "专项小包优先" : "加载顺序高位优先";
-                Activity.Record(ActivityKind.Patch, $"一键解决安全冲突（生效 {res.ActiveRuleCount} 条规则）", $"策略：{strategyName}");
+                LatestPatchReceipt = null;
+                var strategyName = useFocused ? Loc.Pick("专项小包优先", "Focused mods first") : Loc.Pick("加载顺序高位优先", "Load order");
+                var applied = res.AppliedPreviewCount;
+                var skipped = previews.Length - applied;
+                var outcome = Loc.Pick($"「{strategyName}」已处理 {applied} 组，跳过 {skipped} 组。",
+                    $"{strategyName}: applied {applied} groups, skipped {skipped}.");
+                Activity.Record(ActivityKind.Patch, outcome, Loc.Pick($"现有 {res.ActiveRuleCount} 条覆盖规则", $"{res.ActiveRuleCount} active rules"));
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                foreach (var w in res.Warnings)
-                {
-                    DiagnosticLogs.Add($"[auto-resolve] {w}");
-                }
-
-                if (res.Warnings.Count > 0)
-                {
-                    ShowToast(
-                        $"已按「{strategyName}」处理部分安全冲突（打包 {res.TotalBundledFiles} 个文件），但跳过 {res.Warnings.Count} 项共享依赖冲突：{string.Join("；", res.Warnings)}",
-                        "warning");
-                }
-                else
-                {
-                    ShowToast($"一键解决完成！按「{strategyName}」批量处理了 {previews.Count} 组安全冲突（共打包 {res.TotalBundledFiles} 个文件）。", "success");
-                }
-
+                foreach (var w in res.Warnings) DiagnosticLogs.Add($"[auto-resolve] {w}");
+                var hasWarnings = skipped > 0 || res.Warnings.Count > 0;
+                ShowToast(outcome + (hasWarnings ? Loc.Pick("请在诊断日志中查看原因。", " See diagnostics for details.") : ""),
+                    hasWarnings ? "warning" : "success");
                 return;
             }
 
-            foreach (var w in res.Warnings)
-            {
-                DiagnosticLogs.Add($"[auto-resolve] {w}");
-            }
-
-            ShowToast($"一键解决失败：{res.Error}", "error");
-        }
-        catch (Exception ex)
-        {
-            ShowToast($"一键解决异常：{ex.Message}", "error");
+            foreach (var w in res.Warnings) DiagnosticLogs.Add($"[auto-resolve] {w}");
+            ShowToast(Loc.Pick($"一键解决失败：{res.Error}", $"Auto-resolve failed: {res.Error}"), "error");
         }
         finally
         {
             EndBusy(ref lease);
             IsPatchApplyInProgress = false;
-            _overrideApplyGate.Release();
-        }
-
-        int GetRank(string? addonKey)
-        {
-            if (string.IsNullOrWhiteSpace(addonKey)) return int.MaxValue;
-            return rankByAddonKey.TryGetValue(L4D2Mods.Infrastructure.Configuration.AddonListDocument.Normalize(addonKey), out var r)
-                ? r
-                : int.MaxValue;
         }
     }
 
     [RelayCommand]
-    private async Task PromoteManagedPatchesToTopAsync()
-    {
-        if (IsBusy) return;
-        var guard = _targetGuard.ValidateGameMutation("置顶补丁加载优先级");
-        if (!guard.Allowed || guard.Installation is null)
-        {
-            ShowToast(guard.Reason ?? "当前目录状态不允许修改配置。", "warning");
-            return;
-        }
+    private Task PromoteManagedPatchesToTopAsync() =>
+        RunPatchOperationAsync("置顶补丁加载优先级", PromoteManagedPatchesToTopCoreAsync);
 
-        var installation = guard.Installation;
+    private async Task PromoteManagedPatchesToTopCoreAsync(GameInstallation installation)
+    {
         var lease = BeginBusy("promote-patches", "正在将覆盖补丁与 VMT 修复包置顶至 addonlist.txt 首部…");
         try
         {
@@ -583,35 +531,30 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    private async Task ClearAllOverridePatchesAsync()
+    private Task ClearAllOverridePatchesAsync() =>
+        RunPatchOperationAsync("清除覆盖补丁", ClearAllOverridePatchesCoreAsync);
+
+    private async Task ClearAllOverridePatchesCoreAsync(GameInstallation installation)
     {
-        var guard = _targetGuard.ValidateGameMutation("清除覆盖补丁");
-        if (!guard.Allowed || guard.Installation is null)
-        {
-            ShowToast(guard.Reason ?? "当前目录状态不允许清除补丁。", "warning");
-            return;
-        }
-
-        if (IsBusy)
-        {
-            ShowToast("当前正在执行扫描或同步，请稍候片刻再清除补丁。", "warning");
-            return;
-        }
-
+        var context = CapturePatchContext(installation);
+        var orphan = HasOrphanOverridePatchFile;
         var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
         {
-            Title = "清除覆盖补丁确认",
-            Message = "确定要清除管理器生成的无损覆盖补丁（_00_l4d2mods_override.vpk）吗？\n清除后不会影响任何原 MOD 文件，冲突项将恢复默认加载状态。",
-            PrimaryButtonText = "清除全部补丁",
-            CancelButtonText = "取消",
+            Title = Loc.Pick("确认清除覆盖补丁", "Clear override patch?"),
+            Message = orphan
+                ? Loc.Pick($"缺少规则清单，无法自动重建 {ConflictOverrideService.PatchFileName}。请先备份此文件，确认后将清除残留补丁。",
+                    $"The rules are missing, so {ConflictOverrideService.PatchFileName} cannot be rebuilt automatically. Back it up before clearing it.")
+                : Loc.Pick($"将清除 {ActiveOverrideRuleCount} 条覆盖规则，冲突资源将恢复默认加载顺序。原 MOD 文件保持不变。",
+                    $"Remove {ActiveOverrideRuleCount} rules and restore the default load order for conflicting resources. Original mods stay untouched."),
+            PrimaryButtonText = Loc.Pick("清除全部补丁", "Clear all patches"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
             Tone = Tone.Danger,
             IsDestructive = true,
             DefaultFocus = ConfirmDefaultFocus.Cancel,
         });
-        if (confirm != ConfirmResult.Primary) return;
+        if (confirm != ConfirmResult.Primary || !IsCurrentPatchContext(context)) return;
 
-        var installation = guard.Installation;
-        var lease = BeginBusy("override-clear", "正在清除覆盖补丁并更新配置…");
+        var lease = BeginBusy("override-clear", Loc.Pick("正在清除覆盖补丁并更新配置…", "Clearing the patch and updating settings…"));
 
         try
         {
@@ -619,15 +562,16 @@ public sealed partial class MainViewModel
             if (res.Success)
             {
                 ActiveOverrideRuleCount = 0;
+                HasOrphanOverridePatchFile = false;
                 LatestPatchReceipt = null;
                 Activity.Record(ActivityKind.PatchClear, "清除全部冲突覆盖补丁");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                ShowToast("已清除全部无损覆盖补丁，原 MOD 均保持完好。", "success");
+                ShowToast(Loc.Pick("已清除全部覆盖补丁，原 MOD 文件保持不变。", "Cleared all patches. Original mods stay untouched."), "success");
                 return;
             }
 
-            ShowToast($"清除补丁失败：{res.Error}", "error");
+            ShowToast(Loc.Pick($"清除补丁失败：{res.Error}", $"Could not clear patches: {res.Error}"), "error");
         }
         catch (Exception ex)
         {

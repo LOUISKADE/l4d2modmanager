@@ -390,6 +390,8 @@ public sealed partial class MainViewModel
                         asLocalProxy,
                         requireGameStopped: true,
                         appliedKeys: result.AppliedAddonKeys));
+                    if (v2Outcome.AppliedOverrideRuleCount > 0)
+                        LatestPatchReceipt = null;
                 }
 
                 var effectiveJournalPath = v2Outcome?.OrderJournalPath ?? result.JournalPath;
@@ -486,7 +488,7 @@ public sealed partial class MainViewModel
         public IReadOnlyList<string> Notes { get; init; } = Array.Empty<string>();
         public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
         public IReadOnlyList<string> Errors { get; init; } = Array.Empty<string>();
-        public bool HasProblems => Errors.Count > 0 || Warnings.Count > 0;
+        public bool HasProblems => SkippedOverrideRuleCount > 0 || Errors.Count > 0 || Warnings.Count > 0;
     }
 
     internal ShareV2ApplyOutcome ApplyImportedV2OrderAndOverrides(
@@ -658,9 +660,10 @@ public sealed partial class MainViewModel
 
                     if (batch.Success)
                     {
-                        appliedOverrideRuleCount = previews.Count;
+                        appliedOverrideRuleCount = batch.AppliedPreviewCount;
+                        skippedOverrideRuleCount += previews.Count - batch.AppliedPreviewCount;
                         overrideJournalPath = batch.JournalPath;
-                        notes.Add($"本次应用 {previews.Count} 条混搭规则，现有 {batch.ActiveRuleCount} 条规则。");
+                        notes.Add($"本次应用 {batch.AppliedPreviewCount} 条混搭规则，现有 {batch.ActiveRuleCount} 条规则。");
                     }
                     else
                     {
