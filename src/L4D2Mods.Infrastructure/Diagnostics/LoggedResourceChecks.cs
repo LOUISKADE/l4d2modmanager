@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Scanning;
+using ValveKeyValue;
 using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Diagnostics;
@@ -93,10 +94,7 @@ internal sealed class LoggedResourceChecks
         foreach (var line in lines)
         {
             if (CollisionPath(line) is { } path) CollisionPaths.Add(path);
-            if (line.StartsWith("Particles: Missing ", StringComparison.OrdinalIgnoreCase) &&
-                resourcePath.Match(line) is { Success: true } missingPath &&
-                missingPath.Value.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase))
-                _missingParticles.Add(missingPath.Value.Replace('\\', '/'));
+            if (MissingParticlePath(line, resourcePath) is { } missingPath) _missingParticles.Add(missingPath);
             if (line.Contains("KeyValues Error", StringComparison.OrdinalIgnoreCase))
                 foreach (Match match in resourcePath.Matches(line))
                 {
@@ -120,6 +118,50 @@ internal sealed class LoggedResourceChecks
     }
 
     public bool HasParticleWarnings => _symbols.Count != 0;
+
+    private static string? MissingParticlePath(string line, Regex resourcePath)
+    {
+        const string prefix = "Particles: Missing ";
+        if (!line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var value = line.AsSpan(prefix.Length).TrimStart();
+        if (!value.IsEmpty && value[0] is '\'' or '"')
+        {
+            // Only a delimited filename can safely include spaces or precede a repeat count.
+            var length = value[1..].IndexOf(value[0]);
+            if (length <= 0) return null;
+            var path = value.Slice(1, length).TrimStart("!*".AsSpan()).ToString().Replace('\\', '/');
+            return path.StartsWith("particles/", StringComparison.OrdinalIgnoreCase)
+                && path.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
+        var match = resourcePath.Match(line);
+        return match.Success && match.Value.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase)
+            ? match.Value.Replace('\\', '/') : null;
+    }
+
+    private int CountMissingParticleFiles(string contents)
+    {
+        try
+        {
+            // Parse the decoded manifest in memory. Never supply a loader for external directives.
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(contents));
+            var kv = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
+            var root = kv.Deserialize(stream, new KVSerializerOptions { HasEscapeSequences = false }).Root;
+            var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var field in root.Children)
+            {
+                if (!string.Equals(field.Key, "file", StringComparison.OrdinalIgnoreCase) ||
+                    field.Value?.ValueType != KVValueType.String) continue;
+                var path = field.Value.ToString(System.Globalization.CultureInfo.InvariantCulture).TrimStart('!', '*').Replace('\\', '/');
+                if (_missingParticles.Contains(path)) matches.Add(path);
+            }
+            return matches.Count;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A malformed manifest cannot prove a dependency. Keep other findings from the package.
+            return 0;
+        }
+    }
 
     private static string MaterialPath(string input)
     {
@@ -170,10 +212,7 @@ internal sealed class LoggedResourceChecks
                 var contents = DecodeResource(raw);
                 if (path == ParticleManifest && HasMissingParticles)
                 {
-                    var references = contents.Split('\n').Select(line => line.Split("//", 2)[0])
-                        .SelectMany(line => line.Split(['\t', ' ', '\r', '"'], StringSplitOptions.RemoveEmptyEntries))
-                        .Select(token => token.TrimStart('!').Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var count = _missingParticles.Count(references.Contains);
+                    var count = CountMissingParticleFiles(contents);
                     if (count > 0) found.Add(new(ResourceWarningKind.MissingParticleFiles, path,
                         count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 }
