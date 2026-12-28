@@ -8,6 +8,7 @@ using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Vpk;
 using ValvePak;
@@ -1197,6 +1198,9 @@ public sealed class ConflictOverrideService
         var patchBefore = CaptureFileState(patchPath);
         var manifestBefore = CaptureFileState(_manifestPath);
         var configBefore = CaptureFileState(installation.AddonListPath);
+        var originalPatchIdentity = patchBefore.Exists ? LocalStagingService.IdentityOf(patchPath) : null;
+        var originalManifestIdentity = manifestBefore.Exists ? LocalStagingService.IdentityOf(_manifestPath) : null;
+        if (configBefore.Sha256 != config.Sha256) throw new IOException("配置已有外部改动，请重新核对。");
 
         // 1. 计算配置编辑计划与三文件目标摘要
         AddonEditResult? configEdit = null;
@@ -1310,6 +1314,10 @@ public sealed class ConflictOverrideService
             PatchStagedPath = patchStagedPath,
             ManifestBackupPath = manifestBackupPath,
             ManifestStagedPath = manifestStagedPath,
+            PatchStagedIdentity = patchStagedPath is null ? null : LocalStagingService.IdentityOf(patchStagedPath),
+            PatchBackupIdentity = patchBackupPath is null ? null : LocalStagingService.IdentityOf(patchBackupPath),
+            ManifestStagedIdentity = LocalStagingService.IdentityOf(manifestStagedPath),
+            ManifestBackupIdentity = manifestBackupPath is null ? null : LocalStagingService.IdentityOf(manifestBackupPath),
             ConfigChildOperationId = plannedChildOpId,
             ConfigChildJournalPath = plannedChildJournalPath,
             Log = log.ToArray(),
@@ -1327,12 +1335,21 @@ public sealed class ConflictOverrideService
 
         var applier = new AddonListApplier(_workDir);
 
-        try
+        void CheckInputs(bool configApplied)
         {
             if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
-            {
-                throw new IOException("准备补丁期间 L4D2 已启动，请退出游戏后重试。");
-            }
+                throw new IOException("游戏已启动，已中止补丁写入。");
+            if (LibraryStamp.Read(patchPath) != (patchBefore.Exists ? new LibraryStamp(patchBefore.Sha256!, originalPatchIdentity) : null)
+                || LibraryStamp.Read(_manifestPath) != (manifestBefore.Exists ? new LibraryStamp(manifestBefore.Sha256!, originalManifestIdentity) : null)
+                || !CaptureFileState(installation.AddonListPath).Matches(configApplied ? configAfter : configBefore)
+                || patchStagedPath is not null && LibraryStamp.Read(patchStagedPath) != new LibraryStamp(patchAfter.Sha256!, journal.PatchStagedIdentity)
+                || LibraryStamp.Read(manifestStagedPath) != new LibraryStamp(manifestAfter.Sha256!, journal.ManifestStagedIdentity))
+                throw new IOException("补丁、清单或暂存文件已有外部改动，停止写入并保留现场。");
+        }
+
+        try
+        {
+            CheckInputs(configApplied: false);
 
             // 4. 改写 addonlist.txt（如需要）——使用锁已持有的内部路径避免同线程锁重入
             if (configChangePlanned && configEdit is not null)
@@ -1364,12 +1381,13 @@ public sealed class ConflictOverrideService
                 };
                 WriteOverrideJournalAtomic(journalPath, journal);
                 faultInjector?.Invoke(CommitCheckpoint.AfterConfigWritten);
+                CheckInputs(configApplied: true);
             }
 
             // 5. 替换或删除补丁 VPK（前镜像已安全备份在 override-journal\<opId>\patch.before.bak）
             if (files is null)
             {
-                if (File.Exists(patchPath))
+                if (patchBefore.Exists)
                 {
                     File.Delete(patchPath);
                 }
@@ -1378,7 +1396,7 @@ public sealed class ConflictOverrideService
             }
             else
             {
-                if (File.Exists(patchPath))
+                if (patchBefore.Exists)
                 {
                     File.Replace(patchStagedPath!, patchPath, null, ignoreMetadataErrors: true);
                 }
@@ -1399,7 +1417,12 @@ public sealed class ConflictOverrideService
             faultInjector?.Invoke(CommitCheckpoint.AfterPatchReplaced);
 
             // 6. 原子写入规则清单
-            SaveRulesFromBytes(manifestBytes);
+            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                throw new IOException("游戏已启动，已停止更新补丁清单。");
+            if (!CaptureFileState(patchPath).Matches(patchAfter) ||
+                !CaptureFileState(installation.AddonListPath).Matches(configAfter))
+                throw new IOException("替换补丁后文件发生外部变化，已停止更新规则。");
+            SaveRulesFromBytes(manifestBytes, manifestBefore.Exists ? new LibraryStamp(manifestBefore.Sha256!, originalManifestIdentity) : null);
             log.Add($"已更新规则清单（{rules.Count} 条规则）。");
             journal = journal with
             {
@@ -1511,7 +1534,9 @@ public sealed class ConflictOverrideService
             };
         }
 
-        var confinementError = ValidateJournalPathConfinement(journal, installation);
+        var confinementError = !string.Equals(Path.GetFullPath(journalPath),
+            Path.Combine(OverrideJournalDirectory, journal.OperationId + ".json"), StringComparison.OrdinalIgnoreCase)
+            ? "补丁日志与操作编号不匹配。" : ValidateJournalPathConfinement(journal, installation);
         if (confinementError is not null)
         {
             return new OverrideJournalInspection
@@ -1830,16 +1855,15 @@ public sealed class ConflictOverrideService
 
     private string? ValidateJournalPathConfinement(OverridePatchJournal journal, GameInstallation installation)
     {
-        if (string.IsNullOrWhiteSpace(journal.OperationId)
-            || journal.OperationId.Contains("..", StringComparison.Ordinal)
-            || journal.OperationId.IndexOfAny(new[] { '/', '\\', ':' }) >= 0
-            || journal.OperationId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (string.IsNullOrWhiteSpace(journal.OperationId) || journal.OperationId.Length > 100
+            || !journal.OperationId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
         {
             return $"操作 ID 非法或包含路径穿越字符：{journal.OperationId}";
         }
 
         var opArtifactsDir = Path.Combine(OverrideJournalDirectory, journal.OperationId);
-        if (!AddonListApplier.IsPathWithinDirectory(opArtifactsDir, OverrideJournalDirectory))
+        if (!AddonListApplier.IsPathWithinDirectory(opArtifactsDir, OverrideJournalDirectory) ||
+            Directory.Exists(opArtifactsDir) && File.GetAttributes(opArtifactsDir).HasFlag(FileAttributes.ReparsePoint))
         {
             return $"操作目录越界：{opArtifactsDir}";
         }
@@ -1854,35 +1878,37 @@ public sealed class ConflictOverrideService
             }
 
             var stagedName = Path.GetFileName(journal.PatchStagedPath);
-            if (!stagedName.StartsWith(StagedPatchPrefix, StringComparison.OrdinalIgnoreCase)
-                || !stagedName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(journal.PatchStagedPath,
+                Path.Combine(installation.AddonsRoot, $"{StagedPatchPrefix}{journal.OperationId}.staged.tmp"), StringComparison.OrdinalIgnoreCase))
             {
                 return $"暂存补丁文件名不符合受控规范：{stagedName}";
             }
         }
 
         if (!string.IsNullOrWhiteSpace(journal.PatchBackupPath)
-            && !AddonListApplier.IsPathWithinDirectory(journal.PatchBackupPath, opArtifactsDir))
+            && !string.Equals(journal.PatchBackupPath, Path.Combine(opArtifactsDir, "patch.before.bak"), StringComparison.OrdinalIgnoreCase))
         {
             return $"补丁备份路径越界：{journal.PatchBackupPath}";
         }
 
         if (!string.IsNullOrWhiteSpace(journal.ManifestBackupPath)
-            && !AddonListApplier.IsPathWithinDirectory(journal.ManifestBackupPath, opArtifactsDir))
+            && !string.Equals(journal.ManifestBackupPath, Path.Combine(opArtifactsDir, "manifest.before.bak"), StringComparison.OrdinalIgnoreCase))
         {
             return $"清单备份路径越界：{journal.ManifestBackupPath}";
         }
 
         if (!string.IsNullOrWhiteSpace(journal.ManifestStagedPath)
-            && !AddonListApplier.IsPathWithinDirectory(journal.ManifestStagedPath, opArtifactsDir))
+            && !string.Equals(journal.ManifestStagedPath, Path.Combine(opArtifactsDir, "manifest.after.tmp"), StringComparison.OrdinalIgnoreCase))
         {
             return $"暂存清单路径越界：{journal.ManifestStagedPath}";
         }
 
         if (!string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath))
         {
-            if (!AddonListApplier.IsPathWithinDirectory(journal.ConfigChildJournalPath, configJournalDir)
-                || !journal.ConfigChildJournalPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(journal.ConfigChildOperationId) ||
+                !journal.ConfigChildOperationId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ||
+                !string.Equals(journal.ConfigChildJournalPath, Path.Combine(configJournalDir, journal.ConfigChildOperationId + ".json"),
+                    StringComparison.OrdinalIgnoreCase))
             {
                 return $"配置子日志路径越界：{journal.ConfigChildJournalPath}";
             }
@@ -1991,32 +2017,36 @@ public sealed class ConflictOverrideService
     private bool CleanupOperationArtifacts(OverridePatchJournal journal, GameInstallation installation)
     {
         var cleaned = false;
-
-        if (!string.IsNullOrWhiteSpace(journal.PatchStagedPath)
-            && AddonListApplier.IsPathWithinDirectory(journal.PatchStagedPath, installation.AddonsRoot))
+        void RemoveOwned(string? path, string expectedPath, FileStateDigest expected, string? identity)
         {
-            var stagedName = Path.GetFileName(journal.PatchStagedPath);
-            if (stagedName.StartsWith(StagedPatchPrefix, StringComparison.OrdinalIgnoreCase)
-                && stagedName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-                && File.Exists(journal.PatchStagedPath))
+            // Legacy records may lack identity. Retain those artifacts instead of deleting an
+            // external replacement that happens to share the name or a matching digest.
+            if (string.IsNullOrEmpty(path) || !string.Equals(path, expectedPath, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrEmpty(identity) || !expected.Exists || expected.Sha256 is not { Length: 64 }) return;
+            try
             {
-                TryDeleteFile(journal.PatchStagedPath);
+                if (LibraryStamp.Read(path) != new LibraryStamp(expected.Sha256, identity)) return;
+                File.Delete(path);
                 cleaned = true;
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
         var opArtifactsDir = Path.Combine(OverrideJournalDirectory, journal.OperationId);
-        if (Directory.Exists(opArtifactsDir))
+        RemoveOwned(journal.PatchStagedPath,
+            Path.Combine(installation.AddonsRoot, $"{StagedPatchPrefix}{journal.OperationId}.staged.tmp"),
+            journal.PatchAfter, journal.PatchStagedIdentity);
+        try
         {
-            try
-            {
-                Directory.Delete(opArtifactsDir, recursive: true);
-                cleaned = true;
-            }
-            catch
-            {
-            }
+            if (!Directory.Exists(opArtifactsDir) || File.GetAttributes(opArtifactsDir).HasFlag(FileAttributes.ReparsePoint))
+                return cleaned;
+            RemoveOwned(journal.PatchBackupPath, Path.Combine(opArtifactsDir, "patch.before.bak"), journal.PatchBefore, journal.PatchBackupIdentity);
+            RemoveOwned(journal.ManifestBackupPath, Path.Combine(opArtifactsDir, "manifest.before.bak"), journal.ManifestBefore, journal.ManifestBackupIdentity);
+            RemoveOwned(journal.ManifestStagedPath, Path.Combine(opArtifactsDir, "manifest.after.tmp"), journal.ManifestAfter, journal.ManifestStagedIdentity);
+            Directory.Delete(opArtifactsDir, recursive: false);
+            cleaned = true;
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
         return cleaned;
     }
@@ -2342,21 +2372,25 @@ public sealed class ConflictOverrideService
         }
     }
 
-    private void SaveRulesFromBytes(byte[] manifestBytes)
+    private void SaveRulesFromBytes(byte[] manifestBytes, LibraryStamp? expected)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(_manifestPath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var temp = _manifestPath + $".{Guid.NewGuid():N}.tmp";
+        var created = false;
         try
         {
-            File.WriteAllBytes(temp, manifestBytes);
-            File.Move(temp, _manifestPath, overwrite: true);
+            using (var writer = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                writer.Write(manifestBytes);
+                writer.Flush(flushToDisk: true);
+            }
+            if (LibraryStamp.Read(_manifestPath) != expected) throw new IOException("规则清单被外部改动，已停止写入。");
+            File.Move(temp, _manifestPath, overwrite: expected is not null);
+            created = false;
         }
-        catch
-        {
-            TryDeleteFile(temp);
-            throw;
-        }
+        finally { if (created) TryDeleteFile(temp); }
     }
 
     private static void TryDeleteFile(string? path)

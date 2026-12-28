@@ -69,6 +69,10 @@ public sealed record OverridePatchJournal
     public string? PatchStagedPath { get; init; }
     public string? ManifestBackupPath { get; init; }
     public string? ManifestStagedPath { get; init; }
+    public string? PatchStagedIdentity { get; init; }
+    public string? PatchBackupIdentity { get; init; }
+    public string? ManifestStagedIdentity { get; init; }
+    public string? ManifestBackupIdentity { get; init; }
 
     public string? ConfigChildOperationId { get; init; }
     public string? ConfigChildJournalPath { get; init; }

@@ -84,6 +84,48 @@ public sealed class OverrideRecoveryTests : IDisposable
     }
 
     [Theory]
+    [InlineData("patch")]
+    [InlineData("manifest")]
+    [InlineData("staging")]
+    public void Safety352_concurrent_file_change_survives_override_commit(string target)
+    {
+        var service = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = service.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var foreign = "";
+        var result = service.ApplyOverrideInternal(_installation, preview, false, stage =>
+        {
+            if (stage != CommitCheckpoint.AfterArtifactsStaged) return;
+            var journal = ConflictOverrideService.ReadOverrideJournal(FindLatestOverrideJournalPath())!;
+            foreign = target switch { "patch" => PatchPath, "manifest" => _manifestPath, _ => journal.PatchStagedPath! };
+            File.WriteAllText(foreign, "external change");
+        });
+        Assert.False(result.Success);
+        Assert.True(File.Exists(foreign));
+        Assert.Equal("external change", File.ReadAllText(foreign));
+    }
+
+    [Fact]
+    public void Safety352_cleanup_preserves_unrelated_files_and_changed_backups()
+    {
+        var service = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = service.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        string? userFile = null;
+        string? changed = null;
+        var result = service.ApplyOverrideInternal(_installation, preview, false, stage =>
+        {
+            if (stage != CommitCheckpoint.BeforeCleanup) return;
+            var journal = ConflictOverrideService.ReadOverrideJournal(FindLatestOverrideJournalPath())!;
+            changed = journal.ManifestStagedPath!;
+            userFile = Path.Combine(Path.GetDirectoryName(changed)!, "my notes.txt");
+            File.WriteAllText(userFile, "notes");
+            File.WriteAllText(changed, "external");
+        });
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("notes", File.ReadAllText(userFile!));
+        Assert.Equal("external", File.ReadAllText(changed!));
+    }
+
+    [Theory]
     [InlineData(nameof(CommitCheckpoint.AfterPreparedJournal))]
     [InlineData(nameof(CommitCheckpoint.AfterArtifactsStaged))]
     [InlineData(nameof(CommitCheckpoint.AfterConfigAppliedBeforeParentJournal))]
