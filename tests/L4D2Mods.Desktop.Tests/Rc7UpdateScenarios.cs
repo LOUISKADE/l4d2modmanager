@@ -162,6 +162,27 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public async Task Rc7_shutdown_releases_only_its_own_check_before_dispatcher_exit()
+    {
+        using var f = new UpdateFixture();
+        var delayed = new TaskCompletionSource<ReleaseInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Check = _ => delayed.Task;
+        var closing = f.NewSession();
+        var abandoned = closing.TickAsync();
+        closing.Shutdown();
+        f.Now = f.Now.AddMinutes(15);
+        f.Check = null;
+        var live = f.NewSession();
+        await live.TickAsync();
+        Assert.True(live.HasRelease);
+        Assert.Equal(2, f.Checks);
+        delayed.SetResult(f.Release);
+        await abandoned;
+        await f.NewSession().TickAsync();
+        Assert.Equal(2, f.Checks);
+    }
+
+    [Fact]
     public async Task Rc7_snoozed_release_does_not_trigger_an_offline_notification()
     {
         using var f = new UpdateFixture();

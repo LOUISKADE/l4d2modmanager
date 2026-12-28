@@ -12,7 +12,8 @@ using L4D2Mods.Infrastructure.Updates;
 namespace L4D2Mods.Desktop.ViewModels;
 
 internal sealed record UpdatePreferences(bool Automatic = true, DateTimeOffset? Attempt = null,
-    string? Skipped = null, string? Reminded = null, DateTimeOffset? ReminderTime = null);
+    string? Skipped = null, string? Reminded = null, DateTimeOffset? ReminderTime = null,
+    Guid? AttemptId = null);
 
 internal sealed record UpdateOperations(
     Func<string, CancellationToken, Task<ReleaseInfo?>> Check,
@@ -42,6 +43,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private CancellationTokenSource? _active;
     private string? _verified;
     private UpdateArchive? _archive;
+    private (Guid Id, DateTimeOffset? Previous)? _inflightCheck;
     private bool _background, _closed, _notice, _saveFailed, _localOptOut;
     private enum Phase { Idle, Checking, Current, Available, Offline, Limited, CheckFailed, Downloading,
         Verifying, Ready, Handoff, Failed, Canceled }
@@ -85,7 +87,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             if (!value)
             {
                 _notice = false;
-                if (_background) _active?.Cancel();
+                if (_background) Cancel();
             }
             _feedback = null;
             Refresh();
@@ -238,10 +240,11 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         if (!CanCheck) return;
         var now = _operations.Clock();
         DateTimeOffset? previousAttempt = null;
+        var attemptId = Guid.NewGuid();
         var recorded = Save(p =>
         {
             previousAttempt = p.Attempt;
-            return background && !Due(p, now) ? null : p with { Attempt = now };
+            return background && !Due(p, now) ? null : p with { Attempt = now, AttemptId = attemptId };
         });
         if (!recorded && background)
         {
@@ -249,6 +252,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             return;
         }
         _background = background;
+        if (recorded) _inflightCheck = (attemptId, previousAttempt);
         var cts = Begin(Phase.Checking);
         try
         {
@@ -273,12 +277,12 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         {
             if (_phase is Phase.Canceled or Phase.Offline or Phase.Limited or Phase.CheckFailed)
             {
-                if (recorded && _phase == Phase.Canceled)
-                    Save(p => p.Attempt == now ? p with { Attempt = previousAttempt } : null);
+                if (_phase == Phase.Canceled) ReleaseCanceledCheck();
                 _notice = false;
                 if (_verified is null) _release = null;
             }
             _background = false;
+            _inflightCheck = null;
             End(cts);
         }
     }
@@ -286,7 +290,19 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     [RelayCommand]
     private void Cancel()
     {
-        if (!IsHandingOff) _active?.Cancel();
+        if (IsHandingOff) return;
+        // OnLastWindowClose can stop the dispatcher before an async finally runs.
+        if (_phase == Phase.Checking) ReleaseCanceledCheck();
+        _active?.Cancel();
+    }
+
+    private void ReleaseCanceledCheck()
+    {
+        if (_inflightCheck is not { } reservation) return;
+        _inflightCheck = null;
+        Save(p => p.AttemptId == reservation.Id
+            ? p with { Attempt = reservation.Previous, AttemptId = null }
+            : null);
     }
 
     [RelayCommand]
