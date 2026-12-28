@@ -404,12 +404,12 @@ public sealed class ModScanner
         {
             var primary = single ?? index ?? volumes[0].File;
             var relative = Path.GetRelativePath(installation.AddonsRoot, primary.FullName).Replace('\\', '/');
-            // 工坊单包和拆卷若同名，精确的 <id>.vpk 保留工坊键，另一份按路径独立索引。
-            var hasWorkshopId = source == ModSource.Workshop && baseName.Length > 0
-                && baseName.All(char.IsAsciiDigit) && (single is not null || !families.Contains($"{baseName}.vpk"));
+            // 只有 <id>.vpk 使用旧的单包键。拆卷、孤卷按各自路径固定身份，
+            // 同一订阅下的其他文件增删时，草稿不会跟着迁移到另一行。
+            var useSingleKey = single is not null && IsWorkshopNumber(source, baseName);
             return new ModGroup
             {
-                Key = hasWorkshopId ? $"workshop:{baseName}" : $"local:{StableHash(relative)}",
+                Key = useSingleKey ? $"workshop:{baseName}" : $"local:{StableHash(relative)}",
                 BaseName = baseName,
                 Source = source,
                 RelativeKey = relative,
@@ -420,12 +420,13 @@ public sealed class ModScanner
         }
     }
 
+    private static bool IsWorkshopNumber(ModSource source, string stem) =>
+        source == ModSource.Workshop && stem.Length > 0 && stem.All(char.IsAsciiDigit);
+
     public static string? ResolveWorkshopId(ModGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);
-        const string prefix = "workshop:";
-        return group.Source == ModSource.Workshop && group.Key.StartsWith(prefix, StringComparison.Ordinal)
-            ? group.Key[prefix.Length..] : null;
+        return IsWorkshopNumber(group.Source, group.BaseName) ? group.BaseName : null;
     }
 
     private static bool HasVpkMagic(FileInfo file)

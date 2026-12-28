@@ -1,7 +1,9 @@
 using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Mods;
+using L4D2Mods.Core.Packing;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Packing;
 using L4D2Mods.Infrastructure.Scanning;
 using ValvePak;
 using Xunit;
@@ -247,7 +249,53 @@ public sealed class ModScannerTests : IDisposable
         WriteVpk(Path.Combine(root, sibling), ("b.txt", "standalone"));
         var mods = new ModScanner().Scan(_installation, TestContext.Current.CancellationToken).Mods;
         Assert.Equal(2, mods.Select(m => m.StableKey).Distinct().Count());
-        Assert.Equal("workshop:55000001", Assert.Single(mods, m => m.WorkshopId is not null).StableKey);
+        var canonical = Assert.Single(mods, m => m.StableKey == "workshop:55000001");
+        Assert.Equal("55000001", canonical.WorkshopId);
+        Assert.Equal(@"workshop\55000001.vpk", canonical.AddonListKey);
+        var other = Assert.Single(mods, m => m != canonical);
+        Assert.Equal(sibling.Contains("_dir", StringComparison.Ordinal) ? "55000001" : null, other.WorkshopId);
+    }
+
+    [Fact]
+    public void Split_and_single_workshop_drafts_stay_bound_to_their_original_rows_as_siblings_come_and_go()
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        var scanner = new ModScanner();
+        var split = Path.Combine(root, "123_dir.vpk");
+        var single = Path.Combine(root, "123.vpk");
+        WriteVpk(split, ("a.txt", "split"));
+        File.WriteAllBytes(Path.Combine(root, "123_000.vpk"), new byte[20]);
+        var first = Assert.Single(scanner.Discover(_installation));
+        Assert.Equal("123", ModScanner.ResolveWorkshopId(first));
+
+        WriteVpk(single, ("b.txt", "single"));
+        var both = scanner.Discover(_installation);
+        Assert.Equal(first.RelativeKey, Assert.Single(both, g => g.Key == first.Key).RelativeKey);
+        Assert.Equal("workshop/123.vpk", Assert.Single(both, g => g.Key == "workshop:123").RelativeKey);
+        Assert.All(both, g => Assert.Equal("123", ModScanner.ResolveWorkshopId(g)));
+
+        File.Delete(split);
+        var orphaned = scanner.Discover(_installation);
+        Assert.DoesNotContain(orphaned, g => g.Key == first.Key);
+        Assert.Equal("workshop/123.vpk", Assert.Single(orphaned, g => g.Key == "workshop:123").RelativeKey);
+        File.Delete(single);
+        WriteVpk(split, ("a.txt", "split"));
+        Assert.Equal(first.Key, Assert.Single(scanner.Discover(_installation)).Key);
+    }
+
+    [Fact]
+    public void Split_export_retains_legacy_workshop_key_for_order_and_winner_when_unambiguous()
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        WriteVpk(Path.Combine(root, "123_dir.vpk"), ("a.txt", "split"));
+        File.WriteAllBytes(Path.Combine(root, "123_000.vpk"), new byte[20]);
+        var split = Assert.Single(new ModScanner().Discover(_installation));
+        var winner = new ModPackOverrideRule { WinnerKey = split.Key, ConflictPaths = ["a.txt"] };
+        var (manifest, _, _) = new ModPackExporter().BuildManifest(_installation, "split",
+            selectedStableKeys: new HashSet<string> { split.Key }, loadOrder: [split.Key], overrideRules: [winner]);
+        Assert.Equal("workshop:123", Assert.Single(manifest.Items).Key);
+        Assert.Equal("workshop:123", Assert.Single(manifest.LoadOrder!));
+        Assert.Equal("workshop:123", Assert.Single(manifest.OverrideRules!).WinnerKey);
     }
 
     [Fact]

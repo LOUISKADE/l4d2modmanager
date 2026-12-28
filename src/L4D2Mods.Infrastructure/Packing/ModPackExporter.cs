@@ -107,6 +107,8 @@ public sealed class ModPackExporter
         var items = new List<ModPackItem>();
         var payloads = new List<(ModPackMember, string)>();
         var exportedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var physicalKeys = groups.Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var exportAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var group in groups)
         {
@@ -134,13 +136,20 @@ public sealed class ModPackExporter
 
             // 若启用了本地化免热加载硬链接代理（_lm_<id>.vpk），导出时自动还原为标准 workshop:<id> 与 <id>.vpk 供好友识别
             var stagedWid = Optimization.LocalStagingService.TryExtractWorkshopId(group.Primary.Name);
+            var effectiveWorkshopId = stagedWid ?? ModScanner.ResolveWorkshopId(group);
             var effectiveKey = stagedWid is not null ? $"workshop:{stagedWid}" : group.Key;
+            // 独立分卷仍沿用联机清单旧键；同号单包在库中时不能冒用其身份。
+            if (group.IndexFile is not null && effectiveWorkshopId is not null
+                && !physicalKeys.Contains($"workshop:{effectiveWorkshopId}"))
+            {
+                effectiveKey = $"workshop:{effectiveWorkshopId}";
+                exportAliases[group.Key] = effectiveKey;
+            }
             if (!exportedKeys.Add(effectiveKey))
             {
                 continue;
             }
 
-            var effectiveWorkshopId = stagedWid ?? ModScanner.ResolveWorkshopId(group);
             var effectiveSource = (stagedWid is not null || group.Source == ModSource.Workshop) ? "workshop" : "local";
 
             var displayName = titleByKey is not null
@@ -185,10 +194,13 @@ public sealed class ModPackExporter
         }
 
         // 仅保留胜出方属于本次导出范围的覆盖规则与加载顺序
+        string ExportKey(string key) => exportAliases.GetValueOrDefault(key, key);
         var filteredOverrides = overrideRules?
+            .Select(r => r with { WinnerKey = ExportKey(r.WinnerKey) })
             .Where(r => r.ConflictPaths.Count > 0 && exportedKeys.Contains(r.WinnerKey))
             .ToList();
         var filteredOrder = loadOrder?
+            .Select(ExportKey)
             .Where(k => exportedKeys.Contains(k))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
