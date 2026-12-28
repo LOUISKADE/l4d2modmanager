@@ -13,7 +13,7 @@ public static class AppUpdateInstaller
 {
     internal const string ApplyCommand = "--safehouse-apply-update";
     internal const string BootCommand = "--safehouse-verify-start";
-    private const string RollbackCommand = "--safehouse-recovered";
+    internal const string RollbackCommand = "--safehouse-recovered";
     private static string EventName(Guid id, string purpose) => $"Local\\Safehouse.Update.{id:N}.{purpose}";
     public static bool IsPortable => Directory.Exists(Path.Combine(AppContext.BaseDirectory, AppDataPaths.PortableFolderName));
     internal static string Distribution => IsPortable ? Loc.Pick("便携版", "Portable")

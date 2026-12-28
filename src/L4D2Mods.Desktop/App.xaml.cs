@@ -42,6 +42,17 @@ public partial class App : System.Windows.Application
             Shutdown(AppUpdateInstaller.RunHelper(e.Args));
             return;
         }
+        if (StartupUri is not null && !AppDataPaths.TryPrepareForStartup(out var error))
+        {
+            // The update helper waits for a health signal. Do not leave it waiting on a dialog.
+            StartupFaulted = true;
+            StartupUri = null;
+            if (e.Args.FirstOrDefault() is not (AppUpdateInstaller.BootCommand or AppUpdateInstaller.RollbackCommand))
+                System.Windows.MessageBox.Show(error, "L4D2 MOD Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Environment.ExitCode = 28;
+            Shutdown(System.Environment.ExitCode);
+            return;
+        }
         base.OnStartup(e);
 
         ApplyReducedMotion(Resources, SystemParameters.ClientAreaAnimation);
