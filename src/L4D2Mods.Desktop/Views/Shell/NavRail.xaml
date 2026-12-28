@@ -76,7 +76,18 @@
                 </ContentControl>
 
                 <!-- Sole Launch Game Button in Entire App -->
+                <Button Style="{StaticResource Style.Button.Launch}" Margin="2,0"
+                        AutomationProperties.AutomationId="RestoreGameMenu"
+                        AutomationProperties.Name="{DynamicResource Str.Nav.RestoreMenu}"
+                        ToolTip="{DynamicResource Str.Hint.RestoreMenu}"
+                        Command="{Binding RestoreGameMenuCommand}" IsEnabled="{Binding IsNotBusy}"
+                        Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{DynamicResource Str.Nav.RestoreMenu}" FontWeight="SemiBold"
+                               FontSize="{DynamicResource FontSize.BodyS}" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource Brush.Text.Primary}" VerticalAlignment="Center" />
+                </Button>
                 <Button Style="{StaticResource Style.Button.Launch}"
+                        Visibility="{Binding IsGameRunning, Converter={StaticResource InvBoolToVis}}"
                         Margin="2,0"
                         Command="{Binding LaunchGameCommand}"
                         IsEnabled="{Binding CanLaunchGame}"

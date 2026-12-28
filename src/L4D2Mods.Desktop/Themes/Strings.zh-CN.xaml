@@ -38,6 +38,8 @@
     <sys:String x:Key="Str.Nav.EnabledSuffix"> 启用</sys:String>
     <sys:String x:Key="Str.Nav.NoConflicts">无冲突</sys:String>
     <sys:String x:Key="Str.Nav.LaunchGame">启动求生之路 2</sys:String>
+    <sys:String x:Key="Str.Nav.RestoreMenu">唤回游戏菜单</sys:String>
+    <sys:String x:Key="Str.Hint.RestoreMenu">如果离开附加内容页后只看到背景，点击此处让游戏重新显示菜单。</sys:String>
     <sys:String x:Key="Str.Nav.GameRunning">游戏运行中</sys:String>
 
     <!-- Status (also consumed by Loc.Get / Loc.Format) -->

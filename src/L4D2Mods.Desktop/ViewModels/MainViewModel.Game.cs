@@ -113,6 +113,59 @@ public sealed partial class MainViewModel
     }
 
     // ==================== GAME LAUNCH (F12) ====================
+    internal IGameMenuRecovery MenuRecovery { get; set; } = new GameMenuRecovery();
+    private enum GameNotice { None, TimedOut, Running }
+    private GameNotice _gameNotice;
+
+    [RelayCommand]
+    private async Task RestoreGameMenuAsync()
+    {
+        var installation = _installation;
+        if (!IsGameRunning || IsBusy || IsLaunchPending || installation is null) return;
+        var service = MenuRecovery;
+        var target = await Task.Run(() => service.Inspect(installation));
+        if (target is null || !ReferenceEquals(_installation, installation) || IsBusy || !IsGameRunning)
+        {
+            ShowLocalizedToast("无法核对当前 Steam 游戏窗口。请确认只运行了这一份游戏，并检查所选目录。",
+                "Could not verify the Steam game window. Check the selected installation and close other game instances.", "warning");
+            return;
+        }
+        var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+        {
+            Title = Loc.Pick("唤回游戏菜单", "Restore game menu"),
+            Message = Loc.Pick(
+                "从「附加内容」返回后只剩背景时，可请游戏重新显示菜单。请先确认不在对局中，等待工坊加载完成。游戏可能重新整理清单，退出后请刷新核对。\n\n下次从附件页返回，请用鼠标点「完成」。",
+                "If only the background remains after leaving Add-ons, ask the game to show its menu. Wait for Workshop loading and make sure you are outside a match. The game may refresh its list. Review it after exiting.\n\nNext time, click Done in Add-ons."),
+            DetailText = Loc.Pick($"已核对游戏进程 {target.Pid}。只请求 gameui_activate，不强制退出或写入游戏配置。",
+                $"Verified game process {target.Pid}. Requests only gameui_activate. No force quit or configuration edits."),
+            PrimaryButtonText = Loc.Pick("唤回菜单", "Restore menu"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending,
+        });
+        if (choice != ConfirmResult.Primary || IsBusy || !IsGameRunning || IsLaunchPending ||
+            !ReferenceEquals(_installation, installation)) return;
+        var lease = BeginBusy("restore-game-menu", Loc.Pick("正在核对游戏窗口…", "Checking the game window…"));
+        try
+        {
+            if (await Task.Run(async () => service.Inspect(installation) == target &&
+                await service.RequestAsync(installation, target).ConfigureAwait(false)) && IsGameRunning &&
+                ReferenceEquals(installation, _installation))
+            {
+                ShowLocalizedToast("已发送唤回请求。请切回游戏核对菜单，退出后刷新清单。",
+                    "Request sent. Check the menu in-game and refresh your list after exiting.", "info");
+                _gameNotice = GameNotice.Running;
+            }
+            else
+                ShowLocalizedToast("窗口已变化或游戏未确认请求。请检查游戏，不会自动重试。",
+                    "The window changed or the game did not acknowledge the request. Check the game. No automatic retry.", "warning");
+        }
+        catch (Exception ex)
+        {
+            ShowOperationError("唤回菜单未完成", "Menu request failed.", ex.Message);
+        }
+        finally { EndBusy(ref lease); }
+    }
+
     private long _launchRequestedAt;
     private CrashAnalyzer.ConsoleCheckpoint? _preLaunchConsole;
     [ObservableProperty] private bool _isLaunchPending;
@@ -129,11 +182,13 @@ public sealed partial class MainViewModel
 
     internal void ObserveGameLaunch(long now)
     {
-        if (!IsLaunchPending) return;
+        if (!IsLaunchPending && !(IsGameRunning && _gameNotice == GameNotice.TimedOut)) return;
         if (IsGameRunning)
         {
             IsLaunchPending = false;
-            ShowLocalizedToast("检测到游戏进程，已开始监控。", "Game process detected. Monitoring started.", "success");
+            ShowLocalizedToast("游戏已启动。请等工坊加载完成，从附件页返回时点击「完成」。",
+                "Game detected. Wait for Workshop loading, then click Done when leaving Add-ons.", "success");
+            _gameNotice = GameNotice.Running;
         }
         else if (now - _launchRequestedAt >= 45000)
         {
@@ -141,6 +196,7 @@ public sealed partial class MainViewModel
             IsLaunchPending = false;
             ShowLocalizedToast("尚未检测到游戏进程。请检查 Steam 登录、启动确认或下载队列后重试。",
                 "Game process not detected. Check Steam sign-in, launch prompts and downloads before retrying.", "warning");
+            _gameNotice = GameNotice.TimedOut;
         }
     }
 

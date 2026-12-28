@@ -19,6 +19,7 @@ public sealed record WorkshopListReview(
     public IReadOnlyList<string> RestoredOrder { get; init; } = [];
     public bool HasOrderChange => RestoredOrder.Count > 0;
     public bool HasExternalChoices => HasOrderChange || SwitchedOnCount > 0;
+    public bool MissingOverride { get; init; }
 }
 
 /// <summary>
@@ -56,7 +57,11 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 if (!before.Enabled && after?.Enabled == true) changed++;
                 if (after is null && before.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal)) missing++;
             }
-            return new(missing, SwitchedOnCount: changed);
+            return new(missing, SwitchedOnCount: changed)
+            {
+                MissingOverride = baseline.Find(ConflictOverrideService.PatchFileName) is not null &&
+                    live.Find(ConflictOverrideService.PatchFileName) is null,
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -76,11 +81,14 @@ public sealed class WorkshopListContinuity(string workDirectory)
             if (!workshop.TryAdd(key, mod)) return Empty;
         }
 
-        if (workshop.Count == 0 && !mods.Any(m =>
-                string.Equals(m.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)))
-            return Empty;
+        var localPatch = mods.FirstOrDefault(m => m.Source == ModSource.Local &&
+            string.Equals(m.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase));
+        if (workshop.Count == 0 && localPatch is null) return Empty;
         var missing = workshop.Where(p => current.Find(p.Key) is null).ToArray();
-        var warning = new WorkshopListReview(missing.Length);
+        var warning = new WorkshopListReview(missing.Length)
+        {
+            MissingOverride = localPatch is not null && current.Find(ConflictOverrideService.PatchFileName) is null,
+        };
         if (current.RawBytes.Length > MaxDocumentBytes)
             return warning;
 
@@ -99,6 +107,10 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 if (old is not null && old.Digest != current.Sha256 && current.Sha256 != acknowledgedDigest &&
                     ReviewExternalChanges(game, current, mods, old) is { } changed)
                     return changed;
+                // An unlabelled local patch can be dropped when the player leaves Add-ons.
+                // The 95 Workshop rows may look complete. Do not replace the last reference.
+                if (warning.MissingOverride)
+                    return old is null ? warning : ReviewMissingOverride(game, current, localPatch!, old, warning);
                 if (rememberComplete && old?.Digest != current.Sha256 &&
                     new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
                 {
@@ -110,7 +122,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
 
             // A new subscription, changed user choice, reordered surviving entries, a deleted local
             // item or an incomplete/foreign checkpoint must not become a one-click restore.
-            if (old is null || workshop.Keys.Any(k => current.Find(k)?.Enabled == true)) return warning;
+            if (warning.MissingOverride || old is null || workshop.Keys.Any(k => current.Find(k)?.Enabled == true)) return warning;
             var previous = AddonListReader.Parse(current.Path, old.Bytes);
             if (previous.Problem is not null || previous.Entries.Count != current.Entries.Count + missing.Length ||
                 !previous.Entries.Where(e => current.Find(e.Key) is not null).Select(e => (e.NormalizedKey, e.Enabled))
@@ -142,6 +154,30 @@ public sealed class WorkshopListContinuity(string workDirectory)
         {
             return warning with { HistoryUnavailable = true };
         }
+    }
+
+    private static WorkshopListReview ReviewMissingOverride(GameInstallation game, AddonListDocument current,
+        CachedMod patch, Checkpoint old, WorkshopListReview warning)
+    {
+        var previous = AddonListReader.Parse(current.Path, old.Bytes);
+        const string name = ConflictOverrideService.PatchFileName;
+        if (previous.Problem is not null || previous.Find(name) is not { } prior ||
+            previous.Entries.Count != current.Entries.Count + 1 ||
+            current.Entries.Any(e => previous.Find(e.Key)?.Enabled != e.Enabled) ||
+            !MatchesFile(Path.Combine(game.AddonsRoot, name), patch)) return warning;
+        var restoreOn = prior.Enabled && !patch.IsBroken && patch.EntryCount > 0;
+        var editor = new AddonListEditor();
+        var added = editor.Compute(current, new Dictionary<string, bool> { [name] = restoreOn });
+        if (!added.Changed || added.Warnings.Count > 0) return warning;
+        var keys = current.Entries.Select(e => e.Key).ToList();
+        keys.Insert(previous.Entries.TakeWhile(e => e.NormalizedKey != name).Count(), name);
+        var ordered = editor.ComputeReorder(AddonListReader.Parse(current.Path, added.Bytes), keys);
+        var result = AddonListReader.Parse(current.Path, ordered.Bytes);
+        if (ordered.Warnings.Count != 0 || result.Problem is not null || result.Find(name)?.Enabled != restoreOn ||
+            !keys.Select(AddonListDocument.Normalize).SequenceEqual(result.Entries.Select(e => e.NormalizedKey)) ||
+            current.Entries.Any(e => result.Find(e.Key)?.Enabled != e.Enabled)) return warning;
+        return warning with { Repair = added with { Bytes = ordered.Bytes, Text = ordered.Text, NewSha256 = ordered.NewSha256 },
+            CapturedAt = old.At };
     }
 
     // In a real partial Workshop refresh the game restored all rows, but changed 70
@@ -205,7 +241,13 @@ public sealed class WorkshopListContinuity(string workDirectory)
     {
         if (string.IsNullOrWhiteSpace(mod.WorkshopId) || !mod.WorkshopId.All(char.IsAsciiDigit)
             || key != $"workshop/{mod.WorkshopId}.vpk" || mod.Members.Count != 1) return false;
-        var file = new FileInfo(Path.Combine(game.WorkshopAddonsRoot, mod.WorkshopId + ".vpk"));
+        return MatchesFile(Path.Combine(game.WorkshopAddonsRoot, mod.WorkshopId + ".vpk"), mod);
+    }
+
+    private static bool MatchesFile(string path, CachedMod mod)
+    {
+        if (mod.Members.Count != 1) return false;
+        var file = new FileInfo(path);
         var member = mod.Members[0];
         return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
             && file.Length == member.Bytes && file.LastWriteTimeUtc == member.LastWriteUtc.UtcDateTime;

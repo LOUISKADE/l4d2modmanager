@@ -370,7 +370,7 @@ public sealed class GameProbe
         return AccountScope.Unknown("unverified");
     }
 
-    private static string MaskSteamId(string? id)
+    public static string MaskSteamId(string? id)
     {
         if (string.IsNullOrWhiteSpace(id)) return "(none)";
         if (id.Length <= 8) return "***";

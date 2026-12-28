@@ -291,6 +291,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIsGameRunningChanged(bool value)
     {
         if (value) ObserveGameLaunch(System.Environment.TickCount64);
+        else if (_gameNotice == GameNotice.Running) DismissToast();
         NotifyWorkshopListReview();
         OnPropertyChanged(nameof(PendingSummaryText));
         // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态
@@ -361,7 +362,7 @@ public sealed partial class MainViewModel : ObservableObject
             IsGameRunning = detection.GameRunState == GameRunState.Running;
             GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
             AccountText = detection.Account.IsKnown
-                ? $"{detection.Account.SteamId64} ({detection.Account.Confidence})"
+                ? $"{GameProbe.MaskSteamId(detection.Account.SteamId64)} ({detection.Account.Confidence})"
                 : Loc.Pick("账号未知", "Unknown account");
             AccountEvidenceText = detection.Account.Evidence;
 

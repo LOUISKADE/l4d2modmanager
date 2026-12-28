@@ -155,6 +155,38 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Menu352_missing_local_override_is_recoverable_even_when_every_workshop_row_is_present()
+    {
+        const string patch = "_00_l4d2mods_override.vpk";
+        var path = Path.Combine(_game.AddonsRoot, patch);
+        File.WriteAllText(path, "legacy data");
+        var local = new CachedMod
+        {
+            Source = ModSource.Local, StableKey = "local:legacy", DisplayName = "legacy", AddonListKey = patch,
+            Shape = ModPackageShape.SingleFile, EntryCount = 1, StatFingerprint = "local", PrimaryPath = path,
+            Members = [new CachedMember { RelativeName = patch, Role = "vpk", Bytes = new FileInfo(path).Length,
+                LastWriteUtc = File.GetLastWriteTimeUtc(path) }],
+        };
+        var installation = _mods.Append(local).ToArray();
+        var initial = List($"\"{patch}\" \"1\"\n{Full}");
+        _history.Inspect(_game, initial, installation, true);
+        var now = List(Full);
+        Assert.True(WorkshopListContinuity.SampleRunning(initial)?.MissingOverride);
+        var proposed = _history.Inspect(_game, now, installation, true);
+        Assert.True(proposed.MissingOverride);
+        Assert.Equal(0, proposed.MissingCount);
+        var edit = Assert.IsType<AddonEditResult>(proposed.Repair);
+        Assert.Equal(patch, Assert.Single(edit.Changes).Key);
+        var result = AddonListReader.Parse(now.Path, edit.Bytes);
+        Assert.Equal(patch, result.Entries[0].Key);
+        Assert.True(result.Entries[0].Enabled);
+        Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
+        Assert.NotNull(_history.Inspect(_game, now, installation, false).Repair);
+        File.AppendAllText(path, " changed");
+        Assert.Null(_history.Inspect(_game, now, installation, false).Repair);
+    }
+
+    [Fact]
     public void Order352_only_the_relative_order_of_jointly_active_workshop_rows_is_restored()
     {
         var original = Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal)

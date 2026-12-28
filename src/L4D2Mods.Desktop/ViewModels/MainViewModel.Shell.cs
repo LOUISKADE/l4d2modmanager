@@ -115,6 +115,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissToast()
     {
+        _gameNotice = GameNotice.None;
         _lastToastWasFreshDraftPreviewSuccess = false;
         _localizedToast = null;
         ToastMessage = null;
@@ -122,6 +123,7 @@ public sealed partial class MainViewModel
 
     public void ShowToast(string message, string severity = "info")
     {
+        _gameNotice = GameNotice.None;
         _lastToastWasFreshDraftPreviewSuccess = false;
         _localizedToast = null;
         ToastMessage = message;

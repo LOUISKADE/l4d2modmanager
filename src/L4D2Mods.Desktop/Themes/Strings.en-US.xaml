@@ -38,6 +38,8 @@
     <sys:String x:Key="Str.Nav.EnabledSuffix"> on</sys:String>
     <sys:String x:Key="Str.Nav.NoConflicts">Clean</sys:String>
     <sys:String x:Key="Str.Nav.LaunchGame">Launch L4D2</sys:String>
+    <sys:String x:Key="Str.Nav.RestoreMenu">Restore menu</sys:String>
+    <sys:String x:Key="Str.Hint.RestoreMenu">If only the background remains after leaving Add-ons, ask the game to restore its menu.</sys:String>
     <sys:String x:Key="Str.Nav.GameRunning">Game Running</sys:String>
 
     <!-- Status (also consumed by Loc.Get / Loc.Format) -->

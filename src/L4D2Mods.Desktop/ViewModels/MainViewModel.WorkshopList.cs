@@ -11,7 +11,8 @@ public sealed partial class MainViewModel
     private bool _listReviewNeedsRefresh;
     private bool _listReviewDismissed;
 
-    public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 || _listReview.HasExternalChoices);
+    public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 ||
+        _listReview.HasExternalChoices || _listReview.MissingOverride);
     public string ReviewListButtonText => _listReview.HasOrderChange
         ? Loc.Pick("核对清单", "Review list") : _listReview.SwitchedOnCount > 0
         ? Loc.Pick("核对启用项", "Review enabled items") : Loc.Pick("核对缺项", "Review missing entries");
@@ -22,6 +23,17 @@ public sealed partial class MainViewModel
         get
         {
             var missing = _listReview.MissingCount;
+            if (_listReview.MissingOverride && missing == 0)
+            {
+                if (IsGameRunning || IsLaunchPending)
+                    return Loc.Pick("游戏清单不再列出本地覆盖包。请等待游戏返回菜单，退出后再刷新。",
+                        "The local override is no longer listed. Wait for the menu, exit and refresh.");
+                return CanReviewWorkshopRepair
+                    ? Loc.Pick("覆盖包仍在，清单缺少登记。可核对上次开关，并在 MOD 详情里检查补丁信息。",
+                        "The override still exists but is unlisted. Review its last switch and check the patch information in the library.")
+                    : Loc.Pick("本地覆盖包未登记。请刷新并在 MOD 详情中核对开关及补丁信息。",
+                        "Local override unlisted. Refresh, then check the switch and patch information in the library.");
+            }
             if (_listReview.HasOrderChange)
             {
                 var orderIntro = _listReview.SwitchedOnCount > 0
@@ -112,10 +124,14 @@ public sealed partial class MainViewModel
         var order = string.Join("\n", preview.RestoredOrder.Select((key, i) => $"{i + 1}. {key}"));
         var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
-            Title = preview.HasOrderChange ? Loc.Pick("核对清单顺序", "Review list order")
+            Title = preview.MissingOverride ? Loc.Pick("核对本地覆盖包", "Review local override")
+                : preview.HasOrderChange ? Loc.Pick("核对清单顺序", "Review list order")
                 : drift ? Loc.Pick("核对重新启用的 MOD", "Review re-enabled mods")
                           : Loc.Pick("核对工坊清单缺项", "Review missing Workshop entries"),
-            Message = preview.HasOrderChange ? Loc.Pick(
+            Message = preview.MissingOverride ? Loc.Pick(
+                $"本地覆盖包仍在原位置。将备份清单，参照 {time} 的记录补回一行，开关设为{(on > 0 ? "启用" : "停用")}。其他条目不变。若补丁缺少说明文件，建议在 MOD 详情中补齐。",
+                $"Back up the list and restore one entry for the local override using the reference from {time}. Set it {(on > 0 ? "on" : "off")}. Other entries stay unchanged. Check for missing patch information in the library.")
+                : preview.HasOrderChange ? Loc.Pick(
                 $"将参照 {time} 的清单，恢复两次都启用的工坊项目的相对顺序，其他位置不动。同时将 {off} 个重新启用的条目改回停用。游戏再次挂载时可能重排。若想沿用当前选择，请保留现状。",
                 $"Restore the relative order from {time} for Workshop items active in both lists, keeping other slots fixed. Turn {off} re-enabled entries back off. The game may reorder them again. Choose Keep to accept the current list.")
                 : drift ? Loc.Pick(
@@ -184,7 +200,9 @@ public sealed partial class MainViewModel
             _targetGuard.RecordLastJournal(game);
             LastJournalPath = result.JournalPath;
             ActiveProfileId = null;
-            Activity.Record(ActivityKind.Apply, preview.HasOrderChange
+            Activity.Record(ActivityKind.Apply, preview.MissingOverride
+                ? Loc.Pick("恢复本地覆盖包登记", "Restored the local override entry")
+                : preview.HasOrderChange
                 ? Loc.Pick("核对并恢复工坊清单顺序", "Reviewed and restored Workshop order")
                 : drift
                 ? Loc.Pick($"恢复停用 {off} 项", $"Restored {off} disabled entries")
