@@ -10,6 +10,60 @@ namespace L4D2Mods.Desktop.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private LegacyPatchInfo? _legacyPatch;
+    public bool ShowLegacyPatchNotice => _legacyPatch is not null &&
+        string.Equals(SelectedMod?.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase);
+    public bool CanRepairLegacyPatch => _legacyPatch?.Verified == true && !IsReadOnlyMode;
+    public string RepairLegacyPatchLabel => Loc.Pick("补齐补丁信息", "Repair patch info");
+    public string LegacyPatchNotice => CanRepairLegacyPatch
+        ? Loc.Pick("这个旧版覆盖包缺少 addoninfo.txt，游戏可能在刷新附加内容时重新启用它。可备份后补齐信息，不改原有资源、规则或启停状态。",
+            "This older patch lacks addoninfo.txt. Refreshing Add-ons may turn it back on. Back it up and add the missing information without changing its resources, rules or switch.")
+        : Loc.Pick("这个覆盖包缺少 addoninfo.txt。请在创建补丁的管理器数据目录中核对记录，确认来源前保留原件。若要保持停用，请在退出游戏后再次核对。",
+            "The patch lacks addoninfo.txt. Review its records using the original manager data folder. Keep the original file and check the switch again after exiting the game.");
+
+    private void SetLegacyPatch(LegacyPatchInfo? value)
+    {
+        _legacyPatch = value;
+        OnPropertyChanged(nameof(ShowLegacyPatchNotice));
+        OnPropertyChanged(nameof(CanRepairLegacyPatch));
+        OnPropertyChanged(nameof(LegacyPatchNotice));
+        if (value is not null) DiagnosticLogs.Add(LegacyPatchNotice);
+    }
+
+    [RelayCommand]
+    private Task RepairLegacyPatchAsync() => RunPatchOperationAsync("补齐补丁信息", async installation =>
+    {
+        if (!CanRepairLegacyPatch || IsLaunchPending || _legacyPatch is not { Verified: true } patch) return;
+        var context = CapturePatchContext(installation);
+        var answer = await ConfirmLocalizedAsync(() => new ConfirmRequest
+        {
+            Title = RepairLegacyPatchLabel,
+            Message = Loc.Pick($"已核对上次完成记录和规则。将备份旧覆盖包，保留原有 {patch.Resources} 份资源，只添加 addoninfo.txt。工坊文件、启停状态和规则保持不变。",
+                $"The completed operation and its rules match. Back up the old patch and add only addoninfo.txt, keeping its {patch.Resources} resources. Workshop files, switches and rules stay unchanged."),
+            DetailText = _overrideService.PatchBackupDirectory,
+            PrimaryButtonText = Loc.Pick("备份并修复", "Back up and repair"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
+        });
+        if (answer != ConfirmResult.Primary || IsLaunchPending || !IsCurrentPatchContext(context) || _legacyPatch != patch) return;
+        var lease = BeginBusy("override-info", Loc.Pick("核对原资源并备份覆盖包…", "Checking resources and backing up the patch…"));
+        try
+        {
+            var changed = await Task.Run(() => _overrideService.RepairLegacyPatch(installation, patch));
+            if (!changed.Success)
+            {
+                ShowOperationError("未能补齐补丁信息", "Could not repair the patch information.", changed.Error);
+                return;
+            }
+            Activity.Record(ActivityKind.Patch, Loc.Pick("备份并补齐了覆盖包信息", "Backed up and repaired the override patch information"));
+            EndBusy(ref lease);
+            await LoadAndIndexAsync(installation.InstallRoot);
+            ShowLocalizedToast("已保留原补丁备份并补齐信息，请在游戏附加内容中核对开关。",
+                "Original patch backed up and information added. Check the switch in Add-ons.", "success");
+        }
+        finally { EndBusy(ref lease); }
+    });
+
     // 同一个窗口只允许一项补丁操作（含确认对话框）。不排队，避免旧点击在重新扫描后写入。
     private async Task RunPatchOperationAsync(string action, Func<GameInstallation, Task> execute)
     {
@@ -538,15 +592,19 @@ public sealed partial class MainViewModel
     {
         var context = CapturePatchContext(installation);
         var orphan = HasOrphanOverridePatchFile;
+        var service = _overrideService;
+        var targets = await Task.Run(() => service.ReadOverrideTargets(installation));
+        if (!IsCurrentPatchContext(context)) return;
         var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
         {
             Title = Loc.Pick("确认清除覆盖补丁", "Clear override patch?"),
             Message = orphan
-                ? Loc.Pick($"缺少规则清单，无法自动重建 {ConflictOverrideService.PatchFileName}。请先备份此文件，确认后将清除残留补丁。",
-                    $"The rules are missing, so {ConflictOverrideService.PatchFileName} cannot be rebuilt automatically. Back it up before clearing it.")
+                ? Loc.Pick($"缺少规则清单，无法自动重建 {ConflictOverrideService.PatchFileName}。确认后将先保留原文件备份，再清除残留补丁。",
+                    $"The rules are missing, so {ConflictOverrideService.PatchFileName} cannot be rebuilt automatically. The original will be backed up before removal.")
                 : Loc.Pick($"将清除 {ActiveOverrideRuleCount} 条覆盖规则，冲突资源将恢复默认加载顺序。原 MOD 文件保持不变。",
                     $"Remove {ActiveOverrideRuleCount} rules and restore the default load order for conflicting resources. Original mods stay untouched."),
             PrimaryButtonText = Loc.Pick("清除全部补丁", "Clear all patches"),
+            DetailText = orphan ? service.PatchBackupDirectory : null,
             CancelButtonText = Loc.Pick("取消", "Cancel"),
             Tone = Tone.Danger,
             IsDestructive = true,
@@ -558,7 +616,7 @@ public sealed partial class MainViewModel
 
         try
         {
-            var res = await Task.Run(() => _overrideService.ClearAllOverrides(installation, requireGameStopped: true));
+            var res = await Task.Run(() => service.ClearAllOverrides(installation, requireGameStopped: true, reviewed: targets));
             if (res.Success)
             {
                 ActiveOverrideRuleCount = 0;

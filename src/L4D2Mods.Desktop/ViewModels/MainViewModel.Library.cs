@@ -93,6 +93,7 @@ public sealed partial class MainViewModel
 
     partial void OnSelectedModChanged(ModItemViewModel? value)
     {
+        OnPropertyChanged(nameof(ShowLegacyPatchNotice));
         OnPropertyChanged(nameof(HasSelectedMod));
         OnPropertyChanged(nameof(ShowLibraryInspector));
         OnPropertyChanged(nameof(ShowLibraryControls));

@@ -150,7 +150,7 @@ public sealed class ConflictOverrideTests : IDisposable
         var r1 = svc.ApplyOverride(_installation, p1, requireGameStopped: false);
         Assert.True(r1.Success, r1.Error);
         var entries1 = ReadAllVpkEntries(r1.PatchVpkPath!);
-        Assert.Equal(new[] { "materials/ui/a.vmt", "materials/ui/old.vtf" }, entries1.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/old.vtf" }, entries1.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtA, entries1["materials/ui/a.vmt"]);
         Assert.Equal(oldVtf, entries1["materials/ui/old.vtf"]);
 
@@ -159,7 +159,7 @@ public sealed class ConflictOverrideTests : IDisposable
         var r2 = svc.ApplyOverride(_installation, p2, requireGameStopped: false);
         Assert.True(r2.Success, r2.Error);
         var entries2 = ReadAllVpkEntries(r2.PatchVpkPath!);
-        Assert.Equal(new[] { "materials/ui/a.vmt", "materials/ui/b.vmt" }, entries2.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/b.vmt" }, entries2.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtB, entries2["materials/ui/a.vmt"]);
         Assert.Equal(bVmtB, entries2["materials/ui/b.vmt"]);
 
@@ -202,7 +202,7 @@ public sealed class ConflictOverrideTests : IDisposable
         Assert.True(r2.Success, r2.Error);
 
         var entries = ReadAllVpkEntries(r2.PatchVpkPath!);
-        Assert.Equal(new[] { "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/b_only.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/b_only.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtB, entries["materials/ui/a.vmt"]);
         Assert.Equal(bVmtA, entries["materials/ui/b.vmt"]);
         Assert.Equal(bOnlyVtf, entries["materials/ui/b_only.vtf"]);
@@ -249,7 +249,7 @@ public sealed class ConflictOverrideTests : IDisposable
 
         var entries = ReadAllVpkEntries(r2.PatchVpkPath!);
         Assert.Equal(
-            new[] { "materials/ui/a.vmt", "materials/ui/a_tex.vtf", "materials/ui/b.vmt", "materials/ui/b_new.vtf", "materials/ui/c.vmt" },
+            new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/a_tex.vtf", "materials/ui/b.vmt", "materials/ui/b_new.vtf", "materials/ui/c.vmt" },
             entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtA, entries["materials/ui/a.vmt"]);
         Assert.Equal(aTex, entries["materials/ui/a_tex.vtf"]);
@@ -292,7 +292,7 @@ public sealed class ConflictOverrideTests : IDisposable
         Assert.True(r2.Success, r2.Error);
 
         var entries = ReadAllVpkEntries(r2.PatchVpkPath!);
-        Assert.Equal(new[] { "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/shared.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/shared.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtB, entries["materials/ui/a.vmt"]);
         Assert.Equal(bVmtA, entries["materials/ui/b.vmt"]);
         Assert.Equal(sharedVtf, entries["materials/ui/shared.vtf"]);
@@ -353,7 +353,7 @@ public sealed class ConflictOverrideTests : IDisposable
             requireGameStopped: false);
         Assert.True(res.Success, res.Error);
         var entries = ReadAllVpkEntries(res.PatchVpkPath!);
-        Assert.Equal(new[] { "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/keep_b.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "addoninfo.txt", "materials/ui/a.vmt", "materials/ui/b.vmt", "materials/ui/keep_b.vtf" }, entries.Keys.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.Equal(aVmtB, entries["materials/ui/a.vmt"]);
         Assert.Equal(keepB, entries["materials/ui/keep_b.vtf"]);
 

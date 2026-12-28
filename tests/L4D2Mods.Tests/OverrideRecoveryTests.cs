@@ -84,6 +84,111 @@ public sealed class OverrideRecoveryTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Legacy352_verified_metadata_repair_preserves_original_resources_manifest_and_switch(bool on)
+    {
+        var svc = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = svc.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var applied = svc.ApplyOverride(_installation, preview, requireGameStopped: false);
+        Assert.True(applied.Success, applied.Error);
+        var reader = new ValvePakVpkReader();
+        var info = reader.Read(PatchPath, TestContext.Current.CancellationToken);
+        Assert.Contains("Safehouse - Mod Overrides", info.AddonInfoRaw);
+        Assert.Equal(1, applied.TotalBundledFiles);
+        Assert.Null(svc.InspectLegacyPatch(_installation));
+
+        // Reconstruct the exact old on-disk format, including a completed per-install receipt.
+        File.Copy(_modA, PatchPath, overwrite: true);
+        var journal = ConflictOverrideService.ReadOverrideJournal(applied.JournalPath!)!;
+        var oldHash = ConflictOverrideService.CaptureFileState(PatchPath);
+        var record = journal with { PatchAfter = oldHash };
+        File.WriteAllText(applied.JournalPath!, JsonSerializer.Serialize(record));
+        if (!on)
+            File.WriteAllText(_installation.AddonListPath, File.ReadAllText(_installation.AddonListPath)
+                .Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+        var before = CaptureTriple();
+        var oldPayload = File.ReadAllBytes(_modA);
+        File.Delete(_modA); // metadata repair must never need the original download
+        var proposal = Assert.IsType<LegacyPatchInfo>(svc.InspectLegacyPatch(_installation));
+        Assert.True(proposal.Verified);
+        Assert.Equal(before, CaptureTriple());
+        var changed = svc.RepairLegacyPatch(_installation, proposal, requireGameStopped: false);
+        Assert.True(changed.Success, changed.Error);
+        var after = CaptureTriple();
+        Assert.Equal(before.Manifest, after.Manifest);
+        Assert.Equal(before.Config, after.Config);
+        Assert.NotEqual(before.Patch, after.Patch);
+        var names = reader.ListEntries(PatchPath, TestContext.Current.CancellationToken);
+        Assert.Equal(["addoninfo.txt", "materials/ui/a.vmt"], names.Order(StringComparer.Ordinal));
+        Assert.Equal(oldPayload, File.ReadAllBytes(Assert.Single(Directory.GetFiles(svc.PatchBackupDirectory))));
+        Assert.Null(svc.InspectLegacyPatch(_installation));
+        Assert.False(svc.RepairLegacyPatch(_installation, proposal, requireGameStopped: false).Success);
+        Assert.Equal(after, CaptureTriple());
+    }
+
+    [Fact]
+    public void Legacy352_clearing_an_orphan_is_reviewed_and_retains_the_original()
+    {
+        var service = new ConflictOverrideService(_manifestPath, _workDir);
+        File.Copy(_modA, PatchPath, overwrite: false);
+        var reviewed = service.ReadOverrideTargets(_installation);
+        File.Copy(_modB, PatchPath, overwrite: true);
+        var before = CaptureTriple();
+        var blocked = service.ClearAllOverrides(_installation, requireGameStopped: false, reviewed);
+        Assert.False(blocked.Success);
+        Assert.Equal(before, CaptureTriple());
+        var approved = service.ReadOverrideTargets(_installation);
+        var cleared = service.ClearAllOverrides(_installation, requireGameStopped: false, approved);
+        Assert.True(cleared.Success, cleared.Error);
+        Assert.False(File.Exists(PatchPath));
+        Assert.Equal(File.ReadAllBytes(_modB), File.ReadAllBytes(Assert.Single(Directory.GetFiles(service.PatchBackupDirectory))));
+    }
+
+    [Fact]
+    public void Legacy352_new_override_is_first_and_removing_a_single_rule_never_reenables_a_disabled_patch()
+    {
+        var service = new ConflictOverrideService(_manifestPath, _workDir);
+        var a = service.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var b = service.BuildPreview("sound/weapons/b.wav", "workshop:222", _modB, "B", []);
+        Assert.True(service.ApplyOverride(_installation, a, requireGameStopped: false).Success);
+        var config = _installation.AddonListPath;
+        File.WriteAllText(config, $"\"AddonList\"\n{{\n\"x.vpk\" \"1\"\n\"{ConflictOverrideService.PatchFileName}\" \"1\"\n}}\n");
+        Assert.True(service.ApplyOverride(_installation, b, requireGameStopped: false).Success);
+        var document = new L4D2Mods.Infrastructure.Configuration.AddonListReader().Read(config);
+        Assert.Equal(ConflictOverrideService.PatchFileName, document.Entries[0].Key);
+        File.WriteAllText(config, File.ReadAllText(config).Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+        var settings = File.ReadAllBytes(config);
+        var result = service.RemoveRules(_installation, ["materials/ui/a.vmt"], requireGameStopped: false);
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(1, result.ActiveRuleCount);
+        Assert.Equal(settings, File.ReadAllBytes(config));
+    }
+
+    [Fact]
+    public void Legacy352_unowned_patch_or_changed_manifest_cannot_be_upgraded()
+    {
+        var svc = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = svc.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var applied = svc.ApplyOverride(_installation, preview, requireGameStopped: false);
+        Assert.True(applied.Success, applied.Error);
+        File.Copy(_modA, PatchPath, overwrite: true);
+        var notOwned = Assert.IsType<LegacyPatchInfo>(svc.InspectLegacyPatch(_installation));
+        Assert.False(notOwned.Verified);
+        Assert.False(svc.RepairLegacyPatch(_installation, notOwned with { Verified = true }, requireGameStopped: false).Success);
+        var journal = ConflictOverrideService.ReadOverrideJournal(applied.JournalPath!)!;
+        var record = journal with { PatchAfter = ConflictOverrideService.CaptureFileState(PatchPath) };
+        File.WriteAllText(applied.JournalPath!, JsonSerializer.Serialize(record));
+        var owned = Assert.IsType<LegacyPatchInfo>(svc.InspectLegacyPatch(_installation));
+        Assert.True(owned.Verified);
+        File.AppendAllText(_manifestPath, " ");
+        var before = CaptureTriple();
+        Assert.False(svc.RepairLegacyPatch(_installation, owned, requireGameStopped: false).Success);
+        Assert.Equal(before, CaptureTriple());
+        Assert.False(Directory.Exists(svc.PatchBackupDirectory));
+    }
+
+    [Theory]
     [InlineData("patch")]
     [InlineData("manifest")]
     [InlineData("staging")]

@@ -147,6 +147,40 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         });
 
     [Fact]
+    public void PatchGuard_clear_preserves_a_replacement_created_during_confirmation() =>
+        WithPatchScenario(async (env, dialog) =>
+        {
+            var vm = env.ViewModel;
+            await vm.RequestOverridePatchForAsync(PatchConflict(vm), PatchSource(vm).StableKey);
+            var replacement = "external file"u8.ToArray();
+            dialog.Respond = () =>
+            {
+                File.WriteAllBytes(PatchFile(env), replacement);
+                return Task.FromResult(ConfirmResult.Primary);
+            };
+            await vm.ClearAllOverridePatchesCommand.ExecuteAsync(null);
+            Assert.Equal(1, dialog.Count);
+            Assert.Equal(replacement, File.ReadAllBytes(PatchFile(env)));
+            Assert.Equal(1, vm.ActiveOverrideRuleCount);
+        });
+
+    [Fact]
+    public void PatchGuard_missing_ownership_explains_legacy_package_without_allowing_a_rewrite() =>
+        WithPatchScenario(async (env, dialog) =>
+        {
+            File.Copy(env.ModAVpkPath, PatchFile(env));
+            var vm = env.ViewModel;
+            await vm.RefreshAllAsync();
+            vm.SelectedMod = vm.FilteredMods.Single(m => m.AddonListKey == ConflictOverrideService.PatchFileName);
+            Assert.True(vm.ShowLegacyPatchNotice);
+            Assert.False(vm.CanRepairLegacyPatch);
+            Assert.Contains("addoninfo.txt", vm.LegacyPatchNotice);
+            await vm.RepairLegacyPatchCommand.ExecuteAsync(null);
+            Assert.Equal(0, dialog.Count);
+            Assert.Equal(File.ReadAllBytes(env.ModAVpkPath), File.ReadAllBytes(PatchFile(env)));
+        });
+
+    [Fact]
     public void PatchGuard_orphan_is_preserved_if_the_rule_manifest_disappears() =>
         WithPatchScenario(async (env, dialog) =>
         {

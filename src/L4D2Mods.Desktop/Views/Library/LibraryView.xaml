@@ -710,7 +710,20 @@
                                 </Button>
                             </WrapPanel>
 
-                            <!-- Problem Alert (Real corrupt / missing volume VPK only) -->
+                            <Border DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    Visibility="{Binding ShowLegacyPatchNotice, Converter={StaticResource BoolToVis}}"
+                                    BorderBrush="{DynamicResource Brush.Signal.Pending}" BorderThickness="{DynamicResource Dpi.Hairline}"
+                                    CornerRadius="{DynamicResource Theme.Radius.S}" Margin="0,6,0,0" Padding="10,8">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding LegacyPatchNotice}" TextWrapping="Wrap" Style="{StaticResource Style.Text.BodyS}" />
+                                    <Button Style="{StaticResource Style.Button}" Content="{Binding RepairLegacyPatchLabel}"
+                                            Command="{Binding RepairLegacyPatchCommand}" IsEnabled="{Binding IsNotBusy}"
+                                            Visibility="{Binding CanRepairLegacyPatch, Converter={StaticResource BoolToVis}}"
+                                            HorizontalAlignment="Left" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Problem Alert (real corrupt / missing volume VPK only) -->
                             <Border Background="{DynamicResource Brush.Signal.Danger.Soft}"
                                     BorderBrush="{DynamicResource Brush.Signal.Danger.Line}"
                                     BorderThickness="{DynamicResource Dpi.Hairline}"

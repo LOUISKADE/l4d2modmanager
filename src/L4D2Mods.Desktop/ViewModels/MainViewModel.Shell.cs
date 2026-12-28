@@ -451,6 +451,8 @@ public sealed partial class MainViewModel
         GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
         RefreshZombieProcessStatusText();
         NotifyWorkshopListReview();
+        OnPropertyChanged(nameof(LegacyPatchNotice));
+        OnPropertyChanged(nameof(RepairLegacyPatchLabel));
 
         if (_themePresetItems is not null)
         {
