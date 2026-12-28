@@ -1,7 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Mods;
 using L4D2Mods.Core.Vpk;
@@ -106,10 +106,6 @@ public sealed record ModDiscoveryResult
 /// </summary>
 public sealed class ModScanner
 {
-    private static readonly Regex VolumeRegex = new(@"^(?<base>.+)_(?<seq>[0-9]{3})$", RegexOptions.Compiled);
-    private static readonly Regex DirRegex = new(@"^(?<base>.+)_dir$", RegexOptions.Compiled);
-    private static readonly Regex WorkshopIdRegex = new(@"^\d+$", RegexOptions.Compiled);
-
     private static readonly string[] PreviewExtensions = { ".jpg", ".jpeg", ".png", ".bmp" };
 
     private readonly IVpkReader _vpkReader;
@@ -323,7 +319,7 @@ public sealed class ModScanner
 
         // R-02：本地化免热加载硬链接代理 _lm_<id>.vpk 仍保留独立 StableKey（防与 workshop:<id> 键冲突），
         // 但显式挂载其原工坊 WorkshopId，以便显示真实工坊标题/封面并与方案、分享保持身份一致。
-        var workshopId = ResolveWorkshopId(group.Source, group.BaseName, primary)
+        var workshopId = ResolveWorkshopId(group)
             ?? Optimization.LocalStagingService.TryExtractWorkshopId(primary.Name);
 
         var displayName = vpkSummary?.AddonTitle ?? Path.GetFileNameWithoutExtension(primary.Name);
@@ -345,92 +341,80 @@ public sealed class ModScanner
         };
     }
 
+    // 以“应有的主文件名”归组。map.vpk 与 map.vpk_dir.vpk 是两份不同的包，
+    // 而 map.vpk_000.vpk 的主文件名才是 map.vpk_dir.vpk。
+    private readonly record struct VpkPart(FileInfo File, string BaseName, bool IsSplit, int? Sequence = null)
+    {
+        public string PrimaryName => Sequence.HasValue ? $"{BaseName}_dir.vpk" : File.Name;
+
+        public static VpkPart Parse(FileInfo file)
+        {
+            var stem = Path.GetFileNameWithoutExtension(file.Name);
+            if (stem.Length > 4 && stem[^4] == '_')
+            {
+                if (stem.EndsWith("_dir", StringComparison.OrdinalIgnoreCase))
+                    return new(file, stem[..^4], true);
+                if (int.TryParse(stem.AsSpan(^3), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence))
+                    return new(file, stem[..^4], true, sequence);
+            }
+            return new(file, stem, false);
+        }
+    }
+
     private static IEnumerable<ModGroup> GroupFiles(
         IReadOnlyList<FileInfo> files,
         ModSource source,
         GameInstallation installation)
     {
-        var groups = new Dictionary<string, VpkGroupBuilder>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var file in files)
+        var families = files.Select(VpkPart.Parse).ToLookup(p => p.PrimaryName, StringComparer.OrdinalIgnoreCase);
+        foreach (var family in families)
         {
-            var nameNoExt = Path.GetFileNameWithoutExtension(file.Name);
-
-            var dirMatch = DirRegex.Match(nameNoExt);
-            if (dirMatch.Success)
+            var first = family.First();
+            if (!first.IsSplit)
             {
-                var group = groups.GetOrAdd(dirMatch.Groups["base"].Value);
-                group.IndexFile = file;
+                yield return CreateSingle(first.File);
                 continue;
             }
 
-            var volMatch = VolumeRegex.Match(nameNoExt);
-            if (volMatch.Success)
+            var index = family.Where(p => p.Sequence is null).Select(p => p.File).FirstOrDefault();
+            var volumes = new List<(int Seq, FileInfo File)>();
+            foreach (var part in family)
             {
-                var group = groups.GetOrAdd(volMatch.Groups["base"].Value);
-                group.Volumes.Add((int.Parse(volMatch.Groups["seq"].Value, System.Globalization.CultureInfo.InvariantCulture), file));
-                continue;
+                if (part.Sequence is not int sequence) continue;
+                // 没有索引时逐个检查魔数，避免孤卷吞掉同系列的独立包。
+                if (index is null && HasVpkMagic(part.File))
+                    yield return CreateSingle(part.File);
+                else
+                    volumes.Add((sequence, part.File));
             }
 
-            groups[file.Name] = new VpkGroupBuilder { SingleFile = file };
+            if (index is null && volumes.Count == 0) continue;
+            volumes.Sort((a, b) => a.Seq.CompareTo(b.Seq));
+            yield return CreateGroup(first.BaseName, single: null, index, volumes);
         }
 
-        foreach (var (baseName, builder) in groups)
+        ModGroup CreateSingle(FileInfo file) =>
+            CreateGroup(Path.GetFileNameWithoutExtension(file.Name), file, null, []);
+
+        ModGroup CreateGroup(
+            string baseName,
+            FileInfo? single,
+            FileInfo? index,
+            IReadOnlyList<(int Seq, FileInfo File)> volumes)
         {
-            builder.Volumes.Sort((a, b) => a.Seq.CompareTo(b.Seq));
-
-            // 命名只是候选：名为 xxx_001.vpk / xxx_002.vpk 的独立 VPK（各自带完整 VPK 魔数且无 _dir.vpk）
-            // 是合法的独立单卷包，不能误合并成「缺少 _dir.vpk」的损坏分卷。
-            if (builder.IndexFile is null
-                && builder.SingleFile is null
-                && builder.Volumes.Count > 1
-                && builder.Volumes.All(v => HasVpkMagic(v.File)))
+            var primary = single ?? index ?? volumes[0].File;
+            var relative = Path.GetRelativePath(installation.AddonsRoot, primary.FullName).Replace('\\', '/');
+            // 工坊单包和拆卷若同名，精确的 <id>.vpk 保留工坊键，另一份按路径独立索引。
+            var hasWorkshopId = source == ModSource.Workshop && baseName.Length > 0
+                && baseName.All(char.IsAsciiDigit) && (single is not null || !families.Contains($"{baseName}.vpk"));
+            return new ModGroup
             {
-                foreach (var (_, volFile) in builder.Volumes)
-                {
-                    var volRelKey = Path.GetRelativePath(installation.AddonsRoot, volFile.FullName).Replace('\\', '/');
-                    var volBase = Path.GetFileNameWithoutExtension(volFile.Name);
-                    yield return new ModGroup
-                    {
-                        Key = ResolveWorkshopId(source, volBase, volFile) is { } volWid
-                            ? $"workshop:{volWid}"
-                            : $"local:{StableHash(volRelKey)}",
-                        BaseName = volBase,
-                        Source = source,
-                        RelativeKey = volRelKey,
-                        IndexFile = null,
-                        SingleFile = volFile,
-                        Volumes = Array.Empty<(int, FileInfo)>(),
-                    };
-                }
-
-                continue;
-            }
-
-            var singleFile = builder.SingleFile;
-            IReadOnlyList<(int Seq, FileInfo File)> volumes = builder.Volumes;
-            if (builder.IndexFile is null
-                && singleFile is null
-                && builder.Volumes.Count == 1
-                && HasVpkMagic(builder.Volumes[0].File))
-            {
-                singleFile = builder.Volumes[0].File;
-                volumes = Array.Empty<(int, FileInfo)>();
-            }
-
-            var primary = builder.IndexFile ?? singleFile ?? volumes[0].File;
-            var relativeKey = Path.GetRelativePath(installation.AddonsRoot, primary.FullName).Replace('\\', '/');
-
-            yield return new ModGroup
-            {
-                Key = ResolveWorkshopId(source, baseName, primary) is { } workshopId
-                    ? $"workshop:{workshopId}"
-                    : $"local:{StableHash(relativeKey)}",
+                Key = hasWorkshopId ? $"workshop:{baseName}" : $"local:{StableHash(relative)}",
                 BaseName = baseName,
                 Source = source,
-                RelativeKey = relativeKey,
-                IndexFile = builder.IndexFile,
-                SingleFile = singleFile,
+                RelativeKey = relative,
+                IndexFile = index,
+                SingleFile = single,
                 Volumes = volumes,
             };
         }
@@ -439,24 +423,9 @@ public sealed class ModScanner
     public static string? ResolveWorkshopId(ModGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);
-        return ResolveWorkshopId(group.Source, group.BaseName, group.Primary);
-    }
-
-    private static string? ResolveWorkshopId(ModSource source, string baseName, FileInfo primary)
-    {
-        if (source != ModSource.Workshop)
-        {
-            return null;
-        }
-
-        // 拆卷时目录文件是 <id>_dir.vpk，分卷基名才是纯数字 ID；单文件时基名带扩展名，退回主文件名。
-        if (WorkshopIdRegex.IsMatch(baseName))
-        {
-            return baseName;
-        }
-
-        var name = Path.GetFileNameWithoutExtension(primary.Name);
-        return WorkshopIdRegex.IsMatch(name) ? name : null;
+        const string prefix = "workshop:";
+        return group.Source == ModSource.Workshop && group.Key.StartsWith(prefix, StringComparison.Ordinal)
+            ? group.Key[prefix.Length..] : null;
     }
 
     private static bool HasVpkMagic(FileInfo file)
@@ -546,29 +515,4 @@ public sealed class ModScanner
     }
 
     private static string Trunc(string value) => value.Length <= 12 ? value : value[..12];
-
-    private sealed class VpkGroupBuilder
-    {
-        public FileInfo? IndexFile { get; set; }
-
-        public FileInfo? SingleFile { get; init; }
-
-        public List<(int Seq, FileInfo File)> Volumes { get; } = new();
-    }
-}
-
-internal static class DictionaryExtensions
-{
-    public static TValue GetOrAdd<TKey, TValue>(this Dictionary<TKey, TValue> dict, TKey key)
-        where TKey : notnull
-        where TValue : new()
-    {
-        if (!dict.TryGetValue(key, out var value))
-        {
-            value = new TValue();
-            dict[key] = value;
-        }
-
-        return value;
-    }
 }

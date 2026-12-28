@@ -196,6 +196,61 @@ public sealed class ModScannerTests : IDisposable
     }
 
     [Fact]
+    public void Extension_in_split_stem_does_not_merge_the_index_with_an_unrelated_single_file()
+    {
+        WriteVpk(Path.Combine(AddonsRoot, "map.vpk"), ("a.txt", "single"));
+        WriteVpk(Path.Combine(AddonsRoot, "map.vpk_dir.vpk"), ("b.txt", "index"));
+        File.WriteAllBytes(Path.Combine(AddonsRoot, "map.vpk_000.vpk"), new byte[20]);
+
+        var groups = new ModScanner().Discover(_installation);
+        Assert.Equal(2, groups.Count);
+        var single = Assert.Single(groups, g => g.SingleFile is not null);
+        Assert.Equal("map.vpk", single.RelativeKey);
+        Assert.Null(single.IndexFile);
+        Assert.Empty(single.Volumes);
+        var split = Assert.Single(groups, g => g.IndexFile is not null);
+        Assert.Equal("map.vpk_dir.vpk", split.RelativeKey);
+        Assert.Equal("map.vpk_000.vpk", Assert.Single(split.Volumes).File.Name);
+    }
+
+    [Fact]
+    public void Uppercase_index_suffix_is_matched_case_insensitively_in_windows_libraries()
+    {
+        WriteVpk(Path.Combine(AddonsRoot, "战役_DIR.vpk"), ("a.txt", "index"));
+        File.WriteAllBytes(Path.Combine(AddonsRoot, "战役_000.vpk"), new byte[20]);
+        var split = Assert.Single(new ModScanner().Discover(_installation));
+        Assert.NotNull(split.IndexFile);
+        Assert.Equal("战役", split.BaseName);
+        Assert.Single(split.Volumes);
+        var result = new ModScanner().Scan(_installation, TestContext.Current.CancellationToken);
+        Assert.Null(Assert.Single(result.Mods).Problem);
+    }
+
+    [Fact]
+    public void Numbered_single_package_is_independent_of_unrelated_orphan_volumes()
+    {
+        WriteVpk(Path.Combine(AddonsRoot, "武器_001.vpk"), ("a.txt", "single"));
+        File.WriteAllBytes(Path.Combine(AddonsRoot, "武器_002.vpk"), new byte[20]);
+        var groups = new ModScanner().Discover(_installation);
+        Assert.Equal(2, groups.Count);
+        Assert.Equal("武器_001.vpk", Assert.Single(groups, g => g.SingleFile is not null).RelativeKey);
+        Assert.Equal("武器_002.vpk", Assert.Single(groups, g => !g.HasIndex).RelativeKey);
+    }
+
+    [Theory]
+    [InlineData("55000001_001.vpk")]
+    [InlineData("55000001_dir.vpk")]
+    public void A_sibling_does_not_assume_the_workshop_identity_of_another_package(string sibling)
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        WriteVpk(Path.Combine(root, "55000001.vpk"), ("a.txt", "release"));
+        WriteVpk(Path.Combine(root, sibling), ("b.txt", "standalone"));
+        var mods = new ModScanner().Scan(_installation, TestContext.Current.CancellationToken).Mods;
+        Assert.Equal(2, mods.Select(m => m.StableKey).Distinct().Count());
+        Assert.Equal("workshop:55000001", Assert.Single(mods, m => m.WorkshopId is not null).StableKey);
+    }
+
+    [Fact]
     public void Missing_referenced_archive_volume_marks_the_package_broken()
     {
         var dirPath = Path.Combine(AddonsRoot, "split_dir.vpk");
