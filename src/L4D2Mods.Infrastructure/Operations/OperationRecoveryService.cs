@@ -41,6 +41,8 @@ public sealed record RecoveryCandidate
     public string? LockOwner { get; init; }
     public string? ReviewFile { get; init; }
     internal string? ReviewFingerprint { get; init; }
+    // Parent journal ownership and the list that was reviewed are separate facts.
+    internal AddonListApplier.ConfigStamp? ReviewedConfig { get; init; }
     public IReadOnlyList<string> ExternalModifiedFiles { get; init; } = Array.Empty<string>();
 
     public bool RequiresUserAttention => Status is RecoveryItemStatus.Recoverable
@@ -52,11 +54,17 @@ public sealed record RecoveryCandidate
     public bool MatchesReview(RecoveryCandidate previous) =>
         Kind == previous.Kind && OperationId == previous.OperationId && Status == previous.Status &&
         Stage == previous.Stage && StartedUtc == previous.StartedUtc && ReviewFingerprint == previous.ReviewFingerprint &&
-        ChildConfigOperationId == previous.ChildConfigOperationId &&
+        ChildConfigOperationId == previous.ChildConfigOperationId && ReviewedConfig == previous.ReviewedConfig &&
         string.Equals(JournalPath, previous.JournalPath, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(ChildConfigJournalPath, previous.ChildConfigJournalPath, StringComparison.OrdinalIgnoreCase);
 
     public bool CanAutoRecover => Status is RecoveryItemStatus.Recoverable or RecoveryItemStatus.CleanupOnly;
+
+    internal bool StillMatchesConfig(string path)
+    {
+        try { return CanAutoRecover && ReviewedConfig == OperationRecoveryService.ReadConfigForReview(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
 }
 
 public sealed record StartupRecoveryReport
@@ -268,14 +276,16 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
 
         if (candidate.Kind == RecoveryItemKind.OverridePatchTransaction)
         {
-            var res = _overrideService.RecoverJournal(installation, candidate.JournalPath, requireGameStopped);
+            var res = _overrideService.RecoverJournalInternal(installation, candidate.JournalPath, requireGameStopped,
+                recoveryFaultInjector: null, reviewed: candidate);
             return new RecoveryExecutionResult
             {
                 Success = res.Success,
                 FinalStatus = MapOverrideActionToStatus(res.Action),
                 ChangedTargetFiles = res.ChangedTargetFiles,
                 CleanedUpArtifacts = res.CleanedUpArtifacts,
-                RequiresRefresh = res.ChangedTargetFiles,
+                RequiresRefresh = res.ChangedTargetFiles || (res.Action == OverrideRecoveryAction.BlockedExternalModification
+                    && res.ExternalModifiedFiles.Contains("addonlist.txt")),
                 OperationId = res.OperationId ?? candidate.OperationId,
                 Message = res.Message,
                 LockOwner = res.LockOwner,
@@ -508,6 +518,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = Path.GetFullPath(journalPath),
                 ChildConfigJournalPath = j.ConfigChildJournalPath,
                 ChildConfigOperationId = j.ConfigChildOperationId,
+                ReviewedConfig = j.ConfigChangePlanned ? ReadConfigForReview(installation.AddonListPath) : null,
                 Stage = j.Stage,
                 StartedUtc = j.StartedUtc,
                 Summary = $"{kindLabel}有待清理的残留日志/临时文件{childHint}",
@@ -541,6 +552,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             JournalPath = Path.GetFullPath(journalPath),
             ChildConfigJournalPath = j.ConfigChildJournalPath,
             ChildConfigOperationId = j.ConfigChildOperationId,
+            ReviewedConfig = j.ConfigChangePlanned ? ReadConfigForReview(installation.AddonListPath) : null,
             Stage = j.Stage,
             StartedUtc = j.StartedUtc,
             Summary = $"{kindLabel}上次未完成（阶段：{j.Stage}），可安全恢复{childHint}",
@@ -548,10 +560,19 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         };
     }
 
-    private static string ConfigReviewFingerprint(ApplyJournal journal, bool hasStaged)
+    internal static AddonListApplier.ConfigStamp? ReadConfigForReview(string path)
+    {
+        try { return AddonListApplier.ConfigStamp.Read(path); }
+        catch (FileNotFoundException) { return null; }
+    }
+
+    // Bind a decision to the file seen during inspection, including for legacy journals.
+    // Terminal cleanup only touches side files and does not need to read the live list.
+    private static string ConfigReviewFingerprint(ApplyJournal journal, bool hasStaged,
+        AddonListApplier.ConfigStamp? target = null)
     {
         var staged = hasStaged ? LibraryStamp.Read(journal.StagedPath!) : null;
-        return Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { journal, staged })));
+        return Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { journal, staged, target })));
     }
 
     private const string BackupCleanup = "replace-backup";
@@ -730,10 +751,9 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         }
 
         // 3. 未完成阶段：实时核对磁盘 addonlist.txt 摘要
-        var actual = ConflictOverrideService.CaptureFileState(installation.AddonListPath);
+        var actual = ReadConfigForReview(installation.AddonListPath);
         var matchesBefore = MatchesConfigDigest(actual, journal.BeforeExists, journal.BeforeSha256);
-        var matchesAfter = !string.IsNullOrWhiteSpace(journal.AfterSha256)
-                           && MatchesConfigDigest(actual, expectedExists: true, journal.AfterSha256);
+        var matchesAfter = MatchesConfigDigest(actual, expectedExists: true, journal.AfterSha256);
 
         if (matchesBefore)
         {
@@ -745,7 +765,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = journalPath,
                 Stage = journal.Stage,
                 StartedUtc = journal.StartedUtc,
-                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged),
+                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged, actual),
                 Summary = $"addonlist.txt 写入在 {journal.Stage} 阶段中断（原配置未改动）",
                 Detail = "磁盘配置仍与写入前一致，确认后仅清理暂存并关闭日志。",
             };
@@ -798,7 +818,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
                 JournalPath = journalPath,
                 Stage = journal.Stage,
                 StartedUtc = journal.StartedUtc,
-                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged),
+                ReviewFingerprint = ConfigReviewFingerprint(journal, hasLeftoverStaged, actual),
                 Summary = $"addonlist.txt 写入未完成（阶段：{journal.Stage}），可安全回滚",
                 Detail = "经实时 SHA-256 核对，磁盘配置为本次写入内容且快照完整，确认后可安全回滚到写入前状态。",
             };
@@ -950,23 +970,39 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             FinalStatus = RecoveryItemStatus.ExternalModified, Message = "配置或暂存记录已变化，请重新检查后再确认。",
         };
         // 已收尾且无残留时重试无需做任何写入。其他情况只能执行刚刚确认的操作。
-        if (hasLeftoverStaged || journal.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack))
+        var closed = journal.Stage is ApplyStage.Verified or ApplyStage.RolledBack;
+        AddonListApplier.ConfigStamp? actual = null;
+        var matchesBefore = false;
+        if (hasLeftoverStaged || !closed)
         {
             try
             {
                 if (!candidate.CanAutoRecover || candidate.OperationId != journal.OperationId ||
-                    (hasLeftoverStaged && !AddonListApplier.OwnsStaged(journal, journalPath, targetDir)) ||
-                    candidate.ReviewFingerprint != ConfigReviewFingerprint(journal, hasLeftoverStaged))
+                    (hasLeftoverStaged && !AddonListApplier.OwnsStaged(journal, journalPath, targetDir)))
+                    return stale;
+                if (!closed)
+                {
+                    actual = ReadConfigForReview(installation.AddonListPath);
+                    matchesBefore = MatchesConfigDigest(actual, journal.BeforeExists, journal.BeforeSha256);
+                    if (!matchesBefore && !MatchesConfigDigest(actual, expectedExists: true, journal.AfterSha256))
+                        return stale with
+                        {
+                            ExternalModifiedFiles = ["addonlist.txt"],
+                            RequiresRefresh = false,
+                            Message = "addonlist.txt 已被外部修改，已取消自动回滚以保留现场。",
+                        };
+                }
+                if (candidate.ReviewFingerprint != ConfigReviewFingerprint(journal, hasLeftoverStaged, actual))
                     return stale;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return stale with { Message = $"无法复查暂存文件。{ex.Message}" };
+                return stale with { Message = $"无法复查配置或暂存文件。{ex.Message}" };
             }
         }
 
         // 终态幂等处理
-        if (journal.Stage is ApplyStage.Verified or ApplyStage.RolledBack)
+        if (closed)
         {
             if (!hasLeftoverStaged)
             {
@@ -996,30 +1032,10 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
             };
         }
 
-        // 锁内实时核对磁盘状态
-        var actual = ConflictOverrideService.CaptureFileState(installation.AddonListPath);
-        var matchesBefore = MatchesConfigDigest(actual, journal.BeforeExists, journal.BeforeSha256);
-        var matchesAfter = !string.IsNullOrWhiteSpace(journal.AfterSha256)
-                           && MatchesConfigDigest(actual, expectedExists: true, journal.AfterSha256);
-
-        if (!matchesBefore && !matchesAfter)
-        {
-            return new RecoveryExecutionResult
-            {
-                Success = false,
-                FinalStatus = RecoveryItemStatus.ExternalModified,
-                ChangedTargetFiles = false,
-                CleanedUpArtifacts = false,
-                RequiresRefresh = false,
-                OperationId = journal.OperationId,
-                ExternalModifiedFiles = new[] { "addonlist.txt" },
-                Message = "addonlist.txt 已被外部修改，已取消自动回滚以保留现场。",
-            };
-        }
-
         if (matchesBefore)
         {
-            var cleanupRes = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath);
+            var cleanupRes = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath,
+                reviewedTarget: actual, reviewedMissing: actual is null);
             return new RecoveryExecutionResult
             {
                 Success = cleanupRes.Success,
@@ -1035,7 +1051,7 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         // 清理临时文件的确认不能升级成对游戏配置的回滚。
         if (candidate.Status != RecoveryItemStatus.Recoverable) return stale;
         // matchesAfter：调用锁内回滚恢复原配置
-        var revert = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath);
+        var revert = _applier.RevertWithLockHeld(journalPath, installation.AddonListPath, reviewedTarget: actual);
         return new RecoveryExecutionResult
         {
             Success = revert.Success,
@@ -1048,21 +1064,10 @@ public sealed class OperationRecoveryService : IOperationRecoveryService
         };
     }
 
-    private static bool MatchesConfigDigest(FileStateDigest actual, bool expectedExists, string? expectedSha256)
-    {
-        if (actual.Exists != expectedExists)
-        {
-            return false;
-        }
-
-        if (!expectedExists)
-        {
-            return true;
-        }
-
-        return !string.IsNullOrWhiteSpace(expectedSha256)
-               && string.Equals(actual.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool MatchesConfigDigest(AddonListApplier.ConfigStamp? actual, bool expectedExists, string? expectedSha256) =>
+        expectedExists
+            ? actual is not null && string.Equals(actual.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase)
+            : actual is null;
 
     private static bool HasConfinedConfigStaged(string? stagedPath, string? targetDir, out bool isUnsafe)
     {

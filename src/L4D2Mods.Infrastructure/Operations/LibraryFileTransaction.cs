@@ -414,13 +414,16 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         return true;
     }
 
-    private void Restore(LibraryJournal journal)
+    private void Restore(LibraryJournal journal, RecoveryCandidate? reviewed = null)
     {
         EnsureStopped();
         VerifyJournalOwnership();
         Verify(journal);
         if (journal.Step != LibraryStep.Committed)
         {
+            if (journal.BeforeConfig != journal.AfterConfig && reviewed is not null &&
+                !reviewed.StillMatchesConfig(_game.AddonListPath))
+                throw new IOException("核对后 addonlist.txt 已变化，请重新检查后再确认。");
             if (journal.BeforeConfig != journal.AfterConfig && File.Exists(ChildPath))
             {
                 var child = AddonListApplier.ReadJournal(ChildPath);
@@ -431,7 +434,8 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                 if (config == journal.AfterConfig || (config == journal.BeforeConfig &&
                     child.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged or ApplyStage.StagedVerified or ApplyStage.Failed))
                 {
-                    var revert = new AddonListApplier(_work).RevertWithLockHeld(ChildPath, _game.AddonListPath);
+                    var revert = new AddonListApplier(_work).RevertWithLockHeld(ChildPath, _game.AddonListPath,
+                        reviewedTarget: reviewed?.ReviewedConfig, reviewedMissing: reviewed is { ReviewedConfig: null });
                     if (!revert.Success) throw new IOException(revert.Error);
                 }
             }
@@ -547,6 +551,8 @@ internal sealed partial class LibraryFileTransaction : IDisposable
                     var status = needsRestore ? RecoveryItemStatus.Recoverable : RecoveryItemStatus.CleanupOnly;
                     var action = needsRestore ? "确认后恢复操作前的文件与配置" : "确认后仅清理暂存和备份";
                     candidate = candidate with { Status = status,
+                        ReviewedConfig = journal.Step != LibraryStep.Committed && journal.BeforeConfig != journal.AfterConfig
+                            ? AddonListApplier.ConfigStamp.Read(game.AddonListPath) : null,
                         Detail = $"{journal.Step} · 涉及 {journal.Changes.Count} 个文件。{action}。" };
                 }
             }
@@ -588,7 +594,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             var changed = tx.Verify(journal);
             if (changed && candidate.Status != RecoveryItemStatus.Recoverable)
                 return failure with { Message = "恢复范围发生变化，请重新检查。" };
-            tx.Restore(journal);
+            tx.Restore(journal, candidate);
             return new RecoveryExecutionResult
             {
                 Success = true, OperationId = journal.Id, ChangedTargetFiles = changed, CleanedUpArtifacts = true,

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Optimization;
@@ -287,6 +288,138 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         Assert.Equal(RecoveryItemStatus.ExternalModified, entry.Status);
         Assert.False(service.Recover(game, entry, false).Success);
         Assert.EndsWith("// user edit", File.ReadAllText(game.AddonListPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void M01_Recovery_still_identifies_the_externally_edited_target_after_review()
+    {
+        var (game, service, reviewed) = PendingConfigRecovery(legacy: false);
+        File.AppendAllText(game.AddonListPath, "// keep");
+        var result = service.Recover(game, reviewed, false);
+        Assert.False(result.Success);
+        Assert.Equal(RecoveryItemStatus.ExternalModified, result.FinalStatus);
+        Assert.Contains("addonlist.txt", result.ExternalModifiedFiles);
+        Assert.EndsWith("// keep", File.ReadAllText(game.AddonListPath), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void M01_Recovery_rechecks_same_byte_changes_since_review_and_allows_fresh_confirmation(bool replace, bool legacy)
+    {
+        var (game, service, reviewed) = PendingConfigRecovery(legacy);
+        var path = game.AddonListPath;
+        var written = File.ReadAllBytes(path);
+        var changedTime = ChangeConfigMetadata(path, replace);
+
+        var stale = service.Recover(game, reviewed, false);
+        Assert.False(stale.Success);
+        Assert.Equal(RecoveryItemStatus.ExternalModified, stale.FinalStatus);
+        Assert.True(stale.RequiresRefresh);
+        Assert.False(stale.ChangedTargetFiles);
+        Assert.Equal(written, File.ReadAllBytes(path));
+        Assert.Equal(changedTime, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(0, service.RecoverAllSafe(game, false, [reviewed]).Attempted);
+        var fresh = Assert.Single(service.InspectReadOnly(game).ActionableItems);
+        Assert.False(fresh.MatchesReview(reviewed));
+        Assert.True(service.Recover(game, fresh, false).Success);
+        Assert.True(new AddonListReader().Read(path).Find("old.vpk")!.Enabled);
+    }
+
+    private static DateTime ChangeConfigMetadata(string path, bool replace)
+    {
+        var time = File.GetLastWriteTimeUtc(path);
+        if (replace)
+        {
+            File.Move(path, path + ".previous");
+            File.Copy(path + ".previous", path);
+            File.SetLastWriteTimeUtc(path, time);
+            Assert.Equal(time, File.GetLastWriteTimeUtc(path));
+        }
+        else File.SetLastWriteTimeUtc(path, time.AddDays(-1));
+        return File.GetLastWriteTimeUtc(path);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void M01_Parent_recovery_checks_the_reviewed_config_before_changing_any_file(bool patch, bool replace)
+    {
+        var game = Game(_first);
+        var path = game.AddonListPath;
+        var original = File.ReadAllBytes(path);
+        var output = Path.Combine(game.AddonsRoot, patch ? ConflictOverrideService.PatchFileName : "incoming.vpk");
+        if (patch)
+        {
+            var mod = Path.Combine(game.WorkshopAddonsRoot, "8001.vpk");
+            VpkPatchWriter.WriteVpk1(mod, new Dictionary<string, byte[]> { ["materials/ui/a.vmt"] = "UnlitGeneric {}"u8.ToArray() });
+            var writer = new ConflictOverrideService(Path.Combine(_second, "override_patch_manifest.json"), _second);
+            var preview = writer.BuildPreview("materials/ui/a.vmt", "workshop:8001", mod, "Mod A", ["Other"]);
+            Assert.Throws<SimulatedCrashException>(() => writer.ApplyOverrideInternal(game, preview, false, step =>
+            {
+                if (step == CommitCheckpoint.AfterPatchReplaced) throw new SimulatedCrashException("patch placed");
+            }));
+        }
+        else
+        {
+            using var tx = new LibraryFileTransaction(game, _second, LibraryOperation.Import, false);
+            tx.Stage(output, p => File.WriteAllText(p, "incoming"));
+            Assert.Throws<IOException>(() => tx.Commit(Edit(game), Token, checkpoint: step =>
+            {
+                if (step != LibraryStep.ConfigApplied) return;
+                File.AppendAllText(output, "-external");
+                throw DiskFull();
+            }));
+            File.WriteAllText(output, "incoming");
+        }
+
+        var service = new OperationRecoveryService(_second);
+        var reviewed = Assert.Single(service.InspectReadOnly(game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.Recoverable, reviewed.Status);
+        Assert.NotNull(reviewed.ChildConfigJournalPath);
+        var pending = new[] { path, output, reviewed.JournalPath, reviewed.ChildConfigJournalPath }.ToDictionary(p => p, File.ReadAllBytes);
+        var changedTime = ChangeConfigMetadata(path, replace);
+
+        var stale = service.Recover(game, reviewed, false);
+        Assert.False(stale.Success);
+        Assert.Equal(RecoveryItemStatus.ExternalModified, stale.FinalStatus);
+        Assert.True(stale.RequiresRefresh);
+        Assert.False(stale.ChangedTargetFiles);
+        Assert.False(stale.CleanedUpArtifacts);
+        foreach (var (file, bytes) in pending) Assert.Equal(bytes, File.ReadAllBytes(file));
+        Assert.Equal(changedTime, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(0, service.RecoverAllSafe(game, false, [reviewed]).Attempted);
+        var fresh = Assert.Single(service.InspectReadOnly(game).ActionableItems);
+        Assert.False(fresh.MatchesReview(reviewed));
+        var rollback = service.Recover(game, fresh, false);
+        Assert.True(rollback.Success, rollback.Message);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.False(File.Exists(output));
+        Assert.Empty(service.InspectReadOnly(game).ActionableItems);
+    }
+
+    private (GameInstallation, OperationRecoveryService, RecoveryCandidate) PendingConfigRecovery(bool legacy)
+    {
+        var game = Game(_first);
+        var applied = new AddonListApplier(_second).Apply(game, Edit(game), false, Token);
+        Assert.True(applied.Success, applied.Error);
+        var path = applied.JournalPath!;
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json["Stage"] = ApplyStage.ConfigWritten;
+        if (legacy)
+        {
+            json.Remove("BeforeLastWriteUtcTicks");
+            json.Remove("AfterLastWriteUtcTicks");
+        }
+        File.WriteAllText(path, json.ToJsonString());
+        var service = new OperationRecoveryService(_second);
+        var reviewed = Assert.Single(service.InspectReadOnly(game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.Recoverable, reviewed.Status);
+        return (game, service, reviewed);
     }
 
     [Fact]

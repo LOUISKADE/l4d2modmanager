@@ -26,7 +26,8 @@ public sealed partial class ConflictOverrideService
         GameInstallation installation,
         string journalPath,
         bool requireGameStopped,
-        Action<RecoveryCheckpoint>? recoveryFaultInjector)
+        Action<RecoveryCheckpoint>? recoveryFaultInjector,
+        RecoveryCandidate? reviewed = null)
     {
         if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
         {
@@ -68,7 +69,7 @@ public sealed partial class ConflictOverrideService
             };
         }
 
-        return RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector);
+        return RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector, reviewed: reviewed);
     }
 
     public static OverridePatchJournal? ReadOverrideJournal(string journalPath)
@@ -204,7 +205,8 @@ public sealed partial class ConflictOverrideService
         string journalPath,
         Action<RecoveryCheckpoint>? recoveryFaultInjector,
         bool preferRollbackOnFailure = false,
-        string? failureReason = null)
+        string? failureReason = null,
+        RecoveryCandidate? reviewed = null)
     {
         var log = new List<string>();
         var inspection = InspectJournalCore(installation, journalPath);
@@ -278,6 +280,17 @@ public sealed partial class ConflictOverrideService
             };
         }
 
+        // A mixed rollback restores the manifest and VPK first. Reject an outdated
+        // confirmation before touching either, then recheck in the child operation.
+        if (journal.ConfigChangePlanned && reviewed is not null && !reviewed.StillMatchesConfig(installation.AddonListPath))
+            return new OverrideRecoveryResult
+            {
+                Success = false, Action = OverrideRecoveryAction.BlockedExternalModification,
+                ChangedTargetFiles = false, CleanedUpArtifacts = false, OperationId = journal.OperationId,
+                ExternalModifiedFiles = ["addonlist.txt"],
+                Message = "核对后 addonlist.txt 已变化，请重新检查后再确认。",
+            };
+
         var allAtAfter = IsAtAfter(inspection.PatchRelation)
                          && IsAtAfter(inspection.ManifestRelation)
                          && IsAtAfter(inspection.ConfigRelation);
@@ -331,7 +344,8 @@ public sealed partial class ConflictOverrideService
                 {
                     new AddonListApplier(_workDir).RevertWithLockHeld(
                         journal.ConfigChildJournalPath,
-                        installation.AddonListPath);
+                        installation.AddonListPath, reviewedTarget: reviewed?.ReviewedConfig,
+                        reviewedMissing: reviewed is { ReviewedConfig: null });
                 }
             }
 
@@ -401,7 +415,8 @@ public sealed partial class ConflictOverrideService
             if (journal.ConfigChangePlanned && inspection.ConfigRelation == FileMatchRelation.MatchesAfter)
             {
                 var applier = new AddonListApplier(_workDir);
-                var revertRes = applier.RevertWithLockHeld(journal.ConfigChildJournalPath!, installation.AddonListPath);
+                var revertRes = applier.RevertWithLockHeld(journal.ConfigChildJournalPath!, installation.AddonListPath,
+                    reviewedTarget: reviewed?.ReviewedConfig, reviewedMissing: reviewed is { ReviewedConfig: null });
                 if (!revertRes.Success)
                 {
                     throw new IOException($"addonlist.txt 子操作回滚失败：{revertRes.Error}");
