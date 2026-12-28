@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Packing;
 using L4D2Mods.Infrastructure.Persistence;
 using L4D2Mods.Infrastructure.Steam;
@@ -80,9 +81,13 @@ public sealed class WorkshopPrefetcher
         bool allowNonOfficialUrls,
         IDiskSpaceProbe? diskSpaceProbe,
         long? safetyMarginBytes = null,
-        long? maxDownloadBytes = null)
+        long? maxDownloadBytes = null,
+        Action<string>? beforeJournalFlush = null)
     {
-        _applier = new AddonListApplier(workDirectory ?? AddonListApplier.DefaultWorkDirectory);
+        _applier = new AddonListApplier(workDirectory ?? AddonListApplier.DefaultWorkDirectory)
+        {
+            BeforeJournalFlush = beforeJournalFlush,
+        };
         _http = httpClient;
         _allowNonOfficialUrls = allowNonOfficialUrls;
         _diskSpaceEstimator = new DiskSpaceEstimator(
@@ -181,6 +186,8 @@ public sealed class WorkshopPrefetcher
 
         Directory.CreateDirectory(targetDir);
         var tempVpk = Path.Combine(targetDir, $".{wid}.{Guid.NewGuid():N}.dl.tmp");
+        var movedToTarget = false;
+        string? downloadIdentity = null;
 
         try
         {
@@ -242,8 +249,9 @@ public sealed class WorkshopPrefetcher
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 await using (var netStream = await response.Content.ReadAsStreamAsync(cancellationToken))
-                await using (var fs = new FileStream(tempVpk, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                await using (var fs = new FileStream(tempVpk, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 81920, useAsync: true))
                 {
+                    downloadIdentity = LocalStagingService.IdentityOf(tempVpk);
                     var buffer = new byte[81920];
                     while (true)
                     {
@@ -296,7 +304,6 @@ public sealed class WorkshopPrefetcher
 
             if (streamAbortError is not null)
             {
-                TryDelete(tempVpk);
                 if (streamAbortVersionMismatch)
                 {
                     return new PrefetchDownloadResult
@@ -318,14 +325,12 @@ public sealed class WorkshopPrefetcher
 
             if (!allowVersionMismatch && meta.FileSize > 0 && written != meta.FileSize)
             {
-                TryDelete(tempVpk);
                 return Fail(wid, $"下载大小不符：期望 {meta.FileSize} 字节，实际 {written} 字节。");
             }
 
             // 校验分享清单声明的大小与 SHA-256（先核验临时文件再决定是否采用；用户显式选择「拉取工坊最新版」时放行）
             if (!allowVersionMismatch && expectedBytes is > 0 && written != expectedBytes.Value)
             {
-                TryDelete(tempVpk);
                 return new PrefetchDownloadResult
                 {
                     WorkshopId = wid,
@@ -344,7 +349,6 @@ public sealed class WorkshopPrefetcher
                 && !string.IsNullOrWhiteSpace(expectedSha256)
                 && !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                TryDelete(tempVpk);
                 return new PrefetchDownloadResult
                 {
                     WorkshopId = wid,
@@ -369,19 +373,21 @@ public sealed class WorkshopPrefetcher
                 TotalBytes = written,
             });
 
+            if (downloadIdentity is null || LocalStagingService.IdentityOf(tempVpk) != downloadIdentity)
+                throw new IOException("无法确认临时下载文件的身份，已保留现场，未安装。");
             if (!HasValidVpkHeader(tempVpk))
             {
-                TryDelete(tempVpk);
                 return Fail(wid, "下载内容不是标准未压缩 VPK（可能是旧式封装容器），已安全丢弃，请由游戏拉取。");
             }
 
             var vpkSummary = new ValvePakVpkReader().Read(tempVpk, cancellationToken);
             if (!vpkSummary.Succeeded)
             {
-                TryDelete(tempVpk);
                 return Fail(wid, $"VPK 目录校验失败：{vpkSummary.Error}");
             }
 
+            if (LocalStagingService.IdentityOf(tempVpk) != downloadIdentity)
+                throw new IOException("无法核对下载文件的身份，未安装。");
             var targetTime = meta.TimeUpdatedUtc is DateTimeOffset remote && remote > DateTimeOffset.UtcNow
                 ? remote.UtcDateTime
                 : DateTime.UtcNow;
@@ -391,7 +397,13 @@ public sealed class WorkshopPrefetcher
             bool configApplied = false;
             var existedBeforeMove = File.Exists(targetVpk);
             string? backupVpk = null;
-            bool movedToTarget = false;
+            string? originalIdentity = null;
+            FileStream? original = null;
+
+            bool OwnsBackup() => backupVpk is not null && originalIdentity is not null
+                && LocalStagingService.IdentityOf(backupVpk) == originalIdentity
+                && !File.GetAttributes(backupVpk).HasFlag(FileAttributes.ReparsePoint);
+
             try
             {
                 if (!overwriteExisting && existedBeforeMove)
@@ -403,6 +415,12 @@ public sealed class WorkshopPrefetcher
                 Directory.CreateDirectory(targetDir);
                 if (existedBeforeMove)
                 {
+                    // Keep the original read-only through the rename and rollback window.
+                    // A second full read of a multi-GB package is unnecessary on success.
+                    original = new FileStream(targetVpk, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    originalIdentity = LocalStagingService.IdentityOf(targetVpk);
+                    if (originalIdentity is null || File.GetAttributes(targetVpk).HasFlag(FileAttributes.ReparsePoint))
+                        throw new IOException("无法确认本地原件的身份，已取消覆盖。");
                     backupVpk = targetVpk + $".{Guid.NewGuid():N}.bak";
                     File.Replace(tempVpk, targetVpk, backupVpk, ignoreMetadataErrors: true);
                 }
@@ -448,37 +466,44 @@ public sealed class WorkshopPrefetcher
                     }
                 }
 
-                if (backupVpk is not null) TryDelete(backupVpk);
+                if (LocalStagingService.IdentityOf(targetVpk) != downloadIdentity || (backupVpk is not null && !OwnsBackup()))
+                    throw new IOException("安装期间原件备份或目标文件被替换。");
+                if (backupVpk is not null) File.Delete(backupVpk);
             }
-            catch
+            catch (Exception failure)
             {
-                if (journal is not null)
+                try
                 {
-                    try { _applier.Revert(journal); } catch { }
-                }
-
-                if (movedToTarget)
-                {
-                    try
+                    if (journal is not null)
                     {
-                        if (backupVpk is not null && File.Exists(backupVpk))
-                        {
-                            File.Move(backupVpk, targetVpk, overwrite: true);
-                        }
-                        else if (!existedBeforeMove)
-                        {
-                            TryDelete(targetVpk);
-                        }
+                        var revert = _applier.Revert(journal, expectedTargetPath: installation.AddonListPath);
+                        if (!revert.Success) throw new IOException($"启停清单恢复失败：{revert.Error}");
                     }
-                    catch { }
+
+                    if (movedToTarget)
+                    {
+                        // Do not remove a later writer's file, even an exact copy or an
+                        // in-place edit. Only the failure path needs a full digest read.
+                        if (LocalStagingService.IdentityOf(targetVpk) != downloadIdentity
+                            || LibraryStamp.Read(targetVpk) != new LibraryStamp(actualSha256.ToUpperInvariant(), downloadIdentity))
+                            throw new IOException("目标 VPK 已被外部修改、替换或移走。");
+                        if (existedBeforeMove && !OwnsBackup())
+                            throw new IOException("原件备份已变化或丢失，无法安全还原。");
+                        if (existedBeforeMove) File.Move(backupVpk!, targetVpk, overwrite: true);
+                        else File.Delete(targetVpk);
+                    }
+                    else if (backupVpk is not null && File.Exists(backupVpk))
+                        throw new IOException("替换未完成，保留可能包含原件的备份。");
                 }
-                else if (backupVpk is not null)
+                catch (Exception recovery)
                 {
-                    TryDelete(backupVpk);
+                    var backup = backupVpk is null ? "" : $" 请检查备份 {Path.GetFileName(backupVpk)}。";
+                    return Fail(wid, $"{failure.Message} 自动恢复未完成：{recovery.Message} 已保留现场，请核对 {targetFileName} 和启停清单。{backup}");
                 }
 
                 throw;
             }
+            finally { original?.Dispose(); }
 
             string? targetPreview = null;
             if (!string.IsNullOrWhiteSpace(meta.PreviewUrl) && (_allowNonOfficialUrls || IsOfficialSteamCdnUrl(meta.PreviewUrl)))
@@ -502,15 +527,14 @@ public sealed class WorkshopPrefetcher
                 DiskSpaceEstimate = lastSpaceEstimate,
             };
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            TryDelete(tempVpk);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            TryDelete(tempVpk);
             return Fail(wid, $"{ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            if (!movedToTarget && downloadIdentity is not null && LocalStagingService.IdentityOf(tempVpk) == downloadIdentity)
+                TryDelete(tempVpk);
         }
     }
 

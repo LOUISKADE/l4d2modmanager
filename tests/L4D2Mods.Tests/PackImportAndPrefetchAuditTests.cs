@@ -5,6 +5,7 @@ using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Packing;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Packing;
 using L4D2Mods.Infrastructure.Prefetch;
 using L4D2Mods.Infrastructure.Steam;
@@ -182,6 +183,145 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
             overwriteExisting: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(r4.Success);
         Assert.Equal(existingBefore, File.ReadAllBytes(existingPath));
+    }
+
+    [Fact]
+    public async Task Prefetch_update_replaces_the_original_without_a_stale_backup_or_config_change()
+    {
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, "111.vpk");
+        File.WriteAllText(target, "previous version");
+        var config = File.ReadAllBytes(_installation.AddonListPath);
+        var source = Path.Combine(_root, "update.vpk");
+        VpkPatchWriter.WriteVpk1(source, new Dictionary<string, byte[]> { ["materials/ui/update.vmt"] = "updated"u8.ToArray() });
+        var download = File.ReadAllBytes(source);
+        using var http = new HttpClient(new ByteHandler(download));
+        var result = await new WorkshopPrefetcher(_root, http, allowNonOfficialUrls: true).DownloadAndInstallAsync(
+            _installation, new WorkshopItemMetadata { WorkshopId = "111", FileUrl = "http://localhost/111.vpk", FileSize = download.Length },
+            enableInAddonList: false, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(download, File.ReadAllBytes(target));
+        Assert.Equal(config, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.Empty(Directory.GetFiles(_installation.WorkshopAddonsRoot, "*.bak"));
+    }
+
+    private sealed class InlineProgress(Action<PrefetchProgress> report) : IProgress<PrefetchProgress>
+    {
+        public void Report(PrefetchProgress value) => report(value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Prefetch_does_not_report_success_or_remove_a_replaced_new_file(bool replaceTemp)
+    {
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, "7004.vpk");
+        var config = File.ReadAllBytes(_installation.AddonListPath);
+        var fixture = Path.Combine(_root, "fixture.vpk");
+        VpkPatchWriter.WriteVpk1(fixture, new Dictionary<string, byte[]> { ["materials/ui/test.vmt"] = "test"u8.ToArray() });
+        var download = File.ReadAllBytes(fixture);
+        using var http = new HttpClient(new ByteHandler(download));
+        var external = "later writer"u8.ToArray();
+        string? changed = null;
+        void Replace(string path)
+        {
+            File.Move(path, path + ".previous");
+            File.WriteAllBytes(path, external);
+            changed = path;
+        }
+        var progress = new InlineProgress(p =>
+        {
+            if (replaceTemp && p.Stage.Contains("VPK", StringComparison.Ordinal))
+                Replace(Assert.Single(Directory.GetFiles(_installation.WorkshopAddonsRoot, "*.dl.tmp")));
+        });
+        var prefetcher = new WorkshopPrefetcher(_root, http, allowNonOfficialUrls: true, diskSpaceProbe: null,
+            beforeJournalFlush: stage =>
+            {
+                if (!replaceTemp && stage == ApplyStage.Verified) Replace(target);
+            });
+        var result = await prefetcher.DownloadAndInstallAsync(_installation,
+            new WorkshopItemMetadata { WorkshopId = "7004", FileUrl = "http://localhost/7004.vpk", FileSize = download.Length },
+            requireGameStopped: false, progress: progress, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(changed);
+        Assert.False(result.Success);
+        Assert.Equal(external, File.ReadAllBytes(changed));
+        Assert.Equal(config, File.ReadAllBytes(_installation.AddonListPath));
+        if (replaceTemp) Assert.False(File.Exists(target));
+    }
+
+    [Theory]
+    [InlineData("subscription", "replace")]
+    [InlineData("shared-proxy", "replace")]
+    [InlineData("overwrite-api", "replace")]
+    [InlineData("subscription", "identical")]
+    [InlineData("overwrite-api", "in-place")]
+    [InlineData("overwrite-api", "backup")]
+    [InlineData("subscription", "none")]
+    [InlineData("overwrite-api", "none")]
+    public async Task Prefetch_config_failure_preserves_a_concurrent_vpk_replacement(string route, string change)
+    {
+        var proxy = route == "shared-proxy";
+        var overwrite = route == "overwrite-api";
+        var target = proxy
+            ? Path.Combine(_installation.AddonsRoot, "_share_7004.vpk")
+            : Path.Combine(_installation.WorkshopAddonsRoot, "7004.vpk");
+        var original = "original VPK"u8.ToArray();
+        if (overwrite) File.WriteAllBytes(target, original);
+        var config = File.ReadAllBytes(_installation.AddonListPath);
+        var fixture = Path.Combine(_root, "fixture.vpk");
+        VpkPatchWriter.WriteVpk1(fixture, new Dictionary<string, byte[]> { ["materials/ui/test.vmt"] = "test"u8.ToArray() });
+        var download = File.ReadAllBytes(fixture);
+        using var http = new HttpClient(new ByteHandler(download));
+        var replacement = change == "identical" ? download : "external VPK"u8.ToArray();
+        var injected = false;
+        void FailWrite(string stage)
+        {
+            if (stage != ApplyStage.Prepared) return;
+            if (!File.ReadAllBytes(target).SequenceEqual(download)) return;
+            if (change == "backup")
+            {
+                var backup = Assert.Single(Directory.GetFiles(_installation.WorkshopAddonsRoot, "7004.vpk.*.bak"));
+                File.Move(backup, backup + ".moved");
+                File.WriteAllBytes(backup, replacement);
+            }
+            else if (change != "none")
+            {
+                if (change != "in-place") File.Move(target, target + ".moved");
+                File.WriteAllBytes(target, replacement);
+            }
+            injected = true;
+            throw new IOException("simulated journal write failure");
+        }
+        var prefetcher = new WorkshopPrefetcher(_root, http, allowNonOfficialUrls: true,
+            diskSpaceProbe: null, beforeJournalFlush: FailWrite);
+
+        var result = await prefetcher.DownloadAndInstallAsync(_installation,
+            new WorkshopItemMetadata { WorkshopId = "7004", FileUrl = "http://localhost/7004.vpk", FileSize = download.Length },
+            enableInAddonList: !proxy, requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken,
+            desiredEnabledState: route == "subscription" ? null : !proxy, overwriteExisting: !proxy, installAsLocalProxy: proxy);
+        Assert.True(injected, result.Error);
+        Assert.False(result.Success);
+        Assert.Equal(config, File.ReadAllBytes(_installation.AddonListPath));
+        var backups = Directory.GetFiles(_installation.WorkshopAddonsRoot, "7004.vpk.*.bak");
+        if (change == "none")
+        {
+            if (overwrite) Assert.Equal(original, File.ReadAllBytes(target));
+            else Assert.False(File.Exists(target));
+            Assert.Empty(backups);
+            return;
+        }
+        Assert.Contains("自动恢复未完成", result.Error);
+        if (change == "backup")
+        {
+            var backup = Assert.Single(backups);
+            Assert.Equal(replacement, File.ReadAllBytes(backup));
+            Assert.Equal(original, File.ReadAllBytes(backup + ".moved"));
+            Assert.Equal(download, File.ReadAllBytes(target));
+            return;
+        }
+        Assert.True(File.Exists(target), "A later writer's VPK was deleted during cleanup.");
+        Assert.Equal(replacement, File.ReadAllBytes(target));
+        if (overwrite)
+            Assert.Equal(original, File.ReadAllBytes(Assert.Single(backups)));
     }
 
     [Fact]
