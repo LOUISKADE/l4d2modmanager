@@ -211,7 +211,56 @@ public sealed class CrashAnalyzerTests : IDisposable
     }
 
     [Fact]
-    public void Runtime352_unconfirmed_template_names_stock_maps_and_markers_across_log_gaps_do_not_implicate_campaigns()
+    public void Runtime352_loading_material_warnings_require_the_confirmed_destination()
+    {
+        var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]>
+        {
+            ["maps/city.bsp"] = [1],
+            ["maps/roof.bsp"] = [2],
+        });
+        File.WriteAllText(Path.Combine(_installation.GameDataRoot, "console.log"), """
+            Map: city
+            ---- Host_Changelevel ----
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/roof/abandoned)
+            ---- Host_Changelevel ----
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/city/previous)
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/roof/grey_200_20)
+            Requesting texture value from var "$basetexture" which is not a texture value (material: maps/ROOF/grey_200_20)
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/roof/metal_32_10)
+            Map: roof
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/roof/metal_32_10)
+            ---- Host_Changelevel ----
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/city/unconfirmed)
+            """);
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.False(report.IsAbnormalExit);
+        var finding = Assert.Single(Assert.Single(report.SuspectMods).ResourceWarnings);
+        Assert.Equal(ResourceWarningKind.MapMaterials, finding.Kind);
+        Assert.Equal("maps/roof.bsp", finding.Path);
+        Assert.Equal("2", finding.Symbol);
+    }
+
+    [Theory]
+    [InlineData("Map: stock")]
+    [InlineData("Map: ../invalid")]
+    [InlineData("---- Host_Disconnect ----")]
+    [InlineData("---- Host_NewGame ----")]
+    public void Runtime352_unconfirmed_materials_do_not_follow_a_later_load(string boundary)
+    {
+        var maps = new LoggedMapChecks();
+        maps.Observe("---- Host_Changelevel ----");
+        maps.Observe("""Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/city/grey)""");
+        maps.Observe(boundary);
+        maps.Observe("Map: city");
+        Assert.Empty(maps.Paths);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Runtime352_unconfirmed_template_names_stock_maps_and_markers_across_log_gaps_do_not_implicate_campaigns(bool midLoad)
     {
         var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
         VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]> { ["maps/city.bsp"] = [1] });
@@ -219,13 +268,16 @@ public sealed class CrashAnalyzerTests : IDisposable
         File.WriteAllText(log, "");
         var checkpoint = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
         const string warning = "Couldn't find any entities named lamp, which point_template exit is specifying.\n";
+        const string texture = "Requesting texture value from var \"$bumpmap\" which is not a texture value (material: maps/city/grey)\n";
         File.AppendAllText(log, "Host_NewGame on map stock\n" + warning +
             "---- Host_Changelevel ----\n" + warning + "---- Host_NewGame ----\nMap: city\nPlayer : " + warning +
-            new string('x', 3 * 1024 * 1024) + "\n" + warning + "Too many vertex format changes in frame, whole world not rendered\n" +
+            (midLoad ? "---- Host_Changelevel ----\n" + texture + warning : "") +
+            new string('x', 3 * 1024 * 1024) + "\n" + warning + "Too many vertex format changes in frame, whole world not rendered\nMap: city\n" +
             "---- Host_Changelevel ----\n" + warning);
         var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
             DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30), consoleCheckpoint: checkpoint);
         Assert.False(report.IsAbnormalExit);
+        Assert.True(report.IsConsoleSampled);
         Assert.Empty(report.SuspectMods);
     }
 

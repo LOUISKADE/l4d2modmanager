@@ -16,6 +16,7 @@ internal sealed class LoggedMapChecks
     private readonly Dictionary<string, HashSet<string>> _targets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _materials = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _pendingTargets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _pendingMaterials = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _rendering = new(StringComparer.OrdinalIgnoreCase);
     private string? _current;
     private bool _loading;
@@ -25,6 +26,7 @@ internal sealed class LoggedMapChecks
     public void Reset()
     {
         _pendingTargets.Clear();
+        _pendingMaterials.Clear();
         _current = null;
         _loading = false;
     }
@@ -48,6 +50,11 @@ internal sealed class LoggedMapChecks
                 Values(_targets, name).UnionWith(_pendingTargets);
                 _pendingTargets.Clear();
             }
+            // A load can log materials for multiple maps before the engine
+            // announces its destination. Keep only that destination's evidence.
+            if (_pendingMaterials.TryGetValue($"maps/{name}.bsp", out var pending))
+                Values(_materials, name).UnionWith(pending);
+            _pendingMaterials.Clear();
             _loading = false;
             return;
         }
@@ -59,12 +66,15 @@ internal sealed class LoggedMapChecks
             if (_loading) _pendingTargets.Add(target.Groups[1].Value);
             else if (_current is not null) Values(_targets, _current).Add(target.Groups[1].Value);
         }
-        if (_current is null) return;
-        if (line.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase))
+        if (_current is not null && line.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase))
             _rendering.Add($"maps/{_current}.bsp");
-        if (Texture.Match(line) is { Success: true } material &&
-            string.Equals(material.Groups[1].Value, _current, StringComparison.OrdinalIgnoreCase))
-            Values(_materials, _current).Add(material.Groups[2].Value);
+        if ((_loading || _current is not null) && Texture.Match(line) is { Success: true } material)
+        {
+            var map = material.Groups[1].Value;
+            if (_loading) Values(_pendingMaterials, map).Add(material.Groups[2].Value);
+            else if (string.Equals(map, _current, StringComparison.OrdinalIgnoreCase))
+                Values(_materials, map).Add(material.Groups[2].Value);
+        }
     }
 
     public IEnumerable<ResourceWarning> ForPath(string path)
