@@ -78,6 +78,65 @@ public sealed class OverridePreviewIntegrityTests : IDisposable
         Assert.Equal(1, applied.AppliedPreviewCount);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Losing_the_patch_cannot_silently_discard_active_rules(bool batch)
+    {
+        var file = Write("source", (Sound, [1]), (Texture, [2]));
+        Assert.True(_service.ApplyOverride(_game, Preview(file, Sound), false).Success);
+        File.Delete(Patch);
+        var manifest = File.ReadAllBytes(_service.ManifestPath);
+        var config = File.ReadAllBytes(_game.AddonListPath);
+        var next = Preview(file, Texture);
+        var result = batch ? _service.ApplyOverridesBatch(_game, [next], false)
+            : _service.ApplyOverride(_game, next, false);
+        Assert.False(result.Success);
+        Assert.Equal(manifest, File.ReadAllBytes(_service.ManifestPath));
+        Assert.Equal(config, File.ReadAllBytes(_game.AddonListPath));
+        Assert.False(File.Exists(Patch));
+    }
+
+    [Fact]
+    public void External_rule_edits_during_resource_selection_must_survive()
+    {
+        var file = Write("source", (Sound, [1]), (Texture, [2]));
+        Assert.True(_service.ApplyOverride(_game, Preview(file, Sound), false).Success);
+        var patch = File.ReadAllBytes(Patch);
+        var config = File.ReadAllBytes(_game.AddonListPath);
+        var edited = File.ReadAllText(_service.ManifestPath) + "  ";
+        var result = _service.ApplyOverrideInternal(_game, Preview(file, Texture), false, stage =>
+        {
+            if (stage == CommitCheckpoint.BeforeTargetVerification)
+                File.WriteAllText(_service.ManifestPath, edited);
+        });
+        Assert.False(result.Success);
+        Assert.Equal(edited, File.ReadAllText(_service.ManifestPath));
+        Assert.Equal(patch, File.ReadAllBytes(Patch));
+        Assert.Equal(config, File.ReadAllBytes(_game.AddonListPath));
+    }
+
+    [Fact]
+    public void Missing_resource_is_not_satisfied_by_a_duplicate_in_the_fallback_patch()
+    {
+        const string a = "sound/tone_a.wav", b = "sound/tone_b.wav";
+        var file = Write("source", (a, [1]), (b, [2]));
+        Assert.True(_service.ApplyOverride(_game, Preview(file, a, b), false).Success);
+        File.Delete(file);
+        // Older releases saved multiple paths in a single rule.
+        var group = _service.LoadRules()[0] with { ConflictPath = a + "|" + b, BundledFiles = [a, b] };
+        File.WriteAllText(_service.ManifestPath, System.Text.Json.JsonSerializer.Serialize(new[] { group }));
+        var bytes = File.ReadAllBytes(Patch);
+        var position = bytes.AsSpan().IndexOf("tone_b"u8);
+        Assert.True(position >= 0);
+        bytes[position + 5] = (byte)'a';
+        File.WriteAllBytes(Patch, bytes);
+        var next = Write("other", (Texture, [3]));
+        var result = _service.ApplyOverride(_game, Preview(next, Texture), false);
+        Assert.False(result.Success);
+        Assert.Equal(bytes, File.ReadAllBytes(Patch));
+    }
+
     [Fact]
     public void Stale_source_must_not_commit_the_rest_of_a_batch()
     {

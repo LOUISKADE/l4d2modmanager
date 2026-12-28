@@ -24,12 +24,26 @@ public sealed partial class ConflictOverrideService
         LegacyPatchInfo? metadataRepair = null,
         OverrideTargetState? reviewedTargets = null)
     {
+        faultInjector?.Invoke(CommitCheckpoint.BeforeTargetVerification);
         var reader = new AddonListReader();
         var config = reader.Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
         {
             throw new IOException(config.Problem ?? "缺少 addonlist.txt，无法登记补丁。");
         }
+
+        var patchBefore = CaptureFileState(patchPath);
+        var manifestBefore = CaptureFileState(_manifestPath);
+        var configBefore = CaptureFileState(installation.AddonListPath);
+        var originalPatchIdentity = patchBefore.Exists ? LocalStagingService.IdentityOf(patchPath) : null;
+        var originalManifestIdentity = manifestBefore.Exists ? LocalStagingService.IdentityOf(_manifestPath) : null;
+        if (reviewedTargets is not null && reviewedTargets != ReadOverrideTargets(installation))
+            throw new IOException("生成补丁期间文件已变化，请刷新后重新核对。");
+        if (configBefore.Sha256 != config.Sha256) throw new IOException("配置已有外部改动，请重新核对。");
+        if (metadataRepair is not null && (patchBefore.Sha256 != metadataRepair.PatchDigest ||
+            manifestBefore.Sha256 != metadataRepair.ManifestDigest || originalPatchIdentity != metadataRepair.PatchIdentity ||
+            originalManifestIdentity != metadataRepair.ManifestIdentity))
+            throw new IOException("旧版补丁或规则已变动，已停止修复。");
 
         var operationId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24];
         Directory.CreateDirectory(OverrideJournalDirectory);
@@ -39,19 +53,6 @@ public sealed partial class ConflictOverrideService
         var journalPath = Path.Combine(OverrideJournalDirectory, $"{operationId}.json");
         var normalizedInstallRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
         var log = new List<string>();
-
-        var patchBefore = CaptureFileState(patchPath);
-        var manifestBefore = CaptureFileState(_manifestPath);
-        var configBefore = CaptureFileState(installation.AddonListPath);
-        var originalPatchIdentity = patchBefore.Exists ? LocalStagingService.IdentityOf(patchPath) : null;
-        var originalManifestIdentity = manifestBefore.Exists ? LocalStagingService.IdentityOf(_manifestPath) : null;
-        if (reviewedTargets is not null && reviewedTargets != ReadOverrideTargets(installation))
-            throw new IOException("补丁清除前文件已变化，请刷新后重新核对。");
-        if (configBefore.Sha256 != config.Sha256) throw new IOException("配置已有外部改动，请重新核对。");
-        if (metadataRepair is not null && (patchBefore.Sha256 != metadataRepair.PatchDigest ||
-            manifestBefore.Sha256 != metadataRepair.ManifestDigest || originalPatchIdentity != metadataRepair.PatchIdentity ||
-            originalManifestIdentity != metadataRepair.ManifestIdentity))
-            throw new IOException("旧版补丁或规则已变动，已停止修复。");
 
         // 1. 计算配置编辑计划与三文件目标摘要
         AddonEditResult? configEdit = null;

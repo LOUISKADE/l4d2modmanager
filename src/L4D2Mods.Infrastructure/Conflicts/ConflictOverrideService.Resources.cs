@@ -336,22 +336,15 @@ public sealed partial class ConflictOverrideService
 
     private static int ExtractEntries(string vpkPath, IReadOnlyList<string> paths, Dictionary<string, byte[]> target, PatchReads reads)
     {
-        var wanted = new HashSet<string>(paths.Select(p => p.Replace('\\', '/').TrimStart('/').ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
-        var count = 0;
-
-        using var pkg = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
-        foreach (var (_, entries) in pkg.Entries ?? throw new InvalidDataException("VPK 缺少目录索引"))
+        using var package = Package.Open(vpkPath, StringComparison.OrdinalIgnoreCase);
+        var entries = IndexEntries(package);
+        foreach (var path in paths.Select(NormalizeEntryPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var entry in entries)
-            {
-                var p = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                if (!wanted.Contains(p)) continue;
-
-                target[p] = reads.Read(pkg, entry, p, retain: true);
-                count++;
-            }
+            if (!entries.TryGetValue(path, out var entry))
+                throw new InvalidDataException($"补丁缺少所需资源：{path}");
+            target.Add(path, reads.Read(package, entry, path, retain: true));
         }
 
-        return count;
+        return target.Count;
     }
 }

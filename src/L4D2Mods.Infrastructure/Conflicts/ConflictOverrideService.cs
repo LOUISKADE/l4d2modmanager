@@ -375,6 +375,7 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
+            var beforeSelection = ReadOverrideTargets(installation);
             var existingRules = ReadRulesForUpdate(patchPath);
             var reads = new PatchReads(MaxPatchBytes);
             var selection = VerifyPreview(preview, incomingPaths, reads);
@@ -412,7 +413,7 @@ public sealed partial class ConflictOverrideService
                 finalRules,
                 mergedFiles,
                 requireGameStopped,
-                faultInjector);
+                faultInjector, reviewedTargets: beforeSelection);
 
             return new OverrideApplyResult
             {
@@ -478,6 +479,7 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
+            var beforeSelection = ReadOverrideTargets(installation);
             var existingRules = ReadRulesForUpdate(patchPath);
             var warnings = new List<string>();
             var allIncomingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -656,7 +658,7 @@ public sealed partial class ConflictOverrideService
                 finalRules,
                 mergedFiles,
                 requireGameStopped,
-                faultInjector: null);
+                faultInjector: null, reviewedTargets: beforeSelection);
 
             return new OverrideApplyResult
             {
@@ -770,6 +772,7 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
+            var beforeSelection = ReadOverrideTargets(installation);
             var existingRules = ReadRulesForUpdate(patchPath);
             if (expectedRuleTime is { } reviewed)
             {
@@ -803,7 +806,7 @@ public sealed partial class ConflictOverrideService
                     Array.Empty<OverrideRuleRecord>(),
                     files: null,
                     requireGameStopped,
-                    faultInjector);
+                    faultInjector, reviewedTargets: beforeSelection);
                 return new OverrideApplyResult
                 {
                     Success = true,
@@ -825,7 +828,7 @@ public sealed partial class ConflictOverrideService
                 mergedFiles,
                 requireGameStopped,
                 faultInjector,
-                keepCurrentSwitch: true);
+                keepCurrentSwitch: true, reviewedTargets: beforeSelection);
 
             return new OverrideApplyResult
             {
@@ -922,10 +925,19 @@ public sealed partial class ConflictOverrideService
 
     private List<OverrideRuleRecord> ReadRulesForUpdate(string patchPath)
     {
-        if (!File.Exists(patchPath)) return new();
-        if (!File.Exists(_manifestPath)) throw new IOException("已有同名补丁但缺少规则清单。");
-        return JsonSerializer.Deserialize<List<OverrideRuleRecord>>(File.ReadAllText(_manifestPath), JsonOptions)
+        var hasPatch = File.Exists(patchPath);
+        if (!File.Exists(_manifestPath))
+        {
+            if (hasPatch) throw new IOException("已有同名补丁但缺少规则清单。");
+            return [];
+        }
+        var rules = JsonSerializer.Deserialize<List<OverrideRuleRecord>>(File.ReadAllText(_manifestPath), JsonOptions)
             ?? throw new InvalidDataException("无法读取已有补丁清单。");
+        if (!hasPatch && rules.Count != 0)
+            throw new IOException("补丁文件已丢失，原规则仍在。请先恢复补丁，或确认清除旧规则。");
+        if (hasPatch && rules.Count == 0)
+            throw new IOException("已有同名补丁但规则清单为空，请先核对该文件。");
+        return rules;
     }
 
     public IReadOnlyList<OverrideRuleRecord> LoadRules()

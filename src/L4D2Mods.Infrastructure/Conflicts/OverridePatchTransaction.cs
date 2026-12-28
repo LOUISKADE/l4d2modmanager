@@ -116,6 +116,7 @@ internal enum CommitCheckpoint
     AfterPatchReplaced = 4,
     AfterManifestWritten = 5,
     BeforeCleanup = 6,
+    BeforeTargetVerification = 7,
 }
 
 internal enum RecoveryCheckpoint
