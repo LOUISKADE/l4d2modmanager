@@ -235,8 +235,14 @@ public static class AppUpdateInstaller
                     app.Shutdown(28);
                     return;
                 }
+                // Closing the new window immediately must not abandon a large temporary
+                // updater half way through cleanup. The worker's wait is bounded.
+                var cleanup = new Thread(() => CleanHelper(swap, helper, args[2]))
+                {
+                    Name = "Safehouse update cleanup", IsBackground = false,
+                };
+                cleanup.Start();
                 signal.Set();
-                _ = Task.Run(() => CleanHelper(swap, helper, args[2]));
                 if (recovery)
                     System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
             }
