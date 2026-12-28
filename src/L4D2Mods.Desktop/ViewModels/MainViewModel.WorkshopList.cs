@@ -17,7 +17,7 @@ public sealed partial class MainViewModel
         ? Loc.Pick("核对清单", "Review list") : _listReview.SwitchedOnCount > 0
         ? Loc.Pick("核对启用项", "Review enabled items") : Loc.Pick("核对缺项", "Review missing entries");
     public bool CanReviewWorkshopRepair => _listReview.Repair is not null && !_listReviewNeedsRefresh &&
-        !IsGameRunning && !IsLaunchPending && !IsReadOnlyMode && !HasPendingChanges;
+        CanRefreshFromNotice && !IsReadOnlyMode && !HasPendingChanges;
     public string WorkshopListNotice
     {
         get
@@ -74,6 +74,9 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(ReviewListButtonText));
         OnPropertyChanged(nameof(CanReviewWorkshopRepair));
         OnPropertyChanged(nameof(WorkshopListNotice));
+        OnPropertyChanged(nameof(CanRefreshFromNotice));
+        OnPropertyChanged(nameof(ShowExternalRefresh));
+        SyncExternalWatchProperties();
     }
 
     private void SetWorkshopListReview(WorkshopListReview review, bool needsRefresh)
@@ -90,8 +93,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissWorkshopListNotice()
     {
+        if (!HasWorkshopListNotice) return;
+        _watchNotification.DismissListChange();
         _listReviewDismissed = true;
-        OnPropertyChanged(nameof(HasWorkshopListNotice));
+        NotifyWorkshopListReview();
     }
 
     internal async Task ReviewWorkshopListAfterExitAsync(CancellationToken ct)

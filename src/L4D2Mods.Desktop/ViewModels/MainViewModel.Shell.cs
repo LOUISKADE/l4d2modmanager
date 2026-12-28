@@ -886,6 +886,11 @@ public sealed partial class MainViewModel
 
     public Tone ExternalFileChangeTone => HasExternalWatchSourceWarning ? Tone.Danger : Tone.Pending;
 
+    // One refresh scans both the list and the library. Give the more specific
+    // notice the action when a VPK change or a source warning is also visible.
+    public bool CanRefreshFromNotice => !IsGameRunning && !IsLaunchPending;
+    public bool ShowExternalRefresh => CanRefreshFromNotice && !HasWorkshopListNotice;
+
     partial void OnHasExternalWatchSourceWarningChanged(bool value) =>
         OnPropertyChanged(nameof(ExternalFileChangeTone));
 
@@ -898,8 +903,9 @@ public sealed partial class MainViewModel
 
     private void SyncExternalWatchProperties()
     {
-        HasExternalFileChanges = _watchNotification.HasPendingNotification;
-        ExternalFileChangeBannerText = _watchNotification.BannerText;
+        ExternalFileChangeBannerText = _watchNotification.FormatBanner(
+            Loc.IsEnglish, gameActive: !CanRefreshFromNotice, listNoticeVisible: HasWorkshopListNotice);
+        HasExternalFileChanges = ExternalFileChangeBannerText.Length > 0;
         HasExternalWatchSourceWarning = _watchNotification.HasSourceWarning;
     }
 
@@ -924,7 +930,14 @@ public sealed partial class MainViewModel
                 return;
             }
 
-            SyncExternalWatchProperties();
+            // A previously proposed repair is no longer current after a new list
+            // write. Keep its warning visible, but require a fresh preview.
+            if (_watchNotification.HasAddonListChange && HasWorkshopListNotice && !_listReviewNeedsRefresh)
+            {
+                _listReviewNeedsRefresh = true;
+                NotifyWorkshopListReview();
+            }
+            else SyncExternalWatchProperties();
             if (!string.IsNullOrWhiteSpace(update.SanitizedDiagnosticLine))
             {
                 DiagnosticLogs.Add(update.SanitizedDiagnosticLine);

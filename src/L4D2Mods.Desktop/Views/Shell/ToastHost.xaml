@@ -33,6 +33,7 @@
                     <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
                 </Button>
                 <Button DockPanel.Dock="Right" Content="{DynamicResource Str.Action.Refresh}" Command="{Binding RefreshAllCommand}"
+                        Visibility="{Binding CanRefreshFromNotice, Converter={StaticResource BoolToVis}}"
                         Style="{StaticResource Style.Button}" IsEnabled="{Binding IsNotBusy}" Margin="6,0,0,0" />
                 <Button DockPanel.Dock="Right" Content="{Binding ReviewListButtonText}"
                         Command="{Binding ReviewWorkshopRepairCommand}" IsEnabled="{Binding IsNotBusy}"
@@ -72,6 +73,7 @@
                                 VerticalAlignment="Center"
                                 Margin="12,0,0,0">
                         <Button Style="{StaticResource Style.Button}"
+                                Visibility="{Binding ShowExternalRefresh, Converter={StaticResource BoolToVis}}"
                                 IsEnabled="{Binding IsNotBusy}"
                                 Command="{Binding RefreshAllCommand}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

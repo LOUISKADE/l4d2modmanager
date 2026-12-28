@@ -14,34 +14,30 @@ public sealed record AddonWatchNotificationUpdate
 }
 
 /// <summary>
-/// C4 增量文件监听的保守提醒协调器（零 WPF 依赖，可直接单测）。
-/// 阶段一策略：外部目录变化仅显示清晰的「检测到游戏目录文件变化，点击刷新」横幅，
-/// 绝不自动应用草稿、绝不自动退订、绝不将瞬时缺源误判为卸载；
-/// 同时过滤自写补丁文件与已反映在当前已加载基线中的同 SHA-256 <c>addonlist.txt</c> 延迟批次，防止假阳性横幅或自触发重扫循环。
+/// 累积当前安装目录内尚未刷新的变动，排除自写补丁和已加载的清单。
+/// 提示内容按当前游戏状态和语言生成，暂时隐藏清单变化不丢弃其他告警。
 /// </summary>
 public sealed class AddonWatchNotificationCoordinator
 {
     private string? _currentNormalizedInstallRoot;
     private string? _lastLoadedAddonListSha256;
-    private bool _hasPendingNotification;
     private bool _hasVpkChanges;
     private bool _hasAddonListChange;
     private bool _hasOverflowRescan;
     private bool _hasSourceWarning;
     private int _pendingBatchCount;
     private long _lastBatchSequence;
-    private string _bannerText = string.Empty;
 
     public string? CurrentNormalizedInstallRoot => _currentNormalizedInstallRoot;
     public string? LastLoadedAddonListSha256 => _lastLoadedAddonListSha256;
-    public bool HasPendingNotification => _hasPendingNotification;
+    public bool HasPendingNotification => HasAddonListChange || HasVpkChanges || HasOverflowRescan || HasSourceWarning;
     public bool HasVpkChanges => _hasVpkChanges;
     public bool HasAddonListChange => _hasAddonListChange;
     public bool HasOverflowRescan => _hasOverflowRescan;
     public bool HasSourceWarning => _hasSourceWarning;
     public int PendingBatchCount => _pendingBatchCount;
     public long LastBatchSequence => _lastBatchSequence;
-    public string BannerText => _bannerText;
+    public string BannerText => FormatBanner(english: false, gameActive: false, listNoticeVisible: false);
 
     /// <summary>
     /// 切换或清空当前安装目录上下文；切换目录时立即清空旧目录残留提醒与配置基线摘要。
@@ -107,7 +103,6 @@ public sealed class AddonWatchNotificationCoordinator
             return CreateIgnored(reason);
         }
 
-        _hasPendingNotification = true;
         _hasVpkChanges |= effectiveVpkChanges;
         _hasAddonListChange |= effectiveAddonListChange;
         _hasOverflowRescan |= effectiveOverflow;
@@ -118,8 +113,6 @@ public sealed class AddonWatchNotificationCoordinator
             _lastBatchSequence = batch.Sequence;
         }
 
-        _bannerText = BuildBannerText();
-
         // 严格脱敏：绝不输出完整本地路径、Steam 账号或 MOD 名称
         var sanitizedLog =
             $"[watch] batch=#{batch.Sequence} vpk={(effectiveVpkChanges ? 1 : 0)} addonlist={(effectiveAddonListChange ? 1 : 0)} " +
@@ -129,8 +122,8 @@ public sealed class AddonWatchNotificationCoordinator
         return new AddonWatchNotificationUpdate
         {
             Accepted = true,
-            HasPendingNotification = _hasPendingNotification,
-            BannerText = _bannerText,
+            HasPendingNotification = HasPendingNotification,
+            BannerText = BannerText,
             HasSourceWarning = _hasSourceWarning,
             SanitizedDiagnosticLine = sanitizedLog,
         };
@@ -146,54 +139,54 @@ public sealed class AddonWatchNotificationCoordinator
     /// <summary>用户手动隐藏当前横幅；若之后再发生新外部变化仍会重新提示。</summary>
     public void DismissBanner() => ResetNotificationState();
 
+    /// <summary>隐藏专用清单提醒后，仍保留同一批次中的其他变化。</summary>
+    public void DismissListChange()
+    {
+        _hasAddonListChange = false;
+        if (!HasPendingNotification) _pendingBatchCount = 0;
+    }
+
     private void ResetNotificationState()
     {
-        _hasPendingNotification = false;
         _hasVpkChanges = false;
         _hasAddonListChange = false;
         _hasOverflowRescan = false;
         _hasSourceWarning = false;
         _pendingBatchCount = 0;
-        _bannerText = string.Empty;
     }
 
     private AddonWatchNotificationUpdate CreateIgnored(string reason) => new()
     {
         Accepted = false,
         IgnoredReason = reason,
-        HasPendingNotification = _hasPendingNotification,
-        BannerText = _bannerText,
+        HasPendingNotification = HasPendingNotification,
+        BannerText = BannerText,
         HasSourceWarning = _hasSourceWarning,
     };
 
-    private string BuildBannerText()
+    public string FormatBanner(bool english, bool gameActive, bool listNoticeVisible)
     {
-        var details = new List<string>(3);
-        if (_hasVpkChanges)
+        if (!HasPendingNotification) return string.Empty;
+
+        // During mounting, a list rewrite alone is expected. Live sampling handles
+        // missing and re-enabled items. Keep the pending change for the exit review.
+        var details = new List<string>(4);
+        if (HasVpkChanges) details.Add(english ? "VPK files changed" : "addons VPK 变动");
+        if (HasAddonListChange && !gameActive && !listNoticeVisible)
+            details.Add(english ? "addonlist.txt changed" : "addonlist.txt 外部更新");
+        if (HasOverflowRescan) details.Add(english ? "a full rescan is needed" : "大量文件变化待重扫");
+        if (HasSourceWarning) details.Add(english
+            ? "some folders were unavailable and no uninstall was assumed"
+            : "部分来源目录曾暂时不可访问（未视为卸载）");
+        if (details.Count == 0) return string.Empty;
+
+        if (english)
         {
-            details.Add("addons VPK 变动");
+            var action = gameActive ? "Refresh after exiting the game." : "Refresh to review changes.";
+            return $"Game folder changes ({string.Join(", ", details)}). {action} Your draft and selection are preserved.";
         }
-
-        if (_hasAddonListChange)
-        {
-            details.Add("addonlist.txt 外部更新");
-        }
-
-        if (_hasOverflowRescan)
-        {
-            details.Add("大量文件变化待重扫");
-        }
-
-        if (_hasSourceWarning)
-        {
-            details.Add("部分来源目录曾暂时不可访问（未视为卸载）");
-        }
-
-        var detailText = details.Count > 0
-            ? $"（{string.Join("、", details)}；当前草稿与选中项已保留）"
-            : "（当前草稿与选中项已保留）";
-
-        return $"检测到游戏目录文件变化，点击刷新{detailText}";
+        var prompt = gameActive ? "请在退出游戏后刷新" : "点击刷新";
+        return $"检测到游戏目录文件变化，{prompt}（{string.Join("、", details)}。当前草稿与选中项已保留）";
     }
 
     private static string? NormalizeSha256(string? sha256) =>
