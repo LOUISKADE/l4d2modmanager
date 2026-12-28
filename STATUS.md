@@ -1,4 +1,32 @@
-# 项目接续 · 3.5.1-rc.7（2026-12-28）
+# 项目接续 · 3.5.2-rc.1 · 2026-12-28
+
+**此处是异地开发存档，尚未完成上线验收。** 仅在私有仓库 `LOUISKADE/l4d2modmanager-private` 的 `work/3.5.2` 分支继续。保留历史分支，不合并 master，不创建 Release，不向公开仓库或外部传送测试内容。先读 [复审记录、问题清单与实机矩阵](docs/REVIEW-3.5.2-rc.1.md)。
+
+- 当前优先级为清单数据安全、真实启停与顺序、启动和恢复、准确诊断。不要新增预览更新渠道或无关功能。新机使用 Windows x64、WPF 和 `global.json` 锁定的 .NET SDK 10.0.405。
+- 产品基线 `5f129d845f0d457d3648565620c0a5e726c92f65` 的干净构建为 0 警告、0 错误。原套件核心 808 项、桌面 277 项通过。另有 13 个隔离桌面复跑实例，未重复计数。
+- **先处理一个已复现的失败用例。** `ea0f656` 在产品基线后只新增了测试。重新启用之前被挪动的停用项时会误认顺序变化，并可能漏报接下来的真实重排。不要把上述 1,085 项的结果当作当前分支全部通过。复现命令和预期见下文。
+- 第二轮实机做到 R07。R08 仅载入隔离草稿，既未应用也未进关。下次从 R08 开始，先重建本地测试条件。第一轮 DSH 的 23 组和本轮的实际进度分开统计。异地不依赖旧电脑上的用户文件、窗口或进程。
+- 新反馈为某台机器安装版与便携版均无法启动。需要先收集同一时间的 Application Error 1000 和 .NET Runtime 1023 的「常规」文本，再对照程序版本和系统环境。不可凭 Windows Error Reporting 1001 一项认定是缺少 .NET。
+- 旧机已正常退出测试实例，恢复原清单和历史日志。263 项文件复核无内容或修改时间差异。不要恢复旧机的工作区数据库、个人日志、游戏配置、Steam 身份或密钥到新机。
+
+## 新机取回与首个复现
+
+```powershell
+git clone --branch work/3.5.2 --single-branch https://github.com/LOUISKADE/l4d2modmanager-private.git
+Set-Location -LiteralPath .\l4d2modmanager-private
+git status --short --branch
+git rev-parse HEAD
+dotnet --version
+dotnet restore L4D2Mods.sln --locked-mode
+dotnet build L4D2Mods.sln -c Release --no-restore
+dotnet test --project tests/L4D2Mods.Tests -c Release --no-build --filter-method "L4D2Mods.Tests.WorkshopListContinuityTests.Scoped352*"
+```
+
+当前筛选预期 2 项中 1 项失败。修复后复跑该组、桌面流程和全套验收。此仓库默认分支可能早于本存档，克隆时务必显式选择开发分支。
+
+---
+
+# 历史记录 · 3.5.1-rc.7（2026-12-28）
 
 私有开发分支 `work/rc7`，从 RC6 交接 `4cf60094b91498ec7d40eedd2ccdbcccfdfa9b91` 接续，产品和测试固定于 `0e8908ac1274a4adbc4f0234cd12b068e8285556`。交接文档单独保存。当前仅限本地私有开发，不自动同步、不合并 master、不发布。继续工作前核对实际分支、远端与 HEAD。
 

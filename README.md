@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.7「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.1「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.7-C8372D?style=flat-square" alt="v3.5.1-rc.7" />
+  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.1-C8372D?style=flat-square" alt="v3.5.2-rc.1" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,9 +21,17 @@
 
 ---
 
-## 3.5.1-rc.7 私有开发候选版
+## 3.5.2-rc.1 私有开发候选版
 
-当前工作分支为 `work/rc7`，尚未发布。详见 [RC7 开发与复审](docs/REVIEW-3.5.1-rc.7.md)、[工程接续](STATUS.md) 和 [RC6 修复与复审](docs/REVIEW-3.5.1-rc.6.md)。
+当前工作分支为 `work/3.5.2`，尚未发布。**异地接续请先读 [STATUS.md](STATUS.md)**。当前保存了重新启用工坊项目后顺序比较的失败用例，第二轮实机验收将从 R08 继续。详见 [3.5.2 玩家验收和复审](docs/REVIEW-3.5.2-rc.1.md)、[RC7 在线更新](docs/REVIEW-3.5.1-rc.7.md) 和 [RC6 数据保护](docs/REVIEW-3.5.1-rc.6.md)。
+
+### 管理工坊 MOD 时
+
+- 已有的 VPK 放在游戏目录下的 `left4dead2\addons` 或 `left4dead2\addons\workshop` 时，选择游戏目录并刷新即可扫描。管理本地文件不需要重新订阅，文件已丢失时仍需找回原件。
+- 启动游戏后等工坊加载完成再进关。若遇到文件冲突警告，先确认提示，加载完成后用鼠标点「完成」。如果退出附加内容页时只剩背景，请切回管理器，在左侧点击「唤回游戏菜单」并确认。
+- 游戏会改写 `addonlist.txt`。未登记的本地工坊包有独立筛选项。退出游戏后刷新，核对缺项、重新开启的项目和启用项的相对顺序。选择恢复前请看清预览，保留现状不会改写游戏清单。
+- 调整顺序会立即写入清单，游戏重新挂载后可能改变顺序。同名资源请先看冲突页。旧版覆盖包缺少说明时，在 MOD 详情里核对修复入口。修复前会验证来源并备份原件。
+- 诊断模式追加控制台记录。运行报告会把游戏拒载、同名冲突、部分资源语法问题和粒子依赖分别指到文件。第三方资源出现告警时可先在草稿中停用一项，再用相同地图对照。
 
 在「插件与诊断 → 软件更新」查看正式版、更新日志和上次检查时间。启动约 8 秒后检查是否到期，运行期间每 4 小时检查，自动检查默认开启，可随时关闭。手动检查不受自动开关限制。同一版本 24 小时内最多自动提醒一次，支持跳过或恢复提醒。只访问公开仓库正式 Release，无须 GitHub 登录，不检查开发分支或预发布。
 
