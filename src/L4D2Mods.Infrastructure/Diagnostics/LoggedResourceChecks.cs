@@ -7,7 +7,7 @@ using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Diagnostics;
 
-public enum ResourceWarningKind { MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference }
+public enum ResourceWarningKind { MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles, MapRendering }
 
 public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, string? Symbol = null, string? Provider = null)
 {
@@ -23,6 +23,10 @@ public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, stri
             (Provider is null ? "请核对模型的粒子依赖。" : $"停用的 {Provider} 内也有这个名称，请核对粒子依赖。"),
         (ResourceWarningKind.ParticleReference, true) => $"{Path} refers to the unrecognized particle {Symbol}. " +
             (Provider is null ? "Check the model’s particle requirements." : $"The same name occurs in disabled {Provider}. Check the particle requirements."),
+        (ResourceWarningKind.MissingParticleFiles, false) => $"粒子清单声明了 {Symbol} 个游戏报告缺失的文件。请检查配套资源，单独启用清单无法提供这些文件。",
+        (ResourceWarningKind.MissingParticleFiles, true) => $"The manifest lists {Symbol} files reported missing by the game. Check the related particle packs. A manifest alone does not provide those files.",
+        (ResourceWarningKind.MapRendering, false) => $"运行 {Path} 时，引擎报告顶点格式切换过多，部分场景可能未绘制。请只启用此战役复测，并核对画面。",
+        (ResourceWarningKind.MapRendering, true) => $"During {Path}, the engine reported too many vertex format changes. Parts of the scene may be missing. Retest with only this campaign enabled.",
         _ => Path,
     };
 }
@@ -31,12 +35,15 @@ public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, stri
 // opened as filesystem paths. Inspect a bounded amount of local VPK data without executing it.
 internal sealed class LoggedResourceChecks
 {
+    internal const string ParticleManifest = "particles/particles_manifest.txt";
     private const RegexOptions Rules = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex Particle = new(@"unknown particle system\s+""([A-Za-z0-9_.-]{1,100})""", Rules);
     private static readonly Regex Duplicate = new(@"(?:flag|variable)\s+""(\$[A-Za-z0-9_]{1,80})""\s+is multiply defined in material\s+""([^""]+)""", Rules);
     private readonly HashSet<string> _keyValues = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _materials = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _symbols = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _missingParticles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _renderMaps = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(ModGroup Group, string Entry, string Symbol)> _references = [];
     private long _modelBytes = 32 * 1024 * 1024;
     private long _effectBytes = 16 * 1024 * 1024;
@@ -46,6 +53,13 @@ internal sealed class LoggedResourceChecks
     {
         foreach (var line in lines)
         {
+            if (line.StartsWith("Particles: Missing ", StringComparison.OrdinalIgnoreCase) &&
+                resourcePath.Match(line) is { Success: true } missingPath &&
+                missingPath.Value.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase))
+                _missingParticles.Add(missingPath.Value.Replace('\\', '/'));
+            if (line.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase) &&
+                resourcePath.Match(line) is { Success: true } map && map.Value.EndsWith(".bsp", StringComparison.OrdinalIgnoreCase))
+                _renderMaps.Add(map.Value);
             if (line.Contains("KeyValues Error", StringComparison.OrdinalIgnoreCase))
                 foreach (Match match in resourcePath.Matches(line))
                     _keyValues.Add(match.Groups[1].Value.Replace('\\', '/'));
@@ -57,7 +71,10 @@ internal sealed class LoggedResourceChecks
     }
 
     public bool HasParticleWarnings => _symbols.Count != 0;
-    public bool NeedsTextCheck(string path) => _keyValues.Contains(path) || _materials.ContainsKey(path);
+    public bool HasMissingParticles => _missingParticles.Count > 0;
+    public bool HasRenderWarning(string path) => _renderMaps.Contains(path);
+    public bool NeedsTextCheck(string path) => _keyValues.Contains(path) || _materials.ContainsKey(path)
+        || path == ParticleManifest && HasMissingParticles;
 
     private static byte[]? ReadLimited(Package package, PackageEntry entry, ref long budget, int maximum)
     {
@@ -83,6 +100,15 @@ internal sealed class LoggedResourceChecks
                 var raw = ReadLimited(pkg, item, ref _textBytes, 512 * 1024);
                 if (raw is null) continue;
                 var contents = DecodeResource(raw);
+                if (path == ParticleManifest && HasMissingParticles)
+                {
+                    var references = contents.Split('\n').Select(line => line.Split("//", 2)[0])
+                        .SelectMany(line => line.Split(['\t', ' ', '\r', '"'], StringSplitOptions.RemoveEmptyEntries))
+                        .Select(token => token.TrimStart('!').Replace('\\', '/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var count = _missingParticles.Count(references.Contains);
+                    if (count > 0) found.Add(new(ResourceWarningKind.MissingParticleFiles, path,
+                        count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                }
                 if (_keyValues.Contains(path) && InspectBraces(contents) is { } problem)
                     found.Add(new(problem, path));
                 if (_materials.TryGetValue(path, out var flag) && Regex.Matches(contents,

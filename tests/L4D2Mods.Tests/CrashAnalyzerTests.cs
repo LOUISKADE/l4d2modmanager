@@ -117,6 +117,35 @@ public sealed class CrashAnalyzerTests : IDisposable
         Assert.Null(LoggedResourceChecks.InspectBraces(text));
 
     [Fact]
+    public void Runtime352_matches_only_declared_missing_particles_and_keeps_map_rendering_warnings_nonfatal()
+    {
+        var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]>
+        {
+            ["particles/particles_manifest.txt"] = "list {\nfile !particles/one+two.pcf\n\"file\" \"particles/also.pcf\"\n//file !particles/not.pcf\n}"u8.ToArray(),
+            ["maps/example.bsp"] = [1, 2],
+        });
+        var path = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(path, """
+            Particles: Missing 'particles/one+two.pcf'
+            Particles: Missing 'particles/one+two.pcf'
+            Particles: Missing 'particles/also.pcf'
+            Particles: Missing 'particles/not.pcf'
+            Host_NewGame on map example
+
+            """ + string.Concat(Enumerable.Repeat("Too many vertex format changes in frame, whole world not rendered\n", 1421)));
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.False(report.IsAbnormalExit);
+        var mod = Assert.Single(report.SuspectMods);
+        Assert.Contains(report.KeyErrorLines, s => s.Contains("(×1421)", StringComparison.Ordinal));
+        Assert.Contains(mod.ResourceWarnings, w => w.Kind == ResourceWarningKind.MapRendering && w.Path == "maps/example.bsp");
+        Assert.Contains(mod.ResourceWarnings, w => w.Kind == ResourceWarningKind.MissingParticleFiles && w.Symbol == "2");
+        File.WriteAllText(path, "Particles: Missing 'particles/not.pcf'\n");
+        Assert.Empty(new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30)).SuspectMods);
+    }
+
+    [Fact]
     public void Runtime352_recognizes_legacy_GBK_brace_and_does_not_mix_previous_sessions()
     {
         var bytes = "Shader {\r\n$flag 1\r\n"u8.ToArray().Concat(new byte[] { 0xa3, 0xfd }).ToArray();

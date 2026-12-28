@@ -66,7 +66,7 @@ public sealed class CrashAnalyzer
     };
 
     private static readonly Regex ResourcePathRegex = new(
-        @"\b((?:models|materials|sound|scripts|maps|missions|particles|resource)[\\/][a-zA-Z0-9_\-/\.\\]+\.[a-zA-Z0-9]{2,5})\b",
+        @"\b((?:models|materials|sound|scripts|maps|missions|particles|resource)[\\/][a-zA-Z0-9_+\-/\.\\]+\.[a-zA-Z0-9]{2,5})\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>匹配 L4D2 控制台裸材质路径告警，例如 <c>Material lemon2022/char/all_lance_base uses unknown shader ...</c>。</summary>
@@ -85,11 +85,14 @@ public sealed class CrashAnalyzer
         "error", "failed", "missing", "overflow", "ed_alloc", "out of memory",
         "bad inline", "corrupt", "consistency", "an error has occured", "script perf warning",
         "malformed vpk", "unknown particle system", "unknown shader", "can't load",
+        "too many vertex format changes in frame", "requesting texture value from var",
         "cannot load", "couldn't load", "host_error", "engine error", "fatal",
         "exception", "crash", "invalid", "mismatch",
     };
 
     private readonly string _reportsDir;
+    private static readonly Regex MapStart = new(@"^(?:Host_NewGame on map |Map:\s+)([A-Za-z0-9_.-]{1,128})\s*$",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public CrashAnalyzer(string? reportsDirectory = null)
     {
@@ -523,6 +526,7 @@ public sealed class CrashAnalyzer
         var groups = scanner.Discover(installation);
         var checks = new LoggedResourceChecks(errorLines, ResourcePathRegex);
         var particles = checks.TraceParticles(groups, addonList);
+        var checkManifest = checks.HasMissingParticles && mentionedPaths.Add(LoggedResourceChecks.ParticleManifest);
 
         var enabledNames = new List<string>();
         var suspects = new List<CrashSuspectMod>();
@@ -563,6 +567,10 @@ public sealed class CrashAnalyzer
                     .ToList();
 
                 var findings = checks.CheckText(group, hits);
+                if (checkManifest && findings.All(w => w.Kind != ResourceWarningKind.MissingParticleFiles))
+                    hits.Remove(LoggedResourceChecks.ParticleManifest);
+                findings.AddRange(hits.Where(checks.HasRenderWarning).Select(path =>
+                    new ResourceWarning(ResourceWarningKind.MapRendering, path)));
                 if (effects is not null)
                 {
                     hits.AddRange(effects.Select(e => e.Path).Except(hits, StringComparer.OrdinalIgnoreCase));
@@ -674,15 +682,24 @@ public sealed class CrashAnalyzer
         // 去重并折叠重复刷屏告警，保留最后一次出现顺序与重复次数，避免单条刷屏淹没真正崩溃根因
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var order = new List<string>();
+        string? map = null;
         foreach (var line in tail)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
+            if (MapStart.Match(line) is { Success: true } match)
+            {
+                map = match.Groups[1].Value;
+                continue;
+            }
+            if (line.StartsWith("---- Host_", StringComparison.Ordinal)) map = null;
             if (line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
                 line.StartsWith("VSCRIPT: Running ", StringComparison.Ordinal)) continue;
             var evidence = Evidence(line);
             if (!ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 
             var trimmed = line.Trim();
+            if (map is not null && trimmed.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase))
+                trimmed += $" [maps/{map}.bsp]";
             if (counts.TryGetValue(trimmed, out var count))
             {
                 counts[trimmed] = count + 1;
