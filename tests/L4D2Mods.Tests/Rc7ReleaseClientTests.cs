@@ -91,7 +91,7 @@ public sealed class Rc7ReleaseClientTests : IDisposable
             return respond(request);
         }));
         _clients.Add(http);
-        return new ReleaseClient(http, space, _clock, timeout, TimeSpan.Zero, target);
+        return new ReleaseClient(http, space, _clock, timeout, TimeSpan.Zero, target ?? UpdateTarget.Standard);
     }
 
     private object Package(string name = Name, string url = Asset, long? size = null, string? digest = null) =>

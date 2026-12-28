@@ -27,7 +27,7 @@ public sealed class Rc7UpdateArchiveTests
             (_, directory, _, _) =>
             {
                 var folder = Directory.CreateDirectory(Path.Combine(directory, "download-" + Guid.NewGuid().ToString("N")));
-                package = Path.Combine(folder.FullName, "L4D2ModManager-Update-v9.1.0-win-x64.zip");
+                package = Path.Combine(folder.FullName, UpdateTarget.Current.FileName("9.1.0"));
                 File.WriteAllText(package, "original");
                 if (scenario == "canceled") vm!.CancelCommand.Execute(null);
                 return Task.FromResult(package);
@@ -66,10 +66,15 @@ public sealed class Rc7UpdateArchiveTests
         try
         {
             var dir = root.CreateSubdirectory("download-" + Guid.NewGuid().ToString("N"));
-            string path = Path.Combine(dir.FullName, "L4D2ModManager-Update-v9.1.0-win-x64.zip");
+            string path = Path.Combine(dir.FullName, UpdateTarget.Current.FileName("9.1.0"));
             File.WriteAllText(path, "original");
             var release = new ReleaseInfo("9.1.0", "", DateTimeOffset.UtcNow,
                 new Uri("https://github.com/LOUISKADE/l4d2modmanager/releases/latest"), null, 8, null);
+            var other = UpdateTarget.Current.IsCompatibility ? "win-x64" : "win-x64-compat";
+            var unrelated = Path.Combine(dir.FullName, $"L4D2ModManager-Update-v9.1.0-{other}.zip");
+            File.Move(path, unrelated);
+            Assert.Null(UpdateArchive.Capture(root, unrelated, release));
+            File.Move(unrelated, path);
             var stamp = UpdateArchive.Capture(root, path, release);
             Assert.NotNull(stamp);
             var neighbor = Path.Combine(dir.FullName, "keep.txt");
