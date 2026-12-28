@@ -54,6 +54,38 @@ public sealed class ReadablePayload352Tests : IDisposable
     }
 
     [Fact]
+    public void Title352_only_the_stale_multiline_title_is_reindexed_and_read_only_queries_are_clean()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var metadata = "AddonInfo\r\n{\r\nAddonTitle \"Wide lamp\r\n    AddonVersion \"1.0\"\r\n}";
+        VpkPatchWriter.WriteVpk1(FilePath, new Dictionary<string, byte[]> { ["addoninfo.txt"] = Encoding.UTF8.GetBytes(metadata) });
+        VpkPatchWriter.WriteVpk1(Path.Combine(_game.WorkshopAddonsRoot, "222.vpk"),
+            new Dictionary<string, byte[]> { ["addoninfo.txt"] = "AddonInfo { AddonTitle \"Normal\" }"u8.ToArray() });
+        var original = File.ReadAllBytes(FilePath);
+        var index = Path.Combine(_root.FullName, "titles.db");
+        using var db = new IndexStore(index);
+        db.Initialize();
+        var id = db.EnsureInstallation(_game);
+        var scanner = new IncrementalIndexer(db);
+        scanner.Index(_game, cancellationToken: token);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={index};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE mods SET display_name=$old WHERE workshop_id='111'";
+            command.Parameters.AddWithValue("$old", "Wide lamp\r\n    AddonVersion");
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+        Assert.Equal("Wide lamp", db.Query(id).Single(m => m.WorkshopId == "111").DisplayName);
+        var migration = scanner.Index(_game, cancellationToken: token);
+        Assert.Equal(1, migration.Updated);
+        Assert.Equal(1, migration.Reused);
+        Assert.Equal("Wide lamp", db.Query(id).Single(m => m.WorkshopId == "111").DisplayName);
+        Assert.Equal(2, scanner.Index(_game, cancellationToken: token).Reused);
+        Assert.Equal(original, File.ReadAllBytes(FilePath));
+    }
+
+    [Fact]
     public void Same_stat_unreadable_to_text_is_updated_on_verify_and_tiny_real_packages_are_valid()
     {
         var note = Encoding.UTF8.GetBytes("请先看说明再安装这个包");

@@ -419,7 +419,7 @@ public sealed class IndexStore : IDisposable
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem
+            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem, display_name
             FROM mods WHERE installation_id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", installationId);
@@ -427,12 +427,14 @@ public sealed class IndexStore : IDisposable
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
+            var name = reader.GetString(6);
             result[reader.GetString(0)] = new KnownMod(
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetInt32(2) == 1,
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.GetInt64(4),
-                reader.IsDBNull(5) ? null : reader.GetString(5));
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                Vpk.ValvePakVpkReader.CleanAddonTitle(name) != name);
         }
 
         return result;
@@ -923,7 +925,7 @@ public sealed class IndexStore : IDisposable
         StableKey = reader.GetString(1),
         Source = Enum.TryParse<ModSource>(reader.GetString(2), out var source) ? source : ModSource.Unknown,
         WorkshopId = reader.IsDBNull(3) ? null : reader.GetString(3),
-        DisplayName = reader.GetString(4),
+        DisplayName = Vpk.ValvePakVpkReader.CleanAddonTitle(reader.GetString(4)),
         AddonListKey = reader.IsDBNull(5) ? null : reader.GetString(5),
         Shape = Enum.TryParse<ModPackageShape>(reader.GetString(6), out var shape) ? shape : ModPackageShape.Unknown,
         Enabled = reader.IsDBNull(7) ? null : reader.GetInt32(7) == 1,

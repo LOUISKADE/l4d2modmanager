@@ -13,7 +13,8 @@ public readonly record struct KnownMod(
     bool? Enabled,
     string? DirectoryDigest,
     long Epoch,
-    string? Problem = null);
+    string? Problem = null,
+    bool StaleTitle = false);
 
 /// <summary>
 /// F05 增量索引的编排：枚举磁盘 → 与库里的指纹比对 → 只解析变化的包 → 一次事务写回。
@@ -135,7 +136,8 @@ public sealed class IncrementalIndexer
                 oldRecords[i] = old;
                 // Migrate the old undifferentiated text/error result once. An unchanged
                 // file must not carry a stale diagnosis across a client upgrade.
-                statUnchangedFlags[i] = old.Fingerprint == fp && old.Problem != Vpk.ArchiveHeaderSniffer.LegacyTextProblem;
+                statUnchangedFlags[i] = old.Fingerprint == fp && !old.StaleTitle &&
+                    old.Problem != Vpk.ArchiveHeaderSniffer.LegacyTextProblem;
             }
 
             if (!statUnchangedFlags[i] || verifyDigests)

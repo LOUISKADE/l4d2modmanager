@@ -283,9 +283,20 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
         }
     }
 
-    /// <summary>
-    /// 从 addoninfo.txt 取 addonTitle。格式为 KV1；损坏文本退化为逐行正则。
-    /// </summary>
+    // A missing closing quote can make the KV reader consume the following
+    // field name. Only strip a separate metadata line, never a word in the title.
+    internal static string CleanAddonTitle(string title)
+    {
+        var last = title.AsSpan().LastIndexOfAny('\r', '\n');
+        if (last < 0) return title;
+        var next = title[(last + 1)..].Trim().ToLowerInvariant();
+        return next is "addonversion" or "addonauthor" or "addondescription" or "addonsteamappid"
+            or "addonauthorsteamid" or "addonurl0" or "addontagline"
+            || next.StartsWith("addoncontent_", StringComparison.Ordinal)
+                ? title[..last].TrimEnd() : title;
+    }
+
+    /// <summary>Read KV1 first. A damaged title must end before the next line.</summary>
     internal static string? ParseAddonTitle(string raw)
     {
         try
@@ -299,7 +310,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
             var title = titleNode?.ToString(CultureInfo.InvariantCulture)?.Trim();
             if (!string.IsNullOrWhiteSpace(title))
             {
-                return title;
+                return CleanAddonTitle(title);
             }
         }
         catch
@@ -309,8 +320,9 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
 
         var match = System.Text.RegularExpressions.Regex.Match(
             raw,
-            @"(?:^|\s)""?addonTitle""?\s+""([^""]*)""",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
-        return match.Success ? match.Groups[1].Value.Trim() : null;
+            @"^[ \t]*(?:(?:""?addoninfo""?[ \t]*)?\{[ \t]*)?""?addonTitle""?[ \t]+""([^""\r\n]*)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline |
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+        return match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value) ? match.Groups[1].Value.Trim() : null;
     }
 }

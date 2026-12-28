@@ -111,6 +111,11 @@ public sealed class VpkReaderTests
     [Theory]
     [InlineData("\"AddonInfo\"\n{\n\t\"addonTitle\"\t\"KV 正常\"\n}\n", "KV 正常")]
     [InlineData("garbage\n\"addonTitle\" \"正则兜底\"\n", "正则兜底")]
+    [InlineData("AddonInfo\r\n{\r\n AddonTitle \"Light (local)\r\n    AddonVersion \"1.0\"\r\n}", "Light (local)")]
+    [InlineData("garbage\nAddonTitle \"Light\n AddonAuthor \"Author\"", "Light")]
+    [InlineData("garbage\n// AddonTitle \"ignore\"\nAddonTitle \"灯光\"", "灯光")]
+    [InlineData("AddonInfo { AddonTitle \"Lamp AddonVersion\" }", "Lamp AddonVersion")]
+    [InlineData("AddonInfo { AddonTitle \"broken last line", "broken last line")]
     [InlineData("no title here", null)]
     public void Addon_title_parsing_falls_back_to_regex(string raw, string? expected)
     {
