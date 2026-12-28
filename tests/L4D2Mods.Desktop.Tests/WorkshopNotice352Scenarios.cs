@@ -1,0 +1,145 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using L4D2Mods.Desktop.ViewModels;
+using L4D2Mods.Desktop.Views.Shell;
+using L4D2Mods.Infrastructure.Watching;
+using Xunit;
+
+namespace L4D2Mods.Desktop.Tests;
+
+public sealed partial class Phase3ExternalReviewRegressionTests
+{
+    private static AddonWatchBatch ListChange(DesktopTestEnv env) => new()
+    {
+        NormalizedInstallRoot = env.RootDir,
+        Sequence = 1,
+        DetectedUtc = DateTimeOffset.UtcNow,
+        HasAddonListChange = true,
+        HasVpkChanges = false,
+        HasOverflowRescan = false,
+        HasSourceWarning = false,
+        OnlySelfManagedPatch = false
+    };
+
+    // Exercise both real XAML buttons without presenting a window. IsVisible is
+    // always false off-screen, so inspect Visibility up to the host instead.
+    private static async Task AssertRefreshButtons(ToastHost host, int expected)
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        host.Measure(new Size(800, double.PositiveInfinity));
+        host.Arrange(new Rect(host.DesiredSize));
+        var vm = (MainViewModel)host.DataContext;
+        var buttons = Visuals<Button>(host).Where(b => b.Command == vm.RefreshAllCommand).ToList();
+        Assert.Equal(2, buttons.Count);
+        Assert.Equal(expected, buttons.Count(Displayed));
+
+        static bool Displayed(DependencyObject? visual)
+        {
+            for (; visual is not null; visual = VisualTreeHelper.GetParent(visual))
+                if (visual is UIElement element && element.Visibility != Visibility.Visible) return false;
+            return true;
+        }
+    }
+
+    [Fact]
+    public void Notice352_only_one_list_prompt_and_no_refresh_until_exit()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var previous = vm.CurrentLanguage;
+            var host = new ToastHost { DataContext = vm };
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await Language(vm, "zh-CN");
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, EmptyList352);
+                env.Watcher.Publish(ListChange(env));
+                await AssertRefreshButtons(host, 1);
+                vm.IsLaunchPending = true;
+                await AssertRefreshButtons(host, 0);
+                vm.IsGameRunning = true;
+                await AssertRefreshButtons(host, 0);
+                vm.IsGameRunning = false;
+                await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
+                Assert.True(vm.HasWorkshopListNotice);
+                Assert.False(vm.HasExternalFileChanges);
+                await AssertRefreshButtons(host, 1);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                vm.IsGameRunning = true;
+                env.Watcher.Publish(ListChange(env));
+                await AssertRefreshButtons(host, 0);
+                Assert.Contains("等待", vm.WorkshopListNotice);
+                Assert.False(vm.HasExternalFileChanges);
+                await Language(vm, "en-US");
+                EnglishOnly(vm.WorkshopListNotice);
+                Assert.Contains("Wait", vm.WorkshopListNotice);
+                vm.IsGameRunning = false;
+                await AssertRefreshButtons(host, 1);
+                Assert.False(vm.CanReviewWorkshopRepair);
+                vm.DismissWorkshopListNoticeCommand.Execute(null);
+                await AssertRefreshButtons(host, 0);
+                env.Watcher.Publish(ListChange(env) with { Sequence = 2 });
+                await AssertRefreshButtons(host, 1);
+                Assert.Contains("addonlist.txt", vm.ExternalFileChangeBannerText);
+                EnglishOnly(vm.ExternalFileChangeBannerText);
+                Assert.Equal(EmptyList352, File.ReadAllText(path));
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
+    [InlineData("VPK", "VPK")]
+    [InlineData("重扫", "rescan")]
+    [InlineData("未视为卸载", "uninstall")]
+    public void Notice352_distinct_risks_survive_mixed_batches_and_language_changes(string zh, string en)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var previous = vm.CurrentLanguage;
+            var host = new ToastHost { DataContext = vm };
+            try
+            {
+                await Language(vm, "zh-CN");
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(env.Installation.AddonListPath, EmptyList352);
+                await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
+                vm.IsGameRunning = true;
+                env.Watcher.Publish(ListChange(env) with
+                {
+                    HasVpkChanges = en == "VPK",
+                    HasOverflowRescan = en == "rescan",
+                    HasSourceWarning = en == "uninstall"
+                });
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.True(vm.HasExternalFileChanges);
+                Assert.Equal(en == "uninstall" ? Tone.Danger : Tone.Pending, vm.ExternalFileChangeTone);
+                Assert.Contains(zh, vm.ExternalFileChangeBannerText);
+                Assert.DoesNotContain("addonlist.txt", vm.ExternalFileChangeBannerText);
+                Assert.DoesNotContain("点击刷新", vm.ExternalFileChangeBannerText);
+                await AssertRefreshButtons(host, 0);
+                await Language(vm, "en-US");
+                EnglishOnly(vm.ExternalFileChangeBannerText, vm.WorkshopListNotice);
+                Assert.Contains(en, vm.ExternalFileChangeBannerText);
+                vm.IsGameRunning = false;
+                await AssertRefreshButtons(host, 1);
+                vm.DismissWorkshopListNoticeCommand.Execute(null);
+                await AssertRefreshButtons(host, 1);
+                Assert.Contains(en, vm.ExternalFileChangeBannerText);
+                Assert.DoesNotContain("addonlist.txt", vm.ExternalFileChangeBannerText);
+                vm.DismissExternalChangeBannerCommand.Execute(null);
+                await AssertRefreshButtons(host, 0);
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
+    }
+}

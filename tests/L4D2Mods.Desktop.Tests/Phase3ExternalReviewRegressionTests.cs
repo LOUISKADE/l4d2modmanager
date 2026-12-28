@@ -424,6 +424,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         public required GameInstallation Installation { get; init; }
         public required MainViewModel ViewModel { get; init; }
         public required RecordingShellService Shell { get; init; }
+        public required NoOpWatchController Watcher { get; init; }
         public required string ModAVpkPath { get; init; }
         public required string ModBVpkPath { get; init; }
 
@@ -516,6 +517,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 manifestPath: Path.Combine(workDir, "override_patch_manifest.json"),
                 workDirectory: workDir);
             var shell = new RecordingShellService();
+            var watcher = new NoOpWatchController();
 
             var vm = new MainViewModel(
                 conflictAnalyzer: null,
@@ -535,7 +537,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     Diagnostics = new[] { "r2-isolated-test" },
                 },
                 recoveryService: null,
-                watchController: new NoOpWatchController(),
+                watchController: watcher,
                 searchDebounceDelay: TimeSpan.Zero,
                 fetchWorkshopMetadata: (_, _) => Task.FromResult(new WorkshopSyncResult
                 {
@@ -561,6 +563,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Installation = installation,
                 ViewModel = vm,
                 Shell = shell,
+                Watcher = watcher,
                 ModAVpkPath = modA,
                 ModBVpkPath = modB,
             };
@@ -618,7 +621,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     {
         public string? ActiveNormalizedInstallRoot => null;
         public bool IsWatching => false;
-        public event Action<AddonWatchBatch>? BatchReady { add { } remove { } }
+        public event Action<AddonWatchBatch>? BatchReady;
+        public void Publish(AddonWatchBatch batch) => BatchReady?.Invoke(batch);
         public Task SwitchInstallationAsync(GameInstallation? installation, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
