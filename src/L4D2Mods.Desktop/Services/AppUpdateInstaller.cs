@@ -110,7 +110,7 @@ public static class AppUpdateInstaller
         var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
         // Resolve a relative data override before the helper changes working directory.
         if (start.Environment.TryGetValue("L4D2MODS_DATA_DIR", out var data) && !string.IsNullOrWhiteSpace(data))
-            start.Environment["L4D2MODS_DATA_DIR"] = Path.GetFullPath(data.Trim());
+            start.Environment["L4D2MODS_DATA_DIR"] = AppDataPaths.RootDirectory;
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         return start;
     }

@@ -142,14 +142,16 @@ public sealed class WorkspacePersistenceTests : IDisposable
         Assert.Contains(res.Value!, p => p.Id == "p1" && p.Name == "联机方案一");
     }
 
-    [Fact]
-    public void AppDataPaths_honors_L4D2MODS_DATA_DIR_override()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AppDataPaths_honors_L4D2MODS_DATA_DIR_override(bool quoted)
     {
         var prev = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
         var customDir = Path.Combine(_root, "custom-data");
         try
         {
-            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", customDir);
+            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", quoted ? $"\"{customDir}\"" : customDir);
             var res = AppDataPaths.ResolveRoot();
             Assert.Equal(Path.GetFullPath(customDir), res.RootDirectory);
             Assert.Equal("env-override", res.Mode);

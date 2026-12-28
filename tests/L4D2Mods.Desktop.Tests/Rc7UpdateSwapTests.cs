@@ -82,15 +82,17 @@ public sealed class Rc7UpdateSwapTests : IDisposable
         Assert.True(File.Exists(_swap.Backup));
     }
 
-    [Fact]
-    public void Startup_handoff_preserves_a_relative_data_override()
+    [Theory]
+    [InlineData("relative-data", "relative-data")]
+    [InlineData("\"我的 数据\"", "我的 数据")]
+    public void Startup_handoff_preserves_a_relative_data_override(string configured, string expected)
     {
         var previous = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
         try
         {
-            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", "relative-data");
+            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", configured);
             var start = AppUpdateInstaller.ConfigureLaunch(_swap.Helper);
-            Assert.Equal(Path.GetFullPath("relative-data"), start.Environment["L4D2MODS_DATA_DIR"]);
+            Assert.Equal(Path.GetFullPath(expected), start.Environment["L4D2MODS_DATA_DIR"]);
             Assert.Equal(_swap.DirectoryPath, start.WorkingDirectory);
         }
         finally { Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", previous); }
