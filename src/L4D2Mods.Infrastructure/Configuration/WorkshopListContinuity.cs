@@ -126,11 +126,26 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 return Empty;
             }
 
-            if (reference is null) return warning;
+            if (reference is null)
+                return warning with { HistoryUnavailable = acceptedWholeList && warning.MissingOverride };
+            if (acceptedWholeList && warning.MissingOverride && missing.Length == 0)
+            {
+                // Keep confirms only visible rows. Remember the prior override in the local
+                // reference, never write it into the game until its separate preview is accepted.
+                var pending = ReviewMissingOverride(game, current, localPatch!, reference, warning,
+                    acceptVisibleRows: true);
+                if (pending.Repair is not { } completed || completed.Bytes.Length > MaxDocumentBytes ||
+                    new AddonListReader().Read(game.AddonListPath).Sha256 != current.Sha256)
+                    return warning with { HistoryUnavailable = true };
+                var now = DateTimeOffset.UtcNow;
+                Save(file, new Checkpoint(root, inventory, now, completed.Bytes, completed.NewSha256));
+                return pending with { CapturedAt = now };
+            }
+
             if (reference.Digest != old?.Digest &&
                 new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
                 Save(file, reference);
-            if (changes is not null) return changes;
+            if (changes is not null) return changes with { MissingOverride = warning.MissingOverride };
             if (warning.MissingOverride)
                 return missing.Length == 0 ? ReviewMissingOverride(game, current, localPatch!, reference, warning) : warning;
             return ReviewMissingWorkshopItems(game, current, reference, workshop, missing, warning);
@@ -227,13 +242,14 @@ public sealed class WorkshopListContinuity(string workDirectory)
     }
 
     private static WorkshopListReview ReviewMissingOverride(GameInstallation game, AddonListDocument current,
-        CachedMod patch, Checkpoint old, WorkshopListReview warning)
+        CachedMod patch, Checkpoint old, WorkshopListReview warning, bool acceptVisibleRows = false)
     {
         var previous = AddonListReader.Parse(current.Path, old.Bytes);
         const string name = ConflictOverrideService.PatchFileName;
         if (previous.Problem is not null || previous.Find(name) is not { } prior ||
             previous.Entries.Count != current.Entries.Count + 1 ||
-            current.Entries.Any(e => previous.Find(e.Key)?.Enabled != e.Enabled) ||
+            current.Entries.Any(e => previous.Find(e.Key) is not { } row ||
+                (!acceptVisibleRows && row.Enabled != e.Enabled)) ||
             !MatchesFile(Path.Combine(game.AddonsRoot, name), patch)) return warning;
         var restoreOn = prior.Enabled && !patch.IsBroken && patch.EntryCount > 0;
         var editor = new AddonListEditor();

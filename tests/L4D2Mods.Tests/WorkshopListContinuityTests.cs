@@ -219,6 +219,45 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Keeping_workshop_changes_does_not_accept_a_missing_override_as_deleted()
+    {
+        var mods = WithLocalOverride();
+        var patch = mods[^1].AddonListKey!;
+        _history.Inspect(_game, List($"\"{patch}\" \"0\"\n{Full}"), mods, true);
+        var current = List(Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var both = _history.Inspect(_game, current, mods, true);
+        Assert.True(both.MissingOverride);
+        Assert.Equal(1, both.SwitchedOnCount);
+        Assert.Equal("workshop\\22.vpk", Assert.Single(both.Repair!.Changes).Key);
+
+        var accepted = _history.Inspect(_game, current, mods, true, current.Sha256);
+        Assert.False(accepted.HistoryUnavailable);
+        Assert.False(accepted.HasExternalChoices);
+        Assert.True(accepted.MissingOverride);
+        var edit = Assert.IsType<AddonEditResult>(accepted.Repair);
+        Assert.Equal(patch, Assert.Single(edit.Changes).Key);
+        var restored = AddonListReader.Parse(current.Path, edit.Bytes);
+        Assert.False(restored.Find(patch)!.Enabled);
+        Assert.True(restored.Find("workshop/22.vpk")!.Enabled);
+        var restart = new WorkshopListContinuity(Path.Combine(_root, "app"));
+        Assert.Equal(edit.NewSha256, restart.Inspect(_game, current, mods, false).Repair?.NewSha256);
+        Assert.Equal(current.RawBytes, File.ReadAllBytes(current.Path));
+    }
+
+    [Fact]
+    public void A_stale_keep_request_with_missing_override_cannot_advance_the_reference()
+    {
+        var mods = WithLocalOverride();
+        var patch = mods[^1].AddonListKey!;
+        _history.Inspect(_game, List($"\"{patch}\" \"0\"\n{Full}"), mods, true);
+        var current = List(Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var newer = List(Full + "\n// outside writer");
+        Assert.True(_history.Inspect(_game, current, mods, true, current.Sha256).HistoryUnavailable);
+        Assert.True(_history.Inspect(_game, current, mods, false).HasExternalChoices);
+        Assert.Equal(newer.RawBytes, File.ReadAllBytes(newer.Path));
+    }
+
+    [Fact]
     public void Scoped352_approved_switches_survive_a_missing_override_without_accepting_its_removal()
     {
         var mods = WithLocalOverride();
