@@ -95,10 +95,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: onlyifdoesntexist
 #ifdef IncludeSteamRuntime
-Source: "{#SourceDir}\steam_api64.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\steam_api64.dll"; DestDir: "{app}"; Flags: onlyifdoesntexist
 #endif
 
 #ifndef IsolatedSmoke
@@ -112,21 +112,47 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: now
 #endif
 
 [Code]
-procedure RegisterPreviousData(PreviousDataKey: Integer);
+{ Read file properties without executing an existing program. Missing metadata
+  must not turn a foreign Uninstall.exe into a Safehouse upgrade target. }
+function ProductLabel(const Dir, Name: String): String;
+var
+  Shell, Folder, Item: Variant;
 begin
-  SetPreviousData(PreviousDataKey, 'DesktopTarget', '{#HostTarget}');
+  Result := '';
+  try
+    Shell := CreateOleObject('Shell.Application');
+    Folder := Shell.NameSpace(Dir);
+    Item := Folder.ParseName(Name);
+    if Item.ExtendedProperty('System.Software.ProductName') = 'L4D2ModManager' then
+      Result := Item.ExtendedProperty('System.FileDescription');
+  except
+    Log('Could not verify existing product metadata for ' + Name);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Notice: String;
+  Dir, LabelText, Notice: String;
+  HasHost: Boolean;
 begin
+  Dir := ExpandConstant('{app}');
+  Result := '目标目录有无法确认归属的同名程序。已保留原文件，请选择其他目录。';
+  HasHost := FileExists(AddBackslash(Dir) + '{#MyAppExeName}');
+  LabelText := '';
+  if HasHost then begin
+    LabelText := ProductLabel(Dir, '{#MyAppExeName}');
+    if (LabelText <> 'L4D2Mods.Desktop') and (LabelText <> 'L4D2Mods.Desktop (Compatibility)') then exit;
+  end;
+  if FileExists(AddBackslash(Dir) + 'Uninstall.exe') then begin
+    if ProductLabel(Dir, 'Uninstall.exe') <> 'L4D2 安全屋 MOD 管理器 卸载程序' then exit;
+  end;
+
   Result := '';
   Notice := '';
 #if HostTarget == "win-x64-compat"
   Notice := '这是旧系统兼容版。仅在普通版启动失败且无法更新 Windows 时选用。此程序不启用 CET 硬件栈保护，不改变系统设置。';
 #else
-  if GetPreviousData('DesktopTarget', '') = 'win-x64-compat' then
+  if LabelText = 'L4D2Mods.Desktop (Compatibility)' then
     Notice := '此前安装了兼容版。本次将恢复普通版的 CET 硬件栈保护。如果旧系统尚未更新，程序可能无法启动。';
 #endif
   if Notice = '' then exit;
