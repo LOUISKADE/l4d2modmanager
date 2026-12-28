@@ -133,6 +133,32 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Order352_live_sample_reports_only_jointly_active_workshop_reorders_without_a_repair()
+    {
+        var before = List(Full);
+        List("""
+            "workshop\22.vpk" "0"
+            "workshop\21.vpk" "1"
+            "local.vpk" "1"
+            "workshop\23.vpk" "1"
+            """);
+        Assert.False(Assert.IsType<WorkshopListReview>(WorkshopListContinuity.SampleRunning(before)).HasExternalChoices);
+
+        var mounted = List("""
+            "workshop\22.vpk" "0"
+            "workshop\23.vpk" "1"
+            "local.vpk" "1"
+            "workshop\21.vpk" "1"
+            """);
+        var sample = Assert.IsType<WorkshopListReview>(WorkshopListContinuity.SampleRunning(before));
+        Assert.Equal(["workshop/21.vpk", "workshop/23.vpk"], sample.RestoredOrder);
+        Assert.Equal(0, sample.MissingCount);
+        Assert.Equal(0, sample.SwitchedOnCount);
+        Assert.Null(sample.Repair);
+        Assert.Equal(mounted.RawBytes, File.ReadAllBytes(mounted.Path));
+    }
+
+    [Fact]
     public void Equal_counts_do_not_hide_reactivation_and_only_unexpected_on_rows_are_proposed_for_disabling()
     {
         Observe(Full);

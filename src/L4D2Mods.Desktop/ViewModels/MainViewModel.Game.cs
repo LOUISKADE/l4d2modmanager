@@ -258,18 +258,22 @@ public sealed partial class MainViewModel
             (viaLoadout || m.DraftEnabled || m.DiskEnabled || m.IsUnlisted));
         var clearLog = tokens.Contains("-conclearlog");
         var switched = _listReview.SwitchedOnCount;
+        var orderChanged = _listReview.HasOrderChange;
         var missing = _listReview.MissingCount + (_listReview.MissingOverride ? 1 : 0);
-        if (directMap || clearLog || ambiguous || switched > 0 || missing > 0)
+        var reviewList = switched > 0 || missing > 0 || orderChanged;
+        if (directMap || clearLog || ambiguous || reviewList)
         {
             var proceed = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
-                Title = switched > 0 || missing > 0 ? Loc.Pick("启动前核对 MOD 清单", "Review add-ons before launching") :
+                Title = reviewList ? Loc.Pick("启动前核对 MOD 清单", "Review add-ons before launching") :
                     ambiguous ? Loc.Pick("核对 Steam 启动目录", "Check the Steam installation") :
                     Loc.Pick("核对启动参数", "Review launch options"),
                 Message = string.Join("\n\n", new[]
                 {
                     switched > 0 ? Loc.Pick($"有 {switched} 个原本停用的项目重新启用，可能在进关时加载。可以取消启动，核对这些开关。",
                         $"{switched} previously disabled items are enabled and could load in-game. Cancel to review the switches.") : null,
+                    orderChanged ? Loc.Pick("已启用的工坊 MOD 顺序改变了。同名资源可能由另一份 MOD 提供。可取消启动，先核对清单或冲突页。",
+                        "The order of active Workshop mods changed. A different mod may supply the same resource. Cancel to review the list or check Conflicts.") : null,
                     missing > 0 ? Loc.Pick($"本地有 {missing} 个项目未列入清单，游戏仍可能加载。继续启动后，请等待附加内容加载完成再进关。",
                         $"{missing} local items are missing from the list but could still load. Wait for Add-ons to finish loading before starting a map.") : null,
                     ambiguous ? Loc.Pick("Steam 将按游戏编号 550 启动，可能打开另一份安装。应用更改只会修改下方所选目录。请先在 Steam 中核对安装位置。",
@@ -515,7 +519,10 @@ public sealed partial class MainViewModel
                 else
                 {
                     var procRef = trackedProc;
+                    var canSampleList = !IsBusy && ReferenceEquals(launchList, _baselineDocument)
+                        && ReferenceEquals(trackedGame, _installation);
                     WorkshopListReview? liveReview = null;
+                    (long Size, DateTime Modified)? sampledStamp = null;
                     var sample = await Task.Run(() =>
                     {
                         if (GameProcessDetector.IsTrackedProcessAlive(procRef, out var code))
@@ -529,7 +536,7 @@ public sealed partial class MainViewModel
                             }
                             catch { }
 
-                            if (launchList is not null)
+                            if (canSampleList && launchList is not null)
                             {
                                 try
                                 {
@@ -537,7 +544,7 @@ public sealed partial class MainViewModel
                                     if (info.Exists && lastListStamp != (info.Length, info.LastWriteTimeUtc))
                                     {
                                         liveReview = WorkshopListContinuity.SampleRunning(launchList);
-                                        if (liveReview is not null) lastListStamp = (info.Length, info.LastWriteTimeUtc);
+                                        sampledStamp = (info.Length, info.LastWriteTimeUtc);
                                     }
                                 }
                                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
@@ -556,7 +563,11 @@ public sealed partial class MainViewModel
                         IsGameRunning = true;
                         if (liveReview is not null && ReferenceEquals(launchList, _baselineDocument)
                             && ReferenceEquals(trackedGame, _installation) && !IsBusy)
+                        {
                             SetWorkshopListReview(liveReview, needsRefresh: true);
+                            // Busy rounds can drop a sample. Retry the same file on the next tick.
+                            lastListStamp = sampledStamp;
+                        }
                         GameRunStatusText = trackedGame is null ||
                             !OperationTargetGuard.PathsEqual(trackedGame.InstallRoot, _installation?.InstallRoot)
                             ? OtherGameStatus : sample.VirtMb >= 2600

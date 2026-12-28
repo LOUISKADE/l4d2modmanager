@@ -187,6 +187,49 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         });
     }
 
+    [Theory]
+    [InlineData(false, "zh-CN")]
+    [InlineData(true, "en-US")]
+    public void Launch352_unresolved_order_requires_confirmation_after_dismissal(bool profile, string language)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog { Respond = () => Task.FromResult(ConfirmResult.Cancel) };
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var saved = vm.CustomLaunchArguments;
+            var previous = vm.CurrentLanguage;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await Language(vm, language);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.CustomLaunchArguments = "";
+                var reordered = "\"AddonList\"\r\n{\r\n\t\"workshop\\8100002.vpk\"\t\t\"1\"\r\n\t\"workshop\\8100001.vpk\"\t\t\"1\"\r\n}\r\n";
+                File.WriteAllText(path, reordered);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                vm.DismissWorkshopListNoticeCommand.Execute(null);
+                if (profile) await vm.PlayWithProfileCommand.ExecuteAsync(OneItemLoadout());
+                else await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialog.Count);
+                Assert.Contains(language == "zh-CN" ? "顺序" : "order", dialog.Last!.Message);
+                Assert.Equal(ConfirmDefaultFocus.Cancel, dialog.Last.EffectiveDefaultFocus);
+                Assert.Empty(env.Shell.Opened);
+                Assert.False(vm.IsLaunchPending);
+                Assert.False(vm.HasPendingChanges);
+                Assert.False(vm.CanUndoLastApply);
+                Assert.Equal(reordered, File.ReadAllText(path));
+                dialog.Respond = () => Task.FromResult(ConfirmResult.Primary);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Single(env.Shell.Opened);
+                Assert.Equal(2, dialog.Count);
+                Assert.Equal(reordered, File.ReadAllText(path));
+            }
+            finally { vm.CustomLaunchArguments = saved; await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
+    }
+
     [Fact]
     public void Launch352_new_activations_must_be_reviewed_even_if_the_banner_was_dismissed()
     {

@@ -59,6 +59,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
             }
             return new(missing, SwitchedOnCount: changed)
             {
+                RestoredOrder = ChangedActiveOrder(baseline, live),
                 MissingOverride = baseline.Find(ConflictOverrideService.PatchFileName) is not null &&
                     live.Find(ConflictOverrideService.PatchFileName) is null,
             };
@@ -236,6 +237,14 @@ public sealed class WorkshopListContinuity(string workDirectory)
         source.Entries.Where(e => e.Enabled && e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal)
             && other.Find(e.Key)?.Enabled == true).Select(e => e.NormalizedKey).ToArray();
 
+    // Use the same comparison while mounted and after exit. Local, disabled and
+    // newly enabled rows may move without changing the priority of shared active mods.
+    private static string[] ChangedActiveOrder(AddonListDocument previous, AddonListDocument current)
+    {
+        var original = SharedActiveOrder(previous, current);
+        return original.Length > 1 && !original.SequenceEqual(SharedActiveOrder(current, previous)) ? original : [];
+    }
+
     // Both inputs have unique normalized keys. Only permute the selected subset,
     // leaving all other positions (including local and disabled entries) intact.
     private static string[] FillSlots(IEnumerable<string> keys, string[] order)
@@ -283,16 +292,12 @@ public sealed class WorkshopListContinuity(string workDirectory)
         var switched = current.Entries.Where(e => e.Enabled && previous.Find(e.Key)?.Enabled == false &&
             (e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) ||
              e.NormalizedKey == ConflictOverrideService.PatchFileName)).ToArray();
-        // L4D2 routinely moves disabled rows and local files. Only compare the relative
-        // order of Workshop items active on both sides, retaining every other slot.
-        var original = SharedActiveOrder(previous, current);
-        var present = SharedActiveOrder(current, previous);
-        var reorder = !present.SequenceEqual(original);
-        if (switched.Length == 0 && !reorder) return null;
+        var original = ChangedActiveOrder(previous, current);
+        if (switched.Length == 0 && original.Length == 0) return null;
 
         var warning = new WorkshopListReview(0, CapturedAt: old.At, SwitchedOnCount: switched.Length)
         {
-            RestoredOrder = reorder ? original : [],
+            RestoredOrder = original,
         };
         var indexed = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
         foreach (var mod in mods)
@@ -313,7 +318,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
         var edit = editor.Compute(current, desired);
         if (edit.Warnings.Count > 0 || edit.Changes.Count != switched.Length) return warning;
         var target = FillSlots(current.Entries.Select(e => e.NormalizedKey), original);
-        if (reorder)
+        if (warning.HasOrderChange)
         {
             var ordered = editor.ComputeReorder(AddonListReader.Parse(current.Path, edit.Bytes), target);
             if (!ordered.Changed || ordered.Warnings.Count > 0) return warning;
