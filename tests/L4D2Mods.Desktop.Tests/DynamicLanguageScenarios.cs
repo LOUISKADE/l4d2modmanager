@@ -14,12 +14,15 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     private sealed class LaunchPrompt : IDialogService
     {
         public ConfirmRequest? Last { get; private set; }
+        public TaskCompletionSource Shown { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConfirmDialogViewModel? ForwardTo { get; set; }
 
         public Task<ConfirmResult> ConfirmAsync(ConfirmRequest request, CancellationToken cancellationToken = default)
         {
             Last = request;
-            return ForwardTo?.ShowAsync(request, cancellationToken) ?? Task.FromResult(ConfirmResult.Cancel);
+            var result = ForwardTo?.ShowAsync(request, cancellationToken) ?? Task.FromResult(ConfirmResult.Cancel);
+            Shown.TrySetResult();
+            return result;
         }
     }
 
@@ -211,7 +214,9 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             var name = source.DisplayName;
             await Language(vm, "zh-CN");
             var pending = vm.LaunchGameCommand.ExecuteAsync(null);
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            // The launch guard reads the current file asynchronously. An idle dispatcher
+            // does not imply that the disk read has finished or a dialog has been shown.
+            await dialog.Shown.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             Assert.True(vm.Confirm.IsOpen);
             Assert.Equal("启动前确认", vm.Confirm.Title);
             await Language(vm, "en-US");
