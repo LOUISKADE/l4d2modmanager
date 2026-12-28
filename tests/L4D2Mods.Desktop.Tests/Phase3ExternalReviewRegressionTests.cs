@@ -339,7 +339,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             vm.LaunchHighPriority = true;
             vm.LaunchInDebugMode = true;
             vm.CustomLaunchArguments = "+exec custom.cfg";
-            Assert.Equal("steam://rungameid/550//-novid -console -high -condebug -conclearlog +exec custom.cfg", vm.BuildGameLaunchUri());
+            Assert.Equal("steam://rungameid/550//-novid -console -high -condebug +exec custom.cfg", vm.BuildGameLaunchUri());
+            Assert.DoesNotContain("-conclearlog", vm.EffectiveLaunchArgsPreview);
 
             vm.LaunchSkipIntro = false;
             vm.LaunchEnableConsole = false;

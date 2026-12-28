@@ -40,6 +40,57 @@ public sealed class CrashAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void Session_startup_rejections_survive_long_maps_without_linking_old_or_successful_loads()
+    {
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        var badFile = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        File.WriteAllText(badFile, "manual installation");
+        File.WriteAllText(log, "Engine Error: old session\n");
+        var checkpoint = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
+        File.AppendAllText(log,
+            $"Can't load malformed vpk \"{badFile.ToLowerInvariant()}\"\n" +
+            ">>> Loading addon script workshop/77.vpk/scripts/vscripts/director_base_addon.nut\n" +
+            "VSCRIPT: Running mapspawn.nut\n" + new string('x', 480000) + "\n" +
+            string.Concat(Enumerable.Repeat("normal activity\n", 230)) +
+            "Attempted to precache unknown particle system \"missing_effect\"!\n");
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(20), consoleCheckpoint: checkpoint);
+        Assert.False(report.IsAbnormalExit);
+        Assert.Equal(200, report.ConsoleLogTail.Count);
+        Assert.DoesNotContain(report.ConsoleLogTail, l => l.Contains("malformed", StringComparison.Ordinal));
+        Assert.Equal(2, report.KeyErrorLines.Count);
+        Assert.Contains(report.KeyErrorLines, l => l.Contains("malformed vpk", StringComparison.Ordinal));
+        Assert.Contains(report.KeyErrorLines, l => l.Contains("unknown particle system", StringComparison.Ordinal));
+        Assert.Equal("workshop:999999", Assert.Single(report.SuspectMods).StableKey);
+        Assert.StartsWith("Engine Error: old session", File.ReadAllText(log));
+    }
+
+    [Fact]
+    public void Normal_script_loads_and_path_listings_do_not_accuse_a_mod()
+    {
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk"),
+            new Dictionary<string, byte[]> { ["scripts/vscripts/ok.nut"] = [1] });
+        File.WriteAllText(log, ">>> Loading addon script workshop/999999.vpk/scripts/vscripts/ok.nut\nVSCRIPT: Running init.nut\n");
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(20));
+        Assert.Empty(report.KeyErrorLines);
+        Assert.Empty(report.SuspectMods);
+        Assert.False(report.IsAbnormalExit);
+    }
+
+    [Fact]
+    public void Rejection_from_a_different_installation_is_not_bound_by_workshop_id_alone()
+    {
+        File.WriteAllText(Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk"), "text");
+        File.WriteAllText(Path.Combine(_installation.GameDataRoot, "console.log"),
+            "Can't load malformed vpk \"D:\\other\\addons\\workshop\\999999.vpk\"\n");
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 100, 300, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.Empty(report.SuspectMods);
+        Assert.Single(report.KeyErrorLines);
+    }
+
+    [Fact]
     public void Identifies_suspect_mod_from_console_log_and_exports_zip_report()
     {
         // 创建一个包含出错模型路径的启用 VPK

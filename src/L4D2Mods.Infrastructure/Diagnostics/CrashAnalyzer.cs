@@ -70,12 +70,17 @@ public sealed class CrashAnalyzer
         @"\bMaterial\s+['""]?([a-zA-Z0-9_\-]+(?:[\\/][a-zA-Z0-9_\-\.]+)+)['""]?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex RejectedVpkRegex = new(
+        @"^\s*Can't load malformed vpk\s+""([^""\r\n]+\.vpk)""(?:\s|$)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private const int MaxTailReadBytes = 256 * 1024;
 
     private static readonly string[] ErrorKeywords =
     {
         "error", "failed", "missing", "overflow", "ed_alloc", "out of memory",
-        "bad inline", "corrupt", "consistency", "an error has occured", "script",
+        "bad inline", "corrupt", "consistency", "an error has occured", "script perf warning",
+        "malformed vpk", "unknown particle system", "unknown shader", "can't load",
         "cannot load", "couldn't load", "host_error", "engine error", "fatal",
         "exception", "crash", "invalid", "mismatch",
     };
@@ -122,10 +127,11 @@ public sealed class CrashAnalyzer
     {
         ArgumentNullException.ThrowIfNull(installation);
         var consoleLogPath = Path.Combine(installation.GameDataRoot, "console.log");
-        var tail = File.GetLastWriteTimeUtc(consoleLogPath) >= sessionStartUtc.UtcDateTime
-            ? ReadTailLines(consoleLogPath, 200, consoleCheckpoint)
+        var sessionLines = File.GetLastWriteTimeUtc(consoleLogPath) >= sessionStartUtc.UtcDateTime
+            ? ReadSessionLines(consoleLogPath, consoleCheckpoint)
             : Array.Empty<string>();
-        var keyErrors = ExtractKeyErrorLines(tail);
+        var tail = sessionLines.TakeLast(200).ToArray();
+        var keyErrors = ExtractKeyErrorLines(sessionLines);
 
         var (faultModule, faultException) = TryQueryWindowsCrashEvent(sessionStartUtc);
         var latestMdmp = FindRecentMdmp(installation.InstallRoot, sessionStartUtc);
@@ -134,8 +140,8 @@ public sealed class CrashAnalyzer
         peakWorkingSetMb = Math.Round(peakWorkingSetMb, 1);
         peakVirtualMb = Math.Round(peakVirtualMb, 1);
 
-        // 反查肇事 MOD（把报错行里出现的资源路径反查本机已启用的 VPK）
-        var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors.Count > 0 ? keyErrors : tail.TakeLast(60).ToList(), titleByKey);
+        // Successful script loads and search path listings are not evidence of a fault.
+        var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors, titleByKey);
 
         var (causeTitle, causeExplain, advice) = DiagnoseRootCause(
             exitCode, peakWorkingSetMb, peakVirtualMb, faultModule, faultException, keyErrors, suspects, latestMdmp, abnormal);
@@ -476,8 +482,11 @@ public sealed class CrashAnalyzer
         IReadOnlyDictionary<string, string>? titleByKey)
     {
         var mentionedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in errorLines)
         {
+            if (RejectedVpkRegex.Match(line) is { Success: true } malformed)
+                rejected.Add(malformed.Groups[1].Value.Replace('\\', '/'));
             foreach (Match m in ResourcePathRegex.Matches(line))
             {
                 mentionedPaths.Add(m.Groups[1].Value.Replace('\\', '/').TrimStart('/').ToLowerInvariant());
@@ -513,12 +522,23 @@ public sealed class CrashAnalyzer
 
         foreach (var group in groups)
         {
-            if (addonList.Find(group.RelativeKey)?.Enabled != true) continue;
+            var listed = addonList.Find(group.RelativeKey)?.Enabled == true;
+            var packageRejected = rejected.Contains(group.Primary.FullName.Replace('\\', '/'));
+            if (!listed && !packageRejected) continue;
 
             var name = titleByKey is not null && titleByKey.TryGetValue(group.Key, out var t) && !string.IsNullOrWhiteSpace(t)
                 ? t
                 : Path.GetFileNameWithoutExtension(group.Primary.Name);
-            enabledNames.Add(name);
+            if (listed) enabledNames.Add(name);
+            if (packageRejected)
+            {
+                suspects.Add(new CrashSuspectMod
+                {
+                    StableKey = group.Key, DisplayName = name, MatchedPaths = [group.RelativeKey],
+                    Reason = "游戏拒绝加载这个 VPK。请查看文件体检结果，可先在草稿中停用它。",
+                });
+                continue;
+            }
 
             if (mentionedPaths.Count == 0 || !group.HasIndex) continue;
 
@@ -539,7 +559,7 @@ public sealed class CrashAnalyzer
                         StableKey = group.Key,
                         DisplayName = name,
                         MatchedPaths = hits,
-                        Reason = $"崩溃前引擎报错提到的 {hits.Count} 个资源文件由此 MOD 提供",
+                        Reason = $"该 MOD 提供了日志告警中的 {hits.Count} 个资源文件。可单独停用后对照。",
                     });
                 }
             }
@@ -552,7 +572,7 @@ public sealed class CrashAnalyzer
         return (suspects.OrderByDescending(s => s.MatchedPaths.Count).ToList(), enabledNames);
     }
 
-    private static IReadOnlyList<string> ReadTailLines(string path, int maxLines, ConsoleCheckpoint? checkpoint)
+    internal static IReadOnlyList<string> ReadSessionLines(string path, ConsoleCheckpoint? checkpoint)
     {
         if (!File.Exists(path)) return Array.Empty<string>();
         try
@@ -577,26 +597,40 @@ public sealed class CrashAnalyzer
                 }
             }
 
-            // 防止超大的 console.log（如 100+ MB）从头全量扫描：始终只从 EOF 前最多 256 KB 读取
-            var tailFloor = Math.Max(0L, fs.Length - MaxTailReadBytes);
-            var seekPos = hasValidCheckpoint ? Math.Max(startPos, tailFloor) : tailFloor;
+            // Include startup diagnostics even when later map output scrolls them out of the last
+            // 200 lines. Read the head only with a verified session boundary. Keep I/O bounded.
+            var end = fs.Length;
+            var readLimit = hasValidCheckpoint && end - startPos <= MaxTailReadBytes * 3 / 2
+                ? MaxTailReadBytes * 3 / 2 : MaxTailReadBytes;
+            var seekPos = Math.Max(startPos, end - readLimit);
+            var lines = new List<string>();
+            if (hasValidCheckpoint && seekPos > startPos)
+            {
+                var count = (int)Math.Min(MaxTailReadBytes / 2, seekPos - startPos);
+                fs.Position = startPos;
+                var head = new byte[count];
+                fs.ReadExactly(head);
+                var boundary = Array.LastIndexOf(head, (byte)'\n') + 1;
+                if (boundary > 0)
+                {
+                    lines.AddRange(Encoding.UTF8.GetString(head, 0, boundary).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(line => line.TrimEnd('\r')));
+                    startPos += boundary;
+                }
+            }
+            var partialLine = false;
+            if (seekPos > startPos)
+            {
+                fs.Position = seekPos - 1;
+                partialLine = fs.ReadByte() != '\n';
+            }
             fs.Position = seekPos;
-
-            var queue = new Queue<string>(maxLines + 1);
-            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: seekPos == 0);
-            if (seekPos > 0 && seekPos != startPos)
-            {
-                // 丢弃从文件中间切入的第一条半行
-                sr.ReadLine();
-            }
-
-            while (sr.ReadLine() is string line)
-            {
-                if (queue.Count >= maxLines) queue.Dequeue();
-                queue.Enqueue(line);
-            }
-
-            return queue.ToList();
+            var tail = new byte[(int)(end - seekPos)];
+            fs.ReadExactly(tail);
+            using var sr = new StringReader(Encoding.UTF8.GetString(tail));
+            if (partialLine) sr.ReadLine();
+            while (sr.ReadLine() is string line) lines.Add(line.TrimStart('\uFEFF'));
+            return lines;
         }
         catch
         {

@@ -284,7 +284,7 @@
     <sys:String x:Key="Str.Diag.AccountPrefix">  ·  账号 </sys:String>
     <sys:String x:Key="Str.Diag.IndexTelemetryTitle">SQLite 索引与扫描用时</sys:String>
     <sys:String x:Key="Str.Diag.CrashTitle">崩溃与运行诊断</sys:String>
-    <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">启动游戏时自动开启官方诊断日志 (-condebug -conclearlog +developer 1)</sys:String>
+    <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">启动时追加诊断日志，保留原记录 (-condebug)</sys:String>
     <sys:String x:Key="Str.Diag.ScanLogsBtn">扫描当前日志</sys:String>
     <sys:String x:Key="Str.Diag.ViewReportBtn">查看完整报告</sys:String>
     <sys:String x:Key="Str.Diag.ExportCrashZipBtn">导出脱敏报告</sys:String>

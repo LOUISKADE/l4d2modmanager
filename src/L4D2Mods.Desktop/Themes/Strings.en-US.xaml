@@ -284,7 +284,7 @@
     <sys:String x:Key="Str.Diag.AccountPrefix">  ·  Account </sys:String>
     <sys:String x:Key="Str.Diag.IndexTelemetryTitle">SQLite index and scan time</sys:String>
     <sys:String x:Key="Str.Diag.CrashTitle">Crash &amp; Runtime Diagnostics</sys:String>
-    <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">Auto-enable official diagnostic logs on launch (-condebug -conclearlog)</sys:String>
+    <sys:String x:Key="Str.Diag.DebugLaunchCheckbox">Append diagnostic logs at launch and keep existing records (-condebug)</sys:String>
     <sys:String x:Key="Str.Diag.ScanLogsBtn">Scan Logs</sys:String>
     <sys:String x:Key="Str.Diag.ViewReportBtn">Full Report</sys:String>
     <sys:String x:Key="Str.Diag.ExportCrashZipBtn">Export redacted report</sys:String>

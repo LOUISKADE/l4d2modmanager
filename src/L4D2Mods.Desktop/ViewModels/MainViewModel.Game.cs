@@ -113,6 +113,7 @@ public sealed partial class MainViewModel
 
     // ==================== GAME LAUNCH (F12) ====================
     private long _launchRequestedAt;
+    private CrashAnalyzer.ConsoleCheckpoint? _preLaunchConsole;
     [ObservableProperty] private bool _isLaunchPending;
     public string DisplayGameStatus => IsLaunchPending ? Loc.Pick("等待游戏进程", "Waiting for game") : GameRunStatusText;
 
@@ -135,6 +136,7 @@ public sealed partial class MainViewModel
         }
         else if (now - _launchRequestedAt >= 45000)
         {
+            _preLaunchConsole = null;
             IsLaunchPending = false;
             ShowLocalizedToast("尚未检测到游戏进程。请检查 Steam 登录、启动确认或下载队列后重试。",
                 "Game process not detected. Check Steam sign-in, launch prompts and downloads before retrying.", "warning");
@@ -146,6 +148,7 @@ public sealed partial class MainViewModel
         if (!CanLaunchGame) return;
         try
         {
+            _preLaunchConsole = _installation is { } game ? CrashAnalyzer.CaptureConsole(game.GameDataRoot) : null;
             _shellService.OpenUri(BuildGameLaunchUri());
             _launchRequestedAt = System.Environment.TickCount64;
             IsLaunchPending = true;
@@ -153,6 +156,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
+            _preLaunchConsole = null;
             IsLaunchPending = false;
             ShowOperationError("无法向 Steam 发送请求", "Could not contact Steam.", ex.Message);
         }
@@ -172,6 +176,31 @@ public sealed partial class MainViewModel
             ShowToast(IsBusy ? Loc.Pick("正在处理任务，请稍后再启动游戏。", "Wait for the current task to finish before starting the game.")
                 : Loc.Pick("游戏已在运行。", "The game is already running."), "info");
             return;
+        }
+        var reviewedArguments = BuildGameLaunchArguments();
+        var tokens = reviewedArguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim('"')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var directMap = tokens.Contains("+map") && _allMods.Any(m => m.IsWorkshop && (m.DraftEnabled || m.DiskEnabled || m.IsUnlisted));
+        var clearLog = tokens.Contains("-conclearlog");
+        if (directMap || clearLog)
+        {
+            var original = _installation;
+            var proceed = await ConfirmLocalizedAsync(() => new ConfirmRequest
+            {
+                Title = Loc.Pick("核对启动参数", "Review launch options"),
+                Message = string.Join("\n\n", new[]
+                {
+                    directMap ? Loc.Pick("使用 +map 直接进关时，游戏可能尚未挂载工坊内容，退出后清单也可能缺项。建议移除 +map，等主菜单的附加内容加载后再进关。",
+                        "+map can start a map before Workshop files mount and leave entries missing on exit. Remove +map and wait for Add-ons at the main menu first.") : null,
+                    clearLog ? Loc.Pick("自定义参数 -conclearlog 会清空原有控制台日志。要保留记录，请移除该参数。",
+                        "The custom -conclearlog option clears the existing console log. Remove it to keep your history.") : null,
+                }.Where(s => s is not null)),
+                PrimaryButtonText = Loc.Pick("保留参数继续", "Continue with options"),
+                CancelButtonText = Loc.Pick("取消启动", "Cancel launch"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending, IsDestructive = clearLog,
+            });
+            if (proceed != ConfirmResult.Primary || !CanLaunchGame || !ReferenceEquals(original, _installation)
+                || reviewedArguments != BuildGameLaunchArguments()) return;
         }
         if (HasPendingChanges)
         {
@@ -207,7 +236,7 @@ public sealed partial class MainViewModel
             }
         }
 
-        RequestGameLaunch();
+        if (reviewedArguments == BuildGameLaunchArguments()) RequestGameLaunch();
     }
 
     internal string BuildGameLaunchUri()
@@ -225,11 +254,7 @@ public sealed partial class MainViewModel
         if (LaunchEnableConsole) parts.Add("-console");
         if (LaunchHighPriority) parts.Add("-high");
         if (LaunchLowViolence) parts.Add("-lv");
-        if (LaunchInDebugMode)
-        {
-            parts.Add("-condebug");
-            parts.Add("-conclearlog");
-        }
+        if (LaunchInDebugMode) parts.Add("-condebug");
 
         if (!string.IsNullOrWhiteSpace(CustomLaunchArguments))
         {
@@ -330,6 +355,9 @@ public sealed partial class MainViewModel
                     {
                         trackedProc = foundProc;
                         trackedGame = _installation;
+                        if (_preLaunchConsole is { } before && IsLaunchPending)
+                            consoleCheckpoint = before;
+                        _preLaunchConsole = null;
                         sessionStart = procStartUtc;
                         peakWsMb = 0;
                         peakVirtMb = 0;
@@ -344,10 +372,7 @@ public sealed partial class MainViewModel
                             GameRunStatusText = Loc.Get("Status.GameNotRunning");
                         }
 
-                        if (capturedCheckpoint is not null)
-                        {
-                            consoleCheckpoint = capturedCheckpoint;
-                        }
+                        consoleCheckpoint = capturedCheckpoint;
                     }
                 }
                 else
