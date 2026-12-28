@@ -237,7 +237,7 @@ public sealed class BatchCAddonWatcherTests : IDisposable
 
         // 模拟工坊目录瞬时不可达/卸载
         var tempMoved = Path.Combine(_root, "workshop-aside");
-        Directory.Move(_installA.WorkshopAddonsRoot, tempMoved);
+        MoveWorkshop(_installA.WorkshopAddonsRoot, tempMoved);
 
         var warningBatch = await WaitUntilAsync(
             () => batches.FirstOrDefault(b => b.HasSourceWarning),
@@ -246,7 +246,7 @@ public sealed class BatchCAddonWatcherTests : IDisposable
         Assert.DoesNotContain("workshop/777001.vpk", warningBatch.DeletedPaths, StringComparer.OrdinalIgnoreCase);
 
         // 恢复工坊目录后，真正删除单个文件时能够准确检测
-        Directory.Move(tempMoved, _installA.WorkshopAddonsRoot);
+        MoveWorkshop(tempMoved, _installA.WorkshopAddonsRoot);
         await Task.Delay(200, ct);
         File.Delete(existingWorkshop);
 
@@ -258,6 +258,68 @@ public sealed class BatchCAddonWatcherTests : IDisposable
 
         cts.Cancel();
         await runTask;
+    }
+
+    // A recently closed child may still be held by another Windows file observer.
+    // Retry just the fixture move, not the watcher's assertions or any product operation.
+    private static void MoveWorkshop(string source, string destination)
+    {
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try { Directory.Move(source, destination); return; }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 5 or 32 && deadline.Elapsed < TimeSpan.FromSeconds(1))
+            {
+                Thread.Sleep(20);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Workshop_disconnect_during_a_change_does_not_confirm_deletion(bool pendingNewFile)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var workshop = _installA.WorkshopAddonsRoot;
+        var file = Path.Combine(workshop, "777002.vpk");
+        const string relative = "workshop/777002.vpk";
+        var offline = Path.Combine(_root, "离线");
+        if (!pendingNewFile) File.WriteAllText(file, "before");
+        var batches = new ConcurrentQueue<AddonWatchBatch>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var watcher = new AddonWatcher(_installA,
+            reconcileInterval: TimeSpan.FromMilliseconds(250), pollInterval: TimeSpan.FromMilliseconds(50))
+        {
+            Live = line =>
+            {
+                // The baseline callback runs after attaching the OS watcher, before draining its queue.
+                // The creation callback runs after tracking the new path, before verifying stability.
+                if (!pendingNewFile && line.StartsWith("[watch] 基线 ", StringComparison.Ordinal))
+                {
+                    File.AppendAllText(file, "changed");
+                    MoveWorkshop(workshop, offline);
+                }
+                else if (pendingNewFile && line == $"[watch] 出现 {relative}")
+                    MoveWorkshop(workshop, offline);
+            },
+            OnBatchReady = (batch, _) => { batches.Enqueue(batch); return Task.CompletedTask; },
+        };
+
+        var running = watcher.RunAsync(stop.Token);
+        try
+        {
+            await watcher.ReadyTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            if (pendingNewFile) File.WriteAllText(file, "new");
+            await WaitUntilAsync(() => batches.FirstOrDefault(b => b.HasSourceWarning), TimeSpan.FromSeconds(5), ct);
+            Assert.DoesNotContain(batches, b => b.DeletedPaths.Contains(relative));
+
+            MoveWorkshop(offline, workshop);
+            File.Delete(file);
+            await WaitUntilAsync(() => batches.FirstOrDefault(b => b.DeletedPaths.Contains(relative)), TimeSpan.FromSeconds(5), ct);
+            Assert.Single(batches, b => b.DeletedPaths.Contains(relative));
+        }
+        finally { await stop.CancelAsync(); await running; }
     }
 
     [Fact]

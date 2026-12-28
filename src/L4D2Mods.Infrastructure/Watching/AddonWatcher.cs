@@ -95,6 +95,7 @@ public sealed class AddonWatcher : IAsyncDisposable
     private int _overflowPending;
     private bool _addonListDirtyForBatch;
     private bool _overflowDirtyForBatch;
+    private bool _verifyRemovals;
     private string? _sourceWarningForBatch;
     private TimeSpan _lastOverflowReconcile = TimeSpan.MinValue;
     private bool _hadWorkshopFiles;
@@ -242,15 +243,15 @@ public sealed class AddonWatcher : IAsyncDisposable
                         Interlocked.Exchange(ref _overflowPending, 1);
                     }
                 }
+                else if (_verifyRemovals || _clock.Elapsed - lastReconcile >= _reconcileInterval)
+                {
+                    await ReconcileAsync(isOverflowRescan: false);
+                    lastReconcile = _clock.Elapsed;
+                }
                 else
                 {
+                    // 核对已计算本轮稳定性，不能再把同一轮读取计作下一次观察。
                     await AdvancePendingStabilityAsync();
-
-                    if (_clock.Elapsed - lastReconcile >= _reconcileInterval)
-                    {
-                        await ReconcileAsync(isOverflowRescan: false);
-                        lastReconcile = _clock.Elapsed;
-                    }
                 }
 
                 await FlushReadyBatchAsync(cancellationToken);
@@ -545,6 +546,16 @@ public sealed class AddonWatcher : IAsyncDisposable
         }
     }
 
+    // File.Exists 对“已删除”和“整个目录不可访问”都返回 false。
+    // 同轮所有疑似删除只安排一次核对，只有来源完整时才提交删除。
+    private void QueueRemovalCheck(FileState state, string kind)
+    {
+        if (state.Deleted) return;
+        state.PendingRemoval = kind == "renamed-from" ? "renamed-from" : "deleted";
+        state.UnchangedRounds = 0;
+        _verifyRemovals = true;
+    }
+
     private async Task EmitFileEventAsync(string relative, string kind, string source)
     {
         if (_directories.ContainsKey(relative) || IsManagerTempPath(relative))
@@ -553,22 +564,15 @@ public sealed class AddonWatcher : IAsyncDisposable
         }
 
         var absolute = Path.Combine(_installation.AddonsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-        var exists = File.Exists(absolute);
+        if (!File.Exists(absolute))
+        {
+            // 已经改名的下载临时文件如果从未进入观察列表，不补造创建/删除事件。
+            if (_states.TryGetValue(relative, out var previous)) QueueRemovalCheck(previous, kind);
+            return;
+        }
 
         if (!_states.TryGetValue(relative, out var state))
         {
-            if (Directory.Exists(absolute))
-            {
-                _directories.TryAdd(relative, 0);
-                return;
-            }
-
-            // 瞬时不存在的临时文件改名来源（例如 temp.part 已立刻改名为 123.vpk）：若不是基线文件且从未存在，忽略噪音
-            if (!exists && kind is "deleted" or "renamed-from")
-            {
-                return;
-            }
-
             state = new FileState
             {
                 RelativePath = relative,
@@ -583,28 +587,6 @@ public sealed class AddonWatcher : IAsyncDisposable
             kind = "created";
             _createdPaths.Add(relative);
             Live?.Invoke($"[watch] 出现 {relative}");
-        }
-
-        if (!exists)
-        {
-            if (state.Deleted)
-            {
-                return;
-            }
-
-            state.Deleted = true;
-            state.Stable = true;
-            // 若该文件只是从未稳定过的非 VPK 临时文件（如 Steam 下载临时改名），不触发误删通知
-            state.DirtyForBatch = state.FirstSeenRound == 0 || state.EverStable || IsVpkPath(relative);
-
-            await WriteAsync(new WatchEvent
-            {
-                Kind = kind.StartsWith("renamed", StringComparison.Ordinal) ? "renamed-from" : "deleted",
-                RelativePath = relative,
-                Source = source,
-            });
-            Live?.Invoke($"[watch] 删除 {relative}");
-            return;
         }
 
         FileInfo info;
@@ -627,6 +609,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             return;
         }
 
+        state.PendingRemoval = null;
         state.Deleted = false;
         state.Bytes = info.Length;
         state.LastWriteUtc = info.LastWriteTimeUtc;
@@ -651,7 +634,7 @@ public sealed class AddonWatcher : IAsyncDisposable
     {
         foreach (var (relative, state) in _states)
         {
-            if (relative == AddonListKey || state.Deleted || state.Stable)
+            if (relative == AddonListKey || state.Deleted || state.Stable || state.PendingRemoval is not null)
             {
                 continue;
             }
@@ -659,10 +642,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             var absolute = Path.Combine(_installation.AddonsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(absolute))
             {
-                // 文件在稳态前被删除/改名：标记删除并交由批次/核对收口
-                state.Deleted = true;
-                state.Stable = true;
-                state.DirtyForBatch = state.FirstSeenRound == 0 || state.EverStable || IsVpkPath(relative);
+                QueueRemovalCheck(state, "deleted");
                 continue;
             }
 
@@ -796,6 +776,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
     private async Task ReconcileAsync(bool isOverflowRescan)
     {
+        _verifyRemovals = false;
         _reconcileRound++;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AddonListKey };
         var backfilled = 0;
@@ -870,6 +851,7 @@ public sealed class AddonWatcher : IAsyncDisposable
                 continue;
             }
 
+            state.PendingRemoval = null;
             if (state.Deleted)
             {
                 state.Deleted = false;
@@ -937,12 +919,14 @@ public sealed class AddonWatcher : IAsyncDisposable
                 continue;
             }
 
+            var kind = state.PendingRemoval ?? "deleted";
+            state.PendingRemoval = null;
             state.Deleted = true;
             state.Stable = true;
             state.DirtyForBatch = state.FirstSeenRound == 0 || state.EverStable || IsVpkPath(relative);
             await WriteAsync(new WatchEvent
             {
-                Kind = "deleted",
+                Kind = kind,
                 RelativePath = relative,
                 Source = isOverflowRescan ? "overflow-reconcile" : "reconcile",
                 Note = "定期核对发现文件已不存在。",
@@ -985,7 +969,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             }
 
             var groupKey = ComputeLogicalGroupKey(relative);
-            if (!state.Deleted && !state.Stable)
+            if (!state.Deleted && (!state.Stable || state.PendingRemoval is not null))
             {
                 groupUnstable.Add(groupKey);
             }
@@ -1300,6 +1284,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         public TimeSpan StableSince { get; set; }
         public bool EverStable { get; set; }
         public bool Deleted { get; set; }
+        public string? PendingRemoval { get; set; }
         public bool DirtyForBatch { get; set; }
         public int ChangeCount { get; set; }
         public int UnchangedRounds { get; set; }
