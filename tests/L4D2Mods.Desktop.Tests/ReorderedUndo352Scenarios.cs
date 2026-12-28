@@ -1,0 +1,97 @@
+using System.IO;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Configuration;
+using Xunit;
+
+namespace L4D2Mods.Desktop.Tests;
+
+public sealed partial class Phase3ExternalReviewRegressionTests
+{
+    [Theory]
+    [InlineData("stage-off")]
+    [InlineData("stage-on")]
+    [InlineData("cancel")]
+    [InlineData("external-switch")]
+    [InlineData("comment")]
+    [InlineData("package")]
+    [InlineData("new-draft")]
+    [InlineData("game")]
+    [InlineData("external-after-preview")]
+    [InlineData("package-after-preview")]
+    [InlineData("draft-after-preview")]
+    public void Workshop352_reordered_list_can_only_offer_a_verified_inverse_draft(string route)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var originallyOn = route != "stage-off";
+            try
+            {
+                if (!originallyOn)
+                    File.WriteAllText(path, File.ReadAllText(path).Replace("8100001.vpk\"\t\t\"1\"", "8100001.vpk\"\t\t\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled = !originallyOn;
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.True(vm.CanUndoLastApply);
+                var reader = new AddonListReader();
+                var editor = new AddonListEditor();
+                var saved = reader.Read(path);
+                var reorder = editor.ComputeReorder(saved, saved.Entries.Reverse().Select(e => e.Key).ToArray());
+                Assert.True(reorder.Changed);
+                File.WriteAllBytes(path, reorder.Bytes);
+                void NewDraft() => vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled = false;
+                switch (route)
+                {
+                    case "external-switch":
+                        File.WriteAllBytes(path, editor.Compute(reader.Read(path), new Dictionary<string, bool>
+                            { ["workshop/8100002.vpk"] = false }).Bytes);
+                        break;
+                    case "comment": File.AppendAllText(path, "// keep"); break;
+                    case "package": File.AppendAllText(env.ModAVpkPath, "changed"); break;
+                    case "new-draft": NewDraft(); break;
+                    case "game": vm.IsGameRunning = true; break;
+                }
+                var beforeUndo = File.ReadAllBytes(path);
+                dialog.Respond = () =>
+                {
+                    switch (route)
+                    {
+                        case "external-after-preview": File.AppendAllText(path, "// other"); break;
+                        case "package-after-preview": File.AppendAllText(env.ModAVpkPath, "replacement"); break;
+                        case "draft-after-preview": NewDraft(); break;
+                    }
+                    return Task.FromResult(route == "cancel" ? ConfirmResult.Cancel : ConfirmResult.Primary);
+                };
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                var eligible = route is "stage-off" or "stage-on" or "cancel" || route.EndsWith("-after-preview", StringComparison.Ordinal);
+                Assert.Equal(eligible ? 1 : 0, dialog.Count);
+                if (route == "external-after-preview")
+                    Assert.Equal(beforeUndo.Concat("// other"u8.ToArray()).ToArray(), File.ReadAllBytes(path));
+                else Assert.Equal(beforeUndo, File.ReadAllBytes(path));
+                if (route is "stage-off" or "stage-on")
+                {
+                    Assert.Equal(1, vm.PendingChangeCount);
+                    Assert.Equal(originallyOn, vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                    Assert.True(vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled);
+                    await vm.ApplyDraftCommand.ExecuteAsync(null);
+                    var applied = reader.Read(path);
+                    Assert.Equal(originallyOn, applied.Find("workshop/8100001.vpk")!.Enabled);
+                    Assert.True(applied.Find("workshop/8100002.vpk")!.Enabled);
+                    Assert.Equal("workshop/8100002.vpk", applied.Entries.First().NormalizedKey);
+                    await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                    Assert.Equal(beforeUndo, File.ReadAllBytes(path));
+                }
+                else
+                {
+                    Assert.Equal(route is "new-draft" or "draft-after-preview", vm.HasPendingChanges);
+                    if (vm.HasPendingChanges)
+                        Assert.False(vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled);
+                }
+            }
+            finally { vm.IsGameRunning = false; vm.ShutdownOnExit(); }
+        });
+    }
+}

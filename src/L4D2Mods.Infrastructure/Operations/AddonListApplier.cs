@@ -58,6 +58,7 @@ public sealed record ApplyResult
     public string? BeforeSha256 { get; init; }
     public string? AfterSha256 { get; init; }
     public bool RolledBack { get; init; }
+    public bool ChangedSinceVerifiedApply { get; init; }
     public required IReadOnlyList<string> Log { get; init; }
 }
 
@@ -618,7 +619,8 @@ public sealed class AddonListApplier
                 }
                 else
                 {
-                    return Fail(ApplyStage.Failed, "配置在写入后已被修改，已取消撤销并保留外部更改。", log, journal.OperationId, journalPath);
+                    return Fail(ApplyStage.Failed, "配置在写入后已被修改，已取消撤销并保留外部更改。", log, journal.OperationId, journalPath)
+                        with { ChangedSinceVerifiedApply = userUndo && journal.Stage == ApplyStage.Verified };
                 }
             }
 

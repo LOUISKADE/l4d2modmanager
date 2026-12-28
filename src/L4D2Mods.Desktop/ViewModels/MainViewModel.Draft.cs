@@ -25,6 +25,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private int _pendingDisableCount;
     [ObservableProperty] private string? _lastJournalPath;
     private (string Journal, IReadOnlyDictionary<string, bool> Original)? _draftUndoSwitches;
+    private ReorderedSwitchUndo? _reorderedUndo;
     [ObservableProperty] private string _workspacePersistenceStatusText = string.Empty;
     [ObservableProperty] private bool _hasWorkspaceConcurrencyConflict;
     [ObservableProperty] private bool _hasUnassignedLegacyWorkspace;
@@ -56,7 +57,12 @@ public sealed partial class MainViewModel
     partial void OnPendingEnableCountChanged(int value) => OnPropertyChanged(nameof(PendingSummaryText));
     partial void OnPendingDisableCountChanged(int value) => OnPropertyChanged(nameof(PendingSummaryText));
     partial void OnWorkspacePersistenceStatusTextChanged(string value) => OnPropertyChanged(nameof(PendingSummaryText));
-    partial void OnLastJournalPathChanged(string? value) => OnPropertyChanged(nameof(CanUndoLastApply));
+    partial void OnLastJournalPathChanged(string? value)
+    {
+        _reorderedUndo = null;
+        _draftUndoSwitches = null;
+        OnPropertyChanged(nameof(CanUndoLastApply));
+    }
 
     private void RefreshWorkspacePersistenceProperties()
     {
@@ -567,6 +573,10 @@ public sealed partial class MainViewModel
                         "Disk operation completed, but the refreshed list could not be verified. Rescan and check it. No automatic launch.", "warning");
                     return false;
                 }
+                if (written && saved.Succeeded && remaining.Count == 0 &&
+                    _draftUndoSwitches is { } undo && undo.Journal == result.JournalPath &&
+                    undo.Original.Count == merge.ChangeCount)
+                    _reorderedUndo = ReorderedSwitchUndo.Capture(_baselineDocument, _allMods.Select(m => m.Mod).ToArray(), undo.Original);
                 if (!saved.Succeeded)
                     ShowOperationError("已核对游戏配置，但更新工作区失败", "Checked game settings but could not save the workspace.", saved.ErrorMessage, "warning");
                 else if (remaining.Count > 0)
@@ -633,6 +643,11 @@ public sealed partial class MainViewModel
                 return;
             }
 
+            if (result.ChangedSinceVerifiedApply && _reorderedUndo is { } proof && original is not null)
+            {
+                EndBusy(ref lease);
+                if (await OfferReorderedDraftAsync(installation, journal, proof)) return;
+            }
             ShowOperationError("回滚失败", "Could not restore the previous configuration.", result.Error, "error");
         }
         catch (Exception ex)
@@ -668,5 +683,42 @@ public sealed partial class MainViewModel
                 preReadAddonList: null,
                 cancellationToken: cancellationToken,
                 whitelistedNonVpkKeys: _whitelist);
+    }
+
+    private async Task<bool> OfferReorderedDraftAsync(GameInstallation game, string journal, ReorderedSwitchUndo proof)
+    {
+        bool Ready() => !IsBusy && !IsGameRunning && !IsLaunchPending && !HasPendingChanges &&
+            !HasPendingProfile && !IsReadOnlyMode && CanUndoLastApply && LastJournalPath == journal &&
+            ReferenceEquals(_reorderedUndo, proof) && OperationTargetGuard.PathsEqual(game.InstallRoot, _installation?.InstallRoot);
+        Task<AddonEditResult?> PreviewAsync() => Task.Run(() => proof.Preview(game, new AddonListReader().Read(game.AddonListPath)));
+        if (!Ready() || await PreviewAsync() is not { } preview || !Ready()) return false;
+        var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+        {
+            Title = Loc.Pick("保留新顺序，撤回开关更改？", "Keep the new order and reverse the switches?"),
+            Message = Loc.Pick($"清单只发生了重排，已保留当前文件。可以把上次改动的 {preview.Changes.Count} 项开关放入草稿，核对并应用后才会写入。",
+                $"Only the list order changed. Stage the previous settings for {preview.Changes.Count} items, keeping the new order. The file stays unchanged until you apply the draft."),
+            DetailText = string.Join("\n", preview.Changes.Select(c =>
+                $"{(c.To ? Loc.Pick("启用", "Enable") : Loc.Pick("停用", "Disable"))}   {c.Key}")),
+            PrimaryButtonText = Loc.Pick("放入草稿", "Stage changes"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending,
+        });
+        if (choice != ConfirmResult.Primary) return true;
+        if (!Ready() || await PreviewAsync() is not { } confirmed || confirmed.BaselineSha256 != preview.BaselineSha256 ||
+            confirmed.NewSha256 != preview.NewSha256 || !Ready() ||
+            !await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false) || !Ready() ||
+            _baselineDocument?.Sha256 != preview.BaselineSha256) return false;
+
+        var inverse = confirmed.Changes.ToDictionary(c => AddonListDocument.Normalize(c.Key), c => c.To, StringComparer.Ordinal);
+        var targets = _allMods.Where(m => m.AddonListKey is { } key && inverse.ContainsKey(AddonListDocument.Normalize(key))).ToArray();
+        if (targets.Length != inverse.Count || targets.Any(m => m.Mod.IsBroken || m.IsSafehousePlugin ||
+            m.DiskEnabled == inverse[AddonListDocument.Normalize(m.AddonListKey!)])) return false;
+        foreach (var mod in targets)
+            mod.SetDraftSilent(inverse[AddonListDocument.Normalize(mod.AddonListKey!)]);
+        IsApplyReceiptVisible = false;
+        RecalculatePending();
+        ShowWorkspaceOutcome("已把上次的开关设置放入草稿，保留现在的顺序", "Previous switches staged in the current order",
+            "info", "核对后再应用", "Review before applying.");
+        return true;
     }
 }
