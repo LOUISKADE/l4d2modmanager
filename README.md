@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.5「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.6「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.5-C8372D?style=flat-square" alt="v3.5.1-rc.5" />
+  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.6-C8372D?style=flat-square" alt="v3.5.1-rc.6" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,11 +21,13 @@
 
 ---
 
-## 3.5.1-rc.5 本地复审候选版
+## 3.5.1-rc.6 私有开发候选版
 
-当前工作分支为 `work/rc5`。版本尚未发布。详见 [RC5 逐项复核与开发自测](docs/REVIEW-3.5.1-rc.5.md)、[工程接续](STATUS.md) 和 [RC4 记录](docs/REVIEW-3.5.1-rc.4.md)。
+当前工作分支为 `work/rc6`。版本尚未发布。详见 [RC6 修复与复审](docs/REVIEW-3.5.1-rc.6.md)、[工程接续](STATUS.md) 和 [RC5 记录](docs/REVIEW-3.5.1-rc.5.md)。
 
-本次更新修复了窗口还原后的列裁切、语言切换、工坊名称缓存、异常退出分类及含特殊字符的索引查询。合包和代理会预检空间。材质着色器补丁安装和卸载加入可恢复事务。清理确认只适用于本次可核实的临时文件，不会用已提交的历史记录重写新配置。旧插件没有归属清单且无法验证时，先备份核对，再决定如何处理。
+本轮优先保护游戏文件与配置。工坊原件不完整时保留代理。未完成的库事务应先恢复，再应用其他启停或撤销。多个导入条目对同一文件提出相反的启停要求时，会同时标为受阻并保留本机状态。生成材质补丁以前请先应用或放弃草稿。旧日志无法证明暂存文件归属时，程序保留文件供人工核对。
+
+工坊缓存合并、合集归属、下载失败回执和旧稿覆盖确认已经加固。冲突搜索无匹配时显示完整报告的待处理数。单独的内存峰值只作风险提示。试用时请使用单独的游戏样本与数据目录。
 
 1. 把便携包解压到新目录，保留同级 `portable_data`，启动 `L4D2Mods.Desktop.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
 2. 在“插件与诊断”核对游戏目录。工坊自动查询默认关闭，手动同步仍可用。默认导出的诊断摘要和 ZIP 不含原始日志、个人路径、账号和 MOD 名称。完整报告需要另行确认。
