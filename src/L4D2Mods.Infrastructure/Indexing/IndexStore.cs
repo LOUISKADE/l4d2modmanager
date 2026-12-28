@@ -419,7 +419,7 @@ public sealed class IndexStore : IDisposable
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem, display_name
+            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem, display_name, source
             FROM mods WHERE installation_id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", installationId);
@@ -434,7 +434,8 @@ public sealed class IndexStore : IDisposable
                 reader.IsDBNull(3) ? null : reader.GetString(3),
                 reader.GetInt64(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5),
-                Vpk.ValvePakVpkReader.CleanAddonTitle(name) != name);
+                Vpk.ValvePakVpkReader.CleanAddonTitle(name) != name,
+                ReadModSource(reader.GetString(7)));
         }
 
         return result;
@@ -923,7 +924,7 @@ public sealed class IndexStore : IDisposable
     private static CachedMod ReadMod(SqliteDataReader reader) => new()
     {
         StableKey = reader.GetString(1),
-        Source = Enum.TryParse<ModSource>(reader.GetString(2), out var source) ? source : ModSource.Unknown,
+        Source = ReadModSource(reader.GetString(2)),
         WorkshopId = reader.IsDBNull(3) ? null : reader.GetString(3),
         DisplayName = Vpk.ValvePakVpkReader.CleanAddonTitle(reader.GetString(4)),
         AddonListKey = reader.IsDBNull(5) ? null : reader.GetString(5),
@@ -940,6 +941,9 @@ public sealed class IndexStore : IDisposable
         Epoch = reader.GetInt64(16),
         IndexedUtc = DateTimeOffset.Parse(reader.GetString(17), CultureInfo.InvariantCulture),
     };
+
+    private static ModSource ReadModSource(string value) =>
+        Enum.TryParse<ModSource>(value, out var source) ? source : ModSource.Unknown;
 
     private static IEnumerable<List<T>> Chunk<T>(IReadOnlyList<T> source, int size)
     {

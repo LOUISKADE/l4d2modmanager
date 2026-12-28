@@ -1112,6 +1112,13 @@ public sealed class AddonWatcher : IAsyncDisposable
         var localComplete = true;
         var workshopExists = Directory.Exists(_installation.WorkshopAddonsRoot);
         var workshopComplete = false;
+        // 完整性检查必须报告权限错误。静默跳过会把旧记录误判为已删除。
+        var recursiveScan = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = false,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
 
         try
         {
@@ -1121,7 +1128,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             foreach (var subDir in addonsDir.GetDirectories("*", new EnumerationOptions
             {
                 RecurseSubdirectories = false,
-                IgnoreInaccessible = true,
+                IgnoreInaccessible = false,
                 AttributesToSkip = FileAttributes.ReparsePoint,
             }))
             {
@@ -1132,12 +1139,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
                 try
                 {
-                    files.AddRange(subDir.GetFiles("*", new EnumerationOptions
-                    {
-                        RecurseSubdirectories = true,
-                        IgnoreInaccessible = true,
-                        AttributesToSkip = FileAttributes.ReparsePoint,
-                    }));
+                    files.AddRange(subDir.GetFiles("*", recursiveScan));
                 }
                 catch (Exception ex)
                 {
@@ -1156,12 +1158,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         {
             try
             {
-                var workshopFiles = new DirectoryInfo(_installation.WorkshopAddonsRoot).GetFiles("*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = FileAttributes.ReparsePoint,
-                });
+                var workshopFiles = new DirectoryInfo(_installation.WorkshopAddonsRoot).GetFiles("*", recursiveScan);
                 files.AddRange(workshopFiles);
                 workshopComplete = true;
             }

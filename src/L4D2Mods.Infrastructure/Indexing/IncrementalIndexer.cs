@@ -14,7 +14,8 @@ public readonly record struct KnownMod(
     string? DirectoryDigest,
     long Epoch,
     string? Problem = null,
-    bool StaleTitle = false);
+    bool StaleTitle = false,
+    ModSource Source = ModSource.Unknown);
 
 /// <summary>
 /// F05 增量索引的编排：枚举磁盘 → 与库里的指纹比对 → 只解析变化的包 → 一次事务写回。
@@ -163,15 +164,7 @@ public sealed class IncrementalIndexer
                 },
                 idx =>
                 {
-                    var groupIdx = inspectIndices[idx];
-                    var localDiags = statUnchangedFlags[groupIdx] ? null : new List<string>();
-                    inspectedEntries[groupIdx] = _scanner.Inspect(
-                        groups[groupIdx],
-                        installation,
-                        addonList,
-                        localDiags,
-                        cancellationToken);
-                    perGroupDiagnostics[groupIdx] = localDiags;
+                    InspectGroup(inspectIndices[idx]);
                 });
         }
         else
@@ -179,15 +172,16 @@ public sealed class IncrementalIndexer
             foreach (var groupIdx in inspectIndices)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var localDiags = statUnchangedFlags[groupIdx] ? null : new List<string>();
-                inspectedEntries[groupIdx] = _scanner.Inspect(
-                    groups[groupIdx],
-                    installation,
-                    addonList,
-                    localDiags,
-                    cancellationToken);
-                perGroupDiagnostics[groupIdx] = localDiags;
+                InspectGroup(groupIdx);
             }
+        }
+
+        void InspectGroup(int index)
+        {
+            var diagnosticsForGroup = statUnchangedFlags[index] ? null : new List<string>();
+            inspectedEntries[index] = _scanner.Inspect(
+                groups[index], installation, addonList, diagnosticsForGroup, cancellationToken);
+            perGroupDiagnostics[index] = diagnosticsForGroup;
         }
 
         var epoch = _store.AllocateEpoch();
@@ -317,13 +311,15 @@ public sealed class IncrementalIndexer
             tx.Commit();
         }
 
-        var staleCandidates = known.Keys.Where(k => !seen.Contains(k)).ToList();
-        bool SourceCompleteFor(string key) =>
-            key.StartsWith("local:", StringComparison.OrdinalIgnoreCase) ? discovery.LocalComplete :
-            key.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase) ? discovery.WorkshopComplete :
-            discovery.IsComplete;
-        var stale = staleCandidates.Where(SourceCompleteFor).ToList();
-        var skippedStaleRemovals = staleCandidates.Count - stale.Count;
+        // 改名工坊包也会使用 local: 文件键。是否允许移除取决于磁盘来源，不取决于键名。
+        var stale = new List<string>();
+        var skippedStaleRemovals = 0;
+        foreach (var (key, previous) in known)
+        {
+            if (seen.Contains(key)) continue;
+            if (discovery.IsSourceComplete(previous.Source)) stale.Add(key);
+            else skippedStaleRemovals++;
+        }
         if (skippedStaleRemovals > 0)
         {
             diagnostics.Add(

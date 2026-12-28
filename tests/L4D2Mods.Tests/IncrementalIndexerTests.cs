@@ -146,6 +146,31 @@ public sealed class IncrementalIndexerTests : IDisposable
     }
 
     [Fact]
+    public void Unavailable_workshop_retains_renamed_mods_but_allows_confirmed_local_removals()
+    {
+        var workshop = _installation.WorkshopAddonsRoot;
+        WriteVpk(Path.Combine(workshop, "已改名.vpk"), "Workshop");
+        WriteVpk(Path.Combine(workshop, "76543210.vpk"), "Numeric");
+        var local = Path.Combine(AddonsRoot, "drop.vpk");
+        WriteVpk(local, "Local");
+        using var store = new IndexStore(_dbPath);
+        store.Initialize();
+        Assert.Equal(3, Run(store).Added);
+        var id = store.EnsureInstallation(_installation);
+
+        Directory.Move(workshop, Path.Combine(_root, "暂时断开"));
+        File.Delete(local);
+        Assert.Equal(1, Run(store).Removed);
+        var kept = store.Query(id);
+        Assert.Equal(2, kept.Count);
+        Assert.All(kept, m => Assert.Equal(ModSource.Workshop, m.Source));
+
+        Directory.CreateDirectory(workshop);
+        Assert.Equal(2, Run(store).Removed);
+        Assert.Empty(store.Query(id));
+    }
+
+    [Fact]
     public void Deleted_package_is_removed_from_index()
     {
         WriteVpk(Path.Combine(AddonsRoot, "keep.vpk"), "Keep");

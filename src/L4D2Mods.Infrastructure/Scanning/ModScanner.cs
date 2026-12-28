@@ -89,6 +89,13 @@ public sealed record ModDiscoveryResult
     public bool LocalComplete => LocalRootExists && LocalEnumerationComplete;
     public bool WorkshopComplete => WorkshopRootExists && WorkshopEnumerationComplete;
     public bool IsComplete => LocalComplete && WorkshopComplete;
+
+    public bool IsSourceComplete(ModSource source) => source switch
+    {
+        ModSource.Local => LocalComplete,
+        ModSource.Workshop => WorkshopComplete,
+        _ => IsComplete,
+    };
 }
 
 /// <summary>
@@ -192,7 +199,7 @@ public sealed class ModScanner
         }
         else
         {
-            var localFiles = SafeEnumerateVpk(installation.AddonsRoot, includeSubdirectories: false, diagnostics, out localOk);
+            var localFiles = SafeEnumerateVpk(installation.AddonsRoot, diagnostics, out localOk);
             groups.AddRange(GroupFiles(localFiles, ModSource.Local, installation));
         }
 
@@ -202,7 +209,7 @@ public sealed class ModScanner
         }
         else
         {
-            var workshopFiles = SafeEnumerateVpk(installation.WorkshopAddonsRoot, includeSubdirectories: false, diagnostics, out workshopOk);
+            var workshopFiles = SafeEnumerateVpk(installation.WorkshopAddonsRoot, diagnostics, out workshopOk);
             groups.AddRange(GroupFiles(workshopFiles, ModSource.Workshop, installation));
         }
 
@@ -505,7 +512,6 @@ public sealed class ModScanner
 
     private static IReadOnlyList<FileInfo> SafeEnumerateVpk(
         string directory,
-        bool includeSubdirectories,
         List<string>? diagnostics,
         out bool enumerationSucceeded)
     {
@@ -513,8 +519,8 @@ public sealed class ModScanner
         {
             var options = new EnumerationOptions
             {
-                RecurseSubdirectories = includeSubdirectories,
-                IgnoreInaccessible = true,
+                // 拒绝访问时走异常分支，避免把读取不完整的来源误报为空。
+                IgnoreInaccessible = false,
                 AttributesToSkip = FileAttributes.ReparsePoint,
             };
 
