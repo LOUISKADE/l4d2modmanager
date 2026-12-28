@@ -212,6 +212,23 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Scoped352_a_newly_enabled_item_keeps_its_written_slot_and_only_the_subsequent_game_sort_is_reported()
+    {
+        const string old = "\"workshop\\21.vpk\" \"1\"\n\"workshop\\22.vpk\" \"0\"\n\"workshop\\23.vpk\" \"0\"";
+        const string applied = "\"workshop\\23.vpk\" \"0\"\n\"workshop\\22.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"";
+        const string mounted = "\"workshop\\23.vpk\" \"0\"\n\"workshop\\21.vpk\" \"1\"\n\"workshop\\22.vpk\" \"1\"";
+        Observe(old);
+        var written = List(applied);
+        var review = _history.Inspect(_game, written, _mods, true, written.Sha256,
+            new Dictionary<string, bool> { ["workshop/22.vpk"] = true });
+        Assert.False(review.HasExternalChoices);
+        Assert.False(Observe(applied).HasExternalChoices);
+        var reordered = Observe(mounted);
+        Assert.Equal(["workshop/22.vpk", "workshop/21.vpk"], reordered.RestoredOrder);
+        Assert.Equal(written.Sha256, reordered.Repair?.NewSha256);
+    }
+
+    [Fact]
     public void Order352_only_the_relative_order_of_jointly_active_workshop_rows_is_restored()
     {
         var original = Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal)
