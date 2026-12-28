@@ -319,13 +319,16 @@ public sealed partial class MainViewModel : ObservableObject
         await LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
     }
 
-    private async Task LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true,
+    internal Task<bool> LoadForStartupAsync(string? manualPath) =>
+        LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
+
+    private async Task<bool> LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true,
         bool verifyDigests = false, CancellationToken cancellationToken = default)
     {
         // 若仅有草稿预检在途，允许切目录或刷新取消旧预检并接管；若已有其他扫描/写入在途则互斥。
         if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
         {
-            return;
+            return false;
         }
 
         if (!skipPreFlush && _targetGuard.HasTrustedSnapshot)
@@ -390,7 +393,7 @@ public sealed partial class MainViewModel : ObservableObject
                 else
                     ShowLocalizedToast("所选目录无效。请重新选择包含 left4dead2 的安装目录，未切换到其他游戏库。",
                         "Invalid folder. Select the L4D2 installation. No other library was selected.", "warning");
-                return;
+                return true; // The first-use UI is usable without a game installation.
             }
 
             var installation = detectedInstallation;
@@ -495,7 +498,7 @@ public sealed partial class MainViewModel : ObservableObject
                 _watchController.AcknowledgeLoadedAddonListSha256(installation.InstallRoot, baseline.Exists ? baseline.Sha256 : null);
                 LoadCapabilities();
                 await RunStartupRecoveryInspectionAsync(installation, forceOpenIfActionable: false);
-                return;
+                return true; // Read-only mode is a supported startup state.
             }
 
             var scopeReport = scanOutcome.ScopeReport!;
@@ -704,11 +707,13 @@ public sealed partial class MainViewModel : ObservableObject
 
                 _ = RunPostScanBackgroundWorkshopTasksAsync(installation, missingMetaIds);
             }
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             SetStatus("已取消 VPK 目录复核。", "Directory check canceled.");
             ShowStatusToast("info");
+            return false;
         }
         catch (Exception ex)
         {
@@ -725,6 +730,7 @@ public sealed partial class MainViewModel : ObservableObject
             DiagnosticLogs.Add($"[scan] {ex.GetType().Name}: {ex.Message}");
             SetStatus($"扫描失败：{ex.Message}", "Scan failed. Review the diagnostic log and retry.");
             ShowStatusToast("error");
+            return false;
         }
         finally
         {

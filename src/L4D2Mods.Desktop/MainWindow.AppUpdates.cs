@@ -94,6 +94,7 @@ public partial class MainWindow
     private void OpenUpdateDetails()
     {
         if (_vm.IsAnyModalOpen || _vm.Updates.IsHandingOff || !IsLoaded) return;
+        _vm.Updates.MarkDetailsViewed();
         RestoreWindow();
         _vm.ActiveSection = "Diagnostics";
         Dispatcher.InvokeAsync(() =>

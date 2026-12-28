@@ -4,6 +4,8 @@ using L4D2Mods.Infrastructure.Updates;
 
 namespace L4D2Mods.Desktop.Services;
 
+internal sealed class UpdateStillRunningException() : IOException("The new application is still running.");
+
 // This is the entire write set of an update. No folder enumeration or recursive removal.
 internal sealed class UpdateSwap
 {
@@ -58,11 +60,12 @@ internal sealed class UpdateSwap
     internal bool Apply(string original, string approved, Func<bool> canReplace, Func<bool> startAndConfirm)
     {
         CheckDirectory(DirectoryPath);
-        if (Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
-            Digest(Target) != original || Digest(Candidate) != approved || !canReplace())
+        if (!canReplace() || Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
+            Digest(Candidate) != approved || Digest(Target) != original)
             throw new IOException("The update preconditions changed.");
 
         var healthy = false;
+        var stillRunning = false;
         try
         {
             File.Replace(Candidate, Target, Backup);
@@ -70,9 +73,14 @@ internal sealed class UpdateSwap
                 throw new IOException("Unexpected file after update.");
             healthy = startAndConfirm();
         }
+        catch (UpdateStillRunningException)
+        {
+            stillRunning = true;
+            throw;
+        }
         finally
         {
-            if (!healthy && File.Exists(Backup))
+            if (!healthy && !stillRunning && File.Exists(Backup))
             {
                 // A replaced destination is not ours to roll back over.
                 CheckDirectory(DirectoryPath);

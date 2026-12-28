@@ -21,6 +21,7 @@ public partial class App : System.Windows.Application
     }
 
     public const int MetricsSlot = 0;
+    internal bool StartupFaulted { get; private set; }
     private const long MaxUnhandledLogBytes = 2L * 1024 * 1024;
     private static readonly object UnhandledLogLock = new();
 
@@ -58,6 +59,7 @@ public partial class App : System.Windows.Application
         AppUpdateInstaller.ObserveStart(e.Args, this);
         DispatcherUnhandledException += (_, args) =>
         {
+            StartupFaulted = true;
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);
             var body = Loc.Pick(
                 $"程序遇到未预期错误：{args.Exception.Message}",

@@ -121,6 +121,81 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public async Task Rc7_another_open_window_cannot_undo_opt_out_or_skip()
+    {
+        using var f = new UpdateFixture();
+        var first = f.NewSession();
+        var second = f.NewSession();
+        first.IsAutomatic = false;
+        await second.TickAsync();
+        Assert.Equal(0, f.Checks);
+        Assert.False(second.IsAutomatic);
+        await second.CheckCommand.ExecuteAsync(null);
+        Assert.False(f.NewSession().IsAutomatic);
+        first.IsAutomatic = true;
+        await first.CheckCommand.ExecuteAsync(null);
+        first.SkipCommand.Execute(null);
+        f.Now = f.Now.AddDays(2);
+        await second.TickAsync();
+        Assert.False(second.HasNotice);
+        f.Now = f.Now.AddDays(2);
+        await f.NewSession().TickAsync();
+        Assert.Equal(0, f.Notices);
+    }
+
+    [Fact]
+    public async Task Rc7_background_check_in_flight_observes_a_later_opt_out()
+    {
+        using var f = new UpdateFixture();
+        var first = f.NewSession();
+        var second = f.NewSession();
+        var pending = new TaskCompletionSource<ReleaseInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Check = _ => pending.Task;
+        var attempt = second.TickAsync();
+        Assert.True(second.IsWorking);
+        first.IsAutomatic = false;
+        pending.SetResult(f.Release);
+        await attempt;
+        Assert.False(second.HasNotice);
+        Assert.False(f.NewSession().IsAutomatic);
+        Assert.Equal(0, f.Notices);
+    }
+
+    [Fact]
+    public async Task Rc7_snoozed_release_does_not_trigger_an_offline_notification()
+    {
+        using var f = new UpdateFixture();
+        var vm = f.NewSession();
+        await vm.TickAsync();
+        vm.LaterCommand.Execute(null);
+        f.Now = f.Now.AddHours(25);
+        f.Check = _ => throw new TimeoutException();
+        await vm.TickAsync();
+        vm.TryNotify();
+        Assert.False(vm.HasNotice);
+        Assert.False(vm.CanDownload);
+        Assert.Equal(1, f.Notices);
+    }
+
+    [Fact]
+    public async Task Rc7_fresh_notes_keep_verified_payload_but_a_new_digest_invalidates_it()
+    {
+        using var f = new UpdateFixture();
+        var vm = f.NewSession();
+        await vm.CheckCommand.ExecuteAsync(null);
+        await vm.DownloadCommand.ExecuteAsync(null);
+        Assert.True(vm.CanRestart);
+        f.Release = f.Release! with { Notes = "corrected" };
+        await vm.CheckCommand.ExecuteAsync(null);
+        Assert.Equal("corrected", vm.Notes);
+        Assert.True(vm.CanRestart);
+        f.Release = f.Release with { Digest = "sha256:" + new string('A', 64) };
+        await vm.CheckCommand.ExecuteAsync(null);
+        Assert.False(vm.CanRestart);
+        Assert.True(vm.CanDownload);
+    }
+
+    [Fact]
     public async Task Rc7_rate_limit_offline_no_release_and_page_only_never_install()
     {
         using var f = new UpdateFixture();
@@ -175,6 +250,12 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         await pending.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.False(vm.CanCheck);
         Assert.Equal(0, f.Notices);
+        f.Now = f.Now.AddMinutes(15);
+        f.Check = null;
+        var next = f.NewSession();
+        await next.TickAsync();
+        Assert.True(next.HasRelease);
+        Assert.True(next.HasNotice);
     }
 
     [Fact]

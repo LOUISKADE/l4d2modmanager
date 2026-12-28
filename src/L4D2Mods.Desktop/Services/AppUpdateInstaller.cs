@@ -105,12 +105,18 @@ public static class AppUpdateInstaller
         }
     }
 
-    private static Process Launch(string path, params string[] arguments)
+    internal static ProcessStartInfo ConfigureLaunch(string path, params string[] arguments)
     {
         var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
+        // Resolve a relative data override before the helper changes working directory.
+        if (start.Environment.TryGetValue("L4D2MODS_DATA_DIR", out var data) && !string.IsNullOrWhiteSpace(data))
+            start.Environment["L4D2MODS_DATA_DIR"] = Path.GetFullPath(data.Trim());
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        return Process.Start(start) ?? throw new IOException("Program did not start.");
+        return start;
     }
+
+    private static Process Launch(string path, params string[] arguments) =>
+        Process.Start(ConfigureLaunch(path, arguments)) ?? throw new IOException("Program did not start.");
 
     internal static int RunHelper(string[] args)
     {
@@ -158,7 +164,14 @@ public static class AppUpdateInstaller
                         using var old = Launch(swap.Target, RollbackCommand, id.ToString("N"), original,
                             System.Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
                         var deadline = Stopwatch.StartNew();
-                        while (!restored.WaitOne(200) && !old.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(60)) { }
+                        while (!restored.WaitOne(200))
+                        {
+                            if (!old.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(60)) continue;
+                            System.Windows.MessageBox.Show(
+                                $"已还原程序文件，未确认重启。请检查后手动启动。\nPrevious files restored. Verify and relaunch manually.\n{swap.Target}",
+                                "L4D2 MOD Manager", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                            break;
+                        }
                     }
                     else ShowRecoveryPath(swap);
                 }
@@ -168,7 +181,7 @@ public static class AppUpdateInstaller
     }
 
     private static void ShowRecoveryPath(UpdateSwap swap) => System.Windows.MessageBox.Show(
-        $"更新未完成，请保留备份并核对程序目录。\nUpdate incomplete. Keep the backup and review the program folder.\n{swap.DirectoryPath}",
+        $"更新未完成。退出管理器，保留现场，核对 previous.exe 后再还原。\nUpdate incomplete. Close the app and verify previous.exe before restoring it.\n{swap.DirectoryPath}",
         "L4D2 MOD Manager", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
 
     private static bool StartAndConfirm(UpdateSwap swap, Guid id, string original)
@@ -180,11 +193,10 @@ public static class AppUpdateInstaller
         while (!child.WaitForExit(200))
         {
             if (health.WaitOne(0)) return true;
-            if (wait.Elapsed < TimeSpan.FromSeconds(90)) continue;
-            // Never kill a process that may be writing user data. If it refuses to
-            // close, keep the backup and complete rollback when it exits normally.
+            if (wait.Elapsed < TimeSpan.FromMinutes(5)) continue;
+            // Never force an unresponsive process to exit during an active write.
             try { child.CloseMainWindow(); } catch (InvalidOperationException) { }
-            child.WaitForExit();
+            if (!child.WaitForExit(15_000)) throw new UpdateStillRunningException();
             break;
         }
         return false;
@@ -200,9 +212,10 @@ public static class AppUpdateInstaller
         int tries = 0;
         timer.Tick += (_, _) =>
         {
-            if (++tries > 85) { timer.Stop(); return; }
+            if (++tries > 295) { timer.Stop(); return; }
             if (app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
                 System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
+            if (!recovery && window.InitialLoadSucceeded is null) return;
             timer.Stop();
             try
             {
@@ -216,6 +229,12 @@ public static class AppUpdateInstaller
                 }
                 // Take the process handle before releasing the helper, including on rollback.
                 _ = helper.Handle;
+                if (!recovery && (window.InitialLoadSucceeded != true || app.StartupFaulted))
+                {
+                    helper.Dispose();
+                    app.Shutdown(28);
+                    return;
+                }
                 signal.Set();
                 _ = Task.Run(() => CleanHelper(swap, helper, args[2]));
                 if (recovery)

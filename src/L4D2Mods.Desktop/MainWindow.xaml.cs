@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly DpiService _dpiService = new();
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private bool _closeRequested;
+    internal bool? InitialLoadSucceeded { get; private set; }
     private IInputElement? _focusBeforeModal;
 
     public MainWindow()
@@ -57,7 +58,7 @@ public partial class MainWindow : Window
             if (enableAutoLoad)
             {
                 _vm.StartGameMonitor();
-                await _vm.LoadAndIndexAsync(null);
+                InitialLoadSucceeded = await _vm.LoadForStartupAsync(null);
             }
         };
         Closed += (_, _) =>

@@ -83,6 +83,41 @@ public sealed class Rc7UpdateSwapTests : IDisposable
     }
 
     [Fact]
+    public void Startup_handoff_preserves_a_relative_data_override()
+    {
+        var previous = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", "relative-data");
+            var start = AppUpdateInstaller.ConfigureLaunch(_swap.Helper);
+            Assert.Equal(Path.GetFullPath("relative-data"), start.Environment["L4D2MODS_DATA_DIR"]);
+            Assert.Equal(_swap.DirectoryPath, start.WorkingDirectory);
+        }
+        finally { Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", previous); }
+    }
+
+    [Fact]
+    public void Changes_during_the_process_check_are_not_replaced()
+    {
+        Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () =>
+        {
+            File.WriteAllText(_swap.Target, "a later revision");
+            return true;
+        }, () => true));
+        Assert.Equal("a later revision", File.ReadAllText(_swap.Target));
+        Assert.False(File.Exists(_swap.Backup));
+    }
+
+    [Fact]
+    public void A_live_process_that_does_not_exit_preserves_the_recovery_copy()
+    {
+        Assert.Throws<UpdateStillRunningException>(() => _swap.Apply(_before, _after,
+            () => true, () => throw new UpdateStillRunningException()));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Backup));
+        Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
+    }
+
+    [Fact]
     public void Invalid_handoff_never_starts_an_installation()
     {
         Assert.NotEqual(0, AppUpdateInstaller.RunHelper([AppUpdateInstaller.ApplyCommand, "bad"]));

@@ -5,6 +5,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Persistence;
 using L4D2Mods.Infrastructure.Updates;
 
@@ -41,7 +42,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private CancellationTokenSource? _active;
     private string? _verified;
     private UpdateArchive? _archive;
-    private bool _background, _closed, _notice, _saveFailed;
+    private bool _background, _closed, _notice, _saveFailed, _localOptOut;
     private enum Phase { Idle, Checking, Current, Available, Offline, Limited, CheckFailed, Downloading,
         Verifying, Ready, Handoff, Failed, Canceled }
     private Phase _phase;
@@ -74,7 +75,13 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         set
         {
             if (value == _prefs.Automatic) return;
-            Save(_prefs with { Automatic = value });
+            _localOptOut = false;
+            if (!Save(p => p with { Automatic = value }) && !value)
+            {
+                // A busy or read-only preferences file cannot override the local opt-out.
+                _localOptOut = true;
+                _prefs = _prefs with { Automatic = false };
+            }
             if (!value)
             {
                 _notice = false;
@@ -143,24 +150,47 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         _ => Loc.Pick("只检查正式版，下载前需要你确认。", "Stable releases only. Downloads require your approval."),
     };
 
-    private void Save(UpdatePreferences prefs)
+    private void RefreshPreferences()
     {
-        _prefs = prefs;
+        var saved = AppDataPaths.LoadJsonWithBackupFallback(_file, s => JsonSerializer.Deserialize<UpdatePreferences>(s));
+        if (saved.IsAllCorrupted) throw new InvalidDataException("Unreadable update preferences.");
+        var latest = saved.Value ?? new UpdatePreferences();
+        _prefs = _localOptOut ? latest with { Automatic = false } : latest;
+        if (!_prefs.Automatic || _prefs.Skipped == _release?.Version) _notice = false;
+    }
+
+    // Merge only the fields this command owns. Make the decision about a background
+    // request or notice under the same per-directory lock as its timestamp.
+    private bool Save(Func<UpdatePreferences, UpdatePreferences?> change)
+    {
         try
         {
-            AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(prefs), maxRollingBackups: 1);
+            using var gate = WriteLock.TryAcquire(_file, "update-preferences");
+            if (!gate.IsHeld) { _saveFailed = true; return false; }
+            RefreshPreferences();
             _saveFailed = false;
+            var next = change(_prefs);
+            if (next is null) return false;
+            AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(next), maxRollingBackups: 1);
+            _prefs = next;
+            return true;
         }
-        catch { _saveFailed = true; }
+        catch { _saveFailed = true; return false; }
     }
+
+    private static bool Due(UpdatePreferences p, DateTimeOffset now) =>
+        p.Automatic && (p.Attempt is not { } last || now < last || now - last >= TimeSpan.FromHours(4));
 
     internal void Refresh() => OnPropertyChanged(string.Empty);
 
     internal async Task TickAsync()
     {
-        if (!_prefs.Automatic || !CanCheck) return;
-        var elapsed = _operations.Clock() - (_prefs.Attempt ?? DateTimeOffset.MinValue);
-        if (_verified is null && (elapsed < TimeSpan.Zero || elapsed >= TimeSpan.FromHours(4)))
+        if (!CanCheck) return;
+        try { RefreshPreferences(); }
+        catch { _saveFailed = true; _notice = false; Refresh(); return; }
+        Refresh();
+        if (!_prefs.Automatic) return;
+        if (_verified is null && Due(_prefs, _operations.Clock()))
             await CheckCoreAsync(background: true);
         TryNotify();
     }
@@ -168,12 +198,14 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     internal void TryNotify()
     {
         OnPropertyChanged(nameof(HasNotice));
-        if (_closed || !_prefs.Automatic || _notice || !_canNotify() || IsWorking || _release is not { } release ||
+        if (_phase != Phase.Available || _closed || !_prefs.Automatic || _notice || !_canNotify() || IsWorking || _release is not { } release ||
             _verified is not null || release.Version == _prefs.Skipped) return;
         var now = _operations.Clock();
         if (_prefs.Reminded == release.Version && _prefs.ReminderTime is { } last &&
             now >= last && now - last < TimeSpan.FromDays(1)) return;
-        Save(_prefs with { Reminded = release.Version, ReminderTime = now });
+        if (!Save(p => !p.Automatic || p.Skipped == release.Version ||
+            (p.Reminded == release.Version && p.ReminderTime is { } seen && now >= seen && now - seen < TimeSpan.FromDays(1))
+            ? null : p with { Reminded = release.Version, ReminderTime = now })) { Refresh(); return; }
         _notice = true;
         Refresh();
         NewNotice?.Invoke();
@@ -204,19 +236,33 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private async Task CheckCoreAsync(bool background)
     {
         if (!CanCheck) return;
+        var now = _operations.Clock();
+        DateTimeOffset? previousAttempt = null;
+        var recorded = Save(p =>
+        {
+            previousAttempt = p.Attempt;
+            return background && !Due(p, now) ? null : p with { Attempt = now };
+        });
+        if (!recorded && background)
+        {
+            Refresh();
+            return;
+        }
         _background = background;
-        Save(_prefs with { Attempt = _operations.Clock() });
         var cts = Begin(Phase.Checking);
         try
         {
             var found = await _operations.Check(AppVersionInfo.FullVersion, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            if (found != _release) ForgetArchive();
+            if (found is null || _release is null || found.Version != _release.Version ||
+                found.PackageUrl != _release.PackageUrl || found.Size != _release.Size ||
+                !string.Equals(found.Digest, _release.Digest, StringComparison.OrdinalIgnoreCase))
+                ForgetArchive();
             if (!background || _release?.Version != found?.Version) _notice = false;
             _release = found;
             _phase = found is null ? Phase.Current : _verified is null ? Phase.Available : Phase.Ready;
             if (found is not null && !background)
-                Save(_prefs with { Reminded = found.Version, ReminderTime = _operations.Clock() });
+                Save(p => p with { Reminded = found.Version, ReminderTime = _operations.Clock() });
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { _phase = Phase.Canceled; }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { _phase = Phase.Limited; }
@@ -225,6 +271,13 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         catch { _phase = Phase.CheckFailed; }
         finally
         {
+            if (_phase is Phase.Canceled or Phase.Offline or Phase.Limited or Phase.CheckFailed)
+            {
+                if (recorded && _phase == Phase.Canceled)
+                    Save(p => p.Attempt == now ? p with { Attempt = previousAttempt } : null);
+                _notice = false;
+                if (_verified is null) _release = null;
+            }
             _background = false;
             End(cts);
         }
@@ -328,16 +381,20 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     [RelayCommand]
     private void Details()
     {
+        ShowDetails?.Invoke();
+    }
+
+    internal void MarkDetailsViewed()
+    {
         _notice = false;
         Refresh();
-        ShowDetails?.Invoke();
     }
 
     [RelayCommand]
     private void Later()
     {
         if (_release is null) return;
-        Save(_prefs with { Reminded = _release.Version, ReminderTime = _operations.Clock() });
+        Save(p => p with { Reminded = _release.Version, ReminderTime = _operations.Clock() });
         _notice = false;
         _feedback = () => Loc.Pick("已推迟此版本的提醒，24 小时内不再提示。", "Snoozed for 24 hours.");
         Refresh();
@@ -348,7 +405,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     {
         if (!CanRemind || _release is null) return;
         var skip = _prefs.Skipped != _release.Version;
-        Save(_prefs with { Skipped = skip ? _release.Version : null });
+        Save(p => p with { Skipped = skip ? _release.Version : p.Skipped == _release.Version ? null : p.Skipped });
         _notice = false;
         _feedback = skip ? () => Loc.Pick("已跳过此版本。", "This version will not be announced again.")
             : () => Loc.Pick("已恢复版本提醒。", "Reminders restored.");
