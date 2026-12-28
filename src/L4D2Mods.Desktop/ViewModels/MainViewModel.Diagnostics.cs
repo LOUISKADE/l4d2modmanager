@@ -219,8 +219,6 @@ public sealed partial class MainViewModel
     {
         report = CrashAnalyzer.ConsistentDiagnosis(report);
         if (!Loc.IsEnglish) return report;
-        var first = report.SuspectMods.Count == 0 ? null : report.SuspectMods[0].DisplayName;
-        var firstHint = first is null ? "" : $" Start with “{first}”.";
         var (title, explanation, advice) = report.PrimaryCauseTitle switch
         {
             "地图实体数超出引擎上限 (ED_Alloc)" =>
@@ -237,13 +235,13 @@ public sealed partial class MainViewModel
                     "Temporarily disable recent character or weapon replacements one at a time."),
             "贴图材质 / DX9 渲染崩溃" =>
                 ("Material or DirectX 9 error", "The rendering module reported an error. Check texture files and video memory.",
-                    "Try disabling high-resolution textures and reducing texture detail." + firstHint),
+                    "Check material paths and retest recent texture packs one at a time."),
             "玩法脚本 / 服务端逻辑报错" =>
                 ("Gameplay or server script error", "The game reported a script or server error.",
-                    "Check recently enabled gameplay scripts for conflicts." + firstHint),
+                    "Check script paths and line numbers, then retest recent gameplay scripts one at a time."),
             "联机一致性校验未通过 (sv_consistency)" =>
-                ("Server consistency check failed", "A consistency check may have rejected a modified model or script.",
-                    "Try joining with an unmodified multiplayer loadout." + firstHint),
+                ("Server consistency check failed", "Check which file the server named in the rejection message.",
+                    "Try joining with an unmodified multiplayer loadout."),
             "游戏引擎报错，异常退出" =>
                 ("Game engine error", "The log records an engine error. The exact cause of the abnormal exit is unknown.",
                     "Check the last console errors and recent mod changes, then retest the same map."),
@@ -255,7 +253,7 @@ public sealed partial class MainViewModel
                     "If the game closed unexpectedly, enable Debug Log and reproduce the issue."),
             var text when text.StartsWith("游戏异常退出（", StringComparison.Ordinal) =>
                 ("Unexpected exit", $"Exit code {report.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} · Exception {report.FaultingExceptionCode ?? "unknown"}.",
-                    "Review the log and export a redacted report." + firstHint),
+                    "Review the log and export a redacted report. Matching paths alone cannot identify the cause."),
             _ => (report.PrimaryCauseTitle, report.PrimaryCauseExplanation, report.SuggestedAction),
         };
         return report with

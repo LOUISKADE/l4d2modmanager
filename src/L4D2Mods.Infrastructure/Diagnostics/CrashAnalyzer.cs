@@ -85,7 +85,7 @@ public sealed class CrashAnalyzer
     private static readonly string[] ErrorKeywords =
     {
         "error", "failed", "missing", "overflow", "ed_alloc", "out of memory",
-        "bad inline", "corrupt", "consistency", "an error has occured", "script perf warning",
+        "bad inline", "corrupt", "an error has occured", "script perf warning",
         "malformed vpk", "unknown particle system", "unknown shader", "can't load",
         "too many vertex format changes in frame", "requesting texture value from var",
         "cannot load", "couldn't load", "host_error", "engine error", "fatal",
@@ -307,6 +307,13 @@ public sealed class CrashAnalyzer
     private const string Marker = @"\b(?:engine\s+error|host_error|ed_alloc)\b";
     private const RegexOptions MarkerOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex EngineMarker = new(Marker, MarkerOptions);
+    // Printed cvar settings and resource paths can contain "consistency" on successful runs.
+    private const string DisconnectPrefix = @"^\s*(?:(?:Disconnect(?:ed)?|Host_Error|Error)\s*:\s*)?";
+    private const string ConsistencyFile = @"Server is enforcing consistency for (?:this |the )?file\b";
+    private static readonly Regex ConsistencyFailure = new(
+        DisconnectPrefix + "(?:" + ConsistencyFile + @"|(?:sv_)?consistency(?: check)? (?:failed|failure|violation)\b)",
+        MarkerOptions);
+    private static readonly Regex ConsistencyFileHeader = new(DisconnectPrefix + ConsistencyFile + @"\s*:\s*$", MarkerOptions);
     // Restrict numeric counts and suffixes to complete statements. Neither a timestamp
     // ending in ".0" nor "Host_Error: not found: map.bsp" negates an engine error.
     private const string StatementEnd = @"\s*(?:$|[.!;,|](?:\s|$))";
@@ -338,6 +345,14 @@ public sealed class CrashAnalyzer
                 or "游戏引擎报错，异常退出" or "地图实体数超出引擎上限 (ED_Alloc)";
         conflict |= report.PrimaryCauseTitle == "3D 模型渲染异常 (studiorender.dll)" &&
             !string.Equals(report.FaultingModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase);
+        conflict |= report.PrimaryCauseTitle == "联机一致性校验未通过 (sv_consistency)" &&
+            !errors.Any(line => ConsistencyFailure.IsMatch(line));
+        // Old advice selected the first provider by path count, regardless of the fault.
+        conflict |= report.SuggestedAction is { } advice &&
+            (advice.StartsWith("优先停用嫌疑 MOD「", StringComparison.Ordinal) ||
+             advice.StartsWith("优先停用嫌疑脚本 MOD「", StringComparison.Ordinal) ||
+             advice.StartsWith("停用被服务器拒绝的 MOD「", StringComparison.Ordinal) ||
+             advice.StartsWith("日志尾部指向嫌疑 MOD「", StringComparison.Ordinal));
         if (abnormal == report.IsAbnormalExit && !conflict) return report;
         var result = DiagnoseRootCause(report.ExitCode, report.PeakWorkingSetMb, report.PeakVirtualMemoryMb,
             report.FaultingModule, report.FaultingExceptionCode, errors, report.SuspectMods ?? [],
@@ -417,15 +432,15 @@ public sealed class CrashAnalyzer
             );
         }
 
+        // Providers are ordered by all matching paths across the session, including
+        // unrelated campaign warnings. Keep concrete evidence on each provider.
         if (string.Equals(faultModule, "materialsystem.dll", StringComparison.OrdinalIgnoreCase)
             || string.Equals(faultModule, "shaderapidx9.dll", StringComparison.OrdinalIgnoreCase))
         {
             return (
                 "贴图材质 / DX9 渲染崩溃",
                 $"故障发生在渲染模块 {faultModule}，常见于损坏的 .vtf 贴图、过大的贴图分辨率或显存不足。",
-                suspects.Count > 0
-                    ? $"优先停用嫌疑 MOD「{suspects[0].DisplayName}」，并降低游戏内纹理/着色器细节。"
-                    : "检查最近启用的高清贴图包或地图材质 MOD，并在游戏设置中将页池内存设为「低」。"
+                "核对日志中的材质路径和对应文件，逐一停用最近启用的贴图包，在同一场景复测。"
             );
         }
 
@@ -436,20 +451,16 @@ public sealed class CrashAnalyzer
             return (
                 "玩法脚本 / 服务端逻辑报错",
                 "检测到 VScript 脚本或服务端逻辑（server.dll）异常，通常由不兼容的脚本 MOD 或战役自定义脚本冲突引起。",
-                suspects.Count > 0
-                    ? $"优先停用嫌疑脚本 MOD「{suspects[0].DisplayName}」。"
-                    : "停用最近启用的玩法脚本/刷怪/AI 修改类 MOD 后重试。"
+                "先核对脚本报错中的文件和行号，再逐一停用最近启用的玩法脚本复测。"
             );
         }
 
-        if (joined.Contains("consistency", StringComparison.OrdinalIgnoreCase))
+        if (keyErrors.Any(line => ConsistencyFailure.IsMatch(line)))
         {
             return (
                 "联机一致性校验未通过 (sv_consistency)",
-                "目标服务器开启了严格模型/文件一致性检查，本地某个替换模型/脚本 MOD 被服务器拒绝。",
-                suspects.Count > 0
-                    ? $"停用被服务器拒绝的 MOD「{suspects[0].DisplayName}」，或切换至纯净联机方案。"
-                    : "在「方案选择」中切换为不含特感/武器模型改动的联机方案，或让房主关闭 sv_consistency。"
+                "日志记录了服务器文件一致性检查失败。请核对拒绝消息中列出的文件。",
+                "在「方案选择」中切换到纯净联机方案后重试。"
             );
         }
 
@@ -467,9 +478,7 @@ public sealed class CrashAnalyzer
             return (
                 $"游戏异常退出（{faultModule ?? (exitCode is not null and not 0 ? $"代码 0x{exitCode:X8}" : "原因未确定")}）",
                 $"检测到游戏非正常退出（退出码 {exitCode?.ToString(CultureInfo.InvariantCulture) ?? "未知"}，故障模块 {faultModule ?? "未记录"}，异常 {faultException ?? "-"}）。",
-                suspects.Count > 0
-                    ? $"日志尾部指向嫌疑 MOD「{suspects[0].DisplayName}」，建议先停用它并导出一份报错压缩包留档。"
-                    : "建议导出报错压缩包，并在下次启动时保持「诊断模式启动」勾选，以便捕获更详细的 console.log。"
+                "核对退出前的报错并导出脱敏摘要。仅凭资源路径命中，无法确定具体 MOD 引发了异常。"
             );
         }
 
@@ -664,7 +673,8 @@ public sealed class CrashAnalyzer
                 var boundary = Array.LastIndexOf(head, (byte)'\n') + 1;
                 if (boundary > 0)
                 {
-                    lines.AddRange(Encoding.UTF8.GetString(head, 0, boundary).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    // Internal blank lines break multiline errors, even in a sampled head.
+                    lines.AddRange(Encoding.UTF8.GetString(head, 0, boundary - 1).Split('\n')
                         .Select(line => line.TrimEnd('\r')));
                     startPos += boundary;
                 }
@@ -716,6 +726,17 @@ public sealed class CrashAnalyzer
         }
     }
 
+    private static bool IsConsistencyFileLine(IReadOnlyList<string> lines, int index, int gap)
+    {
+        if (index == 0 || index == gap) return false;
+        var previous = lines[index - 1];
+        if (!previous.TrimEnd().EndsWith(':') || !ConsistencyFileHeader.IsMatch(previous)) return false;
+        var path = lines[index].Trim();
+        if (path.Length >= 2 && path[0] is '"' or '\'' && path[^1] == path[0]) path = path[1..^1];
+        return path.Length is > 0 and <= 520 && !path.Contains("..", StringComparison.Ordinal)
+            && ResourcePathRegex.Match(path).Length == path.Length;
+    }
+
     private static IReadOnlyList<string> ExtractKeyErrorLines(IReadOnlyList<string> tail, int gap, LoggedMapChecks maps)
     {
         // 去重并折叠重复刷屏告警，保留最后一次出现顺序与重复次数，避免单条刷屏淹没真正崩溃根因
@@ -733,7 +754,8 @@ public sealed class CrashAnalyzer
                 line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
                 line.StartsWith("VSCRIPT: Running ", StringComparison.Ordinal)) continue;
             var evidence = Evidence(line);
-            if (LoggedResourceChecks.CollisionPath(evidence) is null &&
+            if (LoggedResourceChecks.CollisionPath(evidence) is null && !ConsistencyFailure.IsMatch(evidence) &&
+                !IsConsistencyFileLine(tail, i, gap) &&
                 !ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 
             var trimmed = line.Trim();
