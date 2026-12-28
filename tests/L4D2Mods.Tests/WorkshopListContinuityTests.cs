@@ -219,6 +219,19 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void A_partial_list_reports_reactivation_without_offering_to_write_incomplete_data()
+    {
+        Observe(Full);
+        var partial = List(Short.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var review = _history.Inspect(_game, partial, _mods, true);
+        Assert.Equal(2, review.MissingCount);
+        Assert.Equal(1, review.SwitchedOnCount);
+        Assert.Null(review.Repair);
+        Assert.Equal(partial.RawBytes, File.ReadAllBytes(partial.Path));
+        Assert.False(Observe(Full).HasExternalChoices);
+    }
+
+    [Fact]
     public void Keeping_workshop_changes_does_not_accept_a_missing_override_as_deleted()
     {
         var mods = WithLocalOverride();

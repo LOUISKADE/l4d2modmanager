@@ -112,7 +112,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
             // A merge only confirms the submitted switches. Keep the complete reference
             // when another writer's changes remain unresolved or the game dropped rows.
             WorkshopListReview? changes = null;
-            if (missing.Length == 0 && reference is not null && reference.Digest != current.Sha256 && !acceptedWholeList)
+            if (reference is not null && reference.Digest != current.Sha256 && !acceptedWholeList)
                 changes = ReviewExternalChanges(game, current, mods, reference);
 
             if (missing.Length == 0 && !warning.MissingOverride && changes is null)
@@ -145,7 +145,14 @@ public sealed class WorkshopListContinuity(string workDirectory)
             if (reference.Digest != old?.Digest &&
                 new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
                 Save(file, reference);
-            if (changes is not null) return changes with { MissingOverride = warning.MissingOverride };
+            // A partial list may already show an external switch or reordering. Keep
+            // these warnings, but never offer a one-click edit against ambiguous gaps.
+            if (changes is not null) return changes with
+            {
+                MissingOverride = warning.MissingOverride,
+                MissingCount = warning.MissingCount,
+                Repair = missing.Length == 0 ? changes.Repair : null,
+            };
             if (warning.MissingOverride)
                 return missing.Length == 0 ? ReviewMissingOverride(game, current, localPatch!, reference, warning) : warning;
             return ReviewMissingWorkshopItems(game, current, reference, workshop, missing, warning);
