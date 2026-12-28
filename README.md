@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.1「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.2「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.1-C8372D?style=flat-square" alt="v3.5.2-rc.1" />
+  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.2-C8372D?style=flat-square" alt="v3.5.2-rc.2" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,9 +21,13 @@
 
 ---
 
-## 3.5.2-rc.1 私有开发候选版
+## 3.5.2-rc.2 私有开发候选版
 
-当前工作分支为 `work/3.5.2`，尚未发布。**异地接续请先读 [STATUS.md](STATUS.md)**。当前保存了重新启用工坊项目后顺序比较的失败用例，第二轮实机验收将从 R08 继续。详见 [3.5.2 玩家验收和复审](docs/REVIEW-3.5.2-rc.1.md)、[RC7 在线更新](docs/REVIEW-3.5.1-rc.7.md) 和 [RC6 数据保护](docs/REVIEW-3.5.1-rc.6.md)。
+当前分支为 `work/3.5.2`，只用于私有开发和离线验证。项目接续请看 [STATUS.md](STATUS.md) 和 [RC2 修复与回归记录](docs/REVIEW-3.5.2-rc.2.md)。此前的实机记录保存在 [RC1](docs/REVIEW-3.5.2-rc.1.md)，第二轮实机验收暂停在 R08。
+
+优先使用普通版。针对少数旧版 Windows 的早期启动故障，另有需明确选择的兼容构建。普通版保留默认的硬件栈保护，兼容版仅改变当前程序的 CET 标记。两种构建分别匹配更新包。详见 [Windows 启动与升级兼容性](docs/WINDOWS-COMPATIBILITY.md)。
+
+已修正重新启用已移动 MOD 时的排序误报。缺项、意外开启与重排可以分别核对。旧版未应用的草稿若涉及同一工坊编号的单包和分卷，应用前请复查文件名，避免把设置用到另一个实际文件。
 
 ### 管理工坊 MOD 时
 
@@ -167,7 +171,7 @@
 ## 从源码构建与测试
 
 ### 环境要求
-- Windows 10 / 11 (x64)
+- 当前仍受支持并安装适用更新的 Windows x64。旧系统及不同安装方式的限制见 [兼容说明](docs/WINDOWS-COMPATIBILITY.md)。
 - PowerShell 7（测试和打包脚本使用 `pwsh.exe`）
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（`global.json` 锁定 `10.0.405`，与锁文件中的 ILLink 10.0.16 对齐）
 - 可选：[Inno Setup 6](https://jrsoftware.org/isinfo.php)（仅用于打包 `Setup.exe` 安装程序）
