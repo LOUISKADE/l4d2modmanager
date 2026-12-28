@@ -312,6 +312,11 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.DoesNotContain("cmd.exe", codeOnly, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("L4D2MODS_CLEANUP_EXE", codeOnly, StringComparison.Ordinal);
         Assert.Contains("-EncodedCommand", codeOnly, StringComparison.Ordinal);
+        // Modal dialogs may outlive the cleanup helper's bounded wait.
+        var deleted = codeOnly.IndexOf("File.Delete(mainExePath)", StringComparison.Ordinal);
+        var message = codeOnly.IndexOf("MessageBox.Show(msg,", deleted, StringComparison.Ordinal);
+        var helper = codeOnly.IndexOf("ScheduleLiteralSelfCleanup(", deleted, StringComparison.Ordinal);
+        Assert.True(deleted >= 0 && message > deleted && helper > message);
     }
 
     [Fact]

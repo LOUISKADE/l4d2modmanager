@@ -226,7 +226,7 @@ namespace L4D2Mods.Uninstaller
                         p.WaitForExit(60000);
                         code = p.HasExited ? p.ExitCode : 6;
                     }
-                    if (IsDirectChildOf(selfPath, installDir))
+                    if (code == 0 && IsDirectChildOf(selfPath, installDir))
                     {
                         ScheduleLiteralSelfCleanup(selfPath, installDir, !IsProtectedDirectory(installDir));
                     }
@@ -244,7 +244,6 @@ namespace L4D2Mods.Uninstaller
             {
                 if (!IsDesktopBinary(mainExePath)) return 2;
                 File.Delete(mainExePath);
-                ScheduleLiteralSelfCleanup(selfPath, installDir, !IsProtectedDirectory(installDir));
 
                 if (!silent)
                 {
@@ -257,6 +256,8 @@ namespace L4D2Mods.Uninstaller
                     MessageBox.Show(msg, "卸载完成 · L4D2 安全屋 MOD 管理器", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
 
+                // Start the helper only when ready to exit. The user can leave the dialog open.
+                ScheduleLiteralSelfCleanup(selfPath, installDir, !IsProtectedDirectory(installDir));
                 return 0;
             }
             catch (Exception ex)
