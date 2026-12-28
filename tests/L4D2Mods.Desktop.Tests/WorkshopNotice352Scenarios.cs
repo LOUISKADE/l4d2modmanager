@@ -46,6 +46,35 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Notice352_dismissing_a_vpk_warning_in_game_keeps_the_deferred_list_change()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var host = new ToastHost { DataContext = vm };
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.IsGameRunning = true;
+                env.Watcher.Publish(ListChange(env) with { HasVpkChanges = true });
+                await AssertRefreshButtons(host, 0);
+                Assert.Contains("VPK", vm.ExternalFileChangeBannerText);
+                Assert.DoesNotContain("addonlist.txt", vm.ExternalFileChangeBannerText);
+                vm.DismissExternalChangeBannerCommand.Execute(null);
+                Assert.False(vm.HasExternalFileChanges);
+                vm.IsGameRunning = false;
+                await AssertRefreshButtons(host, 1);
+                Assert.Contains("addonlist.txt", vm.ExternalFileChangeBannerText);
+                Assert.DoesNotContain("VPK", vm.ExternalFileChangeBannerText);
+                await vm.RefreshAllAsync();
+                await AssertRefreshButtons(host, 0);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void Notice352_live_changes_report_every_risk_even_while_entries_are_missing()
     {
         RunOnStaAndWait(async () =>

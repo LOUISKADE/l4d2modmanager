@@ -898,7 +898,9 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissExternalChangeBanner()
     {
-        _watchNotification.DismissBanner();
+        // Dismissing a VPK alert must not acknowledge a list change that the
+        // player has not seen yet, or one covered by the dedicated notice.
+        _watchNotification.DismissBanner(keepListChange: GameMayRewriteList || HasWorkshopListNotice);
         SyncExternalWatchProperties();
     }
 

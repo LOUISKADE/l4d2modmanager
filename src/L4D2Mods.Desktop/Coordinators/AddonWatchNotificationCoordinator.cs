@@ -137,7 +137,7 @@ public sealed class AddonWatchNotificationCoordinator
     }
 
     /// <summary>用户手动隐藏当前横幅；若之后再发生新外部变化仍会重新提示。</summary>
-    public void DismissBanner() => ResetNotificationState();
+    public void DismissBanner(bool keepListChange = false) => ResetNotificationState(keepListChange);
 
     /// <summary>隐藏专用清单提醒后，仍保留同一批次中的其他变化。</summary>
     public void DismissListChange()
@@ -146,13 +146,13 @@ public sealed class AddonWatchNotificationCoordinator
         if (!HasPendingNotification) _pendingBatchCount = 0;
     }
 
-    private void ResetNotificationState()
+    private void ResetNotificationState(bool keepListChange = false)
     {
         _hasVpkChanges = false;
-        _hasAddonListChange = false;
+        if (!keepListChange) _hasAddonListChange = false;
         _hasOverflowRescan = false;
         _hasSourceWarning = false;
-        _pendingBatchCount = 0;
+        if (!HasPendingNotification) _pendingBatchCount = 0;
     }
 
     private AddonWatchNotificationUpdate CreateIgnored(string reason) => new()
