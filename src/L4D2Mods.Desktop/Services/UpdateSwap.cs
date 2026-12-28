@@ -64,8 +64,7 @@ internal sealed class UpdateSwap
             Digest(Candidate) != approved || Digest(Target) != original)
             throw new IOException("The update preconditions changed.");
 
-        var healthy = false;
-        var stillRunning = false;
+        bool healthy;
         try
         {
             File.Replace(Candidate, Target, Backup);
@@ -75,26 +74,48 @@ internal sealed class UpdateSwap
         }
         catch (UpdateStillRunningException)
         {
-            stillRunning = true;
+            // The candidate still owns the executable. Leave the recovery copy alone.
             throw;
         }
-        finally
+        catch (Exception launchError)
         {
-            if (!healthy && !stillRunning && File.Exists(Backup))
+            // A failed Replace can also leave a recovery file. Keep the original error
+            // if the recovery itself fails, rather than throwing from a finally block.
+            if (File.Exists(Backup))
             {
-                // A replaced destination is not ours to roll back over.
-                CheckDirectory(DirectoryPath);
-                if (Digest(Backup) != original) throw new IOException("The recovery copy changed.");
-                if (!Path.Exists(Target)) File.Move(Backup, Target);
-                else
+                try { RestoreOriginal(original, approved); }
+                catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
                 {
-                    if (Digest(Target) != approved) throw new IOException("The installed file changed.");
-                    File.Replace(Backup, Target, null);
+                    throw new IOException("Update and rollback both failed.",
+                        new AggregateException(launchError, restoreError));
                 }
-                if (Digest(Target) != original) throw new IOException("Could not verify rollback.");
             }
-            else if (healthy) DiscardOwned(Backup, original);
+            throw;
         }
-        return healthy;
+
+        if (!healthy)
+        {
+            RestoreOriginal(original, approved);
+            return false;
+        }
+
+        // Health belongs to the process we started. It cannot attest to a later replacement.
+        CheckDirectory(DirectoryPath);
+        if (Digest(Target) != approved) throw new IOException("The installed file changed during startup.");
+        DiscardOwned(Backup, original);
+        return true;
+    }
+
+    private void RestoreOriginal(string original, string approved)
+    {
+        CheckDirectory(DirectoryPath);
+        if (Digest(Backup) != original) throw new IOException("The recovery copy changed.");
+        if (!Path.Exists(Target)) File.Move(Backup, Target);
+        else
+        {
+            if (Digest(Target) != approved) throw new IOException("The installed file changed.");
+            File.Replace(Backup, Target, null);
+        }
+        if (Digest(Target) != original) throw new IOException("Could not verify rollback.");
     }
 }

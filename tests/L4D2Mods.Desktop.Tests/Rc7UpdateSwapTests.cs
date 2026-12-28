@@ -120,6 +120,33 @@ public sealed class Rc7UpdateSwapTests : IDisposable
     }
 
     [Fact]
+    public void A_late_replacement_is_not_approved_by_the_previous_process_health_signal()
+    {
+        Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () => true, () =>
+        {
+            File.WriteAllText(_swap.Target, "external");
+            return true;
+        }));
+        Assert.Equal("external", File.ReadAllText(_swap.Target));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Backup));
+    }
+
+    [Fact]
+    public void A_launch_failure_and_a_rollback_conflict_are_both_preserved()
+    {
+        var error = Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () => true, () =>
+        {
+            File.WriteAllText(_swap.Backup, "external");
+            throw new InvalidOperationException("startup");
+        }));
+        var causes = Assert.IsType<AggregateException>(error.InnerException).InnerExceptions;
+        Assert.IsType<InvalidOperationException>(causes[0]);
+        Assert.IsType<IOException>(causes[1]);
+        Assert.Equal("external", File.ReadAllText(_swap.Backup));
+        Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
+    }
+
+    [Fact]
     public void Invalid_handoff_never_starts_an_installation()
     {
         Assert.NotEqual(0, AppUpdateInstaller.RunHelper([AppUpdateInstaller.ApplyCommand, "bad"]));

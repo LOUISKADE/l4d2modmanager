@@ -140,8 +140,12 @@ public static class AppUpdateInstaller
             original = UpdateSwap.Digest(swap.Helper);
             if (original != UpdateSwap.Digest(swap.Target) || GameRunning()) return 5;
             next = SignedUpdate.Verify(args[5], args[2], AppVersionInfo.FullVersion, CancellationToken.None, swap.DirectoryPath);
-            var stagedVersion = FileVersionInfo.GetVersionInfo(swap.Candidate).ProductVersion?.Split('+')[0];
-            if (stagedVersion != args[2] || UpdateSwap.Digest(swap.Candidate) != next) return 6;
+            var staged = FileVersionInfo.GetVersionInfo(swap.Candidate);
+            var expectedHost = UpdateTarget.Current.IsCompatibility
+                ? "L4D2Mods.Desktop (Compatibility)" : "L4D2Mods.Desktop";
+            if (staged.ProductName != "L4D2ModManager" || staged.FileDescription != expectedHost ||
+                staged.ProductVersion?.Split('+')[0] != args[2] || UpdateSwap.Digest(swap.Candidate) != next)
+                return 6;
             ready.Set();
             if (!allow.WaitOne(TimeSpan.FromSeconds(15)) || !parent.WaitForExit(90_000)) return 7;
             restart = true;
