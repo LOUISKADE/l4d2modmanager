@@ -232,9 +232,9 @@ public sealed partial class MainViewModel
             CrashAnalyzer.MemoryWarningTitle =>
                 ("Memory warning", "High memory usage or a memory warning was detected. There is no clear evidence of an abnormal exit.",
                     "If the game stutters, try fewer high-resolution models or textures and compare the next peak reading."),
-            "3D 模型渲染异常 (studiorender.dll)" =>
+            "3D 模型渲染异常 (studiorender.dll)" or "模型文件数据异常" =>
                 ("Possible model rendering error", "The game reported a problem rendering model data.",
-                    "Temporarily disable recent character or weapon replacements." + firstHint),
+                    "Temporarily disable recent character or weapon replacements one at a time."),
             "贴图材质 / DX9 渲染崩溃" =>
                 ("Material or DirectX 9 error", "The rendering module reported an error. Check texture files and video memory.",
                     "Try disabling high-resolution textures and reducing texture detail." + firstHint),
@@ -249,7 +249,7 @@ public sealed partial class MainViewModel
                     "Check the last console errors and recent mod changes, then retest the same map."),
             "游戏正常退出（发现非致命资源告警）" =>
                 ("Resource warnings", "The log includes warnings about game assets. No fatal exit was detected.",
-                    "If you notice missing textures or stuttering, review the matching files." + firstHint),
+                    "Review the matching files and retest one change at a time on the same map."),
             "未检测到致命崩溃特征" =>
                 ("No fatal error detected", "The available records contain no clear evidence of a crash.",
                     "If the game closed unexpectedly, enable Debug Log and reproduce the issue."),

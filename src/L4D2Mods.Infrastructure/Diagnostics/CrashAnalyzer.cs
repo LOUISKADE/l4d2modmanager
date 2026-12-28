@@ -91,8 +91,6 @@ public sealed class CrashAnalyzer
     };
 
     private readonly string _reportsDir;
-    private static readonly Regex MapStart = new(@"^(?:Host_NewGame on map |Map:\s+)([A-Za-z0-9_.-]{1,128})\s*$",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public CrashAnalyzer(string? reportsDirectory = null)
     {
@@ -134,11 +132,13 @@ public sealed class CrashAnalyzer
     {
         ArgumentNullException.ThrowIfNull(installation);
         var consoleLogPath = Path.Combine(installation.GameDataRoot, "console.log");
+        var gap = -1;
         var sessionLines = File.GetLastWriteTimeUtc(consoleLogPath) >= sessionStartUtc.UtcDateTime
-            ? ReadSessionLines(consoleLogPath, consoleCheckpoint)
+            ? ReadSessionLines(consoleLogPath, consoleCheckpoint, out gap)
             : Array.Empty<string>();
         var tail = sessionLines.TakeLast(200).ToArray();
-        var keyErrors = ExtractKeyErrorLines(sessionLines);
+        var maps = new LoggedMapChecks();
+        var keyErrors = ExtractKeyErrorLines(sessionLines, gap, maps);
 
         var (faultModule, faultException) = TryQueryWindowsCrashEvent(sessionStartUtc);
         var latestMdmp = FindRecentMdmp(installation.InstallRoot, sessionStartUtc);
@@ -148,7 +148,7 @@ public sealed class CrashAnalyzer
         peakVirtualMb = Math.Round(peakVirtualMb, 1);
 
         // Successful script loads and search path listings are not evidence of a fault.
-        var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors, titleByKey);
+        var (suspects, enabledNames) = MatchSuspectMods(installation, keyErrors, titleByKey, maps);
 
         var (causeTitle, causeExplain, advice) = DiagnoseRootCause(
             exitCode, peakWorkingSetMb, peakVirtualMb, faultModule, faultException, keyErrors, suspects, latestMdmp, abnormal);
@@ -329,8 +329,10 @@ public sealed class CrashAnalyzer
             || (report.IsAbnormalExit && !errors.Any(line => NegatedMarker.IsMatch(line)));
         var conflict = abnormal
             ? report.PrimaryCauseTitle is "游戏正常退出（发现非致命资源告警）" or "未检测到致命崩溃特征" or MemoryWarningTitle
-            : report.PrimaryCauseTitle is "32 位进程内存耗尽闪退 (OOM)" or "3D 模型渲染异常 (studiorender.dll)"
+            : report.PrimaryCauseTitle is "32 位进程内存耗尽闪退 (OOM)" or "3D 模型渲染异常 (studiorender.dll)" or "模型文件数据异常"
                 or "游戏引擎报错，异常退出" or "地图实体数超出引擎上限 (ED_Alloc)";
+        conflict |= report.PrimaryCauseTitle == "3D 模型渲染异常 (studiorender.dll)" &&
+            !string.Equals(report.FaultingModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase);
         if (abnormal == report.IsAbnormalExit && !conflict) return report;
         var result = DiagnoseRootCause(report.ExitCode, report.PeakWorkingSetMb, report.PeakVirtualMemoryMb,
             report.FaultingModule, report.FaultingExceptionCode, errors, report.SuspectMods ?? [],
@@ -398,15 +400,15 @@ public sealed class CrashAnalyzer
         }
 
         if (isAbnormalExit && (string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase)
-            || joined.Contains("bad inline", StringComparison.OrdinalIgnoreCase)
-            || joined.Contains("vertex", StringComparison.OrdinalIgnoreCase)))
+            || keyErrors.Any(line => line.Contains("bad inline", StringComparison.OrdinalIgnoreCase) &&
+                (line.Contains(".mdl", StringComparison.OrdinalIgnoreCase) || line.Contains("Vertex File", StringComparison.OrdinalIgnoreCase)))))
         {
+            var module = string.Equals(faultModule, "studiorender.dll", StringComparison.OrdinalIgnoreCase);
             return (
-                "3D 模型渲染异常 (studiorender.dll)",
-                "游戏在渲染某个 3D 模型（骨骼、顶点或材质绑定异常）时发生崩溃。",
-                suspects.Count > 0
-                    ? $"优先停用下方反查到的嫌疑 MOD（{suspects[0].DisplayName}），再启动测试。"
-                    : "排查最近新启用的人物/特感/武器 3D 模型替换 MOD。"
+                module ? "3D 模型渲染异常 (studiorender.dll)" : "模型文件数据异常",
+                module ? "系统记录的故障模块为 studiorender.dll。请核对模型和相关材质。" :
+                    "游戏异常退出，日志还记录了模型数据错误。可先对照日志中提到的模型文件。",
+                "逐个停用最近启用的人物、特感或武器模型，在相同地图中复测。"
             );
         }
 
@@ -470,9 +472,9 @@ public sealed class CrashAnalyzer
         {
             return (
                 "游戏正常退出（发现非致命资源告警）",
-                "本次运行未发生崩溃或异常退出，但控制台日志中存在材质/模型/脚本告警（可能影响画面显示或造成帧率波动）。",
+                "本次运行记录中有资源或脚本告警。仅凭告警无法判断它是否影响了游戏体验。",
                 suspects.Count > 0
-                    ? $"如遇到贴图异常或刷屏掉帧，可优先排查「{suspects[0].DisplayName}」，或在插件舱尝试「模型材质着色器修复」。"
+                    ? "先查看下面的文件与提示。若遇到异常，请在同一关卡中逐项对照，保留原始文件。"
                     : "如游戏体验正常可忽略；若遇到局部紫黑贴图可查看下方去重后的告警行。"
             );
         }
@@ -487,7 +489,8 @@ public sealed class CrashAnalyzer
     private static (IReadOnlyList<CrashSuspectMod> Suspects, IReadOnlyList<string> EnabledNames) MatchSuspectMods(
         GameInstallation installation,
         IReadOnlyList<string> errorLines,
-        IReadOnlyDictionary<string, string>? titleByKey)
+        IReadOnlyDictionary<string, string>? titleByKey,
+        LoggedMapChecks maps)
     {
         var mentionedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var rejected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -526,6 +529,8 @@ public sealed class CrashAnalyzer
         var groups = scanner.Discover(installation);
         var checks = new LoggedResourceChecks(errorLines, ResourcePathRegex);
         mentionedPaths.UnionWith(checks.CollisionPaths);
+        var campaignPaths = maps.Paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        mentionedPaths.UnionWith(campaignPaths);
         var particles = checks.TraceParticles(groups, addonList);
         var checkManifest = checks.HasMissingParticles && mentionedPaths.Add(LoggedResourceChecks.ParticleManifest);
 
@@ -562,7 +567,8 @@ public sealed class CrashAnalyzer
                 var hits = entries
                     .Select(e => e.Replace('\\', '/').TrimStart('/').ToLowerInvariant())
                     .Where(e => mentionedPaths.Contains(e))
-                    .OrderByDescending(checks.NeedsTextCheck)
+                    .OrderByDescending(campaignPaths.Contains)
+                    .ThenByDescending(checks.NeedsTextCheck)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Take(5)
                     .ToList();
@@ -570,8 +576,7 @@ public sealed class CrashAnalyzer
                 var findings = checks.CheckText(group, hits);
                 if (checkManifest && findings.All(w => w.Kind != ResourceWarningKind.MissingParticleFiles))
                     hits.Remove(LoggedResourceChecks.ParticleManifest);
-                findings.AddRange(hits.Where(checks.HasRenderWarning).Select(path =>
-                    new ResourceWarning(ResourceWarningKind.MapRendering, path)));
+                findings.AddRange(hits.SelectMany(maps.ForPath));
                 findings.AddRange(hits.Where(checks.CollisionPaths.Contains).Select(path =>
                     new ResourceWarning(ResourceWarningKind.FileCollision, path)));
                 if (effects is not null)
@@ -602,8 +607,9 @@ public sealed class CrashAnalyzer
         return (suspects.OrderByDescending(s => s.MatchedPaths.Count).ToList(), enabledNames);
     }
 
-    internal static IReadOnlyList<string> ReadSessionLines(string path, ConsoleCheckpoint? checkpoint)
+    private static IReadOnlyList<string> ReadSessionLines(string path, ConsoleCheckpoint? checkpoint, out int gap)
     {
+        gap = -1;
         if (!File.Exists(path)) return Array.Empty<string>();
         try
         {
@@ -651,6 +657,7 @@ public sealed class CrashAnalyzer
             var partialLine = false;
             if (seekPos > startPos)
             {
+                gap = lines.Count;
                 fs.Position = seekPos - 1;
                 partialLine = fs.ReadByte() != '\n';
             }
@@ -680,30 +687,27 @@ public sealed class CrashAnalyzer
         }
     }
 
-    private static IReadOnlyList<string> ExtractKeyErrorLines(IReadOnlyList<string> tail)
+    private static IReadOnlyList<string> ExtractKeyErrorLines(IReadOnlyList<string> tail, int gap, LoggedMapChecks maps)
     {
         // 去重并折叠重复刷屏告警，保留最后一次出现顺序与重复次数，避免单条刷屏淹没真正崩溃根因
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         var order = new List<string>();
-        string? map = null;
-        foreach (var line in tail)
+        for (var i = 0; i < tail.Count; i++)
         {
+            if (i == gap) maps.Reset();
+            var line = tail[i];
             if (string.IsNullOrWhiteSpace(line)) continue;
-            if (MapStart.Match(line) is { Success: true } match)
-            {
-                map = match.Groups[1].Value;
-                continue;
-            }
-            if (line.StartsWith("---- Host_", StringComparison.Ordinal)) map = null;
-            if (line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
+            maps.Observe(line);
+            if (line.StartsWith("Map:", StringComparison.Ordinal) ||
+                line.StartsWith("Host_NewGame on map ", StringComparison.Ordinal) ||
+                line.StartsWith("Couldn't find any entities named ", StringComparison.Ordinal) ||
+                line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
                 line.StartsWith("VSCRIPT: Running ", StringComparison.Ordinal)) continue;
             var evidence = Evidence(line);
             if (LoggedResourceChecks.CollisionPath(evidence) is null &&
                 !ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 
             var trimmed = line.Trim();
-            if (map is not null && trimmed.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase))
-                trimmed += $" [maps/{map}.bsp]";
             if (counts.TryGetValue(trimmed, out var count))
             {
                 counts[trimmed] = count + 1;

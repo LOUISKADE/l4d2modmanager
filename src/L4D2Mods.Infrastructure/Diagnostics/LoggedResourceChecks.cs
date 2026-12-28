@@ -7,7 +7,11 @@ using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Diagnostics;
 
-public enum ResourceWarningKind { MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles, MapRendering, FileCollision }
+public enum ResourceWarningKind
+{
+    MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles,
+    MapRendering, FileCollision, MapEntityTargets, MapMaterials,
+}
 
 public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, string? Symbol = null, string? Provider = null)
 {
@@ -29,6 +33,10 @@ public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, stri
         (ResourceWarningKind.MapRendering, true) => $"During {Path}, the engine reported too many vertex format changes. Parts of the scene may be missing. Retest with only this campaign enabled.",
         (ResourceWarningKind.FileCollision, false) => $"游戏报告了同名资源冲突。可在冲突页核对 {Path} 的各个来源，单独启用后对照效果。",
         (ResourceWarningKind.FileCollision, true) => $"The game reported a collision for {Path}. Check its providers in Conflicts and compare them separately.",
+        (ResourceWarningKind.MapEntityTargets, false) => $"加载 {Path} 时，游戏未找到模板引用的 {Symbol} 个实体目标。若关卡事件异常，请单独启用此战役复测，并向作者提供关卡名和触发步骤。",
+        (ResourceWarningKind.MapEntityTargets, true) => $"During {Path}, the game could not find {Symbol} distinct entity targets referenced by templates. If an event fails, retest with only this campaign and report the map and steps to the author.",
+        (ResourceWarningKind.MapMaterials, false) => $"游戏报告 {Path} 的 {Symbol} 个地图材质参数类型不符。请对照该关的实际画面，记录异常位置。",
+        (ResourceWarningKind.MapMaterials, true) => $"The engine reported a texture type mismatch for {Symbol} distinct map materials on {Path}. Check the scene and note any visible artifacts.",
         _ => Path,
     };
 }
@@ -45,7 +53,6 @@ internal sealed class LoggedResourceChecks
     private readonly Dictionary<string, string> _materials = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _symbols = new(StringComparer.Ordinal);
     private readonly HashSet<string> _missingParticles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _renderMaps = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> CollisionPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(ModGroup Group, string Entry, string Symbol)> _references = [];
     private long _modelBytes = 32 * 1024 * 1024;
@@ -61,9 +68,6 @@ internal sealed class LoggedResourceChecks
                 resourcePath.Match(line) is { Success: true } missingPath &&
                 missingPath.Value.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase))
                 _missingParticles.Add(missingPath.Value.Replace('\\', '/'));
-            if (line.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase) &&
-                resourcePath.Match(line) is { Success: true } map && map.Value.EndsWith(".bsp", StringComparison.OrdinalIgnoreCase))
-                _renderMaps.Add(map.Value);
             if (line.Contains("KeyValues Error", StringComparison.OrdinalIgnoreCase))
                 foreach (Match match in resourcePath.Matches(line))
                     _keyValues.Add(match.Groups[1].Value.Replace('\\', '/'));
@@ -87,7 +91,6 @@ internal sealed class LoggedResourceChecks
             !path.Contains(':') && !path.Any(char.IsControl) && !ConflictGrouping.IsBenignPath(path) ? path : null;
     }
     public bool HasMissingParticles => _missingParticles.Count > 0;
-    public bool HasRenderWarning(string path) => _renderMaps.Contains(path);
     public bool NeedsTextCheck(string path) => _keyValues.Contains(path) || _materials.ContainsKey(path)
         || path == ParticleManifest && HasMissingParticles;
 

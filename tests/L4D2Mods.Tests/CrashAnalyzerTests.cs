@@ -174,6 +174,84 @@ public sealed class CrashAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void Runtime352_template_errors_during_a_level_change_belong_only_to_the_loaded_destination()
+    {
+        var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]>
+        {
+            ["maps/city.bsp"] = [1],
+            ["maps/roof.bsp"] = [2],
+            ["materials/station.vmt"] = "Shader {\n\"$basetexture\" \"path\""u8.ToArray(),
+        });
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(log, """
+            ---- Host_NewGame ----
+            KeyValues Error: got EOF instead of keyname in file materials/station.vmt
+            Host_NewGame on map city
+            Map: city
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/city/grey_200_20)
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/city/grey_200_20)
+            Requesting texture value from var "$bumpmap" which is not a texture value (material: maps/roof/other)
+            ---- Host_Changelevel ----
+            Couldn't find any entities named pos_a, which point_template escape is specifying.
+            Couldn't find any entities named pos_a, which point_template escape is specifying.
+            Couldn't find any entities named pos_b, which point_template escape is specifying.
+            Precache called on a point_template that has no templates: escape
+            Map: roof
+            """);
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.False(report.IsAbnormalExit);
+        var findings = Assert.Single(report.SuspectMods).ResourceWarnings;
+        Assert.Equal(3, findings.Count);
+        Assert.Contains(findings, w => w.Kind == ResourceWarningKind.MissingBrace);
+        Assert.Contains(findings, w => w.Path == "maps/roof.bsp" && w.Symbol == "2" &&
+            w.Explain(false).Contains("实体", StringComparison.Ordinal) && w.Explain(true).Contains("template", StringComparison.Ordinal));
+        Assert.Contains(findings, w => w.Path == "maps/city.bsp" && w.Symbol == "1" &&
+            w.Explain(false).Contains("材质", StringComparison.Ordinal) && w.Explain(true).Contains("material", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Runtime352_unconfirmed_template_names_stock_maps_and_markers_across_log_gaps_do_not_implicate_campaigns()
+    {
+        var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]> { ["maps/city.bsp"] = [1] });
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(log, "");
+        var checkpoint = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
+        const string warning = "Couldn't find any entities named lamp, which point_template exit is specifying.\n";
+        File.AppendAllText(log, "Host_NewGame on map stock\n" + warning +
+            "---- Host_Changelevel ----\n" + warning + "---- Host_NewGame ----\nMap: city\nPlayer : " + warning +
+            new string('x', 480 * 1024) + "\n" + warning + "Too many vertex format changes in frame, whole world not rendered\n" +
+            "---- Host_Changelevel ----\n" + warning);
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30), consoleCheckpoint: checkpoint);
+        Assert.False(report.IsAbnormalExit);
+        Assert.Empty(report.SuspectMods);
+    }
+
+    [Fact]
+    public void Runtime352_generic_map_warnings_do_not_claim_a_specific_model_crash_or_prescribe_a_shader_patch()
+    {
+        var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        VpkPatchWriter.WriteVpk1(vpk, new Dictionary<string, byte[]> { ["maps/arena.bsp"] = [1] });
+        File.WriteAllText(Path.Combine(_installation.GameDataRoot, "console.log"),
+            "Host_NewGame on map arena\nToo many vertex format changes in frame, whole world not rendered\n");
+        var analyzer = new CrashAnalyzer(_root);
+        var abnormal = analyzer.Analyze(_installation, -1, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.True(abnormal.IsAbnormalExit);
+        Assert.DoesNotContain("studiorender", abnormal.PrimaryCauseTitle, StringComparison.OrdinalIgnoreCase);
+        var stale = abnormal with { PrimaryCauseTitle = "3D 模型渲染异常 (studiorender.dll)" };
+        Assert.Equal(abnormal.PrimaryCauseTitle, CrashAnalyzer.ConsistentDiagnosis(stale).PrimaryCauseTitle);
+        var normal = analyzer.Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        Assert.False(normal.IsAbnormalExit);
+        Assert.DoesNotContain("着色器修复", normal.SuggestedAction, StringComparison.Ordinal);
+        var model = CrashAnalyzer.DiagnoseRootCause(-1, 200, 400, "studiorender.dll", null, [], [], null);
+        Assert.Contains("studiorender", model.Title, StringComparison.OrdinalIgnoreCase);
+        var asset = CrashAnalyzer.DiagnoseRootCause(-1, 200, 400, null, null, ["Vertex File 'models/a.mdl' checksum bad inline!"], [], null);
+        Assert.Equal("模型文件数据异常", asset.Title);
+    }
+
+    [Fact]
     public void Runtime352_recognizes_legacy_GBK_brace_and_does_not_mix_previous_sessions()
     {
         var bytes = "Shader {\r\n$flag 1\r\n"u8.ToArray().Concat(new byte[] { 0xa3, 0xfd }).ToArray();
