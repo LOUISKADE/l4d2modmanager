@@ -11,7 +11,9 @@ public sealed partial class MainViewModel
     private bool _listReviewNeedsRefresh;
     private bool _listReviewDismissed;
 
-    public bool HasWorkshopListNotice => !_listReviewDismissed && _listReview.MissingCount > 0;
+    public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 || _listReview.SwitchedOnCount > 0);
+    public string ReviewListButtonText => _listReview.SwitchedOnCount > 0
+        ? Loc.Pick("核对启用项", "Review enabled items") : Loc.Pick("核对缺项", "Review missing entries");
     public bool CanReviewWorkshopRepair => _listReview.Repair is not null && !_listReviewNeedsRefresh &&
         !IsGameRunning && !IsLaunchPending && !IsReadOnlyMode && !HasPendingChanges;
     public string WorkshopListNotice
@@ -19,9 +21,19 @@ public sealed partial class MainViewModel
         get
         {
             var missing = _listReview.MissingCount;
+            if (_listReview.SwitchedOnCount is > 0 and var changed)
+            {
+                var message = Loc.Pick($"有 {changed} 个原本停用的 MOD 变成了启用。", $"{changed} previously disabled mods are now enabled. ");
+                if (IsGameRunning || IsLaunchPending)
+                    return message + Loc.Pick("请先核对附加内容，正常退出后再处理。", "Check Add-ons before playing and review after exiting.");
+                return message + (_listReviewNeedsRefresh || _listReview.Repair is null
+                    ? Loc.Pick("请刷新后核对开关。", "Refresh to review changes.")
+                    : HasPendingChanges ? Loc.Pick("请先处理草稿，再核对开关。", "Review your draft first.")
+                    : Loc.Pick("请在下次进关前核对。", "Check the list before playing again."));
+            }
             if (IsGameRunning || IsLaunchPending)
-                return Loc.Pick($"游戏可能还在挂载工坊内容。清单未列出 {missing} 个本地工坊包，退出游戏后再刷新。",
-                    $"{missing} Workshop files are unlisted. The game may still be mounting them. Refresh after exit.");
+                return Loc.Pick($"工坊清单还缺 {missing} 项。请等待附加内容全部加载，再按「完成」或进关，避免已停用项重新启用。",
+                    $"{missing} Workshop entries are missing. Wait for Add-ons to finish loading before selecting Done or starting a map. Disabled items could turn back on.");
             var intro = Loc.Pick($"清单未列出 {missing} 个工坊包，不能据此判定已停用。", $"{missing} Workshop files are unlisted. They may still be active. ");
             if (_listReviewNeedsRefresh)
                 return intro + Loc.Pick("请先刷新，核对退出后的清单。", "Refresh to check the list saved on exit.");
@@ -37,6 +49,7 @@ public sealed partial class MainViewModel
     private void NotifyWorkshopListReview()
     {
         OnPropertyChanged(nameof(HasWorkshopListNotice));
+        OnPropertyChanged(nameof(ReviewListButtonText));
         OnPropertyChanged(nameof(CanReviewWorkshopRepair));
         OnPropertyChanged(nameof(WorkshopListNotice));
     }
@@ -84,19 +97,26 @@ public sealed partial class MainViewModel
         var on = edit.Changes.Count(x => x.To);
         var off = edit.Changes.Count - on;
         var time = preview.CapturedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        var keys = string.Join(", ", edit.Changes.Take(5).Select(x => System.IO.Path.GetFileNameWithoutExtension(x.Key.Replace('\\', '/'))))
-            + (edit.Changes.Count > 5 ? " …" : "");
+        var drift = preview.SwitchedOnCount > 0;
+        var keys = string.Join("\n", edit.Changes.Select(x => $"{(x.To ? "1" : "0")}   {x.Key}"));
         var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
-            Title = Loc.Pick("核对工坊清单缺项", "Review missing Workshop entries"),
-            Message = Loc.Pick(
-                $"参照本库 {time} 的完整记录，按原顺序补回 {edit.Changes.Count} 项。启用 {on} 项，无法加载的 {off} 项写为停用。现有条目的开关和相对顺序保持不变。\n\n工坊编号 {keys}\n\n将先备份 addonlist.txt，可撤销。不会更改工坊订阅或 VPK 文件。",
-                $"Use this library’s complete list from {time} to add {edit.Changes.Count} missing entries in order. Enable {on} and mark {off} unreadable entries off. Existing choices and relative order stay intact.\n\nWorkshop IDs {keys}\n\nA backup supports Undo. Subscriptions and VPK files stay unchanged."),
-            PrimaryButtonText = Loc.Pick("备份并补齐", "Back up and restore"),
+            Title = drift ? Loc.Pick("核对重新启用的 MOD", "Review re-enabled mods")
+                          : Loc.Pick("核对工坊清单缺项", "Review missing Workshop entries"),
+            Message = drift ? Loc.Pick(
+                $"本库 {time} 的清单中，以下 {off} 项原为停用。提前离开正在加载的附加内容页可能触发这种变化。可备份后只停用列出的项目，保留当前顺序和其他开关。若这是你自己的选择，可保留现状并更新本机对照记录。",
+                $"{off} items were off in this library at {time}. Leaving Add-ons while it is loading can cause this. Back up and disable only the listed items, preserving order and other choices. If intentional, keep the current list as your new reference.")
+                : Loc.Pick(
+                    $"参照本库 {time} 的完整记录，按原顺序补回 {edit.Changes.Count} 项。启用 {on} 项，无法加载的 {off} 项写为停用。现有条目的开关和相对顺序保持不变。\n\n将先备份 addonlist.txt，可撤销。不会更改工坊订阅或 VPK 文件。",
+                    $"Use this library’s complete list from {time} to add {edit.Changes.Count} missing entries in order. Enable {on} and mark {off} unreadable entries off. Existing choices and relative order stay intact.\n\nA backup supports Undo. Subscriptions and VPK files stay unchanged."),
+            DetailText = Loc.Pick("拟写入值（1 启用，0 停用）\n", "Proposed values (1 on, 0 off)\n") + keys,
+            PrimaryButtonText = drift ? Loc.Pick("备份并停用", "Back up and disable") : Loc.Pick("备份并补齐", "Back up and restore"),
+            SecondaryButtonText = drift ? Loc.Pick("保留现状", "Keep current list") : null,
             CancelButtonText = Loc.Pick("取消", "Cancel"),
             DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending,
         });
-        if (choice != ConfirmResult.Primary || !CanReviewWorkshopRepair || IsBusy || !ReferenceEquals(game, _installation)
+        if (choice != ConfirmResult.Primary && !(drift && choice == ConfirmResult.Secondary)) return;
+        if (!CanReviewWorkshopRepair || IsBusy || !ReferenceEquals(game, _installation)
             || !ReferenceEquals(preview, _listReview)) return;
         var guard = _targetGuard.ValidateGameMutation("补齐工坊清单", requireBaselineMatch: true);
         if (!guard.Allowed || guard.Installation is null)
@@ -108,6 +128,24 @@ public sealed partial class MainViewModel
         var lease = BeginBusy("workshop-list", Loc.Pick("正在复查清单与本地工坊文件…", "Checking Workshop files and list…"));
         try
         {
+            if (choice == ConfirmResult.Secondary)
+            {
+                var accepted = await Task.Run(() =>
+                {
+                    var current = new AddonListReader().Read(game.AddonListPath);
+                    if (current.Sha256 != edit.BaselineSha256) return false;
+                    var review = new WorkshopListContinuity(_workDirectory).Inspect(game, current, mods,
+                        rememberComplete: true, acknowledgedDigest: current.Sha256);
+                    return !review.HistoryUnavailable && new AddonListReader().Read(current.Path).Sha256 == current.Sha256;
+                });
+                if (accepted)
+                {
+                    SetWorkshopListReview(new(0), needsRefresh: false);
+                    ShowLocalizedToast("已将当前清单作为对照，游戏文件未改动。", "Reference updated. Game files unchanged.", "info");
+                }
+                else ShowLocalizedToast("对照记录未更新，请刷新重试。", "Could not update the reference. Refresh and retry.", "warning");
+                return;
+            }
             var result = await Task.Run(() =>
             {
                 var current = new AddonListReader().Read(game.AddonListPath);
@@ -129,10 +167,12 @@ public sealed partial class MainViewModel
             _targetGuard.RecordLastJournal(game);
             LastJournalPath = result.JournalPath;
             ActiveProfileId = null;
-            Activity.Record(ActivityKind.Apply, Loc.Pick($"补齐 {edit.Changes.Count} 个工坊清单条目", $"Restored {edit.Changes.Count} Workshop entries"));
+            Activity.Record(ActivityKind.Apply, drift
+                ? Loc.Pick($"恢复停用 {off} 项", $"Restored {off} disabled entries")
+                : Loc.Pick($"补齐 {edit.Changes.Count} 个工坊清单条目", $"Restored {edit.Changes.Count} Workshop entries"));
             EndBusy(ref lease);
-            await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false);
-            ShowLocalizedToast("工坊清单已补齐，可撤销上次写入。", "Workshop entries restored. Undo is available.", "success");
+            await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false, acknowledgedListDigest: result.AfterSha256);
+            ShowLocalizedToast("清单已更新，可撤销上次写入。", "List updated. Undo is available.", "success");
         }
         catch (Exception ex) { ShowOperationError("清单核对失败", "Workshop list check failed.", ex.Message); }
         finally { EndBusy(ref lease); }

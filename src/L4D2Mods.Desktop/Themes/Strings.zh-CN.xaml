@@ -358,7 +358,6 @@
     <sys:String x:Key="Str.Action.Paste">或者粘贴短分享码 (L4D2M1:...) / Steam 创意工坊合集链接</sys:String>
     <sys:String x:Key="Str.Action.Partial">仅部分配置文件包含标记块。打开开关将先备份再补齐，也可直接拔除还原。</sys:String>
     <sys:String x:Key="Str.Action.Refresh">立即刷新</sys:String>
-    <sys:String x:Key="Str.Action.ReviewMissingWorkshop">核对缺项</sys:String>
     <sys:String x:Key="Str.Action.Download">立即预下载并就绪</sys:String>
     <sys:String x:Key="Str.Action.NoMatch">没有匹配的页面、操作或 MOD</sys:String>
     <sys:String x:Key="Str.Action.Search">输入 MOD 名称、工坊 ID、页面或操作…</sys:String>

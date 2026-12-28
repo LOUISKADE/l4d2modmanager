@@ -117,6 +117,44 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Live_samples_count_missing_and_reactivated_rows_without_writing_or_blocking_the_game()
+    {
+        var before = List(Full);
+        var live = List("\"local.vpk\" \"1\"\n\"workshop\\22.vpk\" \"1\"");
+        using var held = new FileStream(live.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        var sample = WorkshopListContinuity.SampleRunning(before);
+        Assert.Equal(2, sample?.MissingCount);
+        Assert.Equal(1, sample?.SwitchedOnCount);
+        Assert.Null(sample?.Repair);
+        Assert.Equal(live.RawBytes.LongLength, held.Length);
+        var after = new byte[live.RawBytes.Length];
+        held.ReadExactly(after);
+        Assert.Equal(live.RawBytes, after);
+    }
+
+    [Fact]
+    public void Equal_counts_do_not_hide_reactivation_and_only_unexpected_on_rows_are_proposed_for_disabling()
+    {
+        Observe(Full);
+        const string changed = "\"workshop\\23.vpk\" \"0\"\n\"workshop\\22.vpk\" \"1\" // my notes\n\"local.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"";
+        var now = List(changed);
+        var review = _history.Inspect(_game, now, _mods, true);
+        Assert.Equal(0, review.MissingCount);
+        Assert.Equal(1, review.SwitchedOnCount);
+        Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
+        var edit = Assert.IsType<AddonEditResult>(review.Repair);
+        Assert.False(Assert.Single(edit.Changes).To);
+        Assert.Contains("\"workshop\\22.vpk\" \"0\" // my notes", edit.Text);
+        Assert.Contains("\"workshop\\23.vpk\" \"0\"", edit.Text);
+        Assert.Equal(now.Entries.Select(e => e.NormalizedKey), AddonListReader.Parse(now.Path, edit.Bytes).Entries.Select(e => e.NormalizedKey));
+        Assert.NotNull(Observe(changed).Repair);
+        Assert.NotNull(_history.Inspect(_game, now, _mods, true, "wrong-hash").Repair);
+        Assert.Null(_history.Inspect(_game, now, _mods, true, now.Sha256).Repair);
+        Assert.Null(Observe(changed).Repair);
+        Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
+    }
+
+    [Fact]
     public void Damaged_history_never_writes_a_game_file()
     {
         Observe(Full);

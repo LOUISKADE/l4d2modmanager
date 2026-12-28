@@ -98,6 +98,41 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Workshop352_equal_counts_require_a_choice_and_accepting_does_not_touch_the_game()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog { Respond = () => Task.FromResult(ConfirmResult.Secondary) };
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var enabled = File.ReadAllText(path);
+            try
+            {
+                File.WriteAllText(path, enabled.Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, enabled);
+                await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
+                Assert.True(vm.HasWorkshopListNotice);
+                Assert.False(vm.CanReviewWorkshopRepair);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                Assert.Contains("2", vm.WorkshopListNotice);
+                var stamp = File.GetLastWriteTimeUtc(path);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialog.Count);
+                Assert.Equal(enabled, File.ReadAllText(path));
+                Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+                Assert.False(vm.HasWorkshopListNotice);
+                Assert.False(vm.CanUndoLastApply);
+                await vm.RefreshAllAsync();
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void Workshop352_confirmed_repair_and_undo_match_the_reviewed_bytes()
     {
         RunOnStaAndWait(async () =>

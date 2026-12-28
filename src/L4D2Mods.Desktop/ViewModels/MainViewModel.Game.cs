@@ -2,6 +2,7 @@ using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Diagnostics;
 using L4D2Mods.Infrastructure.Environment;
 
@@ -287,6 +288,8 @@ public sealed partial class MainViewModel
     {
         Process? trackedProc = null;
         L4D2Mods.Core.Environment.GameInstallation? trackedGame = null;
+        AddonListDocument? launchList = null;
+        (long Size, DateTime Modified)? lastListStamp = null;
         CrashAnalyzer.ConsoleCheckpoint? consoleCheckpoint = null;
         DateTimeOffset sessionStart = DateTimeOffset.UtcNow;
         double peakWsMb = 0;
@@ -355,6 +358,8 @@ public sealed partial class MainViewModel
                     {
                         trackedProc = foundProc;
                         trackedGame = _installation;
+                        launchList = _baselineDocument;
+                        lastListStamp = null;
                         if (_preLaunchConsole is { } before && IsLaunchPending)
                             consoleCheckpoint = before;
                         _preLaunchConsole = null;
@@ -378,6 +383,7 @@ public sealed partial class MainViewModel
                 else
                 {
                     var procRef = trackedProc;
+                    WorkshopListReview? liveReview = null;
                     var sample = await Task.Run(() =>
                     {
                         if (GameProcessDetector.IsTrackedProcessAlive(procRef, out var code))
@@ -391,6 +397,19 @@ public sealed partial class MainViewModel
                             }
                             catch { }
 
+                            if (launchList is not null)
+                            {
+                                try
+                                {
+                                    var info = new System.IO.FileInfo(launchList.Path);
+                                    if (info.Exists && lastListStamp != (info.Length, info.LastWriteTimeUtc))
+                                    {
+                                        liveReview = WorkshopListContinuity.SampleRunning(launchList);
+                                        if (liveReview is not null) lastListStamp = (info.Length, info.LastWriteTimeUtc);
+                                    }
+                                }
+                                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+                            }
                             return (Exited: false, ExitCode: (int?)null, WsMb: wsMb, VirtMb: virtMb);
                         }
 
@@ -403,6 +422,9 @@ public sealed partial class MainViewModel
                         if (sample.VirtMb > peakVirtMb) peakVirtMb = sample.VirtMb;
 
                         IsGameRunning = true;
+                        if (liveReview is not null && ReferenceEquals(launchList, _baselineDocument)
+                            && ReferenceEquals(trackedGame, _installation) && !IsBusy)
+                            SetWorkshopListReview(liveReview, needsRefresh: true);
                         GameRunStatusText = sample.VirtMb >= 2600
                             ? Loc.Format("Status.GameRunningHighMem", sample.WsMb / 1024.0)
                             : Loc.Format("Status.GameRunningMem", sample.WsMb / 1024.0);

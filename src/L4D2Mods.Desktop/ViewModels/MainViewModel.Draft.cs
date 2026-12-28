@@ -544,7 +544,8 @@ public sealed partial class MainViewModel
                     else DraftDiscarded?.Invoke();
                 }
                 EndBusy(ref lease);
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true,
+                    acknowledgedListDigest: written && _listReview.SwitchedOnCount == 0 ? result.AfterSha256 : null);
                 if (!saved.Succeeded)
                     ShowOperationError("已核对游戏配置，但更新工作区失败", "Checked game settings but could not save the workspace.", saved.ErrorMessage, "warning");
                 else if (remaining.Count > 0)
@@ -603,7 +604,7 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Revert, Loc.Pick("撤销上次配置写入", "Restored the previous configuration"));
                 ShowLocalizedToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "Restored the previous addonlist.txt snapshot byte for byte.", "success");
                 EndBusy(ref lease);
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256);
                 return;
             }
 

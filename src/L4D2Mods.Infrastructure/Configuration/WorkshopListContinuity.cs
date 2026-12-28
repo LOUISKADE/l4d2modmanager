@@ -4,6 +4,7 @@ using System.Text.Json;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Indexing;
 using L4D2Mods.Core.Mods;
+using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Profiles;
 
 namespace L4D2Mods.Infrastructure.Configuration;
@@ -12,12 +13,13 @@ public sealed record WorkshopListReview(
     int MissingCount,
     AddonEditResult? Repair = null,
     DateTimeOffset? CapturedAt = null,
-    bool HistoryUnavailable = false);
+    bool HistoryUnavailable = false,
+    int SwitchedOnCount = 0);
 
 /// <summary>
 /// L4D2 may temporarily write only local entries and disabled Workshop items.
 /// This stores one complete list per installation in application data only.
-/// Never copy the old file back. Only derive a reviewed, additive edit on the current document.
+/// Never copy the old file back. Derive a reviewed edit on the current document.
 /// </summary>
 public sealed class WorkshopListContinuity(string workDirectory)
 {
@@ -25,8 +27,37 @@ public sealed class WorkshopListContinuity(string workDirectory)
     private const int MaxDocumentBytes = 2 * 1024 * 1024;
     private static readonly WorkshopListReview Empty = new(0);
 
+    // A live sample never authorizes a write. Open with delete and write sharing so
+    // observing the game's own rewrite cannot prevent it from finishing.
+    public static WorkshopListReview? SampleRunning(AddonListDocument baseline)
+    {
+        if (!baseline.Exists || baseline.Problem is not null) return null;
+        try
+        {
+            using var stream = new FileStream(baseline.Path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            var size = stream.Length;
+            if (size <= 0 || size > MaxDocumentBytes) return null;
+            var bytes = new byte[(int)size];
+            stream.ReadExactly(bytes);
+            if (stream.Length != size) return null;
+            var live = AddonListReader.Parse(baseline.Path, bytes);
+            if (live.Problem is not null) return null;
+            var missing = 0;
+            var changed = 0;
+            foreach (var before in baseline.Entries)
+            {
+                var after = live.Find(before.Key);
+                if (!before.Enabled && after?.Enabled == true) changed++;
+                if (after is null && before.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal)) missing++;
+            }
+            return new(missing, SwitchedOnCount: changed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public WorkshopListReview Inspect(GameInstallation game, AddonListDocument current,
-        IReadOnlyList<CachedMod> mods, bool rememberComplete)
+        IReadOnlyList<CachedMod> mods, bool rememberComplete, string? acknowledgedDigest = null)
     {
         if (!current.Exists || current.Problem is not null ||
             !string.Equals(current.Path, game.AddonListPath, StringComparison.OrdinalIgnoreCase))
@@ -40,10 +71,12 @@ public sealed class WorkshopListContinuity(string workDirectory)
             if (!workshop.TryAdd(key, mod)) return Empty;
         }
 
-        if (workshop.Count == 0) return Empty;
+        if (workshop.Count == 0 && !mods.Any(m =>
+                string.Equals(m.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase)))
+            return Empty;
         var missing = workshop.Where(p => current.Find(p.Key) is null).ToArray();
         var warning = new WorkshopListReview(missing.Length);
-        if (current.RawBytes.Length > MaxDocumentBytes || missing.Length == 0 && !rememberComplete)
+        if (current.RawBytes.Length > MaxDocumentBytes)
             return warning;
 
         try
@@ -51,14 +84,18 @@ public sealed class WorkshopListContinuity(string workDirectory)
             var root = WorkspaceStateStore.NormalizeInstallRoot(game.InstallRoot);
             var directory = Path.Combine(workDirectory, "workshop-lists");
             var file = Path.Combine(directory, Hash(root) + ".json");
-            var inventory = Hash(JsonSerializer.Serialize(workshop.OrderBy(p => p.Key, StringComparer.Ordinal)
-                .Select(p => new { p.Key, p.Value.StatFingerprint, p.Value.DirectoryDigest, p.Value.Problem })));
+            var inventory = Hash(JsonSerializer.Serialize(mods.OrderBy(m => m.StableKey, StringComparer.Ordinal)
+                .Select(m => new { m.StableKey, m.StatFingerprint, m.DirectoryDigest, m.Problem })));
             Checkpoint? old;
             try { old = Load(file, root, inventory); }
             catch (JsonException) when (missing.Length == 0) { old = null; }
             if (missing.Length == 0)
             {
-                if (old?.Digest != current.Sha256 && new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
+                if (old is not null && old.Digest != current.Sha256 && current.Sha256 != acknowledgedDigest &&
+                    ReviewReactivated(game, current, mods, old) is { } changed)
+                    return changed;
+                if (rememberComplete && old?.Digest != current.Sha256 &&
+                    new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
                 {
                     Directory.CreateDirectory(directory);
                     Save(file, new Checkpoint(root, inventory, DateTimeOffset.UtcNow, current.RawBytes, current.Sha256));
@@ -100,6 +137,44 @@ public sealed class WorkshopListContinuity(string workDirectory)
         {
             return warning with { HistoryUnavailable = true };
         }
+    }
+
+    // In a real partial Workshop refresh the game restored all rows, but changed 70
+    // disabled records to enabled. Never count rows alone or overwrite that checkpoint.
+    private static WorkshopListReview? ReviewReactivated(GameInstallation game, AddonListDocument current,
+        IReadOnlyList<CachedMod> mods, Checkpoint old)
+    {
+        var previous = AddonListReader.Parse(current.Path, old.Bytes);
+        if (previous.Problem is not null) return null;
+        var switched = current.Entries.Where(e => e.Enabled && previous.Find(e.Key)?.Enabled == false).ToArray();
+        if (switched.Length == 0 || !switched.Any(e => e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) ||
+                e.NormalizedKey == ConflictOverrideService.PatchFileName))
+            return null;
+
+        var indexed = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
+        foreach (var mod in mods)
+            if (!string.IsNullOrWhiteSpace(mod.AddonListKey) && !indexed.TryAdd(AddonListDocument.Normalize(mod.AddonListKey), mod))
+                return null;
+        var warning = new WorkshopListReview(0, CapturedAt: old.At, SwitchedOnCount: switched.Length);
+        foreach (var row in switched)
+        {
+            if (!indexed.TryGetValue(row.NormalizedKey, out var mod)) return warning;
+            if (mod.Source == ModSource.Workshop)
+            {
+                if (!IsCurrentWorkshopFile(game, row.NormalizedKey, mod)) return warning;
+            }
+            else if (Path.GetFileName(row.NormalizedKey) != row.NormalizedKey ||
+                !row.NormalizedKey.EndsWith(".vpk", StringComparison.Ordinal) ||
+                !File.Exists(Path.Combine(game.AddonsRoot, row.NormalizedKey))) return warning;
+        }
+        var desired = switched.ToDictionary(e => e.Key, _ => false, StringComparer.OrdinalIgnoreCase);
+        var edit = new AddonListEditor().Compute(current, desired);
+        if (!edit.Changed || edit.Warnings.Count > 0 || edit.Changes.Count != switched.Length) return warning;
+        var result = AddonListReader.Parse(current.Path, edit.Bytes);
+        if (result.Problem is not null || !current.Entries.Select(e => e.NormalizedKey)
+            .SequenceEqual(result.Entries.Select(e => e.NormalizedKey)) ||
+            current.Entries.Any(e => result.Find(e.Key)?.Enabled != (e.Enabled && !desired.ContainsKey(e.Key)))) return warning;
+        return warning with { Repair = edit };
     }
 
     private static bool IsCurrentWorkshopFile(GameInstallation game, string key, CachedMod mod)

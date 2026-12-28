@@ -34,7 +34,7 @@
                 </Button>
                 <Button DockPanel.Dock="Right" Content="{DynamicResource Str.Action.Refresh}" Command="{Binding RefreshAllCommand}"
                         Style="{StaticResource Style.Button}" IsEnabled="{Binding IsNotBusy}" Margin="6,0,0,0" />
-                <Button DockPanel.Dock="Right" Content="{DynamicResource Str.Action.ReviewMissingWorkshop}"
+                <Button DockPanel.Dock="Right" Content="{Binding ReviewListButtonText}"
                         Command="{Binding ReviewWorkshopRepairCommand}" IsEnabled="{Binding IsNotBusy}"
                         Visibility="{Binding CanReviewWorkshopRepair, Converter={StaticResource BoolToVis}}"
                         Style="{StaticResource Style.Button}" Margin="6,0,0,0" />

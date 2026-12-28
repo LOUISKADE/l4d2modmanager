@@ -324,7 +324,7 @@ public sealed partial class MainViewModel : ObservableObject
         LoadAndIndexInternalAsync(manualPath, skipPreFlush: false);
 
     private async Task<bool> LoadAndIndexInternalAsync(string? manualPath, bool skipPreFlush, bool triggerBackgroundWorkshopSync = true,
-        bool verifyDigests = false, CancellationToken cancellationToken = default)
+        bool verifyDigests = false, CancellationToken cancellationToken = default, string? acknowledgedListDigest = null)
     {
         // 若仅有草稿预检在途，允许切目录或刷新取消旧预检并接管；若已有其他扫描/写入在途则互斥。
         if (_busyCoordinator.HasOtherActiveCategory(DraftConflictPreviewCoordinator.PreviewBusyCategory))
@@ -512,7 +512,8 @@ public sealed partial class MainViewModel : ObservableObject
             var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending;
             var workshopList = await Task.Run(() =>
                 new WorkshopListContinuity(_workDirectory).Inspect(installation, baseline, mods,
-                    rememberList && !GameProcessDetector.IsProcessAlive(GameProbe.GameProcessName, installation.InstallRoot)),
+                    rememberList && !GameProcessDetector.IsProcessAlive(GameProbe.GameProcessName, installation.InstallRoot),
+                    acknowledgedListDigest),
                 cancellationToken);
             _installation = installation;
             _baselineDocument = baseline;
