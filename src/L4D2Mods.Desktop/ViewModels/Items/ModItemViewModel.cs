@@ -78,7 +78,9 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public bool HasWorkshopTitle => !string.IsNullOrWhiteSpace(WorkshopMeta?.Title);
 
-    public string EffectSubtitle => EffectAnalysis is not null
+    public string EffectSubtitle => IsTextOnly
+        ? Loc.Pick("纯文本文件 · 无可挂载的 VPK 资源", "Text only · No mountable VPK assets")
+        : EffectAnalysis is not null
         ? (Loc.IsEnglish && !string.IsNullOrWhiteSpace(EffectAnalysis.EffectSubtitleEn)
             ? EffectAnalysis.EffectSubtitleEn
             : EffectAnalysis.EffectSubtitle)
@@ -126,13 +128,20 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public bool HasProblem => !string.IsNullOrWhiteSpace(Mod.Problem);
 
+    public bool IsTextOnly => ArchiveHeaderSniffer.IsPlainText(Mod.Problem);
+    public string FileIssueLabel => IsTextOnly ? Loc.Pick("纯文本", "Text only") : Loc.Get("Str.Lib.BadgeProblem");
+    public Tone FileIssueTone => IsTextOnly ? Tone.Pending : Tone.Danger;
+
     public bool IsNonVpkArchive => ArchiveHeaderSniffer.TryParseNonVpkProblem(Mod.Problem, out _, out _);
 
     public string NonVpkFormatTag => ArchiveHeaderSniffer.TryParseNonVpkProblem(Mod.Problem, out var tag, out _)
         ? tag
         : string.Empty;
 
-    public string CleanProblemText => ArchiveHeaderSniffer.TryParseNonVpkProblem(Mod.Problem, out _, out var detail)
+    public string CleanProblemText => IsTextOnly
+        ? Loc.Pick($"文件大小 {Mod.TotalBytes} 字节。标为停用只会添加到草稿，原文件和订阅均保留。",
+            $"{Mod.TotalBytes} bytes. Staging this item for disabling keeps the file and any subscription.")
+        : ArchiveHeaderSniffer.TryParseNonVpkProblem(Mod.Problem, out _, out var detail)
         ? detail
         : (Mod.Problem ?? string.Empty);
 
@@ -182,6 +191,12 @@ public sealed partial class ModItemViewModel : ObservableObject
     {
         get
         {
+            if (IsTextOnly)
+                return IsWorkshop
+                    ? Loc.Pick("这个 .vpk 文件实际是纯文本，游戏不能加载它。作者可能另有安装说明，请先查看工坊页。",
+                        "This .vpk contains only text. The game cannot load it. Check the Workshop page for the author’s instructions.")
+                    : Loc.Pick("这个 .vpk 文件实际是纯文本。请核对原始文件及安装说明。",
+                        "This .vpk contains only text. Check the original file and installation instructions.");
             if (Mod.TotalBytes is >= 0 and < 64)
                 return Loc.Pick($"文件只有 {Mod.TotalBytes} 字节，可能是占位内容。先核对来源和下载状态，再决定是否停用。",
                     $"Only {Mod.TotalBytes} bytes. This may be a placeholder. Review the source and download status before disabling it.");
@@ -206,7 +221,7 @@ public sealed partial class ModItemViewModel : ObservableObject
         ? Loc.Pick("白名单", "Whitelisted")
         : Loc.Pick("非 VPK", "Non-VPK");
 
-    public bool CanUnsubscribeDirectly => IsWorkshop && !IsWhitelistedNonVpk;
+    public bool CanUnsubscribeDirectly => IsWorkshop && !IsWhitelistedNonVpk && !IsTextOnly;
 
     public bool IsWorkshop => Mod.Source == ModSource.Workshop;
 
@@ -252,6 +267,7 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public string StatusLabel => IsModified
         ? (DraftEnabled ? Loc.Pick("待启用", "Pending On") : Loc.Pick("待停用", "Pending Off"))
+        : IsTextOnly && DiskEnabled ? Loc.Pick("清单已开", "Listed on")
         : (IsWhitelistedNonVpk
             ? Loc.Pick("白名单分发包", "Whitelisted")
             : (IsUnlisted ? Loc.Pick("未列出", "Unlisted") : (DiskEnabled ? Loc.Pick("已启用", "Enabled") : Loc.Pick("已停用", "Disabled"))));
@@ -261,13 +277,13 @@ public sealed partial class ModItemViewModel : ObservableObject
         ? Tone.Pending
         : (IsWhitelistedNonVpk
             ? Tone.Patched
-            : (HasEffectiveProblem ? Tone.Danger : (DiskEnabled ? Tone.Ok : Tone.Neutral)));
+            : (HasEffectiveProblem ? FileIssueTone : (DiskEnabled ? Tone.Ok : Tone.Neutral)));
 
     public string SourceText => Mod.Source == ModSource.Workshop
         ? Loc.Pick("工坊", "Workshop")
         : (IsLocalStagedProxy ? Loc.Pick("工坊(免热加载代理)", "Workshop (Local Proxy)") : Loc.Pick("本地", "Local"));
 
-    public string ShapeText => Mod.Shape switch
+    public string ShapeText => IsTextOnly ? Loc.Pick("纯文本文件", "Text file") : Mod.Shape switch
     {
         ModPackageShape.SingleFile => Loc.Pick("单文件 VPK", "Single VPK"),
         ModPackageShape.SplitVolume => Loc.Pick($"物理拆卷 ({Mod.Members.Count} 卷)", $"Split Volume ({Mod.Members.Count} parts)"),
@@ -327,6 +343,8 @@ public sealed partial class ModItemViewModel : ObservableObject
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(DirectoryDigestShort));
         OnPropertyChanged(nameof(ProblemGuidance));
+        OnPropertyChanged(nameof(CleanProblemText));
+        OnPropertyChanged(nameof(FileIssueLabel));
         OnPropertyChanged(nameof(EffectSubtitle));
         OnPropertyChanged(nameof(NonVpkWhitelistButtonText));
         OnPropertyChanged(nameof(NonVpkListBadgeText));

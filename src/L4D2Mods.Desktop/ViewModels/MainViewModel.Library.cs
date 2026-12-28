@@ -532,8 +532,10 @@ public sealed partial class MainViewModel
         _modSearchDebouncer.FlushNow();
 
         // 刷新筛选后，刚修改的项目可能不再可见；先基于快照批量应用并仅统计实际改变的项。
+        var targets = FilteredMods.ToList();
+        var skippedText = enabled ? targets.RemoveAll(m => m.IsTextOnly && !m.DraftEnabled) : 0;
         var batch = ModLibraryDraftEngine.ApplyBatchDraft(
-            FilteredMods.ToList(),
+            targets,
             enabled,
             m => m.DraftEnabled,
             (m, value) => m.SetDraftSilent(value),
@@ -547,8 +549,18 @@ public sealed partial class MainViewModel
         var action = enabled ? "启用" : "停用";
         var change = $"已将 {batch.ChangedCount} 项设为{action}";
         var english = $"{(enabled ? "Enabled" : "Disabled")} {batch.ChangedCount} in the draft";
+        if (skippedText > 0)
+        {
+            change += $"，跳过 {skippedText} 个无法加载的纯文本文件";
+            english += $". Skipped {skippedText} text-only files";
+        }
         if (batch.ChangedCount == 0)
         {
+            if (skippedText > 0)
+            {
+                ShowLocalizedToast(change, english, "warning");
+                return;
+            }
             ShowToast(Loc.Pick($"当前筛选中没有需要{action}的项。", "All matching mods already have this setting."), "info");
             return;
         }

@@ -1,5 +1,6 @@
 using L4D2Mods.Core.Indexing;
 using L4D2Mods.Core.Vpk;
+using L4D2Mods.Infrastructure.Vpk;
 
 namespace L4D2Mods.Infrastructure.Diagnostics;
 
@@ -42,7 +43,6 @@ public static class MemoryBudgetAnalyzer
 {
     public const uint OversizedVtfThresholdBytes = 16U * 1024 * 1024;   // 单张 > 16 MB 的未压缩 4K VTF
     public const uint OversizedModelThresholdBytes = 15U * 1024 * 1024; // 单个 > 15 MB 的超高面数模型
-    public const long PlaceholderMaxBytes = 1024L;
 
     public static MemoryBudgetReport Analyze(
         IReadOnlyList<CachedMod> mods,
@@ -64,7 +64,7 @@ public static class MemoryBudgetAnalyzer
                 ? t
                 : mod.DisplayName;
 
-            if (mod.Problem is not null || mod.TotalBytes < PlaceholderMaxBytes)
+            if (mod.Problem is not null || mod.TotalBytes == 0)
             {
                 brokenKeys.Add(mod.StableKey);
                 heavyAssets.Add(new HeavyAssetWarning
@@ -73,7 +73,8 @@ public static class MemoryBudgetAnalyzer
                     DisplayName = displayName,
                     EntryPath = Path.GetFileName(mod.PrimaryPath ?? mod.StableKey),
                     Bytes = mod.TotalBytes,
-                    Kind = mod.TotalBytes < PlaceholderMaxBytes ? "无效占位空包" : "损坏 VPK",
+                    Kind = ArchiveHeaderSniffer.IsPlainText(mod.Problem) ? "纯文本，无法挂载"
+                        : mod.TotalBytes == 0 ? "空文件" : "未能解析为 VPK",
                 });
             }
 
@@ -137,7 +138,7 @@ public static class MemoryBudgetAnalyzer
         else if (totalGb >= 4.0 || texMb >= 1200 || oversizedTextures >= 4 || enabledCount >= 65 || brokenKeys.Count > 0)
         {
             risk = MemoryRiskLevel.Caution;
-            headline = $"负载偏高：{enabledCount} 个启用包 · {totalGb:F2} GB（超大贴图 {oversizedTextures} 张，坏包/占位包 {brokenKeys.Count} 个）";
+            headline = $"负载偏高：{enabledCount} 个启用包 · {totalGb:F2} GB（超大贴图 {oversizedTextures} 张，需核对文件 {brokenKeys.Count} 个）";
             advice = enabledCount >= 65
                 ? "启用 VPK 数量较多会拖慢主菜单与进图挂载，建议启用「VPK 合包加速」并清理无效占位包。"
                 : "整体可运行，若联机换图偶发闪退建议把游戏内「页池内存」调低并清理损坏/占位包。";

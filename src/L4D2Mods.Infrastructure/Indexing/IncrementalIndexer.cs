@@ -12,7 +12,8 @@ public readonly record struct KnownMod(
     string Fingerprint,
     bool? Enabled,
     string? DirectoryDigest,
-    long Epoch);
+    long Epoch,
+    string? Problem = null);
 
 /// <summary>
 /// F05 增量索引的编排：枚举磁盘 → 与库里的指纹比对 → 只解析变化的包 → 一次事务写回。
@@ -132,7 +133,9 @@ public sealed class IncrementalIndexer
             {
                 knownFlags[i] = true;
                 oldRecords[i] = old;
-                statUnchangedFlags[i] = old.Fingerprint == fp;
+                // Migrate the old undifferentiated text/error result once. An unchanged
+                // file must not carry a stale diagnosis across a client upgrade.
+                statUnchangedFlags[i] = old.Fingerprint == fp && old.Problem != Vpk.ArchiveHeaderSniffer.LegacyTextProblem;
             }
 
             if (!statUnchangedFlags[i] || verifyDigests)
@@ -235,13 +238,14 @@ public sealed class IncrementalIndexer
                             // 旧库没有历史摘要可比：这是建立基线，不是发现不一致。
                             digestBaseline++;
 
-                            // 两侧都没有摘要 = 读不出目录的坏包，没有可比的东西，不必反复重写。
-                            if (string.IsNullOrEmpty(actual))
+                            // 两个文件都可能读不出目录，但错误页换成文本时诊断已不同。
+                            if (string.IsNullOrEmpty(actual) && verified?.Problem == old.Problem)
                             {
                                 verified = null;
                             }
                         }
-                        else if (!string.Equals(actual, old.DirectoryDigest, StringComparison.Ordinal))
+                        else if (!string.Equals(actual, old.DirectoryDigest, StringComparison.Ordinal)
+                            || verified?.Problem != old.Problem)
                         {
                             digestMismatched++;
                             diagnostics.Add(

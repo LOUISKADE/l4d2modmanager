@@ -105,15 +105,15 @@ public sealed partial class MainViewModel
             MemoryRiskLevel.Caution when b.BrokenOrPlaceholderCount == 0 => Loc.Pick("建议精简大型贴图和模型，再测试换图。", "Try fewer large textures and models before changing maps."),
             _ => Loc.Pick("此估算基于文件体积和数量，实际内存占用随场景变化。", "This estimate uses file sizes and counts. Actual memory use varies by scene."),
         }) + (b.BrokenOrPlaceholderCount > 0
-            ? Loc.Pick($" 库内发现 {b.BrokenOrPlaceholderCount} 个异常或过小的包，请核对。小文件也可能是有效模组。",
-                $" Review {b.BrokenOrPlaceholderCount} unusual or very small files. Small mods can still be valid.")
+            ? Loc.Pick($" 库内有 {b.BrokenOrPlaceholderCount} 项无法按 VPK 读取，请查看各项原因。",
+                $" {b.BrokenOrPlaceholderCount} library items could not be read as VPKs. Review their details.")
             : string.Empty);
 
     private ModItemViewModel[] BrokenDraftTargets()
     {
         if (LatestMemoryBudget is not { BrokenModKeys.Count: > 0 } budget) return [];
         var keys = budget.BrokenModKeys.ToHashSet(StringComparer.Ordinal);
-        // The budget also flags every package under 1 KiB. Size alone is not a reason to disable a working mod.
+        // Retain the user's explicit exclusions when proposing draft changes.
         return _allMods.Where(m => m.DraftEnabled && m.HasEffectiveProblem && keys.Contains(m.StableKey)).ToArray();
     }
 

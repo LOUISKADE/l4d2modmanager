@@ -671,7 +671,7 @@ public sealed partial class MainViewModel
     private async Task UnsubscribeWorkshopModAsync(ModItemViewModel? mod)
     {
         mod ??= SelectedMod;
-        if (mod is null || !mod.IsWorkshop || string.IsNullOrWhiteSpace(mod.WorkshopId) || IsBusy) return;
+        if (mod is null || !mod.CanUnsubscribeDirectly || string.IsNullOrWhiteSpace(mod.WorkshopId) || IsBusy) return;
 
         var guard = _targetGuard.ValidateGameMutation("云端退订并清理本地 MOD");
         if (!guard.Allowed || guard.Installation is null)
@@ -721,7 +721,7 @@ public sealed partial class MainViewModel
         });
         if (confirm != ConfirmResult.Primary) return;
         var current = _targetGuard.ValidateGameMutation("退订工坊 MOD");
-        if (IsBusy || !current.Allowed || !ReferenceEquals(installation, current.Installation)
+        if (IsBusy || !mod.CanUnsubscribeDirectly || !current.Allowed || !ReferenceEquals(installation, current.Installation)
             || account != _lastDetection?.Account || !_allMods.Contains(mod))
         {
             ShowToast(Loc.Pick("游戏库、账号或运行状态已变化，请重新确认。", "The library or Steam session changed. Review again."), "warning");

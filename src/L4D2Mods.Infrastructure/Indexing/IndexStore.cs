@@ -419,7 +419,7 @@ public sealed class IndexStore : IDisposable
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch
+            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem
             FROM mods WHERE installation_id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", installationId);
@@ -431,7 +431,8 @@ public sealed class IndexStore : IDisposable
                 reader.GetString(1),
                 reader.IsDBNull(2) ? null : reader.GetInt32(2) == 1,
                 reader.IsDBNull(3) ? null : reader.GetString(3),
-                reader.GetInt64(4));
+                reader.GetInt64(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5));
         }
 
         return result;

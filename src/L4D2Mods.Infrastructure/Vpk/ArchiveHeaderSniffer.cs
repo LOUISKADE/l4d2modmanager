@@ -29,6 +29,9 @@ public enum NonVpkContainerKind
 
     /// <summary>HTML 404 错误页、JSON 或纯文本载荷（绝非合法 VPK 或二进制分发分包）。</summary>
     TextOrHtmlErrorPayload = 7,
+
+    /// <summary>完整解码的小型纯文本。仅表示没有可挂载资源，不推断作者意图或网络故障。</summary>
+    PlainText = 8,
 }
 
 public sealed record ArchiveSniffResult
@@ -47,6 +50,12 @@ public sealed record ArchiveSniffResult
 public static class ArchiveHeaderSniffer
 {
     public const string NonVpkPrefix = "[non-vpk:";
+    public const string PlainTextPrefix = "[text-only] ";
+    internal const string LegacyTextProblem = "文件内容为网页（如 404 错误页）或纯文本，并非有效的 VPK 或二进制分包，疑似下载损坏。";
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+    public static bool IsPlainText(string? problem) =>
+        problem?.StartsWith(PlainTextPrefix, StringComparison.Ordinal) == true;
 
     public static ArchiveSniffResult Sniff(string filePath, string? rawVpkError = null)
     {
@@ -66,11 +75,14 @@ public static class ArchiveHeaderSniffer
                 };
             }
 
-            Span<byte> buf = stackalloc byte[512];
+            Span<byte> buf = stackalloc byte[4096];
             int read;
+            bool complete;
             using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                read = fs.Read(buf);
+                var requested = fs.Length <= buf.Length ? buf.Length : 512;
+                read = fs.ReadAtLeast(buf[..requested], requested, throwOnEndOfStream: false);
+                complete = read == info.Length && read == fs.Length;
             }
 
             if (read >= 4 && buf[0] == 0x34 && buf[1] == 0x12 && buf[2] == 0xAA && buf[3] == 0x55)
@@ -157,7 +169,18 @@ public static class ArchiveHeaderSniffer
                     "候选非标准 VPK 容器（仅识别压缩归档头，未解压校验内部完整性；确认来源可信后可加入白名单）。");
             }
 
-            // 显式拒绝 HTML 错误页、XML、JSON 与纯文本载荷（绝不能当作二进制分包候选）
+            // Workshop can deliver a complete text notice under a .vpk name. Do not
+            // infer a failed download from its size, or propagate untrusted text into UI/logs.
+            if (complete && IsPlainDocument(buf[..read]))
+                return new ArchiveSniffResult
+                {
+                    Kind = NonVpkContainerKind.PlainText,
+                    FormatTag = "TEXT-ONLY",
+                    IsNonVpkDistributionCandidate = false,
+                    ProblemText = PlainTextPrefix + "文件内容为纯文本，游戏无法将其作为 VPK 挂载。请核对来源说明。",
+                };
+
+            // Page/error responses and ambiguous text never qualify for the archive whitelist.
             if (LooksLikeTextOrHtmlPayload(buf[..read]))
             {
                 return new ArchiveSniffResult
@@ -165,7 +188,7 @@ public static class ArchiveHeaderSniffer
                     Kind = NonVpkContainerKind.TextOrHtmlErrorPayload,
                     FormatTag = "TEXT",
                     IsNonVpkDistributionCandidate = false,
-                    ProblemText = "文件内容为网页（如 404 错误页）或纯文本，并非有效的 VPK 或二进制分包，疑似下载损坏。",
+                    ProblemText = "内容为网页、错误响应或可读片段，无法作为 VPK 挂载。请核对文件来源和下载状态。",
                 };
             }
 
@@ -246,6 +269,24 @@ public static class ArchiveHeaderSniffer
         {
             return false;
         }
+    }
+
+    private static bool IsPlainDocument(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(Encoding.UTF8.Preamble)) bytes = bytes[Encoding.UTF8.Preamble.Length..];
+        string text;
+        try { text = StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return false; }
+        if (text.Any(c => char.IsControl(c) && c is not ('\t' or '\n' or '\r'))) return false;
+        var clean = text.Trim();
+        if (clean.Length == 0 || clean[0] is '<' or '{' or '[' ||
+            clean.StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("Error ", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("Access Denied", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("Not Found", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("403", StringComparison.Ordinal) || clean.StartsWith("404", StringComparison.Ordinal))
+            return false;
+        return clean.Any(char.IsLetter);
     }
 
     private static bool LooksLikeTextOrHtmlPayload(ReadOnlySpan<byte> sample)

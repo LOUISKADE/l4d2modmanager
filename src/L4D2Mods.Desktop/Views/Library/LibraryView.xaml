@@ -526,9 +526,9 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </WrapPanel.Style>
-                                        <ctrl:Badge Tone="Danger"
+                                        <ctrl:Badge Tone="{Binding FileIssueTone}"
                                                     ShowDot="True"
-                                                    Text="{DynamicResource Str.Lib.BadgeProblem}"
+                                                    Text="{Binding FileIssueLabel}"
                                                     Margin="0,0,6,0"
                                                     Visibility="{Binding ShowDangerProblemBanner, Converter={StaticResource BoolToVis}}" />
                                         <ctrl:Badge Tone="{Binding NonVpkBannerTone}"
