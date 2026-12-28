@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.6「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.1-rc.7「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.6-C8372D?style=flat-square" alt="v3.5.1-rc.6" />
+  <img src="https://img.shields.io/badge/Version-v3.5.1--rc.7-C8372D?style=flat-square" alt="v3.5.1-rc.7" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,11 +21,15 @@
 
 ---
 
-## 3.5.1-rc.6 私有开发候选版
+## 3.5.1-rc.7 私有开发候选版
 
-当前工作分支为 `work/rc6`。版本尚未发布。详见 [RC6 修复与复审](docs/REVIEW-3.5.1-rc.6.md)、[工程接续](STATUS.md) 和 [RC5 记录](docs/REVIEW-3.5.1-rc.5.md)。
+当前工作分支为 `work/rc7`，尚未发布。详见 [RC7 开发与复审](docs/REVIEW-3.5.1-rc.7.md)、[工程接续](STATUS.md) 和 [RC6 修复与复审](docs/REVIEW-3.5.1-rc.6.md)。
 
-本轮优先保护游戏文件与配置。工坊原件不完整时保留代理。未完成的库事务应先恢复，再应用其他启停或撤销。多个导入条目对同一文件提出相反的启停要求时，会同时标为受阻并保留本机状态。生成材质补丁以前请先应用或放弃草稿。旧日志无法证明暂存文件归属时，程序保留文件供人工核对。
+在「插件与诊断 → 软件更新」查看正式版、更新日志和上次检查时间。启动约 8 秒后检查是否到期，运行期间每 4 小时检查，自动检查默认开启，可随时关闭。手动检查不受自动开关限制。同一版本 24 小时内最多自动提醒一次，支持跳过或恢复提醒。只访问公开仓库正式 Release，无须 GitHub 登录，不检查开发分支或预发布。
+
+点击「立即更新」才下载。校验通过后，点击「重启并安装」才替换程序。请先退出游戏，关闭其他实例，处理恢复记录。更新只替换当前目录下的主程序，保留卸载器、用户设置与 MOD；出现启动失败会尝试还原原版。若程序目录不可写、缺少匹配更新包或需要更新安装登记，请使用官方发布页。遇到人工恢复提示，请先保留整个更新目录和备份。
+
+工坊原件不完整时保留代理。未完成的库事务应先恢复，再应用其他启停或撤销。多个导入条目对同一文件提出相反的启停要求时，会同时标为受阻并保留本机状态。生成材质补丁以前请先应用或放弃草稿。旧日志无法证明暂存文件归属时，程序保留文件供人工核对。
 
 工坊缓存合并、合集归属、下载失败回执和旧稿覆盖确认已经加固。冲突搜索无匹配时显示完整报告的待处理数。单独的内存峰值只作风险提示。试用时请使用单独的游戏样本与数据目录。
 
@@ -146,7 +150,7 @@
 ## 安全边界与非官方声明
 
 - **实际操作范围**　管理器通过系统接口检查游戏进程，不向游戏进程注入代码。启停与排序会修改 addonlist.txt，插件可修改 CFG、创建补丁 VPK、硬链接或副本。确认退订后可能删除对应工坊文件。请先备份，不对第三方 MOD、服务器策略或反作弊结果作保证。
-- **网络与隐私**　自动同步默认关闭。主动同步、读取合集、下载、账号操作和开启自动同步会向相应服务发起请求。完整诊断包可能包含日志、路径和 MOD 名称，请先核对。
+- **网络与隐私**　工坊自动同步默认关闭，软件正式版检查默认开启，两者各有独立开关。版本检查通过 HTTPS 匿名读取 GitHub 的公开发布信息，GitHub 能看到来源 IP 和常规请求头。检查不发送 Steam 账号、MOD 清单或本机目录。主动同步、读取合集、下载、账号操作和开启工坊自动同步会向相应服务发起请求。完整诊断包可能包含日志、路径和 MOD 名称，请先核对。
 - **只读扫描保护**：目录发现、增量索引与冲突分析路径对游戏目录严格零写入。
 - **非官方声明**：本项目为独立社区开源工具，与 Valve Corporation 无任何官方隶属、背书或合作关系；*Left 4 Dead 2* 与 *Steam* 商标归 Valve Corporation 所有。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
