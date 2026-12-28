@@ -52,7 +52,7 @@ public sealed class WorkshopListContinuityTests : IDisposable
     private AddonListDocument List(string body, GameInstallation? installation = null)
     {
         var path = (installation ?? _game).AddonListPath;
-        File.WriteAllText(path, "\"AddonList\"\r\n{\r\n" + body.Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n}\r\n", new UTF8Encoding(true));
+        File.WriteAllText(path, "\"AddonList\"\r\n{\r\n" + body.ReplaceLineEndings("\r\n") + "\r\n}\r\n", new UTF8Encoding(true));
         return new AddonListReader().Read(path);
     }
 
@@ -174,8 +174,7 @@ public sealed class WorkshopListContinuityTests : IDisposable
         Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
     }
 
-    [Fact]
-    public void Menu352_missing_local_override_is_recoverable_even_when_every_workshop_row_is_present()
+    private CachedMod[] WithLocalOverride()
     {
         const string patch = "_00_l4d2mods_override.vpk";
         var path = Path.Combine(_game.AddonsRoot, patch);
@@ -187,7 +186,15 @@ public sealed class WorkshopListContinuityTests : IDisposable
             Members = [new CachedMember { RelativeName = patch, Role = "vpk", Bytes = new FileInfo(path).Length,
                 LastWriteUtc = File.GetLastWriteTimeUtc(path) }],
         };
-        var installation = _mods.Append(local).ToArray();
+        return [.. _mods, local];
+    }
+
+    [Fact]
+    public void Menu352_missing_local_override_is_recoverable_even_when_every_workshop_row_is_present()
+    {
+        var installation = WithLocalOverride();
+        var patch = installation[^1].AddonListKey!;
+        var path = installation[^1].PrimaryPath!;
         var initial = List($"\"{patch}\" \"1\"\n{Full}");
         _history.Inspect(_game, initial, installation, true);
         var now = List(Full);
@@ -209,6 +216,56 @@ public sealed class WorkshopListContinuityTests : IDisposable
         var stale = _history.Inspect(_game, List($"\"{patch}\" \"1\"\n{Full}"), installation, false);
         Assert.Equal(1, stale.SwitchedOnCount);
         Assert.Null(stale.Repair);
+    }
+
+    [Fact]
+    public void Scoped352_approved_switches_survive_a_missing_override_without_accepting_its_removal()
+    {
+        var mods = WithLocalOverride();
+        var patch = mods[^1].AddonListKey!;
+        _history.Inspect(_game, List($"\"{patch}\" \"0\"\n{Full}"), mods, true);
+        var written = List(Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var review = _history.Inspect(_game, written, mods, true, written.Sha256,
+            new Dictionary<string, bool> { ["workshop/22.vpk"] = true });
+        Assert.True(review.MissingOverride);
+        var repair = Assert.IsType<AddonEditResult>(review.Repair);
+        var restored = AddonListReader.Parse(written.Path, repair.Bytes);
+        Assert.False(restored.Find(patch)!.Enabled);
+        Assert.True(restored.Find("workshop/22.vpk")!.Enabled);
+        Assert.Equal(repair.NewSha256, _history.Inspect(_game, written, mods, false).Repair?.NewSha256);
+        Assert.Equal(written.RawBytes, File.ReadAllBytes(written.Path));
+    }
+
+    [Fact]
+    public void Scoped352_approved_switch_in_a_partial_list_survives_the_return_of_the_missing_rows()
+    {
+        Observe(Full.Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+        var written = List("\"local.vpk\" \"0\"\n\"workshop\\22.vpk\" \"1\"");
+        var review = _history.Inspect(_game, written, _mods, true, written.Sha256,
+            new Dictionary<string, bool> { ["workshop/22.vpk"] = true });
+        Assert.Equal(2, review.MissingCount);
+        Assert.Null(review.Repair);
+        var complete = List("\"local.vpk\" \"0\"\n\"workshop\\21.vpk\" \"1\"\n\"workshop\\22.vpk\" \"1\"\n\"workshop\\23.vpk\" \"0\"");
+        var restart = new WorkshopListContinuity(Path.Combine(_root, "app"));
+        var after = restart.Inspect(_game, complete, _mods, true);
+        Assert.Equal(1, after.SwitchedOnCount);
+        var repair = Assert.IsType<AddonEditResult>(after.Repair);
+        Assert.Equal("workshop\\21.vpk", Assert.Single(repair.Changes).Key);
+        Assert.Equal(complete.RawBytes, File.ReadAllBytes(complete.Path));
+    }
+
+    [Fact]
+    public void Ambiguous_sources_prevent_repair_without_silently_accepting_an_external_switch()
+    {
+        var local = _mods[0] with { Source = ModSource.Local, StableKey = "local:one", AddonListKey = "one.vpk" };
+        CachedMod[] mods = [.. _mods, local, local with { StableKey = "local:other", AddonListKey = "ONE.VPK" }];
+        _history.Inspect(_game, List(Full), mods, true);
+        var now = List(Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var changed = _history.Inspect(_game, now, mods, true);
+        Assert.Equal(1, changed.SwitchedOnCount);
+        Assert.Null(changed.Repair);
+        Assert.Equal(1, _history.Inspect(_game, now, mods, false).SwitchedOnCount);
+        Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
     }
 
     [Fact]

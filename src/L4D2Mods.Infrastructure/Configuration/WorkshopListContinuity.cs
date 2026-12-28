@@ -103,28 +103,20 @@ public sealed class WorkshopListContinuity(string workDirectory)
             Checkpoint? old;
             try { old = Load(file, root, inventory); }
             catch (JsonException) when (missing.Length == 0) { old = null; }
-            if (missing.Length == 0)
+            var acknowledged = rememberComplete && current.Sha256 == acknowledgedDigest;
+            var acceptedWholeList = acknowledged && acknowledgedSwitches is null;
+            var reference = old;
+            if (old is not null && old.Digest != current.Sha256 && acknowledged && acknowledgedSwitches is not null)
+                reference = WithReviewedSwitches(old, current, acknowledgedSwitches);
+
+            // A merge only confirms the submitted switches. Keep the complete reference
+            // when another writer's changes remain unresolved or the game dropped rows.
+            WorkshopListReview? changes = null;
+            if (missing.Length == 0 && reference is not null && reference.Digest != current.Sha256 && !acceptedWholeList)
+                changes = ReviewExternalChanges(game, current, mods, reference);
+
+            if (missing.Length == 0 && !warning.MissingOverride && changes is null)
             {
-                var acknowledged = rememberComplete && current.Sha256 == acknowledgedDigest;
-                if (old is not null && old.Digest != current.Sha256 &&
-                    (!acknowledged || acknowledgedSwitches is not null))
-                {
-                    // A three-way merge can preserve another writer's decisions. Updating
-                    // the whole reference would silently treat them as user-approved.
-                    var reference = acknowledged && acknowledgedSwitches is not null
-                        ? WithReviewedSwitches(old, current, acknowledgedSwitches) : old;
-                    if (ReviewExternalChanges(game, current, mods, reference) is { } changed)
-                    {
-                        if (reference.Digest != old.Digest &&
-                            new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
-                            Save(file, reference);
-                        return changed;
-                    }
-                }
-                // An unlabelled local patch can be dropped when the player leaves Add-ons.
-                // The 95 Workshop rows may look complete. Do not replace the last reference.
-                if (warning.MissingOverride)
-                    return old is null ? warning : ReviewMissingOverride(game, current, localPatch!, old, warning);
                 if (rememberComplete && old?.Digest != current.Sha256 &&
                     new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
                 {
@@ -134,40 +126,53 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 return Empty;
             }
 
-            // A new subscription, changed user choice, reordered surviving entries, a deleted local
-            // item or an incomplete/foreign checkpoint must not become a one-click restore.
-            if (warning.MissingOverride || old is null || workshop.Keys.Any(k => current.Find(k)?.Enabled == true)) return warning;
-            var previous = AddonListReader.Parse(current.Path, old.Bytes);
-            if (previous.Problem is not null || previous.Entries.Count != current.Entries.Count + missing.Length ||
-                !previous.Entries.Where(e => current.Find(e.Key) is not null).Select(e => (e.NormalizedKey, e.Enabled))
-                    .SequenceEqual(current.Entries.Select(e => (e.NormalizedKey, e.Enabled)))) return warning;
-
-            var additions = new Dictionary<string, bool>(StringComparer.Ordinal);
-            foreach (var (key, mod) in missing)
-            {
-                if (previous.Find(key)?.Enabled != true || !IsCurrentWorkshopFile(game, key, mod)) return warning;
-                // Never suggest enabling a rejected package while restoring the other rows.
-                additions.Add(previous.Find(key)!.Key, !mod.IsBroken && mod.EntryCount > 0);
-            }
-            var editor = new AddonListEditor();
-            var added = editor.Compute(current, additions);
-            if (!added.Changed || added.Warnings.Count != 0) return warning;
-            var expanded = AddonListReader.Parse(current.Path, added.Bytes);
-            var ordered = editor.ComputeReorder(expanded, previous.Entries.Select(e => e.Key).ToArray());
-            var final = AddonListReader.Parse(current.Path, ordered.Bytes);
-            if (ordered.Warnings.Count != 0 || final.Problem is not null ||
-                !previous.Entries.Select(e => e.NormalizedKey).SequenceEqual(final.Entries.Select(e => e.NormalizedKey)) ||
-                current.Entries.Any(e => final.Find(e.Key)?.Enabled != e.Enabled) ||
-                additions.Any(p => final.Find(p.Key)?.Enabled != p.Value)) return warning;
-            return new(missing.Length, added with
-            {
-                Text = ordered.Text, Bytes = ordered.Bytes, NewSha256 = ordered.NewSha256,
-            }, old.At);
+            if (reference is null) return warning;
+            if (reference.Digest != old?.Digest &&
+                new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
+                Save(file, reference);
+            if (changes is not null) return changes;
+            if (warning.MissingOverride)
+                return missing.Length == 0 ? ReviewMissingOverride(game, current, localPatch!, reference, warning) : warning;
+            return ReviewMissingWorkshopItems(game, current, reference, workshop, missing, warning);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             return warning with { HistoryUnavailable = true };
         }
+    }
+
+    private static WorkshopListReview ReviewMissingWorkshopItems(GameInstallation game, AddonListDocument current,
+        Checkpoint old, Dictionary<string, CachedMod> workshop, KeyValuePair<string, CachedMod>[] missing,
+        WorkshopListReview warning)
+    {
+        // Only restore a known deletion pattern. Surviving entries must be identical in value and order.
+        if (workshop.Keys.Any(k => current.Find(k)?.Enabled == true)) return warning;
+        var previous = AddonListReader.Parse(current.Path, old.Bytes);
+        if (previous.Problem is not null || previous.Entries.Count != current.Entries.Count + missing.Length ||
+            !previous.Entries.Where(e => current.Find(e.Key) is not null).Select(e => (e.NormalizedKey, e.Enabled))
+                .SequenceEqual(current.Entries.Select(e => (e.NormalizedKey, e.Enabled)))) return warning;
+
+        var additions = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var (key, mod) in missing)
+        {
+            if (previous.Find(key) is not { Enabled: true } prior || !IsCurrentWorkshopFile(game, key, mod)) return warning;
+            // Never suggest enabling a rejected package while restoring the other rows.
+            additions.Add(prior.Key, !mod.IsBroken && mod.EntryCount > 0);
+        }
+        var editor = new AddonListEditor();
+        var added = editor.Compute(current, additions);
+        if (!added.Changed || added.Warnings.Count != 0) return warning;
+        var expanded = AddonListReader.Parse(current.Path, added.Bytes);
+        var ordered = editor.ComputeReorder(expanded, previous.Entries.Select(e => e.Key).ToArray());
+        var final = AddonListReader.Parse(current.Path, ordered.Bytes);
+        if (ordered.Warnings.Count != 0 || final.Problem is not null ||
+            !previous.Entries.Select(e => e.NormalizedKey).SequenceEqual(final.Entries.Select(e => e.NormalizedKey)) ||
+            current.Entries.Any(e => final.Find(e.Key)?.Enabled != e.Enabled) ||
+            additions.Any(p => final.Find(p.Key)?.Enabled != p.Value)) return warning;
+        return new(missing.Length, added with
+        {
+            Text = ordered.Text, Bytes = ordered.Bytes, NewSha256 = ordered.NewSha256,
+        }, old.At);
     }
 
     // The checkpoint is for comparison only. A scoped approval never accepts
