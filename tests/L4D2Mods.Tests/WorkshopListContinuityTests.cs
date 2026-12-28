@@ -155,6 +155,26 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Scoped352_only_explicit_matching_switches_can_update_the_reference_for_an_unchanged_library()
+    {
+        var off = Full.Replace("\"1\"", "\"0\"", StringComparison.Ordinal);
+        Observe(off);
+        var now = List(Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal));
+        var reviewed = new Dictionary<string, bool> { ["workshop/21.vpk"] = true, ["workshop/22.vpk"] = false, ["new.vpk"] = true };
+        Assert.Equal(3, _history.Inspect(_game, now, _mods, true, "different", reviewed).SwitchedOnCount);
+        Assert.Equal(3, _history.Inspect(_game, now, _mods, false, now.Sha256, reviewed).SwitchedOnCount);
+        Assert.Equal(3, _history.Inspect(_game, now, _mods, false).SwitchedOnCount);
+        var changes = _history.Inspect(_game, now, _mods, true, now.Sha256, reviewed);
+        Assert.Equal(2, changes.SwitchedOnCount);
+        var second = new WorkshopListContinuity(Path.Combine(_root, "app")).Inspect(_game, now, _mods, true);
+        Assert.Equal(2, second.SwitchedOnCount);
+        var repair = Assert.IsType<AddonEditResult>(second.Repair);
+        Assert.Equal(2, repair.Changes.Count);
+        Assert.DoesNotContain(repair.Changes, c => c.Key.Contains("21.vpk", StringComparison.Ordinal) || c.To);
+        Assert.Equal(now.RawBytes, File.ReadAllBytes(now.Path));
+    }
+
+    [Fact]
     public void Menu352_missing_local_override_is_recoverable_even_when_every_workshop_row_is_present()
     {
         const string patch = "_00_l4d2mods_override.vpk";
@@ -184,6 +204,11 @@ public sealed class WorkshopListContinuityTests : IDisposable
         Assert.NotNull(_history.Inspect(_game, now, installation, false).Repair);
         File.AppendAllText(path, " changed");
         Assert.Null(_history.Inspect(_game, now, installation, false).Repair);
+        var disabled = List($"\"{patch}\" \"0\"\n{Full}");
+        _history.Inspect(_game, disabled, installation, true, disabled.Sha256);
+        var stale = _history.Inspect(_game, List($"\"{patch}\" \"1\"\n{Full}"), installation, false);
+        Assert.Equal(1, stale.SwitchedOnCount);
+        Assert.Null(stale.Repair);
     }
 
     [Fact]

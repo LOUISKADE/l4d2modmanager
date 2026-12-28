@@ -122,6 +122,7 @@ public sealed partial class MainViewModel
         var installation = guard.Installation;
         var targetKey = SelectedMod.AddonListKey!;
         var targetName = SelectedMod.DisplayName;
+        var reviewed = _baselineDocument?.Sha256;
         string? journal = null;
         string? appliedDigest = null;
         var lease = BeginBusy("reorder-addonlist", Loc.Pick($"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…", $"Updating the load order for “{targetName}”…"));
@@ -132,6 +133,9 @@ public sealed partial class MainViewModel
             {
                 var reader = new L4D2Mods.Infrastructure.Configuration.AddonListReader();
                 var doc = reader.Read(installation.AddonListPath);
+                if (doc.Sha256 != reviewed)
+                    return (Ok: false, Changed: false, Message: new UiMessage("清单已在其他地方改变，请刷新核对后再调整顺序。",
+                        "The list changed elsewhere. Refresh and review before reordering."));
                 if (!doc.Exists || doc.Problem is not null)
                 {
                     return (Ok: false, Changed: false, Message: new UiMessage(doc.Problem ?? "缺少 addonlist.txt", "Cannot read addonlist.txt. Check the diagnostic log."));

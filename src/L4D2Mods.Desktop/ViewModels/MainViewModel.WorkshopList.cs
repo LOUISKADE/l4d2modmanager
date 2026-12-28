@@ -169,7 +169,8 @@ public sealed partial class MainViewModel
                     if (current.Sha256 != edit.BaselineSha256) return false;
                     var review = new WorkshopListContinuity(_workDirectory).Inspect(game, current, mods,
                         rememberComplete: true, acknowledgedDigest: current.Sha256);
-                    return !review.HistoryUnavailable && new AddonListReader().Read(current.Path).Sha256 == current.Sha256;
+                    return !review.HistoryUnavailable && !review.HasExternalChoices && !review.MissingOverride &&
+                        review.MissingCount == 0 && new AddonListReader().Read(current.Path).Sha256 == current.Sha256;
                 });
                 if (accepted)
                 {

@@ -856,7 +856,7 @@ public sealed partial class MainViewModel
         var reviewedArguments = BuildGameLaunchArguments();
         var reviewedRoot = _installation?.InstallRoot;
         if (!CanLoadProfile(profile) || !await ReviewGameLaunchAsync(reviewedArguments, viaLoadout: true) ||
-            !await ReviewDraftReplacementAsync(profile) || !CanLaunchGame ||
+            !await ReviewDraftReplacementAsync(profile) || !await LaunchListStillCurrentAsync() ||
             reviewedArguments != BuildGameLaunchArguments()) return;
         var guard = _targetGuard.ValidateGameMutation("套用方案并启动游戏", requireBaselineMatch: true);
         if (!guard.Allowed)
@@ -870,7 +870,7 @@ public sealed partial class MainViewModel
 
         if (HasPendingChanges)
         {
-            if (!await TryApplyDraftAsync()) return;
+            if (!await TryApplyDraftAsync(forLaunch: true)) return;
         }
         else
         {
@@ -878,7 +878,7 @@ public sealed partial class MainViewModel
             PendingProfile = null;
         }
 
-        RequestGameLaunch(reviewedArguments, reviewedRoot);
+        await RequestGameLaunchAsync(reviewedArguments, reviewedRoot);
     }
 
     [RelayCommand]

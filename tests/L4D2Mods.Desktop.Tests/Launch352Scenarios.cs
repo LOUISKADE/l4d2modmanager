@@ -188,6 +188,80 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Launch352_new_activations_must_be_reviewed_even_if_the_banner_was_dismissed()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog { Respond = () => Task.FromResult(ConfirmResult.Cancel) };
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var saved = vm.CustomLaunchArguments;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                var active = File.ReadAllText(path);
+                File.WriteAllText(path, active.Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.CustomLaunchArguments = "";
+                File.WriteAllText(path, active);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Empty(env.Shell.Opened);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                vm.DismissWorkshopListNoticeCommand.Execute(null);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Empty(env.Shell.Opened);
+                Assert.Equal(1, dialog.Count);
+                dialog.Respond = () => Task.FromResult(ConfirmResult.Primary);
+                await vm.LaunchGameCommand.ExecuteAsync(null);
+                Assert.Single(env.Shell.Opened);
+                Assert.True(vm.IsLaunchPending);
+                Assert.Equal(active, File.ReadAllText(path));
+                Assert.False(vm.CanUndoLastApply);
+            }
+            finally { vm.CustomLaunchArguments = saved; vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Launch352_external_change_during_confirmation_cancels_launch_before_any_draft_write(bool profile)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var saved = vm.CustomLaunchArguments;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.CustomLaunchArguments = profile ? "-conclearlog" : "";
+                var other = File.ReadAllText(path).Replace("8100001.vpk\"\t\t\"1\"", "8100001.vpk\"\t\t\"0\"", StringComparison.Ordinal);
+                dialog.Respond = () =>
+                {
+                    File.WriteAllText(path, other);
+                    return Task.FromResult(ConfirmResult.Primary);
+                };
+                if (profile) await vm.PlayWithProfileCommand.ExecuteAsync(OneItemLoadout());
+                else
+                {
+                    vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled = false;
+                    await vm.LaunchGameCommand.ExecuteAsync(null);
+                }
+                Assert.Equal(1, dialog.Count);
+                Assert.Empty(env.Shell.Opened);
+                Assert.Equal(other, File.ReadAllText(path));
+                Assert.False(vm.CanUndoLastApply);
+                Assert.Equal(!profile, vm.HasPendingChanges);
+            }
+            finally { vm.CustomLaunchArguments = saved; vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void Launch352_options_changing_during_draft_confirmation_prevent_both_write_and_start()
     {
         RunOnStaAndWait(async () =>

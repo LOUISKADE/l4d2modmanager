@@ -67,7 +67,8 @@ public sealed class WorkshopListContinuity(string workDirectory)
     }
 
     public WorkshopListReview Inspect(GameInstallation game, AddonListDocument current,
-        IReadOnlyList<CachedMod> mods, bool rememberComplete, string? acknowledgedDigest = null)
+        IReadOnlyList<CachedMod> mods, bool rememberComplete, string? acknowledgedDigest = null,
+        IReadOnlyDictionary<string, bool>? acknowledgedSwitches = null)
     {
         if (!current.Exists || current.Problem is not null ||
             !string.Equals(current.Path, game.AddonListPath, StringComparison.OrdinalIgnoreCase))
@@ -104,9 +105,22 @@ public sealed class WorkshopListContinuity(string workDirectory)
             catch (JsonException) when (missing.Length == 0) { old = null; }
             if (missing.Length == 0)
             {
-                if (old is not null && old.Digest != current.Sha256 && current.Sha256 != acknowledgedDigest &&
-                    ReviewExternalChanges(game, current, mods, old) is { } changed)
-                    return changed;
+                var acknowledged = rememberComplete && current.Sha256 == acknowledgedDigest;
+                if (old is not null && old.Digest != current.Sha256 &&
+                    (!acknowledged || acknowledgedSwitches is not null))
+                {
+                    // A three-way merge can preserve another writer's decisions. Updating
+                    // the whole reference would silently treat them as user-approved.
+                    var reference = acknowledged && acknowledgedSwitches is not null
+                        ? WithReviewedSwitches(old, current, acknowledgedSwitches) : old;
+                    if (ReviewExternalChanges(game, current, mods, reference) is { } changed)
+                    {
+                        if (reference.Digest != old.Digest &&
+                            new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
+                            Save(file, reference);
+                        return changed;
+                    }
+                }
                 // An unlabelled local patch can be dropped when the player leaves Add-ons.
                 // The 95 Workshop rows may look complete. Do not replace the last reference.
                 if (warning.MissingOverride)
@@ -154,6 +168,26 @@ public sealed class WorkshopListContinuity(string workDirectory)
         {
             return warning with { HistoryUnavailable = true };
         }
+    }
+
+    // Rebase only explicit choices onto the last full reference. Never add or
+    // reorder keys here, or use this application-side reference for direct writes.
+    private static Checkpoint WithReviewedSwitches(Checkpoint previous, AddonListDocument current,
+        IReadOnlyDictionary<string, bool> choices)
+    {
+        var baseline = AddonListReader.Parse(current.Path, previous.Bytes);
+        if (baseline.Problem is not null || choices.Count == 0) return previous;
+        var updates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, desired) in choices)
+        {
+            if (baseline.Find(key) is { } row && row.Enabled != desired && current.Find(key)?.Enabled == desired)
+                updates[row.Key] = desired;
+        }
+        if (updates.Count == 0) return previous;
+        var edit = new AddonListEditor().Compute(baseline, updates);
+        if (edit.Warnings.Count != 0 || edit.Changes.Count != updates.Count ||
+            edit.Changes.Any(change => change.Kind != AddonChangeKind.Set)) return previous;
+        return previous with { Bytes = edit.Bytes, Digest = edit.NewSha256 };
     }
 
     private static WorkshopListReview ReviewMissingOverride(GameInstallation game, AddonListDocument current,
@@ -216,7 +250,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
             }
             else if (Path.GetFileName(row.NormalizedKey) != row.NormalizedKey ||
                 !row.NormalizedKey.EndsWith(".vpk", StringComparison.Ordinal) ||
-                !File.Exists(Path.Combine(game.AddonsRoot, row.NormalizedKey))) return warning;
+                !MatchesFile(Path.Combine(game.AddonsRoot, row.NormalizedKey), mod)) return warning;
         }
         var desired = switched.ToDictionary(e => e.Key, _ => false, StringComparer.OrdinalIgnoreCase);
         var editor = new AddonListEditor();

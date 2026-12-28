@@ -24,6 +24,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private int _pendingEnableCount;
     [ObservableProperty] private int _pendingDisableCount;
     [ObservableProperty] private string? _lastJournalPath;
+    private (string Journal, IReadOnlyDictionary<string, bool> Original)? _draftUndoSwitches;
     [ObservableProperty] private string _workspacePersistenceStatusText = string.Empty;
     [ObservableProperty] private bool _hasWorkspaceConcurrencyConflict;
     [ObservableProperty] private bool _hasUnassignedLegacyWorkspace;
@@ -473,7 +474,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private Task ApplyDraftAsync() => TryApplyDraftAsync();
 
-    private async Task<bool> TryApplyDraftAsync()
+    private async Task<bool> TryApplyDraftAsync(bool forLaunch = false)
     {
         if (!HasPendingChanges || IsBusy) return false;
 
@@ -508,6 +509,9 @@ public sealed partial class MainViewModel
             var (merge, result) = await Task.Run(() =>
             {
                 var current = new AddonListReader().Read(installation.AddonListPath);
+                if (forLaunch && (current.Sha256 != baseline?.Sha256 || current.Problem is not null))
+                    throw new InvalidOperationException(Loc.Pick("启动前清单已变化或无法读取，请刷新后重试。",
+                        "The list changed or could not be read. Refresh before launching."));
                 var mergePlan = new AddonListMerger().Compute(baseline, current, desired);
                 var edit = new AddonListEditor().Compute(current, mergePlan.Effective);
                 var applier = new AddonListApplier(_workDirectory);
@@ -522,6 +526,9 @@ public sealed partial class MainViewModel
                 {
                     _targetGuard.RecordLastJournal(installation);
                     LastJournalPath = result.JournalPath;
+                    _draftUndoSwitches = (result.JournalPath!, merge.Decisions
+                        .Where(d => d.Outcome == MergeOutcome.ApplyTarget && d.Current.HasValue)
+                        .ToDictionary(d => d.Key, d => d.Current!.Value, StringComparer.OrdinalIgnoreCase));
                     Activity.Record(ActivityKind.Apply, Loc.Pick($"应用启停配置（{merge.ChangeCount} 项变更）", $"Applied {merge.ChangeCount} mod changes"));
                 }
 
@@ -547,7 +554,9 @@ public sealed partial class MainViewModel
                 }
                 EndBusy(ref lease);
                 var refreshed = await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true,
-                    acknowledgedListDigest: written && !_listReview.HasExternalChoices ? result.AfterSha256 : null);
+                    acknowledgedListDigest: result.AfterSha256,
+                    acknowledgedSwitches: desired.Where(d => resolved.Contains(d.Key))
+                        .ToDictionary(d => d.Key, d => d.Value, StringComparer.OrdinalIgnoreCase));
                 // A failed or switched refresh can clear the visible draft. Only a
                 // refreshed copy of the reviewed result can authorize auto-launch.
                 if (!refreshed || !HasTrustedSnapshot || _baselineDocument is null ||
@@ -600,6 +609,7 @@ public sealed partial class MainViewModel
 
         var installation = guard.Installation;
         var journal = LastJournalPath!;
+        var original = _draftUndoSwitches is { } changes && changes.Journal == journal ? changes.Original : null;
         var lease = BeginBusy("revert-apply", Loc.Pick("正在按快照逐字节回滚 addonlist.txt…", "Restoring addonlist.txt from the previous snapshot…"));
 
         try
@@ -609,6 +619,7 @@ public sealed partial class MainViewModel
             if (result.Success)
             {
                 _targetGuard.ClearLastJournal();
+                _draftUndoSwitches = null;
                 LastJournalPath = null;
                 IsApplyReceiptVisible = false;
                 LastAppliedUtc = null;
@@ -617,7 +628,8 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Revert, Loc.Pick("撤销上次配置写入", "Restored the previous configuration"));
                 ShowLocalizedToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "Restored the previous addonlist.txt snapshot byte for byte.", "success");
                 EndBusy(ref lease);
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256);
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256,
+                    acknowledgedSwitches: original);
                 return;
             }
 

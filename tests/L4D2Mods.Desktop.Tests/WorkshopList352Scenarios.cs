@@ -9,6 +9,78 @@ public sealed partial class Phase3ExternalReviewRegressionTests
 {
     private const string EmptyList352 = "\"AddonList\"\r\n{\r\n}\r\n";
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Workshop352_applying_one_switch_never_accepts_an_unrelated_reactivation(bool refreshFirst, bool undo)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var disabled = File.ReadAllText(path).Replace("\"1\"", "\"0\"", StringComparison.Ordinal);
+            var other = disabled.Replace("8100002.vpk\"\t\t\"0\"", "8100002.vpk\"\t\t\"1\"", StringComparison.Ordinal);
+            Assert.NotEqual(disabled, other);
+            try
+            {
+                File.WriteAllText(path, disabled);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                if (refreshFirst)
+                {
+                    File.WriteAllText(path, other);
+                    await vm.RefreshAllAsync();
+                }
+                vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled = true;
+                if (!refreshFirst) File.WriteAllText(path, other);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.True(vm.CanUndoLastApply);
+                Assert.True(vm.CanReviewWorkshopRepair);
+                if (undo)
+                {
+                    await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                    Assert.Equal(other, File.ReadAllText(path));
+                }
+                await vm.RefreshAllAsync();
+                Assert.True(vm.HasWorkshopListNotice);
+                Assert.True(vm.CanReviewWorkshopRepair);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                var actual = new AddonListReader().Read(path);
+                Assert.Equal(!undo, actual.Find("workshop/8100001.vpk")!.Enabled);
+                Assert.False(actual.Find("workshop/8100002.vpk")!.Enabled);
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Workshop352_reorder_does_not_accept_newly_enabled_items_from_an_unseen_file()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var active = File.ReadAllText(path);
+            try
+            {
+                File.WriteAllText(path, active.Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.SelectedMod = vm.FilteredMods.Single(m => m.WorkshopId == "8100002");
+                File.WriteAllText(path, active);
+                await vm.MoveSelectedModToTopCommand.ExecuteAsync(null);
+                Assert.Equal(active, File.ReadAllText(path));
+                Assert.False(vm.CanUndoLastApply);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
     [Fact]
     public void Workshop352_missing_is_not_disabled_and_explicit_off_survives_refresh_or_revert()
     {

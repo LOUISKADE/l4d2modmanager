@@ -201,9 +201,25 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void RequestGameLaunch(string reviewedArguments, string? reviewedRoot)
+    private async Task<bool> LaunchListStillCurrentAsync()
     {
-        if (!CanLaunchGame || _installation is null) return;
+        var selected = _installation;
+        var baseline = _baselineDocument;
+        if (selected is null || !CanLaunchGame) return false;
+        if (baseline is null) return true; // No snapshot in a read-only, unindexed library.
+        var current = await Task.Run(() => new AddonListReader().Read(selected.AddonListPath));
+        if (!CanLaunchGame || !ReferenceEquals(selected, _installation) || !ReferenceEquals(baseline, _baselineDocument))
+            return false;
+        if (current.Exists == baseline.Exists && current.Sha256 == baseline.Sha256 && current.Problem == baseline.Problem)
+            return true;
+        ShowLocalizedToast("启动前发现清单在其他地方发生变化。请先刷新，核对启用项后再启动。",
+            "The add-on list changed elsewhere. Refresh and review enabled items before launching.", "warning");
+        return false;
+    }
+
+    private async Task RequestGameLaunchAsync(string reviewedArguments, string? reviewedRoot)
+    {
+        if (!await LaunchListStillCurrentAsync() || _installation is null) return;
         if (reviewedArguments != BuildGameLaunchArguments() ||
             !OperationTargetGuard.PathsEqual(reviewedRoot, _installation.InstallRoot))
         {
@@ -233,6 +249,7 @@ public sealed partial class MainViewModel
         var original = _installation;
         if (original is null || !CanLaunchGame) return false;
         var digest = _lastObservedDraftDigest;
+        if (!await LaunchListStillCurrentAsync()) return false;
         var ambiguous = !original.ManifestValid || _lastDetection?.Candidates.Any(candidate =>
             candidate.IsUsable && candidate.ManifestValid && candidate.NormalizedKey != original.NormalizedKey) == true;
         var tokens = reviewedArguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
@@ -240,14 +257,21 @@ public sealed partial class MainViewModel
         var directMap = tokens.Contains("+map") && _allMods.Any(m => m.IsWorkshop &&
             (viaLoadout || m.DraftEnabled || m.DiskEnabled || m.IsUnlisted));
         var clearLog = tokens.Contains("-conclearlog");
-        if (directMap || clearLog || ambiguous)
+        var switched = _listReview.SwitchedOnCount;
+        var missing = _listReview.MissingCount + (_listReview.MissingOverride ? 1 : 0);
+        if (directMap || clearLog || ambiguous || switched > 0 || missing > 0)
         {
             var proceed = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
-                Title = ambiguous ? Loc.Pick("核对 Steam 启动目录", "Check the Steam installation") :
+                Title = switched > 0 || missing > 0 ? Loc.Pick("启动前核对 MOD 清单", "Review add-ons before launching") :
+                    ambiguous ? Loc.Pick("核对 Steam 启动目录", "Check the Steam installation") :
                     Loc.Pick("核对启动参数", "Review launch options"),
                 Message = string.Join("\n\n", new[]
                 {
+                    switched > 0 ? Loc.Pick($"有 {switched} 个原本停用的项目重新启用，可能在进关时加载。可以取消启动，核对这些开关。",
+                        $"{switched} previously disabled items are enabled and could load in-game. Cancel to review the switches.") : null,
+                    missing > 0 ? Loc.Pick($"本地有 {missing} 个项目未列入清单，游戏仍可能加载。继续启动后，请等待附加内容加载完成再进关。",
+                        $"{missing} local items are missing from the list but could still load. Wait for Add-ons to finish loading before starting a map.") : null,
                     ambiguous ? Loc.Pick("Steam 将按游戏编号 550 启动，可能打开另一份安装。应用更改只会修改下方所选目录。请先在 Steam 中核对安装位置。",
                         "Steam will launch AppID 550 and may open a different installation. Changes will apply only to the folder below. Check the installation in Steam first.") : null,
                     directMap ? Loc.Pick("使用 +map 直接进关时，游戏可能尚未挂载工坊内容，退出后清单也可能缺项。建议移除 +map，等主菜单的附加内容加载后再进关。",
@@ -260,7 +284,7 @@ public sealed partial class MainViewModel
                 CancelButtonText = Loc.Pick("取消启动", "Cancel launch"),
                 DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending, IsDestructive = clearLog,
             });
-            if (proceed != ConfirmResult.Primary) return false;
+            if (proceed != ConfirmResult.Primary || !await LaunchListStillCurrentAsync()) return false;
         }
         return CanLaunchGame && ReferenceEquals(original, _installation) &&
             digest == _lastObservedDraftDigest && reviewedArguments == BuildGameLaunchArguments();
@@ -314,11 +338,11 @@ public sealed partial class MainViewModel
             }
             if (choice == ConfirmResult.Primary)
             {
-                if (!await TryApplyDraftAsync()) return;
+                if (!await TryApplyDraftAsync(forLaunch: true)) return;
             }
         }
 
-        RequestGameLaunch(reviewedArguments, reviewedRoot);
+        await RequestGameLaunchAsync(reviewedArguments, reviewedRoot);
     }
 
     internal string BuildGameLaunchUri()
