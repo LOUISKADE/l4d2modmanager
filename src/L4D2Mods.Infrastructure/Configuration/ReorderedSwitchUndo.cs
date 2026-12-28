@@ -56,16 +56,19 @@ public sealed class ReorderedSwitchUndo
             ? new(applied, mods, affected, values) : null;
     }
 
-    public AddonEditResult? Preview(GameInstallation game, AddonListDocument current)
+    public AddonEditResult? Preview(GameInstallation game, AddonListDocument current, bool sameContentRewritten = false)
     {
         if (!string.Equals(_target, game.AddonListPath, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(current.Path, _target, StringComparison.OrdinalIgnoreCase) ||
-            !current.Exists || current.Problem is not null || current.Sha256 == _appliedDigest ||
+            !current.Exists || current.Problem is not null || (current.Sha256 == _appliedDigest) != sameContentRewritten ||
             current.Entries.Count != _keys.Length || current.RawBytes.Length > 2 * 1024 * 1024) return null;
         var editor = new AddonListEditor();
-        var restoredOrder = editor.ComputeReorder(current, _keys);
-        if (!restoredOrder.Changed || restoredOrder.Warnings.Count != 0 || restoredOrder.NewSha256 != _appliedDigest)
-            return null;
+        if (!sameContentRewritten)
+        {
+            var restoredOrder = editor.ComputeReorder(current, _keys);
+            if (!restoredOrder.Changed || restoredOrder.Warnings.Count != 0 || restoredOrder.NewSha256 != _appliedDigest)
+                return null;
+        }
         try
         {
             var discovery = new ModScanner().DiscoverDetailed(game);

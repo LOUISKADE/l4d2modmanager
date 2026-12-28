@@ -667,7 +667,7 @@ public sealed partial class MainViewModel
             if (result.ChangedSinceVerifiedApply && _reorderedUndo is { } proof && original is not null)
             {
                 EndBusy(ref lease);
-                if (await OfferReorderedDraftAsync(installation, journal, proof)) return;
+                if (await OfferReorderedDraftAsync(installation, journal, proof, result.SameContentRewritten)) return;
             }
             ShowOperationError("回滚失败", "Could not restore the previous configuration.", result.Error, "error");
         }
@@ -706,17 +706,21 @@ public sealed partial class MainViewModel
                 whitelistedNonVpkKeys: _whitelist);
     }
 
-    private async Task<bool> OfferReorderedDraftAsync(GameInstallation game, string journal, ReorderedSwitchUndo proof)
+    private async Task<bool> OfferReorderedDraftAsync(GameInstallation game, string journal, ReorderedSwitchUndo proof, bool sameContent)
     {
         bool Ready() => !IsBusy && !IsGameRunning && !IsLaunchPending && !HasPendingChanges &&
             !HasPendingProfile && !IsReadOnlyMode && CanUndoLastApply && LastJournalPath == journal &&
             ReferenceEquals(_reorderedUndo, proof) && OperationTargetGuard.PathsEqual(game.InstallRoot, _installation?.InstallRoot);
-        Task<AddonEditResult?> PreviewAsync() => Task.Run(() => proof.Preview(game, new AddonListReader().Read(game.AddonListPath)));
+        Task<AddonEditResult?> PreviewAsync() => Task.Run(() => proof.Preview(game, new AddonListReader().Read(game.AddonListPath), sameContent));
         if (!Ready() || await PreviewAsync() is not { } preview || !Ready()) return false;
         var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
-            Title = Loc.Pick("保留新顺序，撤回开关更改？", "Keep the new order and reverse the switches?"),
-            Message = Loc.Pick($"清单只发生了重排，已保留当前文件。可以把上次改动的 {preview.Changes.Count} 项开关放入草稿，核对并应用后才会写入。",
+            Title = sameContent ? Loc.Pick("把原来的开关状态放入草稿？", "Stage the previous switches?")
+                : Loc.Pick("保留新顺序，撤回开关更改？", "Keep the new order and reverse the switches?"),
+            Message = sameContent
+                ? Loc.Pick("清单内容相同，但文件或修改时间已变化。已保留当前文件。核对并应用草稿后才会写入。",
+                    "The list contents are identical, but the file or its modification time changed. Nothing will be written until you review and apply the draft.")
+                : Loc.Pick($"清单只发生了重排，已保留当前文件。可以把上次改动的 {preview.Changes.Count} 项开关放入草稿，核对并应用后才会写入。",
                 $"Only the list order changed. Stage the previous settings for {preview.Changes.Count} items, keeping the new order. The file stays unchanged until you apply the draft."),
             DetailText = string.Join("\n", preview.Changes.Select(c =>
                 $"{(c.To ? Loc.Pick("启用", "Enable") : Loc.Pick("停用", "Disable"))}   {c.Key}")),

@@ -120,6 +120,220 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
     }
 
+    // Read the value back from the game volume so that the assertion uses its actual precision.
+    private DateTime SetOriginalTime()
+    {
+        File.SetLastWriteTimeUtc(_installation.AddonListPath,
+            new DateTime(2011, 4, 9, 10, 11, 12, DateTimeKind.Utc).AddTicks(1234567));
+        return File.GetLastWriteTimeUtc(_installation.AddonListPath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void M01_Revert_restores_exact_original_write_time_even_after_noop(bool repeat)
+    {
+        var path = _installation.AddonListPath;
+        var original = File.ReadAllBytes(path);
+        var before = SetOriginalTime();
+        var token = TestContext.Current.CancellationToken;
+        var applier = new AddonListApplier(_workDir);
+        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+        Assert.True(applied.Success, applied.Error);
+        var written = File.GetLastWriteTimeUtc(path);
+        Assert.NotEqual(before, written);
+        if (repeat)
+        {
+            var again = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+            Assert.True(again.Success, again.Error);
+            Assert.Null(again.JournalPath);
+            Assert.Equal(applied.AfterSha256, TargetSha());
+            Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        }
+
+        // The backup can be copied to a volume with different timestamp precision.
+        File.SetLastWriteTimeUtc(applied.SnapshotPath!, before.AddYears(3));
+        var undo = new AddonListApplier(_workDir).Revert(applied.JournalPath!, token);
+        Assert.True(undo.Success, undo.Error);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(before.Ticks, File.GetLastWriteTimeUtc(path).Ticks);
+    }
+
+    [Theory]
+    [InlineData(ApplyStage.ConfigWritten)]
+    [InlineData(ApplyStage.Verified)]
+    public void M01_Automatic_rollback_restores_exact_original_write_time(string failAt)
+    {
+        var path = _installation.AddonListPath;
+        var original = File.ReadAllBytes(path);
+        var before = SetOriginalTime();
+        var applier = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage => { if (stage == failAt) throw new IOException("journal full"); },
+        };
+        var result = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.True(result.RolledBack, result.Error);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(before.Ticks, File.GetLastWriteTimeUtc(path).Ticks);
+        Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, "*.tmp"));
+    }
+
+    [Fact]
+    public void M01_Old_journal_without_timestamp_still_restores_bytes()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var original = File.ReadAllBytes(_installation.AddonListPath);
+        var applier = new AddonListApplier(_workDir);
+        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+        Assert.True(applied.Success, applied.Error);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(applied.JournalPath!))!.AsObject();
+        json.Remove("BeforeLastWriteUtcTicks");
+        json.Remove("AfterLastWriteUtcTicks");
+        File.WriteAllText(applied.JournalPath!, json.ToJsonString());
+        var undo = applier.Revert(applied.JournalPath!, token);
+        Assert.True(undo.Success, undo.Error);
+        Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
+    }
+
+    [Theory]
+    [InlineData(ApplyStage.ConfigWritten)]
+    [InlineData(ApplyStage.Verified)]
+    public void M01_Failed_second_write_preserves_direct_undo_of_the_first(string failAt)
+    {
+        var path = _installation.AddonListPath;
+        var original = File.ReadAllBytes(path);
+        var before = SetOriginalTime();
+        var token = TestContext.Current.CancellationToken;
+        var first = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+        Assert.True(first.Success, first.Error);
+        var next = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage => { if (stage == failAt) throw new IOException("journal unavailable"); }
+        };
+        var second = next.Apply(_installation, MakeEdit(("b.vpk", false)), false, token);
+        Assert.False(second.Success);
+        Assert.True(second.RolledBack, second.Error);
+        Assert.Equal(first.AfterSha256, TargetSha());
+        var undo = new AddonListApplier(_workDir).Revert(first.JournalPath!, token);
+        Assert.True(undo.Success, undo.Error);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(before, File.GetLastWriteTimeUtc(path));
+        Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, ".l4d2mods-*.bak"));
+    }
+
+    [Fact]
+    public void M01_Incomplete_journal_does_not_retimestamp_already_restored_content()
+    {
+        var path = _installation.AddonListPath;
+        var token = TestContext.Current.CancellationToken;
+        var original = File.ReadAllBytes(path);
+        var before = SetOriginalTime();
+        var applier = new AddonListApplier(_workDir);
+        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+        Assert.True(applied.Success, applied.Error);
+        var journal = AddonListApplier.ReadJournal(applied.JournalPath!)!;
+        File.WriteAllText(applied.JournalPath!, System.Text.Json.JsonSerializer.Serialize(journal with { Stage = ApplyStage.ConfigWritten }));
+        File.WriteAllBytes(path, original);
+        File.SetLastWriteTimeUtc(path, before.AddYears(2));
+        var external = File.GetLastWriteTimeUtc(path);
+        var cleanup = applier.Revert(applied.JournalPath!, token);
+        Assert.True(cleanup.Success, cleanup.Error);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(external, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
+    public void M01_Preflight_preserves_external_timestamp_change_after_snapshot()
+    {
+        var path = _installation.AddonListPath;
+        var before = SetOriginalTime();
+        var original = File.ReadAllBytes(path);
+        var external = before.AddYears(1);
+        var applier = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage =>
+            {
+                if (stage == ApplyStage.StagedVerified) File.SetLastWriteTimeUtc(path, external);
+            },
+        };
+        var result = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(external, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void M01_External_touch_or_identical_replacement_blocks_undo_and_automatic_rollback(
+        bool automatic, bool replace)
+    {
+        var path = _installation.AddonListPath;
+        var token = TestContext.Current.CancellationToken;
+        var edit = MakeEdit(("a.vpk", true));
+        var external = DateTime.MinValue;
+        void ChangeTarget()
+        {
+            if (replace)
+            {
+                // A new file can have exactly the same content and timestamp.
+                var time = File.GetLastWriteTimeUtc(path);
+                File.Move(path, path + ".previous");
+                File.Copy(path + ".previous", path);
+                File.SetLastWriteTimeUtc(path, time);
+            }
+            else
+            {
+                SetOriginalTime();
+            }
+            external = File.GetLastWriteTimeUtc(path);
+        }
+
+        var applier = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage =>
+            {
+                if (!automatic || stage != ApplyStage.Verified) return;
+                ChangeTarget();
+                throw new IOException("journal full");
+            },
+        };
+        var result = applier.Apply(_installation, edit, false, token);
+        if (!automatic)
+        {
+            Assert.True(result.Success, result.Error);
+            ChangeTarget();
+            result = applier.Revert(result.JournalPath!, token);
+        }
+        Assert.False(result.Success);
+        Assert.False(result.RolledBack);
+        Assert.NotEqual(DateTime.MinValue, external);
+        Assert.Equal(external, File.GetLastWriteTimeUtc(path));
+        Assert.Equal(edit.Bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void M01_Invalid_timestamp_does_not_replace_live_file_or_leave_a_temporary_copy()
+    {
+        var path = _installation.AddonListPath;
+        var token = TestContext.Current.CancellationToken;
+        var applier = new AddonListApplier(_workDir);
+        var applied = applier.Apply(_installation, MakeEdit(("a.vpk", true)), false, token);
+        Assert.True(applied.Success, applied.Error);
+        var written = File.GetLastWriteTimeUtc(path);
+        var journal = AddonListApplier.ReadJournal(applied.JournalPath!)!;
+        File.WriteAllText(applied.JournalPath!, System.Text.Json.JsonSerializer.Serialize(
+            journal with { BeforeLastWriteUtcTicks = long.MaxValue }));
+        var undo = applier.Revert(applied.JournalPath!, token);
+        Assert.False(undo.Success);
+        Assert.Equal(applied.AfterSha256, TargetSha());
+        Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, "*.tmp"));
+    }
+
     [Fact]
     public void No_change_is_a_noop_success()
     {

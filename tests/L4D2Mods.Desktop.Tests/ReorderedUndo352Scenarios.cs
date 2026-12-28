@@ -8,6 +8,55 @@ namespace L4D2Mods.Desktop.Tests;
 public sealed partial class Phase3ExternalReviewRegressionTests
 {
     [Theory]
+    [InlineData("accept")]
+    [InlineData("cancel")]
+    [InlineData("package-changed")]
+    [InlineData("changed-during-review")]
+    public void Workshop352_external_rewrite_with_identical_content_requires_a_reviewed_draft(string route)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled = false;
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                var saved = File.ReadAllBytes(path);
+                var stamp = File.GetLastWriteTimeUtc(path).AddHours(-2);
+                File.SetLastWriteTimeUtc(path, stamp);
+                if (route == "package-changed") File.AppendAllText(env.ModAVpkPath, "other");
+                dialog.Respond = () =>
+                {
+                    if (route == "changed-during-review") File.AppendAllText(path, "// other");
+                    return Task.FromResult(route == "cancel" ? ConfirmResult.Cancel : ConfirmResult.Primary);
+                };
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.Equal(route == "package-changed" ? 0 : 1, dialog.Count);
+                if (dialog.Last is { } review)
+                    Assert.Equal(ConfirmDefaultFocus.Cancel, review.EffectiveDefaultFocus);
+                Assert.Equal(route == "accept", vm.HasPendingChanges);
+                if (route == "changed-during-review")
+                    Assert.Equal(saved.Concat("// other"u8.ToArray()).ToArray(), File.ReadAllBytes(path));
+                else
+                {
+                    Assert.Equal(saved, File.ReadAllBytes(path));
+                    Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+                }
+                if (route == "accept")
+                {
+                    Assert.True(vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                    Assert.Equal(1, vm.PendingChangeCount);
+                }
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
     [InlineData("stage-off")]
     [InlineData("stage-on")]
     [InlineData("cancel")]
