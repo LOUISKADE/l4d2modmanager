@@ -1,5 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 using L4D2Mods.Core.Environment;
@@ -67,6 +67,13 @@ public sealed class SteamLocator
     public IReadOnlyList<string> FindLibraries(string steamRoot)
     {
         var result = new List<string>();
+        steamRoot = NormalizeSteamRoot(steamRoot);
+        if (steamRoot.Length == 0)
+        {
+            _diagnostics.Add("Steam 根目录必须是完整路径。");
+            return result;
+        }
+
         var vdfPath = Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
         if (!File.Exists(vdfPath))
         {
@@ -86,19 +93,16 @@ public sealed class SteamLocator
             foreach (var child in container.Children)
             {
                 var node = child.Value;
-                if (node is null)
+                // 旧版同层还有 TimeNextStatsReport 等元数据，不能当作目录。
+                if (node is null || !uint.TryParse(child.Key, NumberStyles.None, CultureInfo.InvariantCulture, out _))
                 {
                     continue;
                 }
 
-                // 新格式：数字键 -> { "path" "..." }
-                if (node.ValueType == ValveKeyValue.KVValueType.String)
-                {
-                    AddLibrary(result, node.ToString(CultureInfo.InvariantCulture), "legacy");
-                    continue;
-                }
-
-                var pathNode = node.Children.FirstOrDefault(c => c.Key.Equals("path", StringComparison.OrdinalIgnoreCase)).Value;
+                // 旧版直接存路径，新版放在每个库的 path 字段里。
+                var pathNode = node.ValueType == ValveKeyValue.KVValueType.String
+                    ? node
+                    : node.Children.FirstOrDefault(c => c.Key.Equals("path", StringComparison.OrdinalIgnoreCase)).Value;
                 if (pathNode is not null)
                 {
                     AddLibrary(result, pathNode.ToString(CultureInfo.InvariantCulture), child.Key);
@@ -110,7 +114,8 @@ public sealed class SteamLocator
             _diagnostics.Add($"libraryfolders.vdf 解析失败: {ex.GetType().Name}: {ex.Message}");
         }
 
-        if (result.Count == 0)
+        // 旧版通常只列附加库。保持显式库的优先顺序，缺少主库时再补入。
+        if (!result.Contains(steamRoot, StringComparer.OrdinalIgnoreCase))
         {
             result.Add(steamRoot);
         }
@@ -121,10 +126,17 @@ public sealed class SteamLocator
 
     /// <summary>
     /// 读取指定库的 appmanifest_550.acf。
-    /// 返回 null 表示该库没有安装 L4D2。
+    /// 仅返回可以定位 L4D2 的有效清单。无法确认时保留手工选择路径的入口。
     /// </summary>
     public AppManifest? ReadManifest(string libraryRoot)
     {
+        libraryRoot = NormalizeSteamRoot(libraryRoot);
+        if (libraryRoot.Length == 0)
+        {
+            _diagnostics.Add("读取游戏清单需要完整的 Steam 库路径。");
+            return null;
+        }
+
         var acfPath = Path.Combine(libraryRoot, "steamapps", "appmanifest_550.acf");
         if (!File.Exists(acfPath))
         {
@@ -143,9 +155,16 @@ public sealed class SteamLocator
                 .Value?.ToString(CultureInfo.InvariantCulture);
 
             var appId = Get("appid");
-            if (appId is not null && appId != "550")
+            if (appId != "550")
             {
-                _diagnostics.Add($"{acfPath} 的 appid={appId}，不是 550，已跳过。");
+                _diagnostics.Add($"{acfPath} 的 appid 缺失或与 550 不符，已跳过。");
+                return null;
+            }
+
+            var installDir = Get("installdir");
+            if (!AppManifest.IsInstallDirectoryName(installDir))
+            {
+                _diagnostics.Add($"{acfPath} 的 installdir 缺失或不是单个有效目录名，已跳过。");
                 return null;
             }
 
@@ -160,7 +179,7 @@ public sealed class SteamLocator
             {
                 Path = acfPath,
                 AppId = appId,
-                InstallDir = Get("installdir") ?? string.Empty,
+                InstallDir = installDir,
                 BuildId = Get("buildid"),
                 StateFlags = Get("StateFlags"),
                 LastOwner = Get("LastOwner"),
@@ -193,20 +212,17 @@ public sealed class SteamLocator
 
     private static string NormalizeSteamRoot(string path)
     {
-        var trimmed = path.Trim().Trim('"');
-        if (trimmed.Length == 0)
+        var trimmed = path.Trim().Trim('"').Replace('/', '\\');
+        // 不将残缺路径相对管理器当前目录展开；完整路径由系统处理重复分隔符与 UNC。
+        if (!Path.IsPathFullyQualified(trimmed)) return string.Empty;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
             return string.Empty;
         }
-
-        // KV1 文本里路径写作 C:\\Program Files\\Steam；解析结果可能仍保留双反斜杠。
-        // 折叠重复分隔符，但保留 UNC 前缀（\\server\share）。
-        if (!trimmed.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            trimmed = trimmed.Replace(@"\\", @"\", StringComparison.Ordinal);
-        }
-
-        return Path.TrimEndingDirectorySeparator(trimmed.Replace('/', '\\'));
     }
 
     private static string? ReadRegistryString(RegistryKey hive, string subKey, string valueName)
@@ -232,6 +248,11 @@ public sealed class SteamLocator
 /// <summary>appmanifest_550.acf 的读取结果。</summary>
 public sealed record AppManifest
 {
+    /// <summary>installdir 只能命名 steamapps\common 的直接子目录。排除尾随点或空格产生的路径歧义。</summary>
+    public static bool IsInstallDirectoryName([NotNullWhen(true)] string? name) =>
+        !string.IsNullOrWhiteSpace(name) && !name.EndsWith('.') && !name.EndsWith(' ')
+        && name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0;
+
     public required string Path { get; init; }
 
     public string? AppId { get; init; }

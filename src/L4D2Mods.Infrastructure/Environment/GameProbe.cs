@@ -51,12 +51,7 @@ public sealed class GameProbe
                     continue;
                 }
 
-                var installRoot = Path.Combine(library, "steamapps", "common", manifest.InstallDir);
-                var installation = BuildInstallation(library, installRoot, manifest, probeWriteCapability && !explicitTarget, diagnostics);
-                if (installation is not null)
-                {
-                    candidates.Add(installation);
-                }
+                candidates.Add(BuildInstallation(library, manifest, probeWriteCapability && !explicitTarget, diagnostics));
             }
         }
         else
@@ -123,13 +118,13 @@ public sealed class GameProbe
         };
     }
 
-    private static GameInstallation? BuildInstallation(
+    private static GameInstallation BuildInstallation(
         string libraryRoot,
-        string installRoot,
         AppManifest manifest,
         bool probeWriteCapability,
         List<string> diagnostics)
     {
+        var installRoot = Path.Combine(libraryRoot, "steamapps", "common", manifest.InstallDir);
         var gameDataRoot = Path.Combine(installRoot, "left4dead2");
         var exists = Directory.Exists(gameDataRoot);
 
@@ -149,7 +144,7 @@ public sealed class GameProbe
             GameDataRoot = gameDataRoot,
             InstallDirectoryName = manifest.InstallDir,
             BuildId = manifest.BuildId,
-            ManifestValid = manifest.AppId is null || manifest.AppId == AppId.ToString(CultureInfo.InvariantCulture),
+            ManifestValid = true, // SteamLocator 已验证应用编号与安装目录名。
             LastOwner = manifest.LastOwner,
             WriteCapability = capability,
             WriteProblem = problem,

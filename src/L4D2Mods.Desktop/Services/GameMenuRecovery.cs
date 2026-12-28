@@ -49,8 +49,7 @@ internal sealed class GameMenuRecovery : IGameMenuRecovery
 
     internal static bool MatchesSteamInstallation(string library, AppManifest? manifest, string selectedRoot, string runningFile)
     {
-        if (manifest is not { AppId: "550" } || string.IsNullOrWhiteSpace(manifest.InstallDir)
-            || manifest.InstallDir.IndexOfAny(['/', '\\', ':']) >= 0 || manifest.InstallDir is "." or "..") return false;
+        if (manifest is not { AppId: "550" } || !AppManifest.IsInstallDirectoryName(manifest.InstallDir)) return false;
         var expectedRoot = Path.GetFullPath(Path.Combine(library, "steamapps", "common", manifest.InstallDir));
         return string.Equals(expectedRoot, Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedRoot)), StringComparison.OrdinalIgnoreCase)
             && string.Equals(Path.Combine(expectedRoot, "left4dead2.exe"), runningFile, StringComparison.OrdinalIgnoreCase);
