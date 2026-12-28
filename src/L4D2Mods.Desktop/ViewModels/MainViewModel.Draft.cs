@@ -471,15 +471,17 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    private async Task ApplyDraftAsync()
+    private Task ApplyDraftAsync() => TryApplyDraftAsync();
+
+    private async Task<bool> TryApplyDraftAsync()
     {
-        if (!HasPendingChanges || IsBusy) return;
+        if (!HasPendingChanges || IsBusy) return false;
 
         var guard = _targetGuard.ValidateGameMutation("应用更改", requireBaselineMatch: true);
         if (!guard.Allowed || guard.Installation is null)
         {
             ShowLocalizedToast(guard.Reason ?? "当前目录状态不允许写入配置。", "The current folder cannot be updated. Check its permissions and refresh.", "warning");
-            return;
+            return false;
         }
 
         var installation = guard.Installation;
@@ -501,7 +503,7 @@ public sealed partial class MainViewModel
             if (desired.Count == 0)
             {
                 ShowLocalizedToast("没有可以写入的 MOD 条目，请刷新后重试。", "No mod entries to write. Refresh and retry.", "warning");
-                return;
+                return false;
             }
             var (merge, result) = await Task.Run(() =>
             {
@@ -544,8 +546,18 @@ public sealed partial class MainViewModel
                     else DraftDiscarded?.Invoke();
                 }
                 EndBusy(ref lease);
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true,
+                var refreshed = await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true,
                     acknowledgedListDigest: written && !_listReview.HasExternalChoices ? result.AfterSha256 : null);
+                // A failed or switched refresh can clear the visible draft. Only a
+                // refreshed copy of the reviewed result can authorize auto-launch.
+                if (!refreshed || !HasTrustedSnapshot || _baselineDocument is null ||
+                    !OperationTargetGuard.PathsEqual(_installation?.InstallRoot, installation.InstallRoot) ||
+                    _baselineDocument.Sha256 != result.AfterSha256)
+                {
+                    ShowLocalizedToast("磁盘操作已完成，刷新后未能核对同一份清单。请重新扫描并核对，未自动启动游戏。",
+                        "Disk operation completed, but the refreshed list could not be verified. Rescan and check it. No automatic launch.", "warning");
+                    return false;
+                }
                 if (!saved.Succeeded)
                     ShowOperationError("已核对游戏配置，但更新工作区失败", "Checked game settings but could not save the workspace.", saved.ErrorMessage, "warning");
                 else if (remaining.Count > 0)
@@ -554,7 +566,7 @@ public sealed partial class MainViewModel
                     ShowLocalizedToast($"已应用 {merge.ChangeCount} 项更改，可撤销本次写入。", $"Applied {merge.ChangeCount} changes. Undo is available.", "success");
                 else
                     ShowLocalizedToast("磁盘已与草稿一致，无需写入。", "The saved configuration already matches the draft.", "info");
-                return;
+                return saved.Succeeded && remaining.Count == 0 && !HasPendingChanges;
             }
 
             ShowOperationError("写入未执行", "Could not apply the changes.", result.Error, "error");
@@ -567,6 +579,7 @@ public sealed partial class MainViewModel
         {
             EndBusy(ref lease);
         }
+        return false;
     }
 
     [RelayCommand]

@@ -732,8 +732,33 @@ public sealed partial class MainViewModel
         return false;
     }
 
+    private async Task<bool> ReviewDraftReplacementAsync(ModProfile profile)
+    {
+        if (!CanLoadProfile(profile)) return false;
+        if (!HasPendingChanges) return true;
+        var states = ProfileStateResolver.NormalizeStates(profile.States);
+        var staged = CollectActiveStagedWorkshopIds();
+        var count = _allMods.Count(m => m.IsModified && !m.IsSafehousePlugin &&
+            !string.IsNullOrWhiteSpace(m.AddonListKey) &&
+            m.DraftEnabled != ProfileStateResolver.ResolveDesired(states, m.AddonListKey, staged));
+        if (count == 0) return true;
+        var game = _installation;
+        var digest = _lastObservedDraftDigest;
+        var decision = await ConfirmLocalizedAsync(() => new ConfirmRequest
+        {
+            Title = Loc.Pick("替换未应用的草稿？", "Replace pending changes?"),
+            Message = Loc.Pick($"方案「{profile.Name}」会覆盖草稿中的 {count} 项选择。取消可保留现有草稿。",
+                $"“{profile.Name}” would replace {count} choices in the draft. Cancel to keep the current draft."),
+            PrimaryButtonText = Loc.Pick("替换并继续", "Replace and continue"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
+        });
+        return decision == ConfirmResult.Primary && ReferenceEquals(game, _installation) &&
+            HasTrustedSnapshot && digest == _lastObservedDraftDigest && CanLoadProfile(profile);
+    }
+
     [RelayCommand]
-    private void SwitchProfileToDraft(ModProfile? profile)
+    private async Task SwitchProfileToDraftAsync(ModProfile? profile)
     {
         if (profile is null) return;
 
@@ -744,7 +769,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (!CanLoadProfile(profile)) return;
+        if (!await ReviewDraftReplacementAsync(profile)) return;
         PendingProfile = profile;
         PendingProfileDiverged = false;
         ApplyProfileToDraftInternal(profile);
@@ -790,7 +815,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (!CanLoadProfile(profile)) return;
+        if (!await ReviewDraftReplacementAsync(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
 
@@ -828,6 +853,11 @@ public sealed partial class MainViewModel
             ShowToast(Loc.Pick("游戏已在运行。", "The game is already running."), "info");
             return;
         }
+        var reviewedArguments = BuildGameLaunchArguments();
+        var reviewedRoot = _installation?.InstallRoot;
+        if (!CanLoadProfile(profile) || !await ReviewGameLaunchAsync(reviewedArguments, viaLoadout: true) ||
+            !await ReviewDraftReplacementAsync(profile) || !CanLaunchGame ||
+            reviewedArguments != BuildGameLaunchArguments()) return;
         var guard = _targetGuard.ValidateGameMutation("套用方案并启动游戏", requireBaselineMatch: true);
         if (!guard.Allowed)
         {
@@ -835,14 +865,12 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (!CanLoadProfile(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
 
         if (HasPendingChanges)
         {
-            await ApplyDraftAsync();
-            if (HasPendingChanges) return; // 写入失败（如游戏已在跑）则不重复启动
+            if (!await TryApplyDraftAsync()) return;
         }
         else
         {
@@ -850,11 +878,11 @@ public sealed partial class MainViewModel
             PendingProfile = null;
         }
 
-        RequestGameLaunch();
+        RequestGameLaunch(reviewedArguments, reviewedRoot);
     }
 
     [RelayCommand]
-    private void LoadProfileToDraft(ModProfile? profile)
+    private async Task LoadProfileToDraftAsync(ModProfile? profile)
     {
         if (profile is null) return;
         var guard = _targetGuard.ValidateReadOnlyView("载入方案到草稿");
@@ -864,7 +892,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (!CanLoadProfile(profile)) return;
+        if (!await ReviewDraftReplacementAsync(profile)) return;
         PendingProfile = profile;
         ApplyProfileToDraftInternal(profile);
         ActiveSection = "Mods";

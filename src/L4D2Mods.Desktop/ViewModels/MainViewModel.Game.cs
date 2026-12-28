@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Desktop.Coordinators;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Diagnostics;
@@ -200,9 +201,15 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void RequestGameLaunch()
+    private void RequestGameLaunch(string reviewedArguments, string? reviewedRoot)
     {
-        if (!CanLaunchGame) return;
+        if (!CanLaunchGame || _installation is null) return;
+        if (reviewedArguments != BuildGameLaunchArguments() ||
+            !OperationTargetGuard.PathsEqual(reviewedRoot, _installation.InstallRoot))
+        {
+            ShowLocalizedToast("启动选项或游戏目录已变化，请重新核对后启动。", "The launch options or game folder changed. Review before launching.", "warning");
+            return;
+        }
         try
         {
             _preLaunchConsole = _installation is { } game ? CrashAnalyzer.CaptureConsole(game.GameDataRoot) : null;
@@ -217,6 +224,46 @@ public sealed partial class MainViewModel
             IsLaunchPending = false;
             ShowOperationError("无法向 Steam 发送请求", "Could not contact Steam.", ex.Message);
         }
+    }
+
+    // Both launch buttons ultimately send an AppID to Steam. It cannot be told
+    // to use a specific copy by passing the selected add-on folder in the URI.
+    private async Task<bool> ReviewGameLaunchAsync(string reviewedArguments, bool viaLoadout)
+    {
+        var original = _installation;
+        if (original is null || !CanLaunchGame) return false;
+        var digest = _lastObservedDraftDigest;
+        var ambiguous = !original.ManifestValid || _lastDetection?.Candidates.Any(candidate =>
+            candidate.IsUsable && candidate.ManifestValid && candidate.NormalizedKey != original.NormalizedKey) == true;
+        var tokens = reviewedArguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim('"')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var directMap = tokens.Contains("+map") && _allMods.Any(m => m.IsWorkshop &&
+            (viaLoadout || m.DraftEnabled || m.DiskEnabled || m.IsUnlisted));
+        var clearLog = tokens.Contains("-conclearlog");
+        if (directMap || clearLog || ambiguous)
+        {
+            var proceed = await ConfirmLocalizedAsync(() => new ConfirmRequest
+            {
+                Title = ambiguous ? Loc.Pick("核对 Steam 启动目录", "Check the Steam installation") :
+                    Loc.Pick("核对启动参数", "Review launch options"),
+                Message = string.Join("\n\n", new[]
+                {
+                    ambiguous ? Loc.Pick("Steam 将按游戏编号 550 启动，可能打开另一份安装。应用更改只会修改下方所选目录。请先在 Steam 中核对安装位置。",
+                        "Steam will launch AppID 550 and may open a different installation. Changes will apply only to the folder below. Check the installation in Steam first.") : null,
+                    directMap ? Loc.Pick("使用 +map 直接进关时，游戏可能尚未挂载工坊内容，退出后清单也可能缺项。建议移除 +map，等主菜单的附加内容加载后再进关。",
+                        "+map can start a map before Workshop files mount and leave entries missing on exit. Remove +map and wait for Add-ons at the main menu first.") : null,
+                    clearLog ? Loc.Pick("自定义参数 -conclearlog 会清空原有控制台日志。要保留记录，请移除该参数。",
+                        "The custom -conclearlog option clears the existing console log. Remove it to keep your history.") : null,
+                }.Where(s => s is not null)),
+                DetailText = ambiguous ? original.InstallRoot : null,
+                PrimaryButtonText = Loc.Pick("确认并继续", "Confirm and continue"),
+                CancelButtonText = Loc.Pick("取消启动", "Cancel launch"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending, IsDestructive = clearLog,
+            });
+            if (proceed != ConfirmResult.Primary) return false;
+        }
+        return CanLaunchGame && ReferenceEquals(original, _installation) &&
+            digest == _lastObservedDraftDigest && reviewedArguments == BuildGameLaunchArguments();
     }
 
     [RelayCommand]
@@ -235,30 +282,8 @@ public sealed partial class MainViewModel
             return;
         }
         var reviewedArguments = BuildGameLaunchArguments();
-        var tokens = reviewedArguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => s.Trim('"')).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var directMap = tokens.Contains("+map") && _allMods.Any(m => m.IsWorkshop && (m.DraftEnabled || m.DiskEnabled || m.IsUnlisted));
-        var clearLog = tokens.Contains("-conclearlog");
-        if (directMap || clearLog)
-        {
-            var original = _installation;
-            var proceed = await ConfirmLocalizedAsync(() => new ConfirmRequest
-            {
-                Title = Loc.Pick("核对启动参数", "Review launch options"),
-                Message = string.Join("\n\n", new[]
-                {
-                    directMap ? Loc.Pick("使用 +map 直接进关时，游戏可能尚未挂载工坊内容，退出后清单也可能缺项。建议移除 +map，等主菜单的附加内容加载后再进关。",
-                        "+map can start a map before Workshop files mount and leave entries missing on exit. Remove +map and wait for Add-ons at the main menu first.") : null,
-                    clearLog ? Loc.Pick("自定义参数 -conclearlog 会清空原有控制台日志。要保留记录，请移除该参数。",
-                        "The custom -conclearlog option clears the existing console log. Remove it to keep your history.") : null,
-                }.Where(s => s is not null)),
-                PrimaryButtonText = Loc.Pick("保留参数继续", "Continue with options"),
-                CancelButtonText = Loc.Pick("取消启动", "Cancel launch"),
-                DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending, IsDestructive = clearLog,
-            });
-            if (proceed != ConfirmResult.Primary || !CanLaunchGame || !ReferenceEquals(original, _installation)
-                || reviewedArguments != BuildGameLaunchArguments()) return;
-        }
+        var reviewedRoot = _installation?.InstallRoot;
+        if (!await ReviewGameLaunchAsync(reviewedArguments, viaLoadout: false)) return;
         if (HasPendingChanges)
         {
             var count = PendingChangeCount;
@@ -281,19 +306,19 @@ public sealed partial class MainViewModel
             });
 
             if (choice == ConfirmResult.Cancel) return;
-            if (IsBusy || IsGameRunning || !ReferenceEquals(installation, _installation) || digest != _lastObservedDraftDigest)
+            if (!CanLaunchGame || !ReferenceEquals(installation, _installation) || digest != _lastObservedDraftDigest ||
+                reviewedArguments != BuildGameLaunchArguments())
             {
                 ShowLocalizedToast("游戏状态或草稿已变化，请核对后重新启动。", "The game or draft changed. Review it before launching again.", "warning");
                 return;
             }
             if (choice == ConfirmResult.Primary)
             {
-                await ApplyDraftAsync();
-                if (HasPendingChanges) return;
+                if (!await TryApplyDraftAsync()) return;
             }
         }
 
-        if (reviewedArguments == BuildGameLaunchArguments()) RequestGameLaunch();
+        RequestGameLaunch(reviewedArguments, reviewedRoot);
     }
 
     internal string BuildGameLaunchUri()
@@ -340,6 +365,19 @@ public sealed partial class MainViewModel
         _monitorCts = null;
     }
 
+    // The presence of any game still blocks writes. Linking per-library logs
+    // to its exit code additionally requires one known executable at this root.
+    internal static bool IsSelectedGameSession(string? installRoot, int pid, GameProcessProbeResult probe)
+    {
+        if (string.IsNullOrWhiteSpace(installRoot) || probe.AliveProcesses is not
+            [{ Liveness: GameProcessLiveness.Alive, MatchesInstallRoot: true, ExecutablePath: { } exe } game])
+            return false;
+        return game.Pid == pid && string.Equals(exe, System.IO.Path.Combine(installRoot, GameProbe.GameExecutable),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string OtherGameStatus => Loc.Pick("游戏运行中，未匹配当前目录", "Game running, folder not verified");
+
     private async Task RunGameMonitorLoopAsync(CancellationToken ct)
     {
         Process? trackedProc = null;
@@ -370,7 +408,7 @@ public sealed partial class MainViewModel
                 {
                     var gameDataRoot = _installation?.GameDataRoot;
                     var installRoot = _installation?.InstallRoot;
-                    var (foundProc, procStartUtc, capturedCheckpoint, zombiePids) = await Task.Run(() =>
+                    var (foundProc, procStartUtc, capturedCheckpoint, zombiePids, matches) = await Task.Run(() =>
                     {
                         var live = GameProcessDetector.TryAcquireLiveProcess(GameProbe.GameProcessName, installRoot, out var zombies);
                         if (live is not null)
@@ -378,13 +416,15 @@ public sealed partial class MainViewModel
                             DateTimeOffset startUtc;
                             try { startUtc = live.StartTime.ToUniversalTime(); }
                             catch { startUtc = DateTimeOffset.UtcNow; }
-                            return (live, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null, zombies);
+                            var selected = IsSelectedGameSession(installRoot, live.Id,
+                                GameProcessDetector.Probe(GameProbe.GameProcessName, installRoot));
+                            return (live, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null, zombies, selected);
                         }
 
                         var cp = !string.IsNullOrWhiteSpace(gameDataRoot)
                             ? CrashAnalyzer.CaptureConsole(gameDataRoot)
                             : null;
-                        return ((Process?)null, DateTimeOffset.UtcNow, cp, zombies);
+                        return ((Process?)null, DateTimeOffset.UtcNow, cp, zombies, false);
                     }, ct);
 
                     if (ct.IsCancellationRequested || !string.Equals(_installation?.InstallRoot, installRoot, StringComparison.OrdinalIgnoreCase))
@@ -413,17 +453,29 @@ public sealed partial class MainViewModel
                     if (foundProc is not null)
                     {
                         trackedProc = foundProc;
-                        trackedGame = _installation;
-                        launchList = _baselineDocument;
+                        trackedGame = matches ? _installation : null;
+                        launchList = matches ? _baselineDocument : null;
                         lastListStamp = null;
-                        if (_preLaunchConsole is { } before && IsLaunchPending)
+                        if (!matches) consoleCheckpoint = null;
+                        else if (_preLaunchConsole is { } before && IsLaunchPending)
                             consoleCheckpoint = before;
                         _preLaunchConsole = null;
                         sessionStart = procStartUtc;
                         peakWsMb = 0;
                         peakVirtMb = 0;
                         IsGameRunning = true;
-                        GameRunStatusText = Loc.Get("Status.GameRunningMonitoring");
+                        GameRunStatusText = matches ? Loc.Get("Status.GameRunningMonitoring") : OtherGameStatus;
+                        if (!matches && _installation is not null)
+                        {
+                            DiagnosticLogs.Add(Loc.Pick("正在运行的游戏与当前目录未能唯一匹配。继续保护游戏文件，本次不关联此库的清单或退出报告。",
+                                "The running instance could not be matched to this folder. Game files stay protected. The list and exit report will not be linked to this library."));
+                            if (_gameNotice == GameNotice.Running)
+                            {
+                                ShowLocalizedToast("游戏已启动，尚未匹配所选目录。请核对 Steam 中的安装位置。",
+                                    "Game detected. Check whether Steam launched the selected installation.", "warning");
+                                _gameNotice = GameNotice.Running;
+                            }
+                        }
                     }
                     else
                     {
@@ -481,7 +533,9 @@ public sealed partial class MainViewModel
                         if (liveReview is not null && ReferenceEquals(launchList, _baselineDocument)
                             && ReferenceEquals(trackedGame, _installation) && !IsBusy)
                             SetWorkshopListReview(liveReview, needsRefresh: true);
-                        GameRunStatusText = sample.VirtMb >= 2600
+                        GameRunStatusText = trackedGame is null ||
+                            !OperationTargetGuard.PathsEqual(trackedGame.InstallRoot, _installation?.InstallRoot)
+                            ? OtherGameStatus : sample.VirtMb >= 2600
                             ? Loc.Format("Status.GameRunningHighMem", sample.WsMb / 1024.0)
                             : Loc.Format("Status.GameRunningMem", sample.WsMb / 1024.0);
                     }
