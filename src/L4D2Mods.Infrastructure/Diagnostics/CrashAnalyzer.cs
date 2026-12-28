@@ -21,6 +21,9 @@ public sealed record CrashSuspectMod
     public required string DisplayName { get; init; }
     public required IReadOnlyList<string> MatchedPaths { get; init; }
     public required string Reason { get; init; }
+    public IReadOnlyList<ResourceWarning> ResourceWarnings { get; init; } = [];
+    public string? StatFingerprint { get; init; }
+    [JsonIgnore] public string MatchedPathText => string.Join("\n", MatchedPaths ?? []);
 }
 
 public sealed record CrashDiagnosisReport
@@ -43,6 +46,7 @@ public sealed record CrashDiagnosisReport
     public required IReadOnlyList<string> ConsoleLogTail { get; init; }
     public required IReadOnlyList<string> EnabledModNames { get; init; }
     public string? ConsoleLogPath { get; init; }
+    public string? InstallationRoot { get; init; }
 }
 
 /// <summary>
@@ -166,6 +170,7 @@ public sealed class CrashAnalyzer
             ConsoleLogTail = tail,
             EnabledModNames = enabledNames,
             ConsoleLogPath = File.Exists(consoleLogPath) ? consoleLogPath : null,
+            InstallationRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot),
         };
 
         SaveLatest(report);
@@ -516,6 +521,8 @@ public sealed class CrashAnalyzer
         var vpkReader = new ValvePakVpkReader();
         var addonList = new AddonListReader().Read(installation.AddonListPath);
         var groups = scanner.Discover(installation);
+        var checks = new LoggedResourceChecks(errorLines, ResourcePathRegex);
+        var particles = checks.TraceParticles(groups, addonList);
 
         var enabledNames = new List<string>();
         var suspects = new List<CrashSuspectMod>();
@@ -535,23 +542,32 @@ public sealed class CrashAnalyzer
                 suspects.Add(new CrashSuspectMod
                 {
                     StableKey = group.Key, DisplayName = name, MatchedPaths = [group.RelativeKey],
+                    StatFingerprint = group.StatFingerprint,
                     Reason = "游戏拒绝加载这个 VPK。请查看文件体检结果，可先在草稿中停用它。",
                 });
                 continue;
             }
 
-            if (mentionedPaths.Count == 0 || !group.HasIndex) continue;
+            particles.TryGetValue(group.Key, out var effects);
+            if ((mentionedPaths.Count == 0 && effects is null) || !group.HasIndex) continue;
 
             try
             {
-                var entries = vpkReader.ListEntries(group.Primary.FullName);
+                var entries = mentionedPaths.Count == 0 ? Array.Empty<string>() : vpkReader.ListEntries(group.Primary.FullName);
                 var hits = entries
                     .Select(e => e.Replace('\\', '/').TrimStart('/').ToLowerInvariant())
                     .Where(e => mentionedPaths.Contains(e))
+                    .OrderByDescending(checks.NeedsTextCheck)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Take(5)
                     .ToList();
 
+                var findings = checks.CheckText(group, hits);
+                if (effects is not null)
+                {
+                    hits.AddRange(effects.Select(e => e.Path).Except(hits, StringComparer.OrdinalIgnoreCase));
+                    findings.AddRange(effects);
+                }
                 if (hits.Count > 0)
                 {
                     suspects.Add(new CrashSuspectMod
@@ -559,7 +575,10 @@ public sealed class CrashAnalyzer
                         StableKey = group.Key,
                         DisplayName = name,
                         MatchedPaths = hits,
-                        Reason = $"该 MOD 提供了日志告警中的 {hits.Count} 个资源文件。可单独停用后对照。",
+                        StatFingerprint = group.StatFingerprint,
+                        ResourceWarnings = findings,
+                        Reason = findings.Count > 0 ? string.Join("\n", findings.Select(e => e.Explain(english: false))) :
+                            $"该 MOD 提供了日志告警中的 {hits.Count} 个资源文件。可单独停用后对照。",
                     });
                 }
             }
@@ -630,6 +649,18 @@ public sealed class CrashAnalyzer
             using var sr = new StringReader(Encoding.UTF8.GetString(tail));
             if (partialLine) sr.ReadLine();
             while (sr.ReadLine() is string line) lines.Add(line.TrimStart('\uFEFF'));
+            // The manual check can run after several launches have appended to one log.
+            // Match the complete consecutive startup header, never an isolated chat line.
+            if (!hasValidCheckpoint)
+                for (var i = lines.Count - 3; i > 0; --i)
+                {
+                    if (!lines[i].StartsWith("Parent cvar in server.dll not allowed (", StringComparison.Ordinal)
+                        || !lines[i + 1].StartsWith("Game supporting (", StringComparison.Ordinal)
+                        || !lines[i + 1].EndsWith(") split screen players", StringComparison.Ordinal)
+                        || !lines[i + 2].StartsWith("maxplayers set to ", StringComparison.Ordinal)) continue;
+                    lines.RemoveRange(0, i);
+                    break;
+                }
             return lines;
         }
         catch
@@ -646,6 +677,8 @@ public sealed class CrashAnalyzer
         foreach (var line in tail)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
+            if (line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
+                line.StartsWith("VSCRIPT: Running ", StringComparison.Ordinal)) continue;
             var evidence = Evidence(line);
             if (!ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 

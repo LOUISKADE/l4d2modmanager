@@ -588,13 +588,42 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
+    private void StageDiagnosticDisable(string? stableKey)
+    {
+        if (IsBusy || _installation is null || string.IsNullOrWhiteSpace(stableKey)) return;
+        var report = LatestCrashReport;
+        var suspect = report?.SuspectMods?.FirstOrDefault(s => s.StableKey == stableKey);
+        var current = _allMods.FirstOrDefault(m => m.StableKey == stableKey);
+        if (current is null || suspect?.StatFingerprint is not { Length: > 0 } fingerprint ||
+            current.Mod.StatFingerprint != fingerprint ||
+            !string.Equals(report?.InstallationRoot, L4D2Mods.Core.Environment.GameInstallation.NormalizeInstallRoot(_installation.InstallRoot),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            ShowLocalizedToast("这份报告与当前目录或文件不匹配。请刷新并重新诊断，草稿未改变。",
+                "This report does not match the current installation or file. Refresh and diagnose again. Draft unchanged.", "warning");
+            return;
+        }
+        StageDisableMod(stableKey);
+    }
+
+    [RelayCommand]
     private void StageDisableMod(string? stableKey)
     {
-        if (string.IsNullOrWhiteSpace(stableKey)) return;
+        if (IsBusy || string.IsNullOrWhiteSpace(stableKey)) return;
         var mod = _allMods.FirstOrDefault(m => m.StableKey == stableKey);
         if (mod is null) return;
-
-        mod.DraftEnabled = false;
+        if (!mod.DraftEnabled && !mod.NeedsListChoice)
+        {
+            ShowLocalizedToast("这项 MOD 已停用或已在停用草稿中。", "Already disabled or staged for disabling.", "info");
+            return;
+        }
+        mod.SetDraftSilent(false, registerUnlisted: true);
+        RecalculatePending();
+        if (!mod.IsModified)
+        {
+            ShowLocalizedToast("已撤销待启用选择，磁盘中仍为停用。", "Pending enable cancelled. It remains disabled on disk.", "info");
+            return;
+        }
         ShowWorkspaceOutcome($"已将「{mod.DisplayName}」标为待停用", $"Staged “{mod.DisplayName}” for disabling",
             "warning", "点底部「应用更改」写入配置", "Choose Apply Changes to update the game.");
     }

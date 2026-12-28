@@ -66,6 +66,78 @@ public sealed class CrashAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void Runtime352_matches_verified_text_issues_and_particle_dependency_without_changing_any_files()
+    {
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        var path = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");
+        var dependency = Path.Combine(_installation.WorkshopAddonsRoot, "111.vpk");
+        File.WriteAllText(_installation.AddonListPath, "\"AddonList\"\n{\n\"workshop\\999999.vpk\" \"1\"\n\"workshop\\111.vpk\" \"0\"\n}\n");
+        VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]>
+        {
+            ["materials/items/pack.vmt"] = "Shader\n{\n$flag 1\n$flag 1\n}"u8.ToArray(),
+            ["resource/ui/hud/panel.res"] = "Panel\n{\n\"test\" \"}\"\n// }"u8.ToArray(),
+            ["materials/vgui/bg.vmt"] = "Shader\n{\n｝"u8.ToArray(),
+            ["models/test.mdl"] = "\0my_effect follow attachment\0"u8.ToArray(),
+            ["models/no.mdl"] = "\0my_effect_longer\0"u8.ToArray(),
+        });
+        VpkPatchWriter.WriteVpk1(dependency, new Dictionary<string, byte[]>
+        {
+            ["particles/example.pcf"] = "\0my_effect\0"u8.ToArray(),
+        });
+        File.WriteAllText(log, """
+            Error! Flag "$flag" is multiply defined in material "items/pack"!
+            KeyValues Error: RecursiveLoadFromBuffer: got EOF instead of keyname in file resource/UI/HUD/panel.res
+            KeyValues Error: RecursiveLoadFromBuffer: got NULL key in file materials/vgui/bg.vmt
+            Attempted to precache unknown particle system "my_effect"!
+            """);
+        var before = new[] { path, dependency, _installation.AddonListPath, log }.ToDictionary(p => p, File.ReadAllBytes);
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 400, 800,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(20));
+        Assert.False(report.IsAbnormalExit);
+        var match = Assert.Single(report.SuspectMods);
+        Assert.Equal(4, match.ResourceWarnings.Count);
+        Assert.Contains(match.ResourceWarnings, w => w.Kind == ResourceWarningKind.DuplicateMaterialKey && w.Symbol == "$flag");
+        Assert.Contains(match.ResourceWarnings, w => w.Kind == ResourceWarningKind.MissingBrace && w.Path.EndsWith("panel.res", StringComparison.Ordinal));
+        Assert.Contains(match.ResourceWarnings, w => w.Kind == ResourceWarningKind.FullWidthBrace);
+        Assert.Contains(match.ResourceWarnings, w => w.Kind == ResourceWarningKind.ParticleReference &&
+            w.Provider == "workshop/111.vpk" && w.Path == "models/test.mdl");
+        Assert.DoesNotContain("models/no.mdl", match.MatchedPaths);
+        Assert.NotEmpty(match.StatFingerprint!);
+        Assert.Equal(GameInstallation.NormalizeInstallRoot(_installation.InstallRoot), report.InstallationRoot);
+        Assert.All(before, file => Assert.Equal(file.Value, File.ReadAllBytes(file.Key)));
+        Assert.DoesNotContain("my_effect", new CrashAnalyzer(_root).FormatPlainTextSummary(report));
+    }
+
+    [Theory]
+    [InlineData("Root { \"str\" \"｝\" }")]
+    [InlineData("Root { // ｛\n \"path\" \"x\\y\" }")]
+    [InlineData("Root { \"a\" \"\\\"{\\\"\" }")]
+    [InlineData("Root { \"a\" \"x//y\" }")]
+    public void Runtime352_quoted_braces_and_comments_are_not_a_missing_brace(string text) =>
+        Assert.Null(LoggedResourceChecks.InspectBraces(text));
+
+    [Fact]
+    public void Runtime352_recognizes_legacy_GBK_brace_and_does_not_mix_previous_sessions()
+    {
+        var bytes = "Shader {\r\n$flag 1\r\n"u8.ToArray().Concat(new byte[] { 0xa3, 0xfd }).ToArray();
+        Assert.Equal(ResourceWarningKind.FullWidthBrace, LoggedResourceChecks.InspectBraces(LoggedResourceChecks.DecodeResource(bytes)));
+        var path = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(path, """
+            Engine Error: stale
+            Parent cvar in server.dll not allowed (test)
+            Game supporting (2) split screen players
+            maxplayers set to 18
+            >>> Loading addon script scripts/vscripts/error.nut
+            Done
+            """);
+        var report = new CrashAnalyzer(_root).Analyze(_installation, null, 400, 800,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(20));
+        Assert.Empty(report.KeyErrorLines);
+        Assert.False(report.IsAbnormalExit);
+        Assert.Contains("Done", report.ConsoleLogTail);
+    }
+
+    [Fact]
     public void Normal_script_loads_and_path_listings_do_not_accuse_a_mod()
     {
         var log = Path.Combine(_installation.GameDataRoot, "console.log");

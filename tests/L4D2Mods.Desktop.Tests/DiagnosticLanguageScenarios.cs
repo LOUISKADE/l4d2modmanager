@@ -36,6 +36,43 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     };
 
     [Fact]
+    public void Diagnostics352_matched_resource_details_and_disable_action_are_bound_to_the_current_library()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var language = vm.CurrentLanguage;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                var mod = vm.FilteredMods[0];
+                var before = File.ReadAllBytes(env.Installation.AddonListPath);
+                var sample = SampleDiagnosticReport();
+                var suspect = sample.SuspectMods[0] with
+                {
+                    StableKey = mod.StableKey, StatFingerprint = mod.Mod.StatFingerprint,
+                    ResourceWarnings = [new(ResourceWarningKind.FullWidthBrace, "materials/test.vmt")],
+                };
+                vm.LatestCrashReport = sample with { SuspectMods = [suspect], InstallationRoot = "elsewhere" };
+                vm.StageDiagnosticDisableCommand.Execute(mod.StableKey);
+                Assert.False(vm.HasPendingChanges);
+                var root = GameInstallation.NormalizeInstallRoot(env.RootDir);
+                vm.LatestCrashReport = sample with { SuspectMods = [suspect with { StatFingerprint = "old" }], InstallationRoot = root };
+                vm.StageDiagnosticDisableCommand.Execute(mod.StableKey);
+                Assert.False(vm.HasPendingChanges);
+                vm.LatestCrashReport = sample with { SuspectMods = [suspect], InstallationRoot = root };
+                await Language(vm, "en-US");
+                Assert.Contains("full-width", Assert.Single(vm.DisplayedCrashReport!.SuspectMods).Reason);
+                vm.StageDiagnosticDisableCommand.Execute(mod.StableKey);
+                Assert.Equal(1, vm.PendingDisableCount);
+                Assert.Equal(before, File.ReadAllBytes(env.Installation.AddonListPath));
+            }
+            finally { await Language(vm, language); vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void DiagnosticsLanguage_live_switch_rebuilds_actual_diagnostic_text_and_preserves_raw_data()
     {
         WithCompactWindow(async (window, vm) =>

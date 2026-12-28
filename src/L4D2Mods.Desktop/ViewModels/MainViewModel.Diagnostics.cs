@@ -264,7 +264,9 @@ public sealed partial class MainViewModel
             PrimaryCauseExplanation = explanation,
             SuggestedAction = advice,
             SuspectMods = report.SuspectMods.Select(mod =>
-                mod.Reason.StartsWith("游戏拒绝加载这个 VPK", StringComparison.Ordinal)
+                mod.ResourceWarnings is { Count: > 0 }
+                    ? mod with { Reason = string.Join("\n", mod.ResourceWarnings.Select(w => w.Explain(english: true))) }
+                    : mod.Reason.StartsWith("游戏拒绝加载这个 VPK", StringComparison.Ordinal)
                     ? mod with { Reason = "The game rejected this VPK. Check the file in the library and consider staging it off." }
                     : mod.Reason.StartsWith("崩溃前引擎报错提到的 ", StringComparison.Ordinal) ||
                       mod.Reason.StartsWith("该 MOD 提供了日志告警中的 ", StringComparison.Ordinal)

@@ -147,7 +147,7 @@
                                                             Content="{DynamicResource Str.Modal.Disable}"
                                                             Padding="10,0"
                                                             VerticalAlignment="Center"
-                                                            Command="{Binding DataContext.StageDisableModCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            Command="{Binding DataContext.StageDiagnosticDisableCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                             CommandParameter="{Binding StableKey}" />
                                                     <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding DisplayName}"
@@ -158,6 +158,8 @@
                                                                    Style="{StaticResource Style.Text.Muted}"
                                                                    TextWrapping="Wrap"
                                                                    Margin="0,2,0,0" />
+                                                        <TextBlock Text="{Binding MatchedPathText}" Style="{StaticResource Style.Text.Caption}"
+                                                                   TextWrapping="Wrap" Margin="0,4,0,0" />
                                                     </StackPanel>
                                                 </DockPanel>
                                             </Border>
