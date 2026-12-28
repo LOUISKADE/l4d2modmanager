@@ -86,6 +86,9 @@ public sealed class AddonWatcher : IAsyncDisposable
     private int _reconcileRound;
     private IReadOnlyList<string> _lastAddonListKeys = Array.Empty<string>();
     private string? _lastAddonListSha;
+    private string? _notifiedAddonListSha;
+    private int _unchangedListRounds;
+    private long _listAcknowledgement;
     private int _addonListChangeCount;
     private int _lastReconcileFileCount = -1;
 
@@ -134,18 +137,11 @@ public sealed class AddonWatcher : IAsyncDisposable
         var shouldRecheckDisk = false;
         lock (_addonListSync)
         {
-            if (string.Equals(_lastAddonListSha, normalized, StringComparison.OrdinalIgnoreCase))
-            {
-                _addonListDirtyForBatch = false;
-            }
-            else
-            {
-                // 若此前已观测到另一份尚未发出的 addonlist 变化，把基线同步到 UI 已加载版本并排队快速复核磁盘，
-                // 以免错过刷新期间发生的第三方修改。
-                shouldRecheckDisk = _addonListDirtyForBatch;
-                _lastAddonListSha = normalized;
-                _addonListDirtyForBatch = false;
-            }
+            ++_listAcknowledgement;
+            shouldRecheckDisk = !string.Equals(_lastAddonListSha, normalized, StringComparison.OrdinalIgnoreCase);
+            _lastAddonListSha = _notifiedAddonListSha = normalized;
+            _unchangedListRounds = 0;
+            _addonListDirtyForBatch = false;
         }
 
         if (shouldRecheckDisk)
@@ -221,6 +217,12 @@ public sealed class AddonWatcher : IAsyncDisposable
                     break;
                 }
 
+                // Confirm once per subsequent poll. Multiple filesystem events in
+                // one drain are not independent observations of a stable file.
+                bool pendingList;
+                lock (_addonListSync) pendingList = _addonListDirtyForBatch;
+                if (pendingList && OnBatchReady is not null)
+                    await HandleAddonListChangeAsync("verify", confirm: true);
                 await DrainAsync();
 
                 var hadOverflow = Interlocked.Exchange(ref _overflowPending, 0) == 1;
@@ -347,7 +349,8 @@ public sealed class AddonWatcher : IAsyncDisposable
         var initialKeys = addonList.Entries.Select(e => e.NormalizedKey).ToArray();
         lock (_addonListSync)
         {
-            _lastAddonListSha = initialSha;
+            if (_listAcknowledgement == 0) _lastAddonListSha = _notifiedAddonListSha = initialSha;
+            else _events.Enqueue(new RawEvent(AddonListKey, "changed"));
             _lastAddonListKeys = initialKeys;
         }
 
@@ -725,12 +728,15 @@ public sealed class AddonWatcher : IAsyncDisposable
         Live?.Invoke($"[watch] 稳定 {relative} ({file.Length} 字节, {(state.StableHash is null ? "未算摘要" : state.StableHash[..16] + "…")})");
     }
 
-    private async Task HandleAddonListChangeAsync(string source)
+    private async Task HandleAddonListChangeAsync(string source, bool confirm = false)
     {
+        long acknowledged;
+        lock (_addonListSync) acknowledged = _listAcknowledgement;
         var doc = _addonListReader.Read(_installation.AddonListPath);
         if (doc.Problem is not null)
         {
             // addonlist.txt 处于半写/可读性异常时不误触发配置变更批次，等待下轮核对
+            lock (_addonListSync) _unchangedListRounds = 0;
             return;
         }
 
@@ -741,15 +747,25 @@ public sealed class AddonWatcher : IAsyncDisposable
         string[] removed;
         lock (_addonListSync)
         {
+            if (acknowledged != _listAcknowledgement)
+            {
+                // A UI refresh won the race with this read. Recheck the disk
+                // before treating the old sample as an external rollback.
+                _events.Enqueue(new RawEvent(AddonListKey, "changed"));
+                return;
+            }
             if (string.Equals(currentSha, _lastAddonListSha, StringComparison.OrdinalIgnoreCase))
             {
+                if (confirm && _addonListDirtyForBatch) ++_unchangedListRounds;
+                _lastAddonListKeys = keys;
                 return;
             }
 
             added = keys.Except(_lastAddonListKeys, StringComparer.Ordinal).ToArray();
             removed = _lastAddonListKeys.Except(keys, StringComparer.Ordinal).ToArray();
             _addonListChangeCount++;
-            _addonListDirtyForBatch = true;
+            _unchangedListRounds = 0;
+            _addonListDirtyForBatch = !string.Equals(currentSha, _notifiedAddonListSha, StringComparison.OrdinalIgnoreCase);
             _lastAddonListSha = currentSha;
             _lastAddonListKeys = keys;
         }
@@ -1025,10 +1041,11 @@ public sealed class AddonWatcher : IAsyncDisposable
         string? batchAddonListSha;
         lock (_addonListSync)
         {
-            hasAddonList = _addonListDirtyForBatch;
+            hasAddonList = _addonListDirtyForBatch && _unchangedListRounds >= _stableRoundsRequired;
             batchAddonListSha = _lastAddonListSha;
             if (hasAddonList)
             {
+                _notifiedAddonListSha = batchAddonListSha;
                 _addonListDirtyForBatch = false;
             }
         }

@@ -360,6 +360,70 @@ public sealed class BatchCAddonWatcherTests : IDisposable
     }
 
     [Fact]
+    public async Task Watch352_delayed_acknowledgement_after_first_observation_still_reports_a_real_revert()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var received = new ConcurrentQueue<AddonWatchBatch>();
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var watcher = new AddonWatcher(_installA, pollInterval: TimeSpan.FromMilliseconds(80),
+            stableRoundsRequired: 3, reconcileInterval: TimeSpan.FromMilliseconds(250))
+        {
+            Live = line => { if (line.StartsWith("[watch] addonlist ", StringComparison.Ordinal)) firstRead.TrySetResult(); },
+            OnBatchReady = (batch, _) => { if (batch.HasAddonListChange) received.Enqueue(batch); return Task.CompletedTask; },
+        };
+        var running = watcher.RunAsync(stop.Token);
+        try
+        {
+            await watcher.ReadyTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            var reader = new AddonListReader();
+            var before = reader.Read(_installA.AddonListPath);
+            File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"toggle.vpk\" \"1\"\n}\n");
+            var own = reader.Read(_installA.AddonListPath);
+            await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            // Allow the first poll to flush. The UI acknowledgement is deliberately late.
+            await Task.Delay(35, ct);
+            watcher.AcknowledgeLoadedAddonListSha256(own.Sha256);
+            File.WriteAllBytes(_installA.AddonListPath, before.RawBytes);
+            var batch = await WaitUntilAsync(() => received.FirstOrDefault(b => b.AddonListSha256 == before.Sha256),
+                TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(before.Sha256, batch.AddonListSha256);
+            Assert.DoesNotContain(received, b => b.AddonListSha256 == own.Sha256);
+        }
+        finally { await stop.CancelAsync(); await running; }
+    }
+
+    [Fact]
+    public async Task Watch352_transient_list_versions_are_not_announced_and_deletion_still_is()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var received = new ConcurrentQueue<AddonWatchBatch>();
+        var initial = File.ReadAllBytes(_installA.AddonListPath);
+        var observed = 0;
+        await using var watcher = new AddonWatcher(_installA, pollInterval: TimeSpan.FromMilliseconds(50),
+            stableRoundsRequired: 2, reconcileInterval: TimeSpan.FromMilliseconds(200))
+        {
+            Live = line =>
+            {
+                if (!line.StartsWith("[watch] addonlist ", StringComparison.Ordinal)) return;
+                if (++observed == 1) File.WriteAllBytes(_installA.AddonListPath, initial);
+                else if (observed == 2) File.Delete(_installA.AddonListPath);
+            },
+            OnBatchReady = (batch, _) => { if (batch.HasAddonListChange) received.Enqueue(batch); return Task.CompletedTask; },
+        };
+        var running = watcher.RunAsync(stop.Token);
+        try
+        {
+            await watcher.ReadyTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"partial.vpk\" \"0\"\n}\n");
+            await WaitUntilAsync(() => received.FirstOrDefault(b => b.AddonListSha256 is null), TimeSpan.FromSeconds(5), ct);
+            Assert.Null(Assert.Single(received).AddonListSha256);
+        }
+        finally { await stop.CancelAsync(); await running; }
+    }
+
+    [Fact]
     public async Task AddonWatcher_handles_concurrent_directory_churn_without_collection_race()
     {
         var ct = TestContext.Current.CancellationToken;
