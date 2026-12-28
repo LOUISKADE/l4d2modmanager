@@ -6,8 +6,35 @@
 
 1. **重新启用后的顺序比较。** 见 `tests/L4D2Mods.Tests/WorkshopListContinuityTests.cs` 中的 `Scoped352_a_newly_enabled_item_keeps_its_written_slot_and_only_the_subsequent_game_sort_is_reported`。初始顺序为 21 开、22 关、23 关。游戏把停用项放在前面，玩家再开 22，本次实际写入顺序为 23 关、22 开、21 开。此时不应报外部重排。之后游戏变为 23 关、21 开、22 开，才应提示，并能恢复 22 在 21 前。当前首个 `Assert.False(review.HasExternalChoices)` 得到 true。排查 `WorkshopListContinuity.WithReviewedSwitches` 与 `ReviewExternalChanges`。新开项以刚写入的位置为准，原先和现在都启用的项目继续核对相对顺序。保留其他外部重新开启的提示，不能直接确认整张清单。用混合启停、保留现状、修复和撤销一起验。
 2. **去除冲突提示。** 实测工坊仍在读入时，顶栏同时出现“等待附加内容全部加载”和“立即刷新”。退出后专用清单提醒及通用外部变动横幅也会重复。检查 `ToastHost.xaml`、`MainViewModel.WorkshopList.cs`、`MainViewModel.Shell.cs`。建议游戏运行时保留进度与风险提醒，退出后再给清单刷新入口。仅清单变化时合并重复提醒，VPK 变化、监控溢出和来源访问异常必须继续可见。补中英文 UI 测试。
-3. **收集启动失败证据。** 一位玩家反馈 Setup、解压版、自包含版本都在双击后无窗口，提权也一样。截图选中 16:41:51 的 Windows Error Reporting 1001，前两秒为 1000 和 1023。先索取这两条“常规”原文并确认进程属于管理器，核对故障模块、异常代码、运行时信息、系统版本与体系结构、产品版本。可让玩家把用户目录和计算机名打码。若存在，再查对应数据目录下的 `logs/ui-unhandled.log`。不要先建议重装、删除配置或关闭防护。当前 WPF 发布配置为 `win-x64`、`SelfContained=true`。这是新反馈，尚无该机器的故障详情。
+3. **跟进启动失败。** 已取得同一秒的两条错误详情，并核实了发布文件。见[启动故障跟进](#启动故障跟进)。
 4. 从 R08 开始恢复实机验收。先校验新机游戏库，未安装的样本不可按“已测”计数。独立留出配置与日志备份，记录每组方案、写前、启动、挂载、退出和恢复状态。只在正常 Steam 本地单人模式验证。当前没有授权发布或外发。
+5. 已登记[本地 MOD 批量导入与同名预览图](TODO-LOCAL-MOD-IMPORT.md)，保留原有扫描能力，未进入实现阶段。
+
+## 启动故障跟进
+
+**定位结果**　2026-12-28 18:04:59 的这次退出，异常地址对应 .NET 10.0.16 启动阶段的 CET 兼容性检查。下一步是请玩家核对系统版本并在适用的 Windows 更新后复验。尚未获得该设备的更新后结果。
+
+玩家反馈安装版与便携版双击后无窗口，使用管理员权限也一样。18:14 补充反馈称，从 GitHub 重新下载后仍能看到进程出现约一秒随即退出。该现象与之前的崩溃相符，补充截图未提供新一次退出对应的完整事件，不能单凭进程列表指定故障原因。以下只保留技术摘要，不收录个人路径和报告标识。
+
+| 已核实的证据 | 含义 |
+|---|---|
+| Application Error 1000，文件版本 3.5.0.0，KERNELBASE.dll 10.0.19041.1826，异常码 0x80131506，故障偏移 0x10FB62 | Windows 记录了崩溃。单凭记录模块不能认定系统 DLL 损坏，也不能由 DLL 文件版本推定完整的 Windows 版本。 |
+| .NET Runtime 1023，CoreCLR 10.0.1626.57010，.NET 10.0.16，同一退出码 | 已进入运行时。[错误码定义](https://github.com/dotnet/runtime/blob/v10.0.16/src/coreclr/inc/corerror.xml#L1280-L1284)为 COR_E_EXECUTIONENGINE。事件没有直接给出根因。 |
+| 主程序 SHA-256 为 `177ada6038ed1dc2b5f77c9c4c16169cb1a9ab3d5c4c7270bd031a97a9f6c743` | 玩家实际结果与[官方 v3.5.0](https://github.com/LOUISKADE/l4d2modmanager/releases/tag/v3.5.0) 清单、发布资产记录及实际下载的主程序一致。截图里对照的是 v3.2.0 的表。只核对了主程序，不能推断安装包或本机解包目录的内容。 |
+| .NET 1023 中的异常地址减去运行时基址得到 `0xBC068` | [运行时生成事件的逻辑](https://github.com/dotnet/runtime/blob/v10.0.16/src/coreclr/vm/eepolicy.cpp#L486-L507)。官方 EXE 与本机相同版本的 x64 单文件宿主代码段一致，PE 时间戳 `0x6AFF8600`，调试标识为 `singlefilehost.pdb`、`690F5372-7DFA-4690-B860-CD30040125F7`、age 1。不要混用 1000 的模块偏移。 |
+
+### 从地址到运行时检查
+
+1. 将该版本主程序的 CodeView 标识与微软公开调试符号的 GUID 和 age 配对。RVA `0xBC068` 在 `0xBBF80` 到 `0xBC08C` 的函数范围内，落在 `Thread::StaticInitialize+0xE8`，对应调试行记录从 `0xBC063` 开始。
+2. [.NET 10.0.16 源码第 7649 行](https://github.com/dotnet/runtime/blob/v10.0.16/src/coreclr/vm/threads.cpp#L7639-L7653) 显示，进程已启用硬件影子栈，但运行时无法使用所需的特殊用户模式 APC 支持时，会以该错误码致命退出。[CoreCLR 启动顺序](https://github.com/dotnet/runtime/blob/v10.0.16/src/coreclr/vm/ceemain.cpp#L651-L674)表明，此时尚未进入 WPF 界面、方案加载或 MOD 扫描。即使没有 UI 异常日志也符合这一阶段的表现。
+3. 对照 [.NET 维护者的同类案例](https://github.com/dotnet/runtime/issues/128540#issuecomment-4568503285)和[早期系统补丁说明](https://github.com/dotnet/runtime/issues/108589#issuecomment-2396857957)。单凭退出码无法对其他玩家的故障作相同归因，必须核对二进制和偏移。
+4. v3.5.0 的[发布配置](https://github.com/LOUISKADE/l4d2modmanager/blob/v3.5.0/src/L4D2Mods.Desktop/L4D2Mods.Desktop.csproj)为 win-x64、自包含、单文件。安装版和便携版使用同一运行时启动路径。新分支自 `af8c00d` 起调整了打包方式，不能据此认定已解决 CET 兼容性。
+
+### 玩家复验与开发待办
+
+- 请玩家按 Win+R 输入 `winver`，只提供系统版本、版本号与完整操作系统内部版本。通过 [Windows 更新](https://support.microsoft.com/zh-cn/windows/deployment/updates-lifecycle/install-windows-updates)安装适用的累积更新，重启后复测原程序并记录更新前后版本。受管理的电脑由管理员处理。
+- 不要求反复安装 .NET，不改系统保护，不替换系统 DLL，不删除配置或 MOD。若无法获得更新或仍退出，核对版本分支、处理器型号以及新一次事件 1023 的运行时版本、错误码与相对偏移。
+- 上线前评估安装器和下载说明中的系统补丁提示。保留安全保护，在对应环境验证安装版与独立程序的启动结果。仅改 WPF 异常处理无法覆盖此次早期终止。
 
 ## 本轮实测与修复
 
