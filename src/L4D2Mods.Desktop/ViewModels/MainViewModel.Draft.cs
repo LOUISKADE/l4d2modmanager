@@ -483,6 +483,27 @@ public sealed partial class MainViewModel
     private async Task<bool> TryApplyDraftAsync(bool forLaunch = false)
     {
         if (!HasPendingChanges || IsBusy) return false;
+        var notices = _allMods.Where(m => m.IsModified && m.IsTextOnly && m.DraftEnabled)
+            .Select(m => m.AddonListKey).ToArray();
+        if (notices.Length > 0)
+        {
+            var reviewedGame = _installation;
+            var draft = _lastObservedDraftDigest;
+            var args = forLaunch ? BuildGameLaunchArguments() : null;
+            var decision = await ConfirmLocalizedAsync(() => new ConfirmRequest
+            {
+                Title = Loc.Pick("清单中包含纯文本文件", "Text files in the selection"),
+                Message = Loc.Pick($"准备启用的 {notices.Length} 个文件只有说明文字。写成启用后，游戏仍无法将它们作为 VPK 加载。可取消并保留草稿，核对来源说明，或仅为保留清单设置而继续。",
+                    $"{notices.Length} files contain only text. Marking them enabled will not make them loadable as VPKs. Cancel to keep the draft and check the source, or continue to record the switches."),
+                DetailText = string.Join("\n", notices),
+                PrimaryButtonText = Loc.Pick("仍按草稿登记", "Record the switches"),
+                CancelButtonText = Loc.Pick("取消并保留草稿", "Cancel and keep draft"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending,
+            });
+            if (decision != ConfirmResult.Primary || IsBusy || IsGameRunning || IsLaunchPending ||
+                !ReferenceEquals(reviewedGame, _installation) || draft != _lastObservedDraftDigest ||
+                (forLaunch && args != BuildGameLaunchArguments())) return false;
+        }
 
         var guard = _targetGuard.ValidateGameMutation("应用更改", requireBaselineMatch: true);
         if (!guard.Allowed || guard.Installation is null)
