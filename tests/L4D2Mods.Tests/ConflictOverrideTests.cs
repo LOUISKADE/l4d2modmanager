@@ -463,8 +463,10 @@ public sealed class ConflictOverrideTests : IDisposable
         Assert.Equal(soundC, entries2["sound/weapons/demo.wav"]);
     }
 
-    [Fact]
-    public void Deleted_historical_winner_vpk_does_not_block_new_unrelated_override_and_preserves_existing_rule_from_patch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Deleted_winner_keeps_its_files_and_identifies_the_rule_in_the_warning(bool batch)
     {
         var modA = Path.Combine(_installation.WorkshopAddonsRoot, "9101.vpk");
         var modC = Path.Combine(_installation.WorkshopAddonsRoot, "9103.vpk");
@@ -485,10 +487,9 @@ public sealed class ConflictOverrideTests : IDisposable
         File.Delete(modA);
 
         // 新增完全无关的音效冲突补丁时，不得因 Mod A 已删而报错瘫痪
-        var r2 = svc.ApplyOverride(
-            _installation,
-            svc.BuildPreview("sound/weapons/new.wav", "workshop:9103", modC, "Mod C", new[] { "Mod D" }),
-            requireGameStopped: false);
+        var sound = svc.BuildPreview("sound/weapons/new.wav", "workshop:9103", modC, "Mod C", ["Mod D"]);
+        var r2 = batch ? svc.ApplyOverridesBatch(_installation, [sound], requireGameStopped: false)
+            : svc.ApplyOverride(_installation, sound, requireGameStopped: false);
         Assert.True(r2.Success, r2.Error);
         Assert.NotEmpty(r2.Warnings);
         Assert.Contains(r2.Warnings, w => w.Contains("models/weapons/hist.mdl", StringComparison.OrdinalIgnoreCase));
