@@ -934,6 +934,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void StopBackgroundWork()
     {
+        _updates?.Shutdown();
         ((System.Collections.Specialized.INotifyCollectionChanged)Activity.Items).CollectionChanged -= OnActivityItemsChanged;
         PropertyChanged -= OnShellAndHomeDependencyChanged;
         Confirm.OpenStateChanged -= OnShellChildModalStateChanged;

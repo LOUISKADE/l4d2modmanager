@@ -6,6 +6,23 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
     <StackPanel>
+        <Border DataContext="{Binding Updates}" Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}"
+                Margin="24,8,24,0" Padding="12,6" CornerRadius="{DynamicResource Theme.Radius.M}"
+                Background="{DynamicResource Brush.Surface.Overlay}" BorderBrush="{DynamicResource Brush.Stroke.Default}"
+                BorderThickness="{DynamicResource Dpi.Hairline}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Command="{Binding LaterCommand}" Style="{StaticResource Style.Button.Icon}"
+                        ToolTip="{DynamicResource Str.Update.Later}" AutomationProperties.Name="{DynamicResource Str.Update.Later}" Margin="6,0,0,0">
+                    <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />
+                </Button>
+                <Button DockPanel.Dock="Right" Command="{Binding DetailsCommand}" Style="{StaticResource Style.Button}"
+                        AutomationProperties.AutomationId="UpdateDetails" Content="{DynamicResource Str.Update.Details}" Margin="6,0,0,0" />
+                <controls:Icon DockPanel.Dock="Left" Data="{StaticResource Icon.Download}" Size="16" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Brush.Text.Secondary}" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" Style="{StaticResource Style.Text.Body}" VerticalAlignment="Center"
+                           FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
         <!-- C4 External File Watch Non-Intrusive Banner -->
         <Border Margin="24,10,24,0"
                 Background="{DynamicResource Brush.Surface.Overlay}"

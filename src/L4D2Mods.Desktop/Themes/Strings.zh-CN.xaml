@@ -5,6 +5,17 @@
     <!-- ==================== SIMPLIFIED CHINESE (zh-CN) UI STRINGS ==================== -->
     <!-- Strictly isomorphic with Themes/Strings.en-US.xaml (same x:Key set & types, 0 emoji). -->
 
+    <sys:String x:Key="Str.Update.Title">软件更新</sys:String>
+    <sys:String x:Key="Str.Update.Auto">自动检查正式版</sys:String>
+    <sys:String x:Key="Str.Update.AutoHelp">启动后和运行期间每 4 小时检查一次 GitHub。每天最多提醒同一版本一次，不自动下载。</sys:String>
+    <sys:String x:Key="Str.Update.Notes">更新日志</sys:String>
+    <sys:String x:Key="Str.Update.Install">重启并安装</sys:String>
+    <sys:String x:Key="Str.Update.Cancel">取消</sys:String>
+    <sys:String x:Key="Str.Update.Page">官方发布页</sys:String>
+    <sys:String x:Key="Str.Update.Copy">复制链接</sys:String>
+    <sys:String x:Key="Str.Update.Later">稍后提醒</sys:String>
+    <sys:String x:Key="Str.Update.Details">查看详情</sys:String>
+
     <!-- Shell & TitleBar -->
     <sys:String x:Key="Str.Shell.BrandSub">安全屋</sys:String>
     <sys:String x:Key="Str.Shell.SearchPlaceholder">搜索 MOD、跳转页面或执行操作…</sys:String>

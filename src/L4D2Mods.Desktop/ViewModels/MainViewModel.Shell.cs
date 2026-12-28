@@ -384,6 +384,7 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        _updates?.Refresh();
         RefreshWorkshopLabels();
         OnPropertyChanged(nameof(StatusLine));
         OnPropertyChanged(nameof(LastApplySummaryText));

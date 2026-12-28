@@ -5,6 +5,17 @@
     <!-- ==================== ENGLISH (en-US) UI STRINGS ==================== -->
     <!-- Strictly isomorphic with Themes/Strings.zh-CN.xaml (same x:Key set & types, 0 emoji). -->
 
+    <sys:String x:Key="Str.Update.Title">App updates</sys:String>
+    <sys:String x:Key="Str.Update.Auto">Check for stable releases automatically</sys:String>
+    <sys:String x:Key="Str.Update.AutoHelp">Checks GitHub at startup and every 4 hours. One reminder per version each day. No automatic downloads.</sys:String>
+    <sys:String x:Key="Str.Update.Notes">Release notes</sys:String>
+    <sys:String x:Key="Str.Update.Install">Restart and install</sys:String>
+    <sys:String x:Key="Str.Update.Cancel">Cancel</sys:String>
+    <sys:String x:Key="Str.Update.Page">Official release page</sys:String>
+    <sys:String x:Key="Str.Update.Copy">Copy link</sys:String>
+    <sys:String x:Key="Str.Update.Later">Remind me later</sys:String>
+    <sys:String x:Key="Str.Update.Details">View details</sys:String>
+
     <!-- Shell & TitleBar -->
     <sys:String x:Key="Str.Shell.BrandSub">Safehouse</sys:String>
     <sys:String x:Key="Str.Shell.SearchPlaceholder">Search mods, jump views, or run actions…</sys:String>

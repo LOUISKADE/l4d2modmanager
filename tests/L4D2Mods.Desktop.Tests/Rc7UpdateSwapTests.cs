@@ -1,0 +1,93 @@
+using System.IO;
+using L4D2Mods.Desktop.Services;
+using Xunit;
+
+namespace L4D2Mods.Desktop.Tests;
+
+public sealed class Rc7UpdateSwapTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("safehouse-swap-");
+    private readonly UpdateSwap _swap;
+    private readonly string _before, _after;
+
+    public Rc7UpdateSwapTests()
+    {
+        _swap = new UpdateSwap(_root.FullName, Guid.NewGuid());
+        Directory.CreateDirectory(_swap.DirectoryPath);
+        File.WriteAllText(_swap.Target, "original program");
+        File.WriteAllText(_swap.Candidate, "next version");
+        _before = UpdateSwap.Digest(_swap.Target);
+        _after = UpdateSwap.Digest(_swap.Candidate);
+    }
+
+    [Theory]
+    [InlineData("healthy")]
+    [InlineData("timeout")]
+    [InlineData("launch-error")]
+    public void Swap_only_commits_after_health_confirmation(string mode)
+    {
+        var keep = new[] { "Uninstall.exe", "unins000.exe", "README.txt", "portable_data/profiles.json",
+            "portable_data/snapshots/foo", "portable_data/library-journal/unrelated.json", "addons/mod.vpk" };
+        foreach (var key in keep)
+        {
+            var path = Path.Combine(_root.FullName, key);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "unchanged " + key);
+        }
+        bool Start()
+        {
+            Assert.Equal(_before, UpdateSwap.Digest(_swap.Backup));
+            Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
+            if (mode == "launch-error") throw new InvalidOperationException("launch failed");
+            return mode == "healthy";
+        }
+        bool Apply() => _swap.Apply(_before, _after, () => true, Start);
+        if (mode == "launch-error") Assert.Throws<InvalidOperationException>(() => Apply());
+        else Assert.Equal(mode == "healthy", Apply());
+        Assert.Equal(mode == "healthy" ? _after : _before, UpdateSwap.Digest(_swap.Target));
+        Assert.False(File.Exists(_swap.Backup));
+        foreach (var key in keep) Assert.Equal("unchanged " + key, File.ReadAllText(Path.Combine(_root.FullName, key)));
+    }
+
+    [Theory]
+    [InlineData("target")]
+    [InlineData("candidate")]
+    [InlineData("backup")]
+    [InlineData("running")]
+    [InlineData("occupied")]
+    public void Admission_rechecked_before_replace(string condition)
+    {
+        if (condition == "target") File.WriteAllText(_swap.Target, "user edit");
+        if (condition == "candidate") File.AppendAllText(_swap.Candidate, "damage");
+        if (condition == "backup") File.WriteAllText(_swap.Backup, "external");
+        var actual = UpdateSwap.Digest(_swap.Target);
+        using (var held = condition == "occupied" ? File.OpenRead(_swap.Target) : null)
+            Assert.ThrowsAny<IOException>(() => _swap.Apply(_before, _after, () => condition != "running", () => true));
+        Assert.Equal(actual, UpdateSwap.Digest(_swap.Target));
+        if (condition == "backup") Assert.Equal("external", File.ReadAllText(_swap.Backup));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Rollback_never_overwrites_a_changed_target_or_backup(bool target)
+    {
+        var changed = target ? _swap.Target : _swap.Backup;
+        Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () => true, () =>
+        {
+            File.WriteAllText(changed, "other");
+            return false;
+        }));
+        Assert.Equal("other", File.ReadAllText(changed));
+        Assert.True(File.Exists(_swap.Backup));
+    }
+
+    [Fact]
+    public void Invalid_handoff_never_starts_an_installation()
+    {
+        Assert.NotEqual(0, AppUpdateInstaller.RunHelper([AppUpdateInstaller.ApplyCommand, "bad"]));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Target));
+    }
+
+    public void Dispose() => _root.Delete(true);
+}

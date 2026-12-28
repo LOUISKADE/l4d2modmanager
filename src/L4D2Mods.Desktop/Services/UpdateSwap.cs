@@ -1,0 +1,92 @@
+using System.IO;
+using System.Security.Cryptography;
+using L4D2Mods.Infrastructure.Updates;
+
+namespace L4D2Mods.Desktop.Services;
+
+// This is the entire write set of an update. No folder enumeration or recursive removal.
+internal sealed class UpdateSwap
+{
+    internal string DirectoryPath { get; }
+    internal string Target { get; }
+    internal string Candidate => Path.Combine(DirectoryPath, "candidate.exe");
+    internal string Backup => Path.Combine(DirectoryPath, "previous.exe");
+    internal string Helper => Path.Combine(DirectoryPath, "L4D2Mods.Updater.exe");
+
+    internal UpdateSwap(string installation, Guid session)
+    {
+        var root = Path.GetFullPath(installation);
+        if (root.StartsWith(@"\\", StringComparison.Ordinal) ||
+            string.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("A local application folder is required.");
+        CheckDirectory(root);
+        DirectoryPath = Path.Combine(root, ".safehouse-update-" + session.ToString("N"));
+        Target = Path.Combine(root, SignedUpdate.ApplicationFile);
+    }
+
+    internal static void CheckDirectory(string path)
+    {
+        for (var dir = new DirectoryInfo(path); dir is not null; dir = dir.Parent)
+            if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Update folder unavailable or redirected.");
+    }
+
+    internal static string Digest(string path)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("Redirected program file.");
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024,
+            FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
+    internal void DiscardOwned(string path, string expected)
+    {
+        try
+        {
+            CheckDirectory(DirectoryPath);
+            if ((path == Backup || path == Candidate || path == Helper) && Digest(path) == expected)
+                File.Delete(path);
+            Directory.Delete(DirectoryPath, recursive: false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // An unrecognized or locked residual belongs to manual review.
+        }
+    }
+
+    internal bool Apply(string original, string approved, Func<bool> canReplace, Func<bool> startAndConfirm)
+    {
+        CheckDirectory(DirectoryPath);
+        if (Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
+            Digest(Target) != original || Digest(Candidate) != approved || !canReplace())
+            throw new IOException("The update preconditions changed.");
+
+        var healthy = false;
+        try
+        {
+            File.Replace(Candidate, Target, Backup);
+            if (Digest(Target) != approved || Digest(Backup) != original)
+                throw new IOException("Unexpected file after update.");
+            healthy = startAndConfirm();
+        }
+        finally
+        {
+            if (!healthy && File.Exists(Backup))
+            {
+                // A replaced destination is not ours to roll back over.
+                CheckDirectory(DirectoryPath);
+                if (Digest(Backup) != original) throw new IOException("The recovery copy changed.");
+                if (!Path.Exists(Target)) File.Move(Backup, Target);
+                else
+                {
+                    if (Digest(Target) != approved) throw new IOException("The installed file changed.");
+                    File.Replace(Backup, Target, null);
+                }
+                if (Digest(Target) != original) throw new IOException("Could not verify rollback.");
+            }
+            else if (healthy) DiscardOwned(Backup, original);
+        }
+        return healthy;
+    }
+}

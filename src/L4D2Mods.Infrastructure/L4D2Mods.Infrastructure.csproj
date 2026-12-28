@@ -18,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Updates\ReleaseKey.pem" LogicalName="Safehouse.ReleaseKey" />
     <InternalsVisibleTo Include="L4D2Mods.Tests" />
     <InternalsVisibleTo Include="L4D2Mods.Probe" />
   </ItemGroup>

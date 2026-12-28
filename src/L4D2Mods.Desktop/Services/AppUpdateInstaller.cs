@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Windows.Threading;
+using L4D2Mods.Infrastructure.Environment;
+using L4D2Mods.Infrastructure.Persistence;
+using L4D2Mods.Infrastructure.Updates;
+
+namespace L4D2Mods.Desktop.Services;
+
+/// <summary>A temporary, byte-identical copy of the published executable acts as the updater.</summary>
+public static class AppUpdateInstaller
+{
+    internal const string ApplyCommand = "--safehouse-apply-update";
+    internal const string BootCommand = "--safehouse-verify-start";
+    private const string RollbackCommand = "--safehouse-recovered";
+    private static string EventName(Guid id, string purpose) => $"Local\\Safehouse.Update.{id:N}.{purpose}";
+    public static bool IsPortable => Directory.Exists(Path.Combine(AppContext.BaseDirectory, AppDataPaths.PortableFolderName));
+    internal static string Distribution => IsPortable ? Loc.Pick("便携版", "Portable")
+        : File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"))
+            ? Loc.Pick("安装版", "Installed") : Loc.Pick("独立程序", "Standalone");
+
+    public static async Task VerifyAsync(string zipPath, string version, CancellationToken token)
+    {
+        try
+        {
+            await Task.Run(() => SignedUpdate.Verify(zipPath, version, AppVersionInfo.FullVersion, token), token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException(Loc.Pick("更新包签名、版本或内容校验未通过。请重新下载或查看官方发布页。",
+                "Update verification failed. Download again or visit the official release page."), ex);
+        }
+    }
+
+    private static bool GameRunning() => GameProcessDetector.IsProcessAlive("left4dead2");
+
+    private static bool OtherInstance(string target, int except)
+    {
+        var instances = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target));
+        try
+        {
+            foreach (var process in instances)
+            {
+                if (process.Id == except) continue;
+                try
+                {
+                    if (string.Equals(process.MainModule?.FileName, target, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch (InvalidOperationException) { /* Already exited. */ }
+            }
+            return false;
+        }
+        finally { foreach (var instance in instances) instance.Dispose(); }
+    }
+
+    // Called only after explicit consent. No shutdown until the helper re-verifies the
+    // download, stages it on the installation volume, and acknowledges the handoff.
+    public static void Start(string zipPath, string version)
+    {
+        var id = Guid.NewGuid();
+        var path = System.Environment.ProcessPath ?? "";
+        if (Path.GetFileName(path) != SignedUpdate.ApplicationFile || new FileInfo(path).Length < 10 * 1024 * 1024
+            || !ReleaseClient.IsNewerStable(version, AppVersionInfo.FullVersion))
+            throw new InvalidOperationException(Loc.Pick("请使用已发布的单文件程序，或从官方发布页手动更新。",
+                "Use a published single-file build or update manually from the official release page."));
+        if (OtherInstance(path, System.Environment.ProcessId))
+            throw new InvalidOperationException(Loc.Pick("请先关闭此目录下的其他管理器窗口。", "Close other instances of this installation first."));
+        UpdateSwap? swap = null;
+        string? oldHash = null;
+        try
+        {
+            if (GameRunning()) throw new IOException("Game running.");
+            swap = new UpdateSwap(Path.GetDirectoryName(path)!, id);
+            var free = new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace;
+            if (free < new FileInfo(path).Length + SignedUpdate.MaximumSize + 16 * 1024 * 1024)
+                throw new IOException("Insufficient installation space.");
+            if (Path.Exists(swap.DirectoryPath)) throw new IOException("Occupied update folder.");
+            Directory.CreateDirectory(swap.DirectoryPath);
+            UpdateSwap.CheckDirectory(swap.DirectoryPath);
+            oldHash = UpdateSwap.Digest(path);
+            File.Copy(path, swap.Helper, false);
+            if (UpdateSwap.Digest(swap.Helper) != oldHash) throw new IOException("Updater copy mismatch.");
+            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "ready"));
+            using var allow = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "allow"));
+            using var self = Process.GetCurrentProcess();
+            using var helper = Launch(swap.Helper, ApplyCommand, id.ToString("N"), version,
+                self.Id.ToString(CultureInfo.InvariantCulture),
+                self.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture), Path.GetFullPath(zipPath));
+            var deadline = Stopwatch.StartNew();
+            while (!ready.WaitOne(100))
+                if (helper.HasExited || deadline.Elapsed > TimeSpan.FromSeconds(90))
+                    throw new IOException("Updater unavailable.");
+            if (helper.HasExited || GameRunning()) throw new IOException("Handoff interrupted.");
+            allow.Set();
+        }
+        catch (Exception ex)
+        {
+            if (oldHash is not null) swap?.DiscardOwned(swap.Helper, oldHash);
+            throw new IOException(Loc.Pick("无法交接更新。请关闭游戏，检查安装目录权限和剩余空间，或使用官方发布页手动更新。",
+                "Could not start the update. Close the game and check folder permissions and free space, or update manually."), ex);
+        }
+    }
+
+    private static Process Launch(string path, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return Process.Start(start) ?? throw new IOException("Program did not start.");
+    }
+
+    internal static int RunHelper(string[] args)
+    {
+        if (args.Length != 6 || !Guid.TryParseExact(args[1], "N", out var id) ||
+            !int.TryParse(args[3], CultureInfo.InvariantCulture, out var pid) ||
+            !long.TryParse(args[4], CultureInfo.InvariantCulture, out var started)) return 2;
+        UpdateSwap? swap = null;
+        string? original = null, next = null;
+        bool restart = false;
+        try
+        {
+            using var ready = EventWaitHandle.OpenExisting(EventName(id, "ready"));
+            using var allow = EventWaitHandle.OpenExisting(EventName(id, "allow"));
+            using var parent = Process.GetProcessById(pid);
+            if (parent.StartTime.ToUniversalTime().Ticks != started) return 3;
+            var parentPath = parent.MainModule?.FileName ?? throw new IOException();
+            swap = new UpdateSwap(Path.GetDirectoryName(parentPath)!, id);
+            if (!string.Equals(swap.Helper, System.Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(swap.Target, parentPath, StringComparison.OrdinalIgnoreCase)) return 4;
+            UpdateSwap.CheckDirectory(swap.DirectoryPath);
+            original = UpdateSwap.Digest(swap.Helper);
+            if (original != UpdateSwap.Digest(swap.Target) || GameRunning()) return 5;
+            next = SignedUpdate.Verify(args[5], args[2], AppVersionInfo.FullVersion, CancellationToken.None, swap.DirectoryPath);
+            var stagedVersion = FileVersionInfo.GetVersionInfo(swap.Candidate).ProductVersion?.Split('+')[0];
+            if (stagedVersion != args[2] || UpdateSwap.Digest(swap.Candidate) != next) return 6;
+            ready.Set();
+            if (!allow.WaitOne(TimeSpan.FromSeconds(15)) || !parent.WaitForExit(90_000)) return 7;
+            restart = true;
+            var ok = swap.Apply(original, next, () => !GameRunning() && !OtherInstance(swap.Target, 0),
+                () => StartAndConfirm(swap, id, original));
+            if (ok) { restart = false; return 0; }
+            return 8;
+        }
+        catch (Exception) { return 9; }
+        finally
+        {
+            if (swap is not null && next is not null) swap.DiscardOwned(swap.Candidate, next);
+            if (restart && swap is not null && original is not null)
+            {
+                try
+                {
+                    if (UpdateSwap.Digest(swap.Target) == original)
+                    {
+                        using var restored = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "restored"));
+                        using var old = Launch(swap.Target, RollbackCommand, id.ToString("N"), original,
+                            System.Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+                        var deadline = Stopwatch.StartNew();
+                        while (!restored.WaitOne(200) && !old.HasExited && deadline.Elapsed < TimeSpan.FromSeconds(60)) { }
+                    }
+                    else ShowRecoveryPath(swap);
+                }
+                catch (Exception) { ShowRecoveryPath(swap); }
+            }
+        }
+    }
+
+    private static void ShowRecoveryPath(UpdateSwap swap) => System.Windows.MessageBox.Show(
+        $"更新未完成，请保留备份并核对程序目录。\nUpdate incomplete. Keep the backup and review the program folder.\n{swap.DirectoryPath}",
+        "L4D2 MOD Manager", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+
+    private static bool StartAndConfirm(UpdateSwap swap, Guid id, string original)
+    {
+        using var health = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "health"));
+        using var child = Launch(swap.Target, BootCommand, id.ToString("N"), original,
+            System.Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        var wait = Stopwatch.StartNew();
+        while (!child.WaitForExit(200))
+        {
+            if (health.WaitOne(0)) return true;
+            if (wait.Elapsed < TimeSpan.FromSeconds(90)) continue;
+            // Never kill a process that may be writing user data. If it refuses to
+            // close, keep the backup and complete rollback when it exits normally.
+            try { child.CloseMainWindow(); } catch (InvalidOperationException) { }
+            child.WaitForExit();
+            break;
+        }
+        return false;
+    }
+
+    internal static void ObserveStart(string[] args, App app)
+    {
+        if (args.Length != 4 || args[0] is not (BootCommand or RollbackCommand) ||
+            !Guid.TryParseExact(args[1], "N", out var id) || args[2].Length != 64 ||
+            !int.TryParse(args[3], CultureInfo.InvariantCulture, out var helperId)) return;
+        var recovery = args[0] == RollbackCommand;
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, app.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        int tries = 0;
+        timer.Tick += (_, _) =>
+        {
+            if (++tries > 85) { timer.Stop(); return; }
+            if (app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
+                System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
+            timer.Stop();
+            try
+            {
+                var swap = new UpdateSwap(AppContext.BaseDirectory, id);
+                using var signal = EventWaitHandle.OpenExisting(EventName(id, recovery ? "restored" : "health"));
+                var helper = Process.GetProcessById(helperId);
+                if (!string.Equals(helper.MainModule?.FileName, swap.Helper, StringComparison.OrdinalIgnoreCase))
+                {
+                    helper.Dispose();
+                    return;
+                }
+                // Take the process handle before releasing the helper, including on rollback.
+                _ = helper.Handle;
+                signal.Set();
+                _ = Task.Run(() => CleanHelper(swap, helper, args[2]));
+                if (recovery)
+                    System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
+            }
+            catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or ArgumentException or
+                InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+            { /* No valid handoff remains. Do not delete anything. */ }
+        };
+        timer.Start();
+    }
+
+    private static void CleanHelper(UpdateSwap swap, Process helper, string expected)
+    {
+        try
+        {
+            if (!helper.WaitForExit(30_000)) return;
+            swap.DiscardOwned(swap.Helper, expected);
+        }
+        catch (Exception) { /* Cleanup is optional. Never affect a healthy startup. */ }
+        finally { helper.Dispose(); }
+    }
+}

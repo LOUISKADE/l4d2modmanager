@@ -14,6 +14,7 @@ public partial class DiagnosticsView : System.Windows.Controls.UserControl
     }
 
     internal void GoToPlugins() => Behaviors.WorkspaceNavigation.Jump(SettingsScroll, PluginSection);
+    internal void GoToUpdates() => Behaviors.WorkspaceNavigation.Jump(SettingsScroll, UpdateSection);
 
     internal bool CyclePane() => Behaviors.WorkspaceNavigation.Cycle(SettingsScroll, QuickLinks, HealthSection);
 }

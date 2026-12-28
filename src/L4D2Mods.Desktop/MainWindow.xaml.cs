@@ -45,6 +45,7 @@ public partial class MainWindow : Window
 
         RootFrameBorder.SizeChanged += (_, e) => _vm.UpdateViewportSize(e.NewSize.Width, e.NewSize.Height);
         StateChanged += OnWindowStateChanged;
+        AttachUpdates(enableAutoLoad);
         _vm.PropertyChanged += OnViewModelPropertyChanged;
         _vm.CrashPopupRequested += OnCrashPopupRequested;
         Loaded += async (_, _) =>
@@ -96,6 +97,10 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (e.PropertyName is nameof(MainViewModel.IsBusy) or nameof(MainViewModel.IsGameRunning)
+            or nameof(MainViewModel.IsAnyModalOpen) or nameof(MainViewModel.IsLaunchPending))
+            _vm.Updates.TryNotify();
+
         if (e.PropertyName == nameof(MainViewModel.IsPrefetching))
         {
             if (_closeRequested && !_vm.IsPrefetching)
@@ -144,6 +149,21 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (_updateExit)
+        {
+            base.OnClosing(e);
+            return;
+        }
+        if (_vm.Updates.IsHandingOff || _vm.Updates.IsTransferring)
+        {
+            e.Cancel = true;
+            if (!_vm.Updates.IsHandingOff)
+            {
+                _closeAfterUpdateCancel = true;
+                _vm.Updates.CancelCommand.Execute(null);
+            }
+            return;
+        }
         // 预下载会先改 addonlist 再落 VPK；直接关进程可能留下临时文件和悬空配置。
         // 先取消并等待下载流程完成 finally 清理，再真正关闭窗口。
         if (_vm.IsPrefetching)
@@ -319,6 +339,7 @@ public partial class MainWindow : Window
             };
             RefreshTrayText();
             _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreWindow);
+            _trayIcon.BalloonTipClicked += (_, _) => Dispatcher.Invoke(OpenUpdateDetails);
             _trayIcon.Visible = visible;
         }
         catch

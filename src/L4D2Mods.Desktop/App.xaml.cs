@@ -10,7 +10,8 @@ namespace L4D2Mods.Desktop;
 
 public partial class App : System.Windows.Application
 {
-    public App() : this(launchMainWindow: true) { }
+    public App() : this(launchMainWindow:
+        System.Environment.GetCommandLineArgs().ElementAtOrDefault(1) != AppUpdateInstaller.ApplyCommand) { }
 
     // WPF queues the StartupUri as soon as the Application dispatcher starts pumping,
     // even when a host only needs the resource dictionaries and never calls Run().
@@ -25,6 +26,11 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.FirstOrDefault() == AppUpdateInstaller.ApplyCommand)
+        {
+            Shutdown(AppUpdateInstaller.RunHelper(e.Args));
+            return;
+        }
         base.OnStartup(e);
 
         ApplyReducedMotion(Resources, SystemParameters.ClientAreaAnimation);
@@ -49,6 +55,7 @@ public partial class App : System.Windows.Application
 
         // A resource-only host must surface test failures, never open an interactive error dialog.
         if (StartupUri is null) return;
+        AppUpdateInstaller.ObserveStart(e.Args, this);
         DispatcherUnhandledException += (_, args) =>
         {
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);
