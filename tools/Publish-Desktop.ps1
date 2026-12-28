@@ -28,6 +28,19 @@ try {
     $exe = Join-Path $destination 'L4D2Mods.Desktop.exe'
     $actual = & "$PSScriptRoot/Get-DesktopTarget.ps1" -DesktopExe $exe
     if ($actual -cne $target) { throw "Unexpected build target $actual" }
+    # Exercise the actual single-file host, WPF resource dictionaries and native SQLite.
+    # The wrong target must be rejected even if a previous build left a usable host behind.
+    foreach ($id in 'win-x64', 'win-x64-compat') {
+        $expected = if ($id -ceq $target) { 0 } else { 41 }
+        $process = Start-Process -FilePath $exe -ArgumentList '--safehouse-check-startup', $id `
+            -WorkingDirectory $destination -WindowStyle Hidden -PassThru
+        try {
+            if (!$process.WaitForExit(60000)) { throw "Startup check timed out for $id." }
+            if ($process.ExitCode -ne $expected) {
+                throw "Host $target returned $($process.ExitCode) for $id. Expected $expected."
+            }
+        } finally { $process.Dispose() }
+    }
     & "$PSScriptRoot/../src/L4D2Mods.Uninstaller/build-uninstaller.ps1" -OutputExe "$destination/Uninstall.exe"
     Get-FileHash -LiteralPath $exe -Algorithm SHA256
 } finally {

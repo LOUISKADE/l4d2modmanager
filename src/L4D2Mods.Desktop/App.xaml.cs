@@ -15,12 +15,9 @@ public partial class App : System.Windows.Application
     public App() : this(launchMainWindow: System.Environment.GetCommandLineArgs().ElementAtOrDefault(1)
         is not (AppUpdateInstaller.ApplyCommand or CheckStartup)) { }
 
-    // WPF queues the StartupUri as soon as the Application dispatcher starts pumping,
-    // even when a host only needs the resource dictionaries and never calls Run().
-    internal App(bool launchMainWindow)
-    {
-        if (launchMainWindow) StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
-    }
+    // Leave StartupUri unset until storage is usable. A resource-only host has no window.
+    private readonly bool _launchMainWindow;
+    internal App(bool launchMainWindow) => _launchMainWindow = launchMainWindow;
 
     public const int MetricsSlot = 0;
     internal bool StartupFaulted { get; private set; }
@@ -39,20 +36,21 @@ public partial class App : System.Windows.Application
         }
         if (e.Args.FirstOrDefault() == AppUpdateInstaller.ApplyCommand)
         {
-            Shutdown(AppUpdateInstaller.RunHelper(e.Args));
+            System.Environment.ExitCode = AppUpdateInstaller.RunHelper(e.Args);
+            Shutdown(System.Environment.ExitCode);
             return;
         }
-        if (StartupUri is not null && !AppDataPaths.TryPrepareForStartup(out var error))
+        if (_launchMainWindow && !AppDataPaths.TryPrepareForStartup(out var error))
         {
             // The update helper waits for a health signal. Do not leave it waiting on a dialog.
             StartupFaulted = true;
-            StartupUri = null;
             if (e.Args.FirstOrDefault() is not (AppUpdateInstaller.BootCommand or AppUpdateInstaller.RollbackCommand))
                 System.Windows.MessageBox.Show(error, "L4D2 MOD Manager", MessageBoxButton.OK, MessageBoxImage.Error);
             System.Environment.ExitCode = 28;
             Shutdown(System.Environment.ExitCode);
             return;
         }
+        if (_launchMainWindow) StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
         base.OnStartup(e);
 
         ApplyReducedMotion(Resources, SystemParameters.ClientAreaAnimation);
