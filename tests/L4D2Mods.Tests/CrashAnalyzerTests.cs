@@ -221,7 +221,7 @@ public sealed class CrashAnalyzerTests : IDisposable
         const string warning = "Couldn't find any entities named lamp, which point_template exit is specifying.\n";
         File.AppendAllText(log, "Host_NewGame on map stock\n" + warning +
             "---- Host_Changelevel ----\n" + warning + "---- Host_NewGame ----\nMap: city\nPlayer : " + warning +
-            new string('x', 480 * 1024) + "\n" + warning + "Too many vertex format changes in frame, whole world not rendered\n" +
+            new string('x', 3 * 1024 * 1024) + "\n" + warning + "Too many vertex format changes in frame, whole world not rendered\n" +
             "---- Host_Changelevel ----\n" + warning);
         var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
             DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30), consoleCheckpoint: checkpoint);
@@ -249,6 +249,115 @@ public sealed class CrashAnalyzerTests : IDisposable
         Assert.Contains("studiorender", model.Title, StringComparison.OrdinalIgnoreCase);
         var asset = CrashAnalyzer.DiagnoseRootCause(-1, 200, 400, null, null, ["Vertex File 'models/a.mdl' checksum bad inline!"], [], null);
         Assert.Equal("模型文件数据异常", asset.Title);
+    }
+
+    [Fact]
+    public void Runtime352_material_spam_preserves_the_middle_of_a_verified_game_log_and_all_matching_files()
+    {
+        var entries = new Dictionary<string, byte[]>
+        {
+            ["materials/test/display.vmt"] = "Shader { }"u8.ToArray(),
+            ["materials/test/model.vmt"] = "Shader\n{\n\"$selfillum \"1\"\n}"u8.ToArray(),
+            ["materials/test/eye.vmt"] = "Shader\n{\n$phongtint [1 .65 .55]\n}"u8.ToArray(),
+            ["materials/test/values.vmt"] = "Shader\n{\n$detailtint 1 1 1\n}"u8.ToArray(),
+        };
+        var info = new StringBuilder();
+        for (var i = 0; i < 11; i++)
+        {
+            entries[$"materials/test/f{i}.vmt"] = "Shader\n{\n$key 1\n$key 2\n$second \"1\"\n$second\"2\"\n"u8.ToArray();
+            info.AppendLine($"KeyValues Error: got EOF instead of keyname in file materials/test/f{i}.vmt");
+            foreach (var key in new[] { "$key", "$second" })
+                info.AppendLine($"Error! Variable \"{key}\" is multiply defined in material \"test/f{i}\"!");
+        }
+        info.AppendLine("KeyValues Error: got NULL key in file materials/test/model.vmt");
+        info.AppendLine("KeyValues Error: KV Conditional Evaluation Error in file materials/test/eye.vmt");
+        info.AppendLine("Error! Variable \"1\" is multiply defined in material \"test/values\"!");
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk"), entries);
+        const string line = "Material test/display does not support vertex format used by the mesh (maybe missing fields or mismatched vertex compression?), mesh will not be rendered.\n";
+        var path = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(path, "Engine Error: previous session\n");
+        var checkpoint = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
+        File.AppendAllText(path, string.Concat(Enumerable.Repeat(line, 2200)) + info + string.Concat(Enumerable.Repeat(line, 2274)));
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1),
+            TimeSpan.FromSeconds(30), consoleCheckpoint: checkpoint);
+        Assert.False(report.IsAbnormalExit);
+        Assert.Contains(report.KeyErrorLines, l => l.EndsWith("(×4474)", StringComparison.Ordinal));
+        var item = Assert.Single(report.SuspectMods);
+        Assert.Equal(15, item.MatchedPaths.Count);
+        Assert.Equal(11, item.ResourceWarnings.Count(w => w.Kind == ResourceWarningKind.MissingBrace));
+        Assert.Equal(22, item.ResourceWarnings.Count(w => w.Kind == ResourceWarningKind.DuplicateMaterialKey));
+        Assert.Contains(item.ResourceWarnings, w => w.Path.EndsWith("display.vmt", StringComparison.Ordinal) && w.Explain(true).Contains("mesh", StringComparison.Ordinal));
+        Assert.Contains(item.ResourceWarnings, w => w.Path.EndsWith("model.vmt", StringComparison.Ordinal) && w.Explain(false).Contains("引号", StringComparison.Ordinal));
+        Assert.Contains(item.ResourceWarnings, w => w.Path.EndsWith("eye.vmt", StringComparison.Ordinal) && w.Explain(true).Contains("vector", StringComparison.Ordinal));
+        Assert.Contains(item.ResourceWarnings, w => w.Path.EndsWith("values.vmt", StringComparison.Ordinal) && w.Symbol == "1");
+        Assert.True(item.Reason.Length < 1400);
+        Assert.DoesNotContain("test/", new CrashAnalyzer(_root).FormatPlainTextSummary(report));
+    }
+
+    [Fact]
+    public void Runtime352_manual_log_recovery_finds_a_full_latest_header_and_never_imports_an_older_failure()
+    {
+        var path = Path.Combine(_installation.GameDataRoot, "console.log");
+        var first = CrashAnalyzer.CaptureConsole(_installation.GameDataRoot);
+        Assert.NotNull(first);
+        Assert.Equal(0, first.Length);
+        var output = string.Concat(Enumerable.Repeat("body without warnings\n", 26000));
+        File.WriteAllText(path, "Engine Error: wrong run\nParent cvar in server.dll not allowed (test)\n" +
+            "Game supporting (2) split screen players\nmaxplayers set to 18\nError: materials/new.vmt\n" + output);
+        var analyzer = new CrashAnalyzer(_root);
+        var report = analyzer.Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.Zero);
+        Assert.False(report.IsAbnormalExit);
+        Assert.False(report.IsConsoleSampled);
+        Assert.Equal("Error: materials/new.vmt", Assert.Single(report.KeyErrorLines));
+        File.WriteAllText(path, "Engine Error: old log without a startup header\n" + output);
+        var fallback = analyzer.Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.Zero);
+        Assert.False(fallback.IsAbnormalExit);
+        Assert.True(fallback.IsConsoleSampled);
+        Assert.Empty(fallback.KeyErrorLines);
+        Assert.Contains("日志取样", analyzer.FormatPlainTextSummary(fallback));
+        Assert.DoesNotContain("日志取样", analyzer.FormatPlainTextSummary(report));
+        Assert.DoesNotContain("old log", analyzer.FormatPlainTextSummary(fallback));
+    }
+
+    [Fact]
+    public void Runtime352_bare_material_names_do_not_accuse_a_separate_texture_only_provider()
+    {
+        File.WriteAllText(_installation.AddonListPath, "\"AddonList\"\n{\n\"workshop\\999999.vpk\" \"1\"\n\"workshop\\111.vpk\" \"1\"\n}\n");
+        foreach (var (id, ext) in new[] { ("999999", "vmt"), ("111", "vtf") })
+            VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, id + ".vpk"),
+                new Dictionary<string, byte[]> { ["materials/weapon/body." + ext] = "Shader { }"u8.ToArray() });
+        var path = Path.Combine(_installation.GameDataRoot, "console.log");
+        var analyzer = new CrashAnalyzer(_root);
+        foreach (var (message, id) in new[]
+        {
+            ("Material weapon/body does not support vertex format used by the mesh (maybe missing fields)", "999999"),
+            ("Error! Flag \"$test\" is multiply defined in material \"weapon/body\"!", "999999"),
+            ("Error loading texture materials/weapon/body.vtf", "111"),
+        })
+        {
+            File.WriteAllText(path, message);
+            var report = analyzer.Analyze(_installation, 0, 200, 400, DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.Zero);
+            Assert.Equal("workshop:" + id, Assert.Single(report.SuspectMods).StableKey);
+        }
+    }
+
+    [Fact]
+    public void Runtime352_large_material_groups_are_bounded_with_a_visible_limit_and_keep_all_error_lines()
+    {
+        var files = Enumerable.Range(0, 72).ToDictionary(i => $"materials/items/{i}.vmt",
+            _ => "VertexLitGeneric\n{\n"u8.ToArray());
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk"), files);
+        File.WriteAllLines(Path.Combine(_installation.GameDataRoot, "console.log"),
+            files.Keys.Select(k => $"KeyValues Error: got EOF instead of keyname in file {k}"));
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 200, 400,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(30));
+        var suspect = Assert.Single(report.SuspectMods);
+        Assert.Equal(64, suspect.MatchedPaths.Count);
+        Assert.Equal(72, report.KeyErrorLines.Count);
+        Assert.Contains(suspect.ResourceWarnings, w => w.Kind == ResourceWarningKind.MatchesLimited);
+        Assert.Contains("仅列出前 64 个", suspect.Reason);
+        Assert.Contains("first 64 matching", ResourceWarning.FormatGroup(suspect.ResourceWarnings, true));
+        Assert.True(suspect.Reason.Length < 300);
     }
 
     [Fact]

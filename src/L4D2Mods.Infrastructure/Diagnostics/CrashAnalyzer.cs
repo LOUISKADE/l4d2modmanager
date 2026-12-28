@@ -44,15 +44,16 @@ public sealed record CrashDiagnosisReport
     public required IReadOnlyList<CrashSuspectMod> SuspectMods { get; init; }
     public required IReadOnlyList<string> KeyErrorLines { get; init; }
     public required IReadOnlyList<string> ConsoleLogTail { get; init; }
+    public bool IsConsoleSampled { get; init; }
     public required IReadOnlyList<string> EnabledModNames { get; init; }
     public string? ConsoleLogPath { get; init; }
     public string? InstallationRoot { get; init; }
 }
 
 /// <summary>
-/// 零 VAC 风险的 L4D2 崩溃与运行诊断分析器（PCL2 风格）：
+/// L4D2 崩溃与运行诊断分析器。
 /// 1) 结合 console.log（官方 -condebug 参数生成）、Windows 事件日志故障 DLL、最新 .mdmp 与 32 位内存峰值；
-/// 2) 把报错日志中的资源路径反查本机已启用 VPK，精准定位嫌疑肇事 MOD；
+/// 2) 将报错日志中的资源路径与本机 VPK 对照，列出待核对的资源提供者。
 /// 3) 一键导出完整报错诊断包（.zip）与可直接发给朋友/AI 的脱敏摘要。
 /// </summary>
 public sealed class CrashAnalyzer
@@ -79,6 +80,7 @@ public sealed class CrashAnalyzer
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private const int MaxTailReadBytes = 256 * 1024;
+    private const int MaxSessionReadBytes = 2 * 1024 * 1024;
 
     private static readonly string[] ErrorKeywords =
     {
@@ -116,6 +118,7 @@ public sealed class CrashAnalyzer
             file.ReadExactly(sample);
             return new(path, length, sample);
         }
+        catch (FileNotFoundException) { return new(path, 0, []); }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
     }
@@ -171,6 +174,7 @@ public sealed class CrashAnalyzer
             SuspectMods = suspects,
             KeyErrorLines = keyErrors,
             ConsoleLogTail = tail,
+            IsConsoleSampled = gap >= 0,
             EnabledModNames = enabledNames,
             ConsoleLogPath = File.Exists(consoleLogPath) ? consoleLogPath : null,
             InstallationRoot = GameInstallation.NormalizeInstallRoot(installation.InstallRoot),
@@ -236,6 +240,7 @@ public sealed class CrashAnalyzer
         if (r.KeyErrorLines.Count > 0)
         {
             sb.AppendLine();
+            if (r.IsConsoleSampled) sb.AppendLine("日志已分段取样。条数仅代表已读取的部分。");
             sb.AppendLine(CultureInfo.InvariantCulture, $"【console.log 关键报错行 (最近 {Math.Min(25, r.KeyErrorLines.Count)} 条)】");
             foreach (var line in r.KeyErrorLines.TakeLast(25))
             {
@@ -513,8 +518,9 @@ public sealed class CrashAnalyzer
 
                 if (!rel.EndsWith(".vmt", StringComparison.Ordinal) && !rel.EndsWith(".vtf", StringComparison.Ordinal))
                 {
+                    // A bare material identifier names its definition. The texture
+                    // it references may have a different path or another owner.
                     mentionedPaths.Add(rel + ".vmt");
-                    mentionedPaths.Add(rel + ".vtf");
                 }
                 else
                 {
@@ -529,6 +535,7 @@ public sealed class CrashAnalyzer
         var groups = scanner.Discover(installation);
         var checks = new LoggedResourceChecks(errorLines, ResourcePathRegex);
         mentionedPaths.UnionWith(checks.CollisionPaths);
+        mentionedPaths.UnionWith(checks.MeshPaths);
         var campaignPaths = maps.Paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         mentionedPaths.UnionWith(campaignPaths);
         var particles = checks.TraceParticles(groups, addonList);
@@ -564,21 +571,29 @@ public sealed class CrashAnalyzer
             try
             {
                 var entries = mentionedPaths.Count == 0 ? Array.Empty<string>() : vpkReader.ListEntries(group.Primary.FullName);
+                const int maxMatches = 64;
                 var hits = entries
                     .Select(e => e.Replace('\\', '/').TrimStart('/').ToLowerInvariant())
                     .Where(e => mentionedPaths.Contains(e))
                     .OrderByDescending(campaignPaths.Contains)
+                    .ThenByDescending(checks.MeshPaths.Contains)
                     .ThenByDescending(checks.NeedsTextCheck)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Take(5)
+                    .Take(maxMatches + 1)
                     .ToList();
+                var hasMore = hits.Count > maxMatches;
+                if (hasMore) hits.RemoveAt(maxMatches);
 
                 var findings = checks.CheckText(group, hits);
                 if (checkManifest && findings.All(w => w.Kind != ResourceWarningKind.MissingParticleFiles))
                     hits.Remove(LoggedResourceChecks.ParticleManifest);
                 findings.AddRange(hits.SelectMany(maps.ForPath));
+                findings.AddRange(hits.Where(checks.MeshPaths.Contains).Select(path =>
+                    new ResourceWarning(ResourceWarningKind.MeshFormat, path)));
                 findings.AddRange(hits.Where(checks.CollisionPaths.Contains).Select(path =>
                     new ResourceWarning(ResourceWarningKind.FileCollision, path)));
+                if (hasMore)
+                    findings.Add(new(ResourceWarningKind.MatchesLimited, "", maxMatches.ToString(CultureInfo.InvariantCulture)));
                 if (effects is not null)
                 {
                     hits.AddRange(effects.Select(e => e.Path).Except(hits, StringComparer.OrdinalIgnoreCase));
@@ -593,7 +608,7 @@ public sealed class CrashAnalyzer
                         MatchedPaths = hits,
                         StatFingerprint = group.StatFingerprint,
                         ResourceWarnings = findings,
-                        Reason = findings.Count > 0 ? string.Join("\n", findings.Select(e => e.Explain(english: false))) :
+                        Reason = findings.Count > 0 ? ResourceWarning.FormatGroup(findings, english: false) :
                             $"该 MOD 提供了日志告警中的 {hits.Count} 个资源文件。可单独停用后对照。",
                     });
                 }
@@ -636,13 +651,13 @@ public sealed class CrashAnalyzer
             // Include startup diagnostics even when later map output scrolls them out of the last
             // 200 lines. Read the head only with a verified session boundary. Keep I/O bounded.
             var end = fs.Length;
-            var readLimit = hasValidCheckpoint && end - startPos <= MaxTailReadBytes * 3 / 2
-                ? MaxTailReadBytes * 3 / 2 : MaxTailReadBytes;
+            var readLimit = !hasValidCheckpoint || end - startPos <= MaxSessionReadBytes
+                ? MaxSessionReadBytes : MaxSessionReadBytes * 3 / 4;
             var seekPos = Math.Max(startPos, end - readLimit);
             var lines = new List<string>();
             if (hasValidCheckpoint && seekPos > startPos)
             {
-                var count = (int)Math.Min(MaxTailReadBytes / 2, seekPos - startPos);
+                var count = (int)Math.Min(MaxSessionReadBytes / 4, seekPos - startPos);
                 fs.Position = startPos;
                 var head = new byte[count];
                 fs.ReadExactly(head);
@@ -670,15 +685,29 @@ public sealed class CrashAnalyzer
             // The manual check can run after several launches have appended to one log.
             // Match the complete consecutive startup header, never an isolated chat line.
             if (!hasValidCheckpoint)
-                for (var i = lines.Count - 3; i > 0; --i)
+            {
+                for (var i = lines.Count - 3; i >= 0; --i)
                 {
                     if (!lines[i].StartsWith("Parent cvar in server.dll not allowed (", StringComparison.Ordinal)
                         || !lines[i + 1].StartsWith("Game supporting (", StringComparison.Ordinal)
                         || !lines[i + 1].EndsWith(") split screen players", StringComparison.Ordinal)
                         || !lines[i + 2].StartsWith("maxplayers set to ", StringComparison.Ordinal)) continue;
                     lines.RemoveRange(0, i);
-                    break;
+                    gap = -1;
+                    return lines;
                 }
+                // Without a trusted boundary or the complete game header, keep
+                // the existing conservative tail instead of reviving old errors.
+                if (tail.Length > MaxTailReadBytes)
+                {
+                    gap = 0;
+                    var first = tail.Length - MaxTailReadBytes;
+                    using var fallback = new StringReader(Encoding.UTF8.GetString(tail, first, MaxTailReadBytes));
+                    if (tail[first - 1] != (byte)'\n') fallback.ReadLine();
+                    lines.Clear();
+                    while (fallback.ReadLine() is string item) lines.Add(item.TrimStart('\uFEFF'));
+                }
+            }
             return lines;
         }
         catch

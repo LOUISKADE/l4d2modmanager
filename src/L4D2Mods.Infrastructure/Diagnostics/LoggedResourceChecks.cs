@@ -10,11 +10,25 @@ namespace L4D2Mods.Infrastructure.Diagnostics;
 public enum ResourceWarningKind
 {
     MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles,
-    MapRendering, FileCollision, MapEntityTargets, MapMaterials,
+    MapRendering, FileCollision, MapEntityTargets, MapMaterials, MeshFormat,
+    UnclosedQuote, UnquotedVector, NumericMaterialKey, MatchesLimited,
 }
 
 public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, string? Symbol = null, string? Provider = null)
 {
+    public static string FormatGroup(IReadOnlyList<ResourceWarning> findings, bool english)
+    {
+        if (findings.Count <= 5) return string.Join("\n", findings.Select(f => f.Explain(english)));
+        return string.Join("\n", findings.GroupBy(f => (f.Kind, f.Symbol, f.Provider)).Select(g =>
+        {
+            var issue = g.First();
+            var count = g.Select(f => f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (count == 1) return issue.Explain(english);
+            var label = english ? $"{count} files including {issue.Path}" : $"{issue.Path} 等 {count} 个文件";
+            return (issue with { Path = label }).Explain(english);
+        }));
+    }
+
     public string Explain(bool english) => (Kind, english) switch
     {
         (ResourceWarningKind.MissingBrace, false) => $"{Path} 中存在未闭合的配置块。可停用对应 MOD 或向作者反馈括号位置。",
@@ -37,6 +51,16 @@ public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, stri
         (ResourceWarningKind.MapEntityTargets, true) => $"During {Path}, the game could not find {Symbol} distinct entity targets referenced by templates. If an event fails, retest with only this campaign and report the map and steps to the author.",
         (ResourceWarningKind.MapMaterials, false) => $"游戏报告 {Path} 的 {Symbol} 个地图材质参数类型不符。请对照该关的实际画面，记录异常位置。",
         (ResourceWarningKind.MapMaterials, true) => $"The engine reported a texture type mismatch for {Symbol} distinct map materials on {Path}. Check the scene and note any visible artifacts.",
+        (ResourceWarningKind.MeshFormat, false) => $"引擎报告 {Path} 与网格顶点格式不匹配，这部分模型可能不显示。单独停用对应 MOD 对照画面。",
+        (ResourceWarningKind.MeshFormat, true) => $"The engine reported a mesh vertex format mismatch for {Path}. Part of the model may be invisible. Disable the matching mod for comparison.",
+        (ResourceWarningKind.UnclosedQuote, false) => $"{Path} 中的引号未闭合，请向作者反馈该资源路径。",
+        (ResourceWarningKind.UnclosedQuote, true) => $"{Path} contains an unclosed quote. Report the resource path to the author.",
+        (ResourceWarningKind.UnquotedVector, false) => $"{Path} 中存在未加引号的数值向量。游戏在读取这些文件时报告了条件表达式错误。",
+        (ResourceWarningKind.UnquotedVector, true) => $"The engine reported a conditional expression error in {Path}. An unquoted numeric vector occurs in the file.",
+        (ResourceWarningKind.NumericMaterialKey, false) => $"游戏将 {Path} 中的数字 {Symbol} 读作重复的键名。请核对原始材质里的引号、注释和参数格式。",
+        (ResourceWarningKind.NumericMaterialKey, true) => $"The game interpreted {Symbol} as a repeated material key in {Path}. Check quotes, comments and parameter formatting.",
+        (ResourceWarningKind.MatchesLimited, false) => $"此包命中较多，仅列出前 {Symbol} 个资源路径。请结合原始日志核对其余项目。",
+        (ResourceWarningKind.MatchesLimited, true) => $"Showing the first {Symbol} matching paths for this package. Check the original log for other items.",
         _ => Path,
     };
 }
@@ -48,9 +72,14 @@ internal sealed class LoggedResourceChecks
     internal const string ParticleManifest = "particles/particles_manifest.txt";
     private const RegexOptions Rules = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
     private static readonly Regex Particle = new(@"unknown particle system\s+""([A-Za-z0-9_.-]{1,100})""", Rules);
-    private static readonly Regex Duplicate = new(@"(?:flag|variable)\s+""(\$[A-Za-z0-9_]{1,80})""\s+is multiply defined in material\s+""([^""]+)""", Rules);
+    private static readonly Regex Duplicate = new(@"(?:flag|variable)\s+""(\$[A-Za-z0-9_]{1,80}|-?[0-9.]{1,16})""\s+is multiply defined in material\s+""([^""]+)""", Rules);
+    private static readonly Regex Parameter = new(@"(?m)^[ \t]*""?(\$[A-Za-z0-9_]{1,80})(?:[ \t""])", Rules);
+    private static readonly Regex Vector = new(@"(?m)^[ \t]*""?\$[A-Za-z0-9_]+""?[ \t]+\[[0-9eE.+-]+(?:[ \t]+[0-9eE.+-]+)+\]", Rules);
+    private static readonly Regex Mesh = new(@"^Material\s+([a-z0-9_+./\\-]+) does not support vertex format used by the mesh\b", Rules);
     private readonly HashSet<string> _keyValues = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _materials = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _conditionals = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _materials = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> MeshPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _symbols = new(StringComparer.Ordinal);
     private readonly HashSet<string> _missingParticles = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> CollisionPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -70,15 +99,34 @@ internal sealed class LoggedResourceChecks
                 _missingParticles.Add(missingPath.Value.Replace('\\', '/'));
             if (line.Contains("KeyValues Error", StringComparison.OrdinalIgnoreCase))
                 foreach (Match match in resourcePath.Matches(line))
-                    _keyValues.Add(match.Groups[1].Value.Replace('\\', '/'));
+                {
+                    var entry = match.Groups[1].Value.Replace('\\', '/');
+                    _keyValues.Add(entry);
+                    if (line.Contains("KV Conditional Evaluation Error", StringComparison.OrdinalIgnoreCase))
+                        _conditionals.Add(entry);
+                }
+            if (Mesh.Match(line) is { Success: true } mesh)
+                MeshPaths.Add(MaterialPath(mesh.Groups[1].Value));
             if (Duplicate.Match(line) is { Success: true } key)
-                _materials["materials/" + key.Groups[2].Value.Replace('\\', '/') + ".vmt"] = key.Groups[1].Value;
+            {
+                var entry = MaterialPath(key.Groups[2].Value);
+                if (!_materials.TryGetValue(entry, out var flags))
+                    _materials.Add(entry, flags = new(StringComparer.OrdinalIgnoreCase));
+                flags.Add(key.Groups[1].Value);
+            }
             if (_symbols.Count < 8 && Particle.Match(line) is { Success: true } missing)
                 _symbols.TryAdd(missing.Groups[1].Value, null);
         }
     }
 
     public bool HasParticleWarnings => _symbols.Count != 0;
+
+    private static string MaterialPath(string input)
+    {
+        var path = input.Replace('\\', '/').TrimStart('/');
+        if (!path.StartsWith("materials/", StringComparison.OrdinalIgnoreCase)) path = "materials/" + path;
+        return path.EndsWith(".vmt", StringComparison.OrdinalIgnoreCase) ? path : path + ".vmt";
+    }
 
     public static string? CollisionPath(string line)
     {
@@ -106,7 +154,9 @@ internal sealed class LoggedResourceChecks
     public List<ResourceWarning> CheckText(ModGroup group, IReadOnlyList<string> hits)
     {
         var found = new List<ResourceWarning>();
-        if (_textBytes <= 0 || !hits.Any(NeedsTextCheck)) return found;
+        if (_textBytes <= 0) return found;
+        var targets = hits.Where(NeedsTextCheck).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (targets.Count == 0) return found;
         try
         {
             using var pkg = Package.Open(group.Primary.FullName, StringComparison.OrdinalIgnoreCase);
@@ -114,7 +164,7 @@ internal sealed class LoggedResourceChecks
             foreach (var item in pkg.Entries.Values.SelectMany(p => p))
             {
                 var path = item.GetFullPath().Replace('\\', '/').ToLowerInvariant();
-                if (!hits.Contains(path, StringComparer.OrdinalIgnoreCase) || !NeedsTextCheck(path)) continue;
+                if (!targets.Contains(path)) continue;
                 var raw = ReadLimited(pkg, item, ref _textBytes, 512 * 1024);
                 if (raw is null) continue;
                 var contents = DecodeResource(raw);
@@ -129,9 +179,20 @@ internal sealed class LoggedResourceChecks
                 }
                 if (_keyValues.Contains(path) && InspectBraces(contents) is { } problem)
                     found.Add(new(problem, path));
-                if (_materials.TryGetValue(path, out var flag) && Regex.Matches(contents,
-                    @"(?m)^\s*""?" + Regex.Escape(flag) + @"""?\s+", Rules).Count > 1)
-                    found.Add(new(ResourceWarningKind.DuplicateMaterialKey, path, flag));
+                if (_conditionals.Contains(path) && Vector.IsMatch(contents))
+                    found.Add(new(ResourceWarningKind.UnquotedVector, path));
+                if (_materials.TryGetValue(path, out var flags))
+                {
+                    var duplicates = Parameter.Matches(contents).Select(m => m.Groups[1].Value)
+                        .GroupBy(key => key, StringComparer.OrdinalIgnoreCase).Where(keys => keys.Skip(1).Any())
+                        .Select(keys => keys.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var flag in flags)
+                    {
+                        if (duplicates.Contains(flag)) found.Add(new(ResourceWarningKind.DuplicateMaterialKey, path, flag));
+                        else if (!flag.StartsWith('$') && flag.Any(char.IsAsciiDigit) && contents.Contains(flag, StringComparison.Ordinal))
+                            found.Add(new(ResourceWarningKind.NumericMaterialKey, path, flag));
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { /* Path matches remain useful. */ }
@@ -179,7 +240,8 @@ internal sealed class LoggedResourceChecks
             if (c == '}') --depth;
         }
         if (fullWidth) return ResourceWarningKind.FullWidthBrace;
-        return depth > 0 && !quoted ? ResourceWarningKind.MissingBrace : null;
+        if (quoted) return ResourceWarningKind.UnclosedQuote;
+        return depth > 0 ? ResourceWarningKind.MissingBrace : null;
     }
 
     public IReadOnlyDictionary<string, ResourceWarning[]> TraceParticles(IEnumerable<ModGroup> groups, AddonListDocument list)

@@ -8,7 +8,7 @@ namespace L4D2Mods.Infrastructure.Diagnostics;
 /// </summary>
 internal sealed record ShareableDiagnosis(bool Abnormal, int? ExitCode, int DurationSeconds,
     int WorkingSetMb, int VirtualMb, string Category, string Module, int EnabledCount, int SuspectCount,
-    int ErrorLineCount, bool HasDump)
+    int ErrorLineCount, bool HasDump, bool IsConsoleSampled)
 {
     private static readonly string[] KnownModules =
     [
@@ -33,7 +33,7 @@ internal sealed record ShareableDiagnosis(bool Abnormal, int? ExitCode, int Dura
             module == "unknown" ? null : module, null, errors, [], hasDump ? "present" : null, report.IsAbnormalExit).Title;
         return new ShareableDiagnosis(report.IsAbnormalExit, report.ExitCode, Rounded(report.RunDurationSeconds),
             workingSet, virtualMb, category, module, report.EnabledModNames?.Count ?? 0,
-            report.SuspectMods?.Count ?? 0, errors.Count, hasDump);
+            report.SuspectMods?.Count ?? 0, errors.Count, hasDump, report.IsConsoleSampled);
     }
 
     internal string AsText() =>
@@ -46,7 +46,7 @@ internal sealed record ShareableDiagnosis(bool Abnormal, int? ExitCode, int Dura
         内存峰值　物理 {WorkingSetMb} MB，虚拟 {VirtualMb} MB
         故障模块　{Module}
         MOD 数量　已启用 {EnabledCount}，可能相关 {SuspectCount}
-        关键报错　{ErrorLineCount} 行
+        关键报错　{ErrorLineCount} 行{(IsConsoleSampled ? "（日志取样，非全量）" : "")}
         转储文件　{(HasDump ? "有" : "未检测到")}
 
         已省略个人路径、账号、时间戳、MOD 名称与原始日志。完整细节可在本机查看。

@@ -265,7 +265,7 @@ public sealed partial class MainViewModel
             SuggestedAction = advice,
             SuspectMods = report.SuspectMods.Select(mod =>
                 mod.ResourceWarnings is { Count: > 0 }
-                    ? mod with { Reason = string.Join("\n", mod.ResourceWarnings.Select(w => w.Explain(english: true))) }
+                    ? mod with { Reason = ResourceWarning.FormatGroup(mod.ResourceWarnings, english: true) }
                     : mod.Reason.StartsWith("游戏拒绝加载这个 VPK", StringComparison.Ordinal)
                     ? mod with { Reason = "The game rejected this VPK. Check the file in the library and consider staging it off." }
                     : mod.Reason.StartsWith("崩溃前引擎报错提到的 ", StringComparison.Ordinal) ||
@@ -297,17 +297,20 @@ public sealed partial class MainViewModel
                 return string.Empty;
             }
 
+            var prefix = LatestCrashReport.IsConsoleSampled
+                ? Loc.Pick("日志已分段取样。条数仅代表已读取的部分。", "Sampled log. Counts cover only the sections read.") + Environment.NewLine
+                : "";
             if (LatestCrashReport.KeyErrorLines.Count > 0)
             {
-                return string.Join(Environment.NewLine, LatestCrashReport.KeyErrorLines);
+                return prefix + string.Join(Environment.NewLine, LatestCrashReport.KeyErrorLines);
             }
 
             if (LatestCrashReport.ConsoleLogTail.Count > 0)
             {
-                return string.Join(Environment.NewLine, LatestCrashReport.ConsoleLogTail.TakeLast(40));
+                return prefix + string.Join(Environment.NewLine, LatestCrashReport.ConsoleLogTail.TakeLast(40));
             }
 
-            return Loc.Pick("未捕获到 console.log 报错行。可开启诊断日志后重试。", "No errors captured in console.log. Enable Debug Log and retry.");
+            return prefix + Loc.Pick("未捕获到 console.log 报错行。可开启诊断日志后重试。", "No errors captured in console.log. Enable Debug Log and retry.");
         }
     }
 

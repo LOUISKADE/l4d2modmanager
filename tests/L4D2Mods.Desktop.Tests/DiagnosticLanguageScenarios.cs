@@ -36,6 +36,30 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     };
 
     [Fact]
+    public void Diagnostics352_sampled_console_discloses_partial_counts_in_both_languages_without_changing_log_data()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var previous = vm.CurrentLanguage;
+            try
+            {
+                var saved = SampleDiagnosticReport() with { IsConsoleSampled = true };
+                vm.LatestCrashReport = saved;
+                await Language(vm, "zh-CN");
+                Assert.Contains("分段取样", vm.LatestCrashRawLogText, StringComparison.Ordinal);
+                await Language(vm, "en-US");
+                Assert.Contains("Sampled log", vm.LatestCrashRawLogText, StringComparison.Ordinal);
+                Assert.Equal("中文原始日志 demo.vtf", Assert.Single(saved.KeyErrorLines));
+                vm.LatestCrashReport = saved with { IsConsoleSampled = false };
+                Assert.Equal("中文原始日志 demo.vtf", vm.LatestCrashRawLogText);
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void Diagnostics352_matched_resource_details_and_disable_action_are_bound_to_the_current_library()
     {
         RunOnStaAndWait(async () =>
