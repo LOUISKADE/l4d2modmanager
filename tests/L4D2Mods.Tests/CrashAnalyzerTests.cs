@@ -117,6 +117,34 @@ public sealed class CrashAnalyzerTests : IDisposable
         Assert.Null(LoggedResourceChecks.InspectBraces(text));
 
     [Fact]
+    public void Runtime352_game_collision_lists_both_active_providers_without_accusing_shared_hooks()
+    {
+        var log = Path.Combine(_installation.GameDataRoot, "console.log");
+        File.WriteAllText(_installation.AddonListPath, "\"AddonList\"\n{\n\"workshop\\999999.vpk\" \"1\"\n\"workshop\\111.vpk\" \"1\"\n\"workshop\\333.vpk\" \"0\"\n}\n");
+        const string item = "materials/effects/flashlight001.vtf";
+        foreach (var id in new[] { "999999", "111", "333" })
+        {
+            VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, id + ".vpk"), new Dictionary<string, byte[]>
+            {
+                [item] = Encoding.ASCII.GetBytes(id),
+                ["scripts/vscripts/director_base_addon.nut"] = Encoding.ASCII.GetBytes(id),
+            });
+        }
+        File.WriteAllText(log, $"File {item} collides in VPKs:\nLamp A\nLamp B\nFile scripts/vscripts/director_base_addon.nut collides in VPKs:\n");
+        var report = new CrashAnalyzer(_root).Analyze(_installation, 0, 400, 800,
+            DateTimeOffset.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(20));
+        Assert.False(report.IsAbnormalExit);
+        Assert.Single(report.KeyErrorLines);
+        Assert.Equal(2, report.SuspectMods.Count);
+        Assert.DoesNotContain(report.SuspectMods, m => m.StableKey == "workshop:333");
+        Assert.All(report.SuspectMods, s =>
+        {
+            Assert.Equal(item, Assert.Single(s.MatchedPaths));
+            Assert.Equal(ResourceWarningKind.FileCollision, Assert.Single(s.ResourceWarnings).Kind);
+        });
+    }
+
+    [Fact]
     public void Runtime352_matches_only_declared_missing_particles_and_keeps_map_rendering_warnings_nonfatal()
     {
         var vpk = Path.Combine(_installation.WorkshopAddonsRoot, "999999.vpk");

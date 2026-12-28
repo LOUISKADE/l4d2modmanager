@@ -525,6 +525,7 @@ public sealed class CrashAnalyzer
         var addonList = new AddonListReader().Read(installation.AddonListPath);
         var groups = scanner.Discover(installation);
         var checks = new LoggedResourceChecks(errorLines, ResourcePathRegex);
+        mentionedPaths.UnionWith(checks.CollisionPaths);
         var particles = checks.TraceParticles(groups, addonList);
         var checkManifest = checks.HasMissingParticles && mentionedPaths.Add(LoggedResourceChecks.ParticleManifest);
 
@@ -571,6 +572,8 @@ public sealed class CrashAnalyzer
                     hits.Remove(LoggedResourceChecks.ParticleManifest);
                 findings.AddRange(hits.Where(checks.HasRenderWarning).Select(path =>
                     new ResourceWarning(ResourceWarningKind.MapRendering, path)));
+                findings.AddRange(hits.Where(checks.CollisionPaths.Contains).Select(path =>
+                    new ResourceWarning(ResourceWarningKind.FileCollision, path)));
                 if (effects is not null)
                 {
                     hits.AddRange(effects.Select(e => e.Path).Except(hits, StringComparer.OrdinalIgnoreCase));
@@ -695,7 +698,8 @@ public sealed class CrashAnalyzer
             if (line.StartsWith(">>> Loading addon script ", StringComparison.Ordinal) ||
                 line.StartsWith("VSCRIPT: Running ", StringComparison.Ordinal)) continue;
             var evidence = Evidence(line);
-            if (!ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
+            if (LoggedResourceChecks.CollisionPath(evidence) is null &&
+                !ErrorKeywords.Any(k => evidence.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
 
             var trimmed = line.Trim();
             if (map is not null && trimmed.StartsWith("Too many vertex format changes in frame", StringComparison.OrdinalIgnoreCase))

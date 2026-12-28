@@ -7,7 +7,7 @@ using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Diagnostics;
 
-public enum ResourceWarningKind { MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles, MapRendering }
+public enum ResourceWarningKind { MissingBrace, FullWidthBrace, DuplicateMaterialKey, ParticleReference, MissingParticleFiles, MapRendering, FileCollision }
 
 public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, string? Symbol = null, string? Provider = null)
 {
@@ -27,6 +27,8 @@ public sealed record ResourceWarning(ResourceWarningKind Kind, string Path, stri
         (ResourceWarningKind.MissingParticleFiles, true) => $"The manifest lists {Symbol} files reported missing by the game. Check the related particle packs. A manifest alone does not provide those files.",
         (ResourceWarningKind.MapRendering, false) => $"运行 {Path} 时，引擎报告顶点格式切换过多，部分场景可能未绘制。请只启用此战役复测，并核对画面。",
         (ResourceWarningKind.MapRendering, true) => $"During {Path}, the engine reported too many vertex format changes. Parts of the scene may be missing. Retest with only this campaign enabled.",
+        (ResourceWarningKind.FileCollision, false) => $"游戏报告了同名资源冲突。可在冲突页核对 {Path} 的各个来源，单独启用后对照效果。",
+        (ResourceWarningKind.FileCollision, true) => $"The game reported a collision for {Path}. Check its providers in Conflicts and compare them separately.",
         _ => Path,
     };
 }
@@ -44,6 +46,7 @@ internal sealed class LoggedResourceChecks
     private readonly Dictionary<string, string?> _symbols = new(StringComparer.Ordinal);
     private readonly HashSet<string> _missingParticles = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _renderMaps = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> CollisionPaths { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(ModGroup Group, string Entry, string Symbol)> _references = [];
     private long _modelBytes = 32 * 1024 * 1024;
     private long _effectBytes = 16 * 1024 * 1024;
@@ -53,6 +56,7 @@ internal sealed class LoggedResourceChecks
     {
         foreach (var line in lines)
         {
+            if (CollisionPath(line) is { } path) CollisionPaths.Add(path);
             if (line.StartsWith("Particles: Missing ", StringComparison.OrdinalIgnoreCase) &&
                 resourcePath.Match(line) is { Success: true } missingPath &&
                 missingPath.Value.EndsWith(".pcf", StringComparison.OrdinalIgnoreCase))
@@ -71,6 +75,17 @@ internal sealed class LoggedResourceChecks
     }
 
     public bool HasParticleWarnings => _symbols.Count != 0;
+
+    public static string? CollisionPath(string line)
+    {
+        const string marker = " collides in VPKs:";
+        if (!line.StartsWith("File ", StringComparison.OrdinalIgnoreCase)) return null;
+        var end = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (end is < 6 or > 520) return null;
+        var path = line[5..end].Trim(' ', '"').Replace('\\', '/').ToLowerInvariant();
+        return path.Contains('/') && !path.StartsWith('/') && !path.Contains("..", StringComparison.Ordinal) &&
+            !path.Contains(':') && !path.Any(char.IsControl) && !ConflictGrouping.IsBenignPath(path) ? path : null;
+    }
     public bool HasMissingParticles => _missingParticles.Count > 0;
     public bool HasRenderWarning(string path) => _renderMaps.Contains(path);
     public bool NeedsTextCheck(string path) => _keyValues.Contains(path) || _materials.ContainsKey(path)
