@@ -23,7 +23,8 @@ public readonly record struct ModFilterProjection(
     bool HasProblem,
     string ScopeCode,
     bool HasConflicts,
-    bool HasRemoteUpdate);
+    bool HasRemoteUpdate,
+    bool Unlisted = false);
 
 public readonly record struct PendingDraftSummary(
     int EnabledCount,
@@ -51,7 +52,7 @@ public static class ModLibraryDraftEngine
         if (criteria.SourceFilter == "Local" && mod.Source != ModSource.Local) return false;
 
         if (criteria.StatusFilter == "Enabled" && !mod.DraftEnabled) return false;
-        if (criteria.StatusFilter == "Disabled" && mod.DraftEnabled) return false;
+        if (criteria.StatusFilter == "Disabled" && (mod.DraftEnabled || mod.Unlisted)) return false;
         if (criteria.StatusFilter == "Broken" && !mod.HasProblem) return false;
 
         if (criteria.ScopeFilter != "All"
@@ -83,14 +84,19 @@ public static class ModLibraryDraftEngine
     public static PendingDraftSummary ComputePending(IEnumerable<(bool DiskEnabled, bool DraftEnabled)> items)
     {
         ArgumentNullException.ThrowIfNull(items);
+        return CountChanges(items.Select(m => (m.DiskEnabled != m.DraftEnabled, m.DraftEnabled)));
+    }
+
+    public static PendingDraftSummary CountChanges(IEnumerable<(bool IsModified, bool DraftEnabled)> items)
+    {
         var enabledCount = 0;
         var enables = 0;
         var disables = 0;
 
-        foreach (var (diskEnabled, draftEnabled) in items)
+        foreach (var (isModified, draftEnabled) in items)
         {
             if (draftEnabled) enabledCount++;
-            if (draftEnabled != diskEnabled)
+            if (isModified)
             {
                 if (draftEnabled) enables++;
                 else disables++;
@@ -107,7 +113,7 @@ public static class ModLibraryDraftEngine
     public static BatchDraftApplyResult ApplyBatchDraft<T>(
         IReadOnlyList<T> filteredItems,
         bool targetEnabled,
-        Func<T, bool> getDraftEnabled,
+        Func<T, bool?> getDraftEnabled,
         Action<T, bool> setDraftSilent,
         Func<T, string> getStableKey)
     {

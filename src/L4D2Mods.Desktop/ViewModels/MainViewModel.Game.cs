@@ -118,6 +118,7 @@ public sealed partial class MainViewModel
 
     partial void OnIsLaunchPendingChanged(bool value)
     {
+        NotifyWorkshopListReview();
         OnPropertyChanged(nameof(CanLaunchGame));
         OnPropertyChanged(nameof(DisplayGameStatus));
     }
@@ -397,6 +398,8 @@ public sealed partial class MainViewModel
                             // 给 Windows 事件日志与 .mdmp 留 1.2 秒落盘时间
                             await Task.Delay(1200, ct);
                             var inst = trackedGame;
+                            if (!string.Equals(_installation?.InstallRoot, inst.InstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                            await ReviewWorkshopListAfterExitAsync(ct);
                             if (!string.Equals(_installation?.InstallRoot, inst.InstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                             var titles = _allMods.ToDictionary(m => m.StableKey, m => m.DisplayName, StringComparer.Ordinal);
                             var report = await Task.Run(() =>

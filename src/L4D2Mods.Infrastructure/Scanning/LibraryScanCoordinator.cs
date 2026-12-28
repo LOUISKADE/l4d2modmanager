@@ -229,6 +229,11 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 }
             }
 
+            // Keep the last known state in the database if a formerly populated list becomes
+            // empty. The UI must still distinguish unlisted files from explicitly enabled rows.
+            if (doc.Exists && doc.Problem is null && doc.Entries.Count == 0 && !indexReadOnly)
+                queriedMods = queriedMods.Select(m => m with { Enabled = null }).ToArray();
+
             // 将 SQLite 中与当前 stat_fingerprint 完全一致的 VPK 目录条目预灌进 scanSession，
             // 使后续效果标注、联机分类与冲突分析在热扫描时实现 0 次物理 VPK 打开。
             if (persistedEntryCache.Count > 0 && (indexReadOnly || !request.VerifyDigests))

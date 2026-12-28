@@ -358,6 +358,7 @@
     <sys:String x:Key="Str.Action.Paste">Paste a share code or a Steam Workshop collection link</sys:String>
     <sys:String x:Key="Str.Action.Partial">Some files are missing the plugin block. Turn it on to back up and repair, or remove it.</sys:String>
     <sys:String x:Key="Str.Action.Refresh">Refresh</sys:String>
+    <sys:String x:Key="Str.Action.ReviewMissingWorkshop">Review missing entries</sys:String>
     <sys:String x:Key="Str.Action.Download">Download now</sys:String>
     <sys:String x:Key="Str.Action.NoMatch">No matching pages, actions, or mods</sys:String>
     <sys:String x:Key="Str.Action.Search">Find a mod, Workshop ID, page or action…</sys:String>

@@ -130,6 +130,11 @@ public sealed class AddonListReader
             };
         }
 
+        return Parse(path, raw);
+    }
+
+    internal static AddonListDocument Parse(string path, byte[] raw)
+    {
         var (text, encodingName, decodeProblem) = Decode(raw);
         var newlineStyle = text.Contains("\r\n", StringComparison.Ordinal)
             ? (text.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\n', StringComparison.Ordinal) ? "MIXED" : "CRLF")

@@ -238,18 +238,30 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public bool IsUnlisted => Mod.Enabled is null;
 
+    // Missing and explicitly disabled both render an unchecked switch. Only an
+    // explicit request to disable an unlisted file may create a new "0" row.
+    private bool _explicitlyOff;
+    public bool NeedsListChoice => IsUnlisted && !IsModified && !string.IsNullOrWhiteSpace(AddonListKey);
+
     [ObservableProperty]
     private bool _draftEnabled;
 
     partial void OnDraftEnabledChanged(bool value)
     {
-        OnPropertyChanged(nameof(IsModified));
-        OnPropertyChanged(nameof(StatusLabel));
-        OnPropertyChanged(nameof(StatusTone));
+        _explicitlyOff = false;
+        NotifyDraftStatus();
         if (!_suppressNotification)
         {
             _onDraftChanged();
         }
+    }
+
+    private void NotifyDraftStatus()
+    {
+        OnPropertyChanged(nameof(IsModified));
+        OnPropertyChanged(nameof(NeedsListChoice));
+        OnPropertyChanged(nameof(StatusLabel));
+        OnPropertyChanged(nameof(StatusTone));
     }
 
     [ObservableProperty]
@@ -263,7 +275,7 @@ public sealed partial class ModItemViewModel : ObservableObject
         }
     }
 
-    public bool IsModified => DraftEnabled != DiskEnabled;
+    public bool IsModified => _explicitlyOff || DraftEnabled != DiskEnabled;
 
     public string StatusLabel => IsModified
         ? (DraftEnabled ? Loc.Pick("待启用", "Pending On") : Loc.Pick("待停用", "Pending Off"))
@@ -364,12 +376,18 @@ public sealed partial class ModItemViewModel : ObservableObject
         ? Loc.Pick("无", "None")
         : Mod.DirectoryDigest.Length > 16 ? Mod.DirectoryDigest[..16] + "…" : Mod.DirectoryDigest;
 
-    public void SetDraftSilent(bool enabled)
+    public void SetDraftSilent(bool enabled, bool registerUnlisted = false)
     {
         _suppressNotification = true;
         try
         {
             DraftEnabled = enabled;
+            var explicitOff = registerUnlisted && !enabled && IsUnlisted && !string.IsNullOrWhiteSpace(AddonListKey);
+            if (_explicitlyOff != explicitOff)
+            {
+                _explicitlyOff = explicitOff;
+                NotifyDraftStatus();
+            }
         }
         finally
         {

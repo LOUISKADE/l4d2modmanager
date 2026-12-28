@@ -1,0 +1,146 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Indexing;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Infrastructure.Profiles;
+
+namespace L4D2Mods.Infrastructure.Configuration;
+
+public sealed record WorkshopListReview(
+    int MissingCount,
+    AddonEditResult? Repair = null,
+    DateTimeOffset? CapturedAt = null,
+    bool HistoryUnavailable = false);
+
+/// <summary>
+/// L4D2 may temporarily write only local entries and disabled Workshop items.
+/// This stores one complete list per installation in application data only.
+/// Never copy the old file back. Only derive a reviewed, additive edit on the current document.
+/// </summary>
+public sealed class WorkshopListContinuity(string workDirectory)
+{
+    private sealed record Checkpoint(string Root, string Inventory, DateTimeOffset At, byte[] Bytes, string Digest);
+    private const int MaxDocumentBytes = 2 * 1024 * 1024;
+    private static readonly WorkshopListReview Empty = new(0);
+
+    public WorkshopListReview Inspect(GameInstallation game, AddonListDocument current,
+        IReadOnlyList<CachedMod> mods, bool rememberComplete)
+    {
+        if (!current.Exists || current.Problem is not null ||
+            !string.Equals(current.Path, game.AddonListPath, StringComparison.OrdinalIgnoreCase))
+            return Empty;
+
+        var workshop = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
+        foreach (var mod in mods)
+        {
+            if (mod.Source != ModSource.Workshop || string.IsNullOrWhiteSpace(mod.AddonListKey)) continue;
+            var key = AddonListDocument.Normalize(mod.AddonListKey);
+            if (!workshop.TryAdd(key, mod)) return Empty;
+        }
+
+        if (workshop.Count == 0) return Empty;
+        var missing = workshop.Where(p => current.Find(p.Key) is null).ToArray();
+        var warning = new WorkshopListReview(missing.Length);
+        if (current.RawBytes.Length > MaxDocumentBytes || missing.Length == 0 && !rememberComplete)
+            return warning;
+
+        try
+        {
+            var root = WorkspaceStateStore.NormalizeInstallRoot(game.InstallRoot);
+            var directory = Path.Combine(workDirectory, "workshop-lists");
+            var file = Path.Combine(directory, Hash(root) + ".json");
+            var inventory = Hash(JsonSerializer.Serialize(workshop.OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => new { p.Key, p.Value.StatFingerprint, p.Value.DirectoryDigest, p.Value.Problem })));
+            Checkpoint? old;
+            try { old = Load(file, root, inventory); }
+            catch (JsonException) when (missing.Length == 0) { old = null; }
+            if (missing.Length == 0)
+            {
+                if (old?.Digest != current.Sha256 && new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
+                {
+                    Directory.CreateDirectory(directory);
+                    Save(file, new Checkpoint(root, inventory, DateTimeOffset.UtcNow, current.RawBytes, current.Sha256));
+                }
+                return Empty;
+            }
+
+            // A new subscription, changed user choice, reordered surviving entries, a deleted local
+            // item or an incomplete/foreign checkpoint must not become a one-click restore.
+            if (old is null || workshop.Keys.Any(k => current.Find(k)?.Enabled == true)) return warning;
+            var previous = AddonListReader.Parse(current.Path, old.Bytes);
+            if (previous.Problem is not null || previous.Entries.Count != current.Entries.Count + missing.Length ||
+                !previous.Entries.Where(e => current.Find(e.Key) is not null).Select(e => (e.NormalizedKey, e.Enabled))
+                    .SequenceEqual(current.Entries.Select(e => (e.NormalizedKey, e.Enabled)))) return warning;
+
+            var additions = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (var (key, mod) in missing)
+            {
+                if (previous.Find(key)?.Enabled != true || !IsCurrentWorkshopFile(game, key, mod)) return warning;
+                // Never suggest enabling a rejected package while restoring the other rows.
+                additions.Add(previous.Find(key)!.Key, !mod.IsBroken && mod.EntryCount > 0);
+            }
+            var editor = new AddonListEditor();
+            var added = editor.Compute(current, additions);
+            if (!added.Changed || added.Warnings.Count != 0) return warning;
+            var expanded = AddonListReader.Parse(current.Path, added.Bytes);
+            var ordered = editor.ComputeReorder(expanded, previous.Entries.Select(e => e.Key).ToArray());
+            var final = AddonListReader.Parse(current.Path, ordered.Bytes);
+            if (ordered.Warnings.Count != 0 || final.Problem is not null ||
+                !previous.Entries.Select(e => e.NormalizedKey).SequenceEqual(final.Entries.Select(e => e.NormalizedKey)) ||
+                current.Entries.Any(e => final.Find(e.Key)?.Enabled != e.Enabled) ||
+                additions.Any(p => final.Find(p.Key)?.Enabled != p.Value)) return warning;
+            return new(missing.Length, added with
+            {
+                Text = ordered.Text, Bytes = ordered.Bytes, NewSha256 = ordered.NewSha256,
+            }, old.At);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            return warning with { HistoryUnavailable = true };
+        }
+    }
+
+    private static bool IsCurrentWorkshopFile(GameInstallation game, string key, CachedMod mod)
+    {
+        if (string.IsNullOrWhiteSpace(mod.WorkshopId) || !mod.WorkshopId.All(char.IsAsciiDigit)
+            || key != $"workshop/{mod.WorkshopId}.vpk" || mod.Members.Count != 1) return false;
+        var file = new FileInfo(Path.Combine(game.WorkshopAddonsRoot, mod.WorkshopId + ".vpk"));
+        var member = mod.Members[0];
+        return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
+            && file.Length == member.Bytes && file.LastWriteTimeUtc == member.LastWriteUtc.UtcDateTime;
+    }
+
+    private static Checkpoint? Load(string path, string root, string inventory)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists) return null;
+        if (info.Length > MaxDocumentBytes * 2 || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("Invalid workshop list checkpoint.");
+        var data = JsonSerializer.Deserialize<Checkpoint>(File.ReadAllBytes(path));
+        if (data?.Bytes is null || data.Bytes.Length > MaxDocumentBytes ||
+            data.Digest != Convert.ToHexString(SHA256.HashData(data.Bytes))) return null;
+        return data.Root == root && data.Inventory == inventory ? data : null;
+    }
+
+    private static void Save(string path, Checkpoint data)
+    {
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var created = false;
+        try
+        {
+            using (var writer = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                JsonSerializer.Serialize(writer, data);
+                writer.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+            created = false;
+        }
+        finally { if (created) File.Delete(temporary); }
+    }
+
+    private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+}

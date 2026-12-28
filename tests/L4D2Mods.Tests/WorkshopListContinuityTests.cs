@@ -1,0 +1,145 @@
+using System.Text;
+using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Indexing;
+using L4D2Mods.Core.Mods;
+using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Operations;
+using Xunit;
+
+namespace L4D2Mods.Tests;
+
+public sealed class WorkshopListContinuityTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("continuity-").FullName;
+    private readonly GameInstallation _game;
+    private readonly WorkshopListContinuity _history;
+    private readonly CachedMod[] _mods;
+    private const string Full = "\"local.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"\n\"workshop\\22.vpk\" \"0\"\n\"workshop\\23.vpk\" \"1\"";
+    private const string Short = "\"local.vpk\" \"1\" // keep\n\"workshop\\22.vpk\" \"0\"";
+
+    public WorkshopListContinuityTests()
+    {
+        _game = Game("a");
+        _history = new WorkshopListContinuity(Path.Combine(_root, "app"));
+        _mods = [Mod("21"), Mod("22"), Mod("23", broken: true)];
+    }
+
+    private GameInstallation Game(string name)
+    {
+        var root = Path.Combine(_root, name);
+        var game = new GameInstallation
+        {
+            SteamLibraryRoot = _root, InstallRoot = root, GameDataRoot = Path.Combine(root, "left4dead2"),
+            InstallDirectoryName = name, IsUsable = true,
+        };
+        Directory.CreateDirectory(game.WorkshopAddonsRoot);
+        return game;
+    }
+
+    private CachedMod Mod(string id, bool broken = false)
+    {
+        var path = Path.Combine(_game.WorkshopAddonsRoot, id + ".vpk");
+        File.WriteAllText(path, id);
+        return new CachedMod
+        {
+            Source = ModSource.Workshop, WorkshopId = id, StableKey = id, DisplayName = id, AddonListKey = $"workshop/{id}.vpk",
+            Shape = ModPackageShape.SingleFile, Problem = broken ? "rejected" : null, EntryCount = broken ? 0 : 3,
+            StatFingerprint = id, PrimaryPath = path,
+            Members = [new CachedMember { RelativeName = id + ".vpk", Role = "vpk", Bytes = 2, LastWriteUtc = File.GetLastWriteTimeUtc(path) }],
+        };
+    }
+
+    private AddonListDocument List(string body, GameInstallation? installation = null)
+    {
+        var path = (installation ?? _game).AddonListPath;
+        File.WriteAllText(path, "\"AddonList\"\r\n{\r\n" + body.Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n}\r\n", new UTF8Encoding(true));
+        return new AddonListReader().Read(path);
+    }
+
+    private WorkshopListReview Observe(string body, bool save = true) => _history.Inspect(_game, List(body), _mods, save);
+
+    [Fact]
+    public void Partial_list_is_only_proposed_and_preserves_survivors_comments_encoding_and_order()
+    {
+        Assert.Equal(0, Observe(Full).MissingCount);
+        var shortList = List(Short);
+        var review = _history.Inspect(_game, shortList, _mods, true);
+        Assert.Equal(2, review.MissingCount);
+        Assert.NotNull(review.CapturedAt);
+        var edit = Assert.IsType<AddonEditResult>(review.Repair);
+        Assert.Equal(shortList.RawBytes, File.ReadAllBytes(_game.AddonListPath));
+        Assert.Equal(shortList.Sha256, edit.BaselineSha256);
+        Assert.Contains("// keep", edit.Text);
+        Assert.True(edit.Bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble));
+        var document = AddonListReader.Parse(shortList.Path, edit.Bytes);
+        Assert.Null(document.Problem);
+        Assert.Equal(["local.vpk", "workshop/21.vpk", "workshop/22.vpk", "workshop/23.vpk"],
+            document.Entries.Select(e => e.NormalizedKey));
+        Assert.Equal([true, true, false, false], document.Entries.Select(e => e.Enabled));
+        Assert.Equal(edit.NewSha256, document.Sha256);
+        Assert.Equal(edit.NewSha256, Observe(Short).Repair?.NewSha256);
+    }
+
+    [Fact]
+    public void Incomplete_first_scan_or_read_only_scan_never_fabricates_a_previous_state()
+    {
+        Observe(Full, save: false);
+        var r = Observe(Short);
+        Assert.Equal(2, r.MissingCount);
+        Assert.Null(r.Repair);
+        Assert.False(Directory.Exists(Path.Combine(_root, "app")));
+    }
+
+    [Theory]
+    [InlineData("\"local.vpk\" \"0\"\n\"workshop\\22.vpk\" \"0\"")]
+    [InlineData("\"workshop\\22.vpk\" \"0\"")]
+    [InlineData("\"local.vpk\" \"1\"")]
+    [InlineData("\"workshop\\22.vpk\" \"0\"\n\"local.vpk\" \"1\"")]
+    [InlineData("\"local.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"\n\"workshop\\22.vpk\" \"0\"")]
+    [InlineData(Short + "\n\"new.vpk\" \"1\"")]
+    [InlineData(Short + "\n\"workshop/22.vpk\" \"1\"")]
+    public void Changed_surviving_or_disabled_rows_are_never_reinstated_silently(string changed)
+    {
+        Observe(Full);
+        Assert.Null(Observe(changed).Repair);
+    }
+
+    [Fact]
+    public void Different_game_changed_package_or_missing_file_invalidate_repair()
+    {
+        Observe(Full);
+        var other = Game("b");
+        Assert.Null(_history.Inspect(other, List(Short, other), _mods, true).Repair);
+        var current = List(Short);
+        Assert.Null(_history.Inspect(_game, current, [_mods[0] with { StatFingerprint = "changed" }, .. _mods.Skip(1)], false).Repair);
+        File.Delete(_mods[0].PrimaryPath!);
+        Assert.Null(_history.Inspect(_game, current, _mods, false).Repair);
+    }
+
+    [Fact]
+    public void Damaged_history_never_writes_a_game_file()
+    {
+        Observe(Full);
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(_root, "app", "workshop-lists")));
+        File.WriteAllText(path, "{");
+        var doc = List(Short);
+        var r = _history.Inspect(_game, doc, _mods, true);
+        Assert.Null(r.Repair);
+        Assert.True(r.HistoryUnavailable);
+        Assert.Equal(doc.RawBytes, File.ReadAllBytes(_game.AddonListPath));
+    }
+
+    [Fact]
+    public void External_edit_after_preview_is_rejected_by_transaction()
+    {
+        Observe(Full);
+        var preview = Observe(Short);
+        var edited = List(Short + "\n\"mine.vpk\" \"1\"");
+        var writer = new AddonListApplier(Path.Combine(_root, "app"));
+        var result = writer.Apply(_game, preview.Repair!, requireGameStopped: false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(edited.RawBytes, File.ReadAllBytes(_game.AddonListPath));
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+}

@@ -1,0 +1,135 @@
+using System.IO;
+using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Configuration;
+using Xunit;
+
+namespace L4D2Mods.Desktop.Tests;
+
+public sealed partial class Phase3ExternalReviewRegressionTests
+{
+    private const string EmptyList352 = "\"AddonList\"\r\n{\r\n}\r\n";
+
+    [Fact]
+    public void Workshop352_missing_is_not_disabled_and_explicit_off_survives_refresh_or_revert()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                Assert.False(vm.HasWorkshopListNotice);
+                File.WriteAllText(path, EmptyList352);
+                await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
+                Assert.True(vm.HasWorkshopListNotice);
+                Assert.False(vm.CanReviewWorkshopRepair);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                Assert.Equal(0, vm.EnabledModCount);
+                vm.StatusFilter = "Disabled";
+                Assert.Empty(vm.FilteredMods);
+                vm.StatusFilter = "All";
+                vm.OnlyUnlisted = true;
+                Assert.Equal(2, vm.FilteredMods.Count);
+                Assert.All(vm.FilteredMods, m => Assert.True(m.NeedsListChoice));
+                vm.StageUnlistedModOffCommand.Execute(vm.FilteredMods[0]);
+                Assert.Equal(1, vm.PendingDisableCount);
+                Assert.Equal("0 → 0", vm.EnabledComparison);
+                Assert.False(vm.CanReviewWorkshopRepair);
+                Assert.Single(vm.PendingChanges.Items).RevertCommand.Execute(null);
+                Assert.Equal(0, vm.PendingDisableCount);
+                vm.DisableAllFilteredCommand.Execute(null);
+                Assert.Equal(2, vm.PendingDisableCount);
+                vm.FlushWorkspaceBeforeExit();
+                await vm.RefreshAllAsync();
+                Assert.Equal(2, vm.PendingDisableCount);
+                Assert.All(vm.FilteredMods, m => Assert.True(m.IsModified && !m.DraftEnabled));
+                vm.DiscardDraftCommand.Execute(null);
+                Assert.Equal(0, vm.PendingChangeCount);
+                Assert.True(vm.CanReviewWorkshopRepair);
+                Assert.Equal(EmptyList352, File.ReadAllText(path));
+                vm.DismissWorkshopListNoticeCommand.Execute(null);
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Workshop352_cancel_active_game_and_concurrent_changes_keep_the_list_intact()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog { Respond = () => Task.FromResult(ConfirmResult.Cancel) };
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var previous = vm.CurrentLanguage;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, EmptyList352);
+                await vm.RefreshAllAsync();
+                vm.IsGameRunning = true;
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(0, dialog.Count);
+                vm.IsGameRunning = false;
+                await Language(vm, "zh-CN");
+                Assert.Contains("未列出 2", vm.WorkshopListNotice);
+                await Language(vm, "en-US");
+                EnglishOnly(vm.WorkshopListNotice);
+                Assert.Contains("unlisted", vm.WorkshopListNotice);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialog.Count);
+                Assert.Equal(EmptyList352, File.ReadAllText(path));
+                dialog.Respond = () =>
+                {
+                    File.AppendAllText(path, "// external edit");
+                    return Task.FromResult(ConfirmResult.Primary);
+                };
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(EmptyList352 + "// external edit", File.ReadAllText(path));
+                Assert.False(vm.CanUndoLastApply);
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void Workshop352_confirmed_repair_and_undo_match_the_reviewed_bytes()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, EmptyList352);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.True(vm.CanUndoLastApply, vm.ToastMessage);
+                Assert.False(vm.HasWorkshopListNotice);
+                Assert.Equal(2, vm.EnabledModCount);
+                var document = new AddonListReader().Read(path);
+                Assert.Equal(2, document.Entries.Count);
+                Assert.All(document.Entries, e => Assert.True(e.Enabled));
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.Equal(EmptyList352, File.ReadAllText(path));
+                Assert.True(vm.HasWorkshopListNotice);
+                vm.DisableAllFilteredCommand.Execute(null);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                var disabled = new AddonListReader().Read(path);
+                Assert.Equal(2, disabled.Entries.Count);
+                Assert.All(disabled.Entries, e => Assert.False(e.Enabled));
+                Assert.False(vm.HasPendingChanges);
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+}

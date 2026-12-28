@@ -291,6 +291,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIsGameRunningChanged(bool value)
     {
         if (value) ObserveGameLaunch(System.Environment.TickCount64);
+        NotifyWorkshopListReview();
         OnPropertyChanged(nameof(PendingSummaryText));
         // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态
         RebuildConflictSubjectsIfNonEmpty(allowReorder: false);
@@ -508,12 +509,18 @@ public sealed partial class MainViewModel : ObservableObject
 
             var swUiCommit = Stopwatch.StartNew();
 
+            var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending;
+            var workshopList = await Task.Run(() =>
+                new WorkshopListContinuity(_workDirectory).Inspect(installation, baseline, mods,
+                    rememberList && !GameProcessDetector.IsProcessAlive(GameProbe.GameProcessName, installation.InstallRoot)),
+                cancellationToken);
             _installation = installation;
             _baselineDocument = baseline;
             _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
             HasInstallation = true;
             HasTrustedSnapshot = true;
             IsReadOnlyMode = isIndexReadOnly;
+            SetWorkshopListReview(workshopList, needsRefresh: false);
             SyncWriteCapabilityDisplay();
 
             var scopeByKey = scopeReport.Items.ToDictionary(i => i.StableKey, StringComparer.Ordinal);
@@ -560,9 +567,9 @@ public sealed partial class MainViewModel : ObservableObject
                     foreach (var m in _allMods)
                     {
                         if (savedWorkspace.DraftOverrides.TryGetValue(m.StableKey, out var savedEnabled)
-                            && savedEnabled != m.DiskEnabled)
+                            && (savedEnabled != m.DiskEnabled || m.IsUnlisted))
                         {
-                            m.SetDraftSilent(savedEnabled);
+                            m.SetDraftSilent(savedEnabled, registerUnlisted: true);
                             restoredDraftCount++;
                         }
                     }
@@ -746,6 +753,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _installation = nextInstallation;
         _baselineDocument = null;
+        SetWorkshopListReview(new WorkshopListReview(0), needsRefresh: false);
         _lastConflictReport = null;
         _targetGuard.MarkNoTrustedSnapshot(nextInstallation, isIndexReadOnly, indexReadOnlyReason);
         _previewCoordinator.ClearReport(nextInstallation?.InstallRoot);

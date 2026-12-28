@@ -450,6 +450,7 @@ public sealed partial class MainViewModel
 
         GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
         RefreshZombieProcessStatusText();
+        NotifyWorkshopListReview();
 
         if (_themePresetItems is not null)
         {

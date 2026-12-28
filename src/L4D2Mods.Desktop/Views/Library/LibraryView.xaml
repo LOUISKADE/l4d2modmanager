@@ -695,6 +695,12 @@
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource Style.Button}"
+                                        Margin="0,0,6,6"
+                                        Visibility="{Binding NeedsListChoice, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        Command="{Binding DataContext.StageUnlistedModOffCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}" Content="{DynamicResource Str.Lib.StageOff}" />
+                                <Button Style="{StaticResource Style.Button}"
                                         Margin="0,0,0,6"
                                         Command="{Binding DataContext.ExportSelectedModCommand, RelativeSource={RelativeSource AncestorType=Window}}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

@@ -47,6 +47,7 @@ public sealed partial class MainViewModel
 
     partial void OnPendingChangeCountChanged(int value)
     {
+        NotifyWorkshopListReview();
         OnPropertyChanged(nameof(HasPendingChanges));
         OnPropertyChanged(nameof(PendingSummaryText));
     }
@@ -83,7 +84,7 @@ public sealed partial class MainViewModel
 
     private void RecalculatePending()
     {
-        var summary = ModLibraryDraftEngine.ComputePending(_allMods.Select(m => (m.DiskEnabled, m.DraftEnabled)));
+        var summary = ModLibraryDraftEngine.CountChanges(_allMods.Select(m => (m.IsModified, m.DraftEnabled)));
         PendingEnableCount = summary.PendingEnableCount;
         PendingDisableCount = summary.PendingDisableCount;
         PendingChangeCount = summary.PendingChangeCount;
@@ -150,7 +151,8 @@ public sealed partial class MainViewModel
             return;
         }
 
-        mod.DraftEnabled = mod.DiskEnabled;
+        mod.SetDraftSilent(mod.DiskEnabled);
+        RecalculatePending();
     }
 
     // Loading and confirmed replacement must restore the same sets that the next autosave will capture.
@@ -316,15 +318,14 @@ public sealed partial class MainViewModel
 
                 foreach (var mod in _allMods)
                 {
-                    var desired = imported.DraftOverrides.TryGetValue(mod.StableKey, out var savedEnabled)
-                        ? savedEnabled
-                        : mod.DiskEnabled;
-                    if (mod.DraftEnabled != desired)
+                    var hasOverride = imported.DraftOverrides.TryGetValue(mod.StableKey, out var savedEnabled);
+                    var desired = hasOverride ? savedEnabled : mod.DiskEnabled;
+                    if (mod.DraftEnabled != desired || mod.IsUnlisted && mod.IsModified != hasOverride)
                     {
                         anyDraftChanged = true;
                     }
 
-                    mod.SetDraftSilent(desired);
+                    mod.SetDraftSilent(desired, registerUnlisted: hasOverride);
                 }
 
                 RecalculatePending();

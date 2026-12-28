@@ -141,7 +141,7 @@ public sealed partial class MainViewModel
     public bool HasOpenConflicts => ConflictPathCount > 0;
 
     public string EnabledComparison => HasPendingChanges
-        ? $"{EnabledModCount - PendingEnableCount + PendingDisableCount} → {EnabledModCount}"
+        ? $"{_allMods.Count(m => m.DiskEnabled)} → {EnabledModCount}"
         : EnabledModCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
     public string EnabledComparisonCaption => HasPendingChanges
         ? Loc.Pick("磁盘 → 草稿", "On disk → draft") : Loc.Pick("已启用 MOD", "Enabled mods");
@@ -289,7 +289,7 @@ public sealed partial class MainViewModel
             }
 
             var expected = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
-            if (m.DraftEnabled != expected)
+            if (m.NeedsListChoice || m.DraftEnabled != expected)
             {
                 diverged = true;
                 break;
@@ -348,7 +348,7 @@ public sealed partial class MainViewModel
                 }
 
                 var want = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
-                if (m.DiskEnabled != want)
+                if (m.IsUnlisted || m.DiskEnabled != want)
                 {
                     diff++;
                     if (want) enableDiff++;
@@ -878,7 +878,7 @@ public sealed partial class MainViewModel
 
             // 方案是完整快照：不在方案里的新 MOD 默认关闭，避免「方案卡显示当前正在使用，实际多加载了别的 MOD」。
             // 托管安全屋插件/覆盖补丁保留当前启停状态，不会被切方案静默停用。
-            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged));
+            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged), registerUnlisted: true);
         }
 
         RecalculatePending();

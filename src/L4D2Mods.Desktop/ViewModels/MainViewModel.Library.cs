@@ -437,6 +437,17 @@ public sealed partial class MainViewModel
     partial void OnOnlyHasUpdateChanged(bool value) => RefreshExtraFilters();
 
     [RelayCommand]
+    private void StageUnlistedModOff(ModItemViewModel? item)
+    {
+        if (item is null || IsBusy || !item.NeedsListChoice || !_allMods.Contains(item)
+            || !_targetGuard.ValidateReadOnlyView("添加到停用草稿").Allowed) return;
+        item.SetDraftSilent(false, registerUnlisted: true);
+        RecalculatePending();
+        ShowLocalizedToast("已加入停用草稿。应用后会在清单中明确登记为停用。",
+            "Staged as disabled. Apply changes to record this choice in the list.", "info");
+    }
+
+    [RelayCommand]
     private void StageUnreadableModOff(ModItemViewModel? item)
     {
         if (item is null || IsBusy || !item.ShowDangerProblemBanner || !_allMods.Contains(item) || !item.DraftEnabled)
@@ -456,7 +467,8 @@ public sealed partial class MainViewModel
 
     private static ModFilterProjection ProjectMod(ModItemViewModel mod) => new(
         mod.StableKey, mod.DisplayName, mod.EffectSubtitle, mod.WorkshopId, mod.AddonListKey,
-        mod.Source, mod.DraftEnabled, mod.HasEffectiveProblem, mod.ScopeCode, mod.HasConflicts, mod.HasRemoteUpdate);
+        mod.Source, mod.DraftEnabled, mod.HasEffectiveProblem, mod.ScopeCode, mod.HasConflicts, mod.HasRemoteUpdate,
+        mod.IsUnlisted && !mod.IsModified);
 
     // An explicit reset clears everything. A palette jump keeps every compatible criterion.
     private void ResetFiltersFor(ModItemViewModel? target)
@@ -537,8 +549,8 @@ public sealed partial class MainViewModel
         var batch = ModLibraryDraftEngine.ApplyBatchDraft(
             targets,
             enabled,
-            m => m.DraftEnabled,
-            (m, value) => m.SetDraftSilent(value),
+            m => m.NeedsListChoice ? null : m.DraftEnabled,
+            (m, value) => m.SetDraftSilent(value, registerUnlisted: true),
             m => m.StableKey);
 
         if (batch.ChangedCount > 0)
