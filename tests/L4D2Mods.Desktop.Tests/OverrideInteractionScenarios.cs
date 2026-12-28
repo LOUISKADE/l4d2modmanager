@@ -13,11 +13,13 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     private sealed class PatchDialog : IDialogService
     {
         public int Count { get; private set; }
+        public ConfirmRequest? Last { get; private set; }
         public Func<Task<ConfirmResult>> Respond { get; set; } = () => Task.FromResult(ConfirmResult.Primary);
 
         public Task<ConfirmResult> ConfirmAsync(ConfirmRequest request, CancellationToken cancellationToken = default)
         {
             Count++;
+            Last = request;
             return Respond();
         }
     }

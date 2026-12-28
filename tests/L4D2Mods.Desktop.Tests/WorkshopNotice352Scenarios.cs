@@ -3,9 +3,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using L4D2Mods.Desktop.Services;
 using L4D2Mods.Desktop.ViewModels;
 using L4D2Mods.Desktop.Views.Shell;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Watching;
 using Xunit;
 
@@ -43,6 +45,92 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 if (visual is UIElement element && element.Visibility != Visibility.Visible) return false;
             return true;
         }
+    }
+
+    [Fact]
+    public void Notice352_keep_rejects_concurrent_changes_without_reporting_success()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var active = File.ReadAllText(path);
+            try
+            {
+                File.WriteAllText(path, active.Replace("\"1\"", "\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, active);
+                await vm.RefreshAllAsync();
+                dialog.Respond = () =>
+                {
+                    File.AppendAllText(path, "// external change");
+                    return Task.FromResult(ConfirmResult.Secondary);
+                };
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialog.Count);
+                Assert.Equal(Tone.Pending, vm.ToastTone);
+                Assert.Equal(active + "// external change", File.ReadAllText(path));
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Notice352_review_reactivation_and_missing_override_in_separate_steps(bool keep)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog);
+            var vm = env.ViewModel;
+            var previous = vm.CurrentLanguage;
+            var path = env.Installation.AddonListPath;
+            var active = File.ReadAllText(path);
+            var disabled = active.Replace("\"1\"", "\"0\"", StringComparison.Ordinal);
+            const string patch = ConflictOverrideService.PatchFileName;
+            try
+            {
+                File.Copy(env.ModAVpkPath, PatchFile(env));
+                File.WriteAllText(path, disabled.Replace("{", $"{{\r\n\t\"{patch}\"\t\t\"1\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                File.WriteAllText(path, active);
+                await vm.RefreshAllAsync();
+                await Language(vm, "zh-CN");
+                Assert.Contains("覆盖包未登记", vm.WorkshopListNotice);
+                Assert.Contains("重新启用", vm.WorkshopListNotice);
+                await Language(vm, "en-US");
+                EnglishOnly(vm.WorkshopListNotice);
+                dialog.Respond = () => Task.FromResult(keep ? ConfirmResult.Secondary : ConfirmResult.Primary);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal("Review re-enabled mods", dialog.Last?.Title);
+                Assert.Contains("separate review", dialog.Last!.Message);
+                Assert.NotNull(dialog.Last.SecondaryButtonText);
+                Assert.Equal(keep ? active : disabled, File.ReadAllText(path));
+                Assert.True(vm.CanReviewWorkshopRepair, vm.ToastMessage);
+                Assert.Contains("override", vm.WorkshopListNotice);
+                Assert.DoesNotContain("turned back on", vm.WorkshopListNotice);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                Assert.Contains("override", vm.WorkshopListNotice);
+                Assert.DoesNotContain("turned back on", vm.WorkshopListNotice);
+                dialog.Respond = () => Task.FromResult(ConfirmResult.Primary);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal("Review local override", dialog.Last?.Title);
+                Assert.Null(dialog.Last!.SecondaryButtonText);
+                var restored = new AddonListReader().Read(path);
+                Assert.True(restored.Find(patch)!.Enabled);
+                Assert.Equal(keep, restored.Find("workshop/8100001.vpk")!.Enabled);
+                Assert.Equal(keep, restored.Find("workshop/8100002.vpk")!.Enabled);
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
     }
 
     [Fact]
