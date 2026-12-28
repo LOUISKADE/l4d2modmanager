@@ -183,6 +183,30 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public async Task Rc7_canceling_overlapping_manual_and_automatic_checks_never_reinstates_a_canceled_attempt()
+    {
+        using var f = new UpdateFixture();
+        var gate = new TaskCompletionSource<ReleaseInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Check = _ => gate.Task;
+        var first = f.NewSession();
+        var second = f.NewSession();
+        var auto = first.TickAsync();
+        var manual = second.CheckCommand.ExecuteAsync(null);
+        first.Shutdown();
+        second.Shutdown();
+        Assert.Equal(2, f.Checks);
+        f.Check = null;
+        var third = f.NewSession();
+        await third.TickAsync();
+        Assert.True(third.HasRelease);
+        gate.SetResult(null);
+        await Task.WhenAll(auto, manual);
+        Assert.Equal(3, f.Checks);
+        await f.NewSession().TickAsync();
+        Assert.Equal(3, f.Checks);
+    }
+
+    [Fact]
     public async Task Rc7_snoozed_release_does_not_trigger_an_offline_notification()
     {
         using var f = new UpdateFixture();

@@ -241,10 +241,12 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         var now = _operations.Clock();
         DateTimeOffset? previousAttempt = null;
         var attemptId = Guid.NewGuid();
-        var recorded = Save(p =>
+        // Only a scheduled check needs a cross-window reservation. A manual check
+        // records its timestamp at completion, never borrowing another pending lease.
+        var recorded = background && Save(p =>
         {
             previousAttempt = p.Attempt;
-            return background && !Due(p, now) ? null : p with { Attempt = now, AttemptId = attemptId };
+            return !Due(p, now) ? null : p with { Attempt = now, AttemptId = attemptId };
         });
         if (!recorded && background)
         {
@@ -265,8 +267,6 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             if (!background || _release?.Version != found?.Version) _notice = false;
             _release = found;
             _phase = found is null ? Phase.Current : _verified is null ? Phase.Available : Phase.Ready;
-            if (found is not null && !background)
-                Save(p => p with { Reminded = found.Version, ReminderTime = _operations.Clock() });
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { _phase = Phase.Canceled; }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { _phase = Phase.Limited; }
@@ -275,6 +275,13 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         catch { _phase = Phase.CheckFailed; }
         finally
         {
+            if (!background && _phase != Phase.Canceled)
+            {
+                var completed = _operations.Clock();
+                Save(p => _phase is Phase.Available or Phase.Ready && _release is { } current
+                    ? p with { Attempt = completed, AttemptId = null, Reminded = current.Version, ReminderTime = completed }
+                    : p with { Attempt = completed, AttemptId = null });
+            }
             if (_phase is Phase.Canceled or Phase.Offline or Phase.Limited or Phase.CheckFailed)
             {
                 if (_phase == Phase.Canceled) ReleaseCanceledCheck();
