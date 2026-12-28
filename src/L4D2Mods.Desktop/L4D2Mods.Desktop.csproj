@@ -12,6 +12,9 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
+    <!-- Only an explicitly selected, separately built legacy host opts out of CET. -->
+    <CETCompat Condition="'$(SafehouseCompatibility)' == 'true'">false</CETCompat>
+    <AssemblyTitle Condition="'$(SafehouseCompatibility)' == 'true'">L4D2Mods.Desktop (Compatibility)</AssemblyTitle>
     <PublishSingleFile>true</PublishSingleFile>
     <PublishReadyToRun>true</PublishReadyToRun>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

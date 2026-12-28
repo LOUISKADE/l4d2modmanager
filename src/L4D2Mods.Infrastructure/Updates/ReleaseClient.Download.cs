@@ -33,7 +33,7 @@ public sealed partial class ReleaseClient
         idle.CancelAfter(_idleTimeout);
         await using var source = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
         var folder = Path.Combine(root, "download-" + Guid.NewGuid().ToString("N"));
-        var output = Path.Combine(folder, FileName(release.Version));
+        var output = Path.Combine(folder, _target.FileName(release.Version));
         var part = output + ".part";
         token.ThrowIfCancellationRequested();
         CheckDirectory(root);

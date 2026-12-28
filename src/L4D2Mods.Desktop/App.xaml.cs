@@ -10,8 +10,10 @@ namespace L4D2Mods.Desktop;
 
 public partial class App : System.Windows.Application
 {
-    public App() : this(launchMainWindow:
-        System.Environment.GetCommandLineArgs().ElementAtOrDefault(1) != AppUpdateInstaller.ApplyCommand) { }
+    private const string CheckStartup = "--safehouse-check-startup";
+
+    public App() : this(launchMainWindow: System.Environment.GetCommandLineArgs().ElementAtOrDefault(1)
+        is not (AppUpdateInstaller.ApplyCommand or CheckStartup)) { }
 
     // WPF queues the StartupUri as soon as the Application dispatcher starts pumping,
     // even when a host only needs the resource dictionaries and never calls Run().
@@ -27,6 +29,14 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Diagnostic launches load real WPF resources and native SQLite but no preferences,
+        // game library, network, tray icon or window. Exit codes are documented in tools/.
+        if (e.Args.FirstOrDefault() == CheckStartup)
+        {
+            System.Environment.ExitCode = StartupDiagnostics.Check(e.Args);
+            Shutdown(System.Environment.ExitCode);
+            return;
+        }
         if (e.Args.FirstOrDefault() == AppUpdateInstaller.ApplyCommand)
         {
             Shutdown(AppUpdateInstaller.RunHelper(e.Args));

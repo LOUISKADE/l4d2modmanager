@@ -79,7 +79,7 @@ public sealed class Rc7ReleaseClientTests : IDisposable
     }
 
     private ReleaseClient Client(Func<HttpRequestMessage, HttpResponseMessage> respond,
-        IDiskSpaceProbe? space = null, TimeSpan? timeout = null)
+        IDiskSpaceProbe? space = null, TimeSpan? timeout = null, UpdateTarget? target = null)
     {
         var http = new HttpClient(new Handler(request =>
         {
@@ -91,7 +91,7 @@ public sealed class Rc7ReleaseClientTests : IDisposable
             return respond(request);
         }));
         _clients.Add(http);
-        return new ReleaseClient(http, space, _clock, timeout, TimeSpan.Zero);
+        return new ReleaseClient(http, space, _clock, timeout, TimeSpan.Zero, target);
     }
 
     private object Package(string name = Name, string url = Asset, long? size = null, string? digest = null) =>
@@ -116,6 +116,36 @@ public sealed class Rc7ReleaseClientTests : IDisposable
         new(HttpStatusCode.Found) { Headers = { Location = new Uri(to) } };
 
     private HttpResponseMessage Zip() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(_zip) };
+
+    [Fact]
+    public async Task A_compatibility_build_never_offers_or_downloads_the_standard_binary()
+    {
+        var client = Client(_ => Feed(), target: UpdateTarget.Compatibility);
+        var release = await client.CheckAsync("3.5.0", Token);
+        Assert.NotNull(release);
+        Assert.Null(release.PackageUrl);
+        Assert.Equal(Repo + "tag/v3.6.0", release.Page.AbsoluteUri);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            client.DownloadAsync(Candidate, _root.FullName, null, Token));
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public async Task Each_build_selects_only_its_own_asset_even_if_both_are_present()
+    {
+        const string compatName = "L4D2ModManager-Update-v3.6.0-win-x64-compat.zip";
+        const string compatUrl = Repo + "download/v3.6.0/" + compatName;
+        HttpResponseMessage Both() => Feed(assets: [Package(), Package(compatName, compatUrl, digest: Digest)]);
+        var ordinary = Client(_ => Both(), target: UpdateTarget.Standard);
+        var compatible = Client(r => r.RequestUri!.AbsoluteUri == Api ? Both() : Zip(),
+            target: UpdateTarget.Compatibility);
+        Assert.Equal(Asset, (await ordinary.CheckAsync("3.5.0", Token))!.PackageUrl!.AbsoluteUri);
+        var release = await compatible.CheckAsync("3.5.0", Token);
+        Assert.Equal(compatUrl, release!.PackageUrl!.AbsoluteUri);
+        var path = await compatible.DownloadAsync(release, _root.FullName, null, Token);
+        Assert.Equal(compatName, Path.GetFileName(path));
+        Assert.Equal(_zip, File.ReadAllBytes(path));
+    }
 
     [Theory]
     [InlineData("3.5.1", "3.5.1-rc.6", true)]

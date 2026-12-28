@@ -31,14 +31,15 @@ try {
         throw 'This signing identity does not match the pinned verification key.'
     }
     $output = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
-    $asset = Join-Path $output "L4D2ModManager-Update-v$version-win-x64.zip"
     $temp = Join-Path $output ("update-"+[guid]::NewGuid().ToString('N')+".tmp")
     $source = [IO.File]::Open($binary.FullName,'Open','Read','Read')
     try {
+        $target = & "$PSScriptRoot/Get-DesktopTarget.ps1" -DesktopExe $binary.FullName
+        $asset = Join-Path $output "L4D2ModManager-Update-v$version-$target.zip"
         $length = $source.Length.ToString([Globalization.CultureInfo]::InvariantCulture)
         $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($source))
         $source.Position = 0
-        $data = [Text.Encoding]::ASCII.GetBytes("LOUISKADE/l4d2modmanager\nwin-x64\nv$version\n$length\n$hash\n".Replace('\n',[string][char]10))
+        $data = [Text.Encoding]::ASCII.GetBytes("LOUISKADE/l4d2modmanager\n$target\nv$version\n$length\n$hash\n".Replace('\n',[string][char]10))
         $proof = $key.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256,
             [Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
         $zip = [IO.Compression.ZipFile]::Open($temp, [IO.Compression.ZipArchiveMode]::Create)

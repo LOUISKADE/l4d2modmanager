@@ -110,7 +110,9 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         ? $"{Percent:F0}%   ·   {p.Received / 1048576d:F1} / {p.Total / 1048576d:F1} MB   ·   {p.BytesPerSecond / 1048576d:F2} MB/s"
         : "";
     public string Version => _release is { } release ? "v" + release.Version : "";
-    public string InstalledVersion => AppVersionInfo.DisplayTag;
+    public string InstalledVersion => UpdateTarget.Current.IsCompatibility
+        ? AppVersionInfo.DisplayTag + Loc.Pick("（兼容版）", " (Compatibility)")
+        : AppVersionInfo.DisplayTag;
     public string Notes => string.IsNullOrWhiteSpace(_release?.Notes)
         ? Loc.Pick("本次发布没有附带说明。", "No release notes were provided.") : _release.Notes;
     public string ReleaseSummary => _release is { } release
@@ -135,6 +137,9 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     {
         Phase.Checking => Loc.Pick("正在检查正式版…", "Checking stable releases…"),
         Phase.Current => Loc.Pick("当前没有更新的正式版。", "No newer stable release is available."),
+        Phase.Available when _release?.PackageUrl is null && UpdateTarget.Current.IsCompatibility =>
+            Loc.Pick("此版本暂无匹配的兼容更新包。请保留当前版本，或到官方发布页查看兼容版。",
+                "No matching compatibility update. Keep this version or check the official release page."),
         Phase.Available when _release?.PackageUrl is null =>
             Loc.Pick("此版本请从官方发布页手动安装。", "Install this version manually from the official release page."),
         Phase.Available when _prefs.Skipped == _release?.Version =>

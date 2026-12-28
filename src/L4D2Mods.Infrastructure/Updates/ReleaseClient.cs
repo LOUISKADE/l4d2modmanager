@@ -36,6 +36,7 @@ public sealed partial class ReleaseClient
 
     private static readonly FeedCache SharedCache = new();
     private readonly FeedCache _cache;
+    private readonly UpdateTarget _target;
     private readonly HttpClient _http;
     private readonly IDiskSpaceProbe _space;
     private readonly TimeProvider _clock;
@@ -45,9 +46,10 @@ public sealed partial class ReleaseClient
     public ReleaseClient() : this(Shared) { }
 
     internal ReleaseClient(HttpClient http, IDiskSpaceProbe? space = null, TimeProvider? clock = null,
-        TimeSpan? idleTimeout = null, TimeSpan? retryDelay = null)
+        TimeSpan? idleTimeout = null, TimeSpan? retryDelay = null, UpdateTarget? target = null)
     {
         _http = http;
+        _target = target ?? UpdateTarget.Current;
         _cache = ReferenceEquals(http, Shared) ? SharedCache : new FeedCache();
         _space = space ?? DriveInfoDiskSpaceProbe.Instance;
         _clock = clock ?? TimeProvider.System;
@@ -115,7 +117,7 @@ public sealed partial class ReleaseClient
         finally { _cache.Gate.Release(); }
     }
 
-    private static ReleaseInfo? Parse(byte[] bytes)
+    private ReleaseInfo? Parse(byte[] bytes)
     {
         try
         {
@@ -133,7 +135,7 @@ public sealed partial class ReleaseClient
             if (!root.TryGetProperty("assets", out var assets)) return release;
             foreach (var asset in assets.EnumerateArray())
             {
-                if (asset.GetProperty("name").GetString() != FileName(version)) continue;
+                if (asset.GetProperty("name").GetString() != _target.FileName(version)) continue;
                 if (release.PackageUrl is not null) throw new InvalidDataException("正式更新包名称重复。");
                 if (asset.TryGetProperty("state", out var state) && state.GetString() != "uploaded") continue;
                 if (!Uri.TryCreate(asset.GetProperty("browser_download_url").GetString(), UriKind.Absolute, out var url))
@@ -153,9 +155,7 @@ public sealed partial class ReleaseClient
         }
     }
 
-    private static string FileName(string version) => $"L4D2ModManager-Update-v{version}-win-x64.zip";
-
-    private static void ValidatePackage(ReleaseInfo release)
+    private void ValidatePackage(ReleaseInfo release)
     {
         if (Stable(release.Version) is null || release.Size is <= 0 or > MaxPackageBytes
             || release.PackageUrl is not { IsAbsoluteUri: true } url || release.Page is not { IsAbsoluteUri: true })
@@ -163,7 +163,7 @@ public sealed partial class ReleaseClient
         var tag = release.Page.AbsoluteUri == Releases + "tag/v" + release.Version ? "v" + release.Version : release.Version;
         if (release.Page.AbsoluteUri != Releases + "tag/" + tag
             || !url.AbsoluteUri.StartsWith(Releases, StringComparison.OrdinalIgnoreCase)
-            || url.AbsoluteUri[Releases.Length..] != $"download/{tag}/{FileName(release.Version)}")
+            || url.AbsoluteUri[Releases.Length..] != $"download/{tag}/{_target.FileName(release.Version)}")
             throw new InvalidDataException("更新包不属于指定的公开仓库和版本。");
         if (release.Digest is { } digest && (digest.Length != 71 || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
             || !digest[7..].All(char.IsAsciiHexDigit)))

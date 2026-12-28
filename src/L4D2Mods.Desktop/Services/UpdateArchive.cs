@@ -29,7 +29,7 @@ internal sealed class UpdateArchive
                 !root.Name.StartsWith("Safehouse-Update-", StringComparison.Ordinal) ||
                 !folder.Name.StartsWith("download-", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(folder.Name[9..], "N", out _) ||
-                file.Name != $"L4D2ModManager-Update-v{release.Version}-win-x64.zip" ||
+                file.Name != UpdateTarget.Current.FileName(release.Version) ||
                 !Plain(root.FullName) || !Plain(folder.FullName) || !Plain(file.FullName) ||
                 file.Length != release.Size) return null;
             using var stream = File.OpenRead(file.FullName);

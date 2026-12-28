@@ -14,7 +14,7 @@ public sealed class Rc7SignedUpdateTests : IDisposable
     private string Staged => Path.Combine(_root.FullName, "candidate.exe");
     private string Hash => Convert.ToHexString(SHA256.HashData(_exe));
 
-    private void Package(string kind = "valid")
+    private void Package(string kind = "valid", UpdateTarget? target = null)
     {
         using var archive = ZipFile.Open(Zip, ZipArchiveMode.Create);
         void Add(string name, byte[] contents)
@@ -22,7 +22,7 @@ public sealed class Rc7SignedUpdateTests : IDisposable
             using var stream = archive.CreateEntry(name).Open();
             stream.Write(contents);
         }
-        var signed = SignedUpdate.SignedData(kind == "wrong-version" ? "3.5.2" : "3.5.1", _exe.Length, Hash);
+        var signed = SignedUpdate.SignedData(kind == "wrong-version" ? "3.5.2" : "3.5.1", _exe.Length, Hash, target);
         var proof = _key.SignData(signed, HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         Add(kind == "wrong-name" ? "Uninstall.exe" : SignedUpdate.ApplicationFile,
@@ -34,6 +34,22 @@ public sealed class Rc7SignedUpdateTests : IDisposable
 
     private string Read(CancellationToken token, string current = "3.5.1-rc.7") =>
         SignedUpdate.ReadPackage(Zip, "3.5.1", current, token, _key.ExportSubjectPublicKeyInfoPem(), _root.FullName);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Renaming_a_valid_archive_does_not_change_its_signed_target(bool compatibility)
+    {
+        var target = compatibility ? UpdateTarget.Compatibility : UpdateTarget.Standard;
+        var other = compatibility ? UpdateTarget.Standard : UpdateTarget.Compatibility;
+        Package(target: target);
+        var key = _key.ExportSubjectPublicKeyInfoPem();
+        string Stage(UpdateTarget build) => SignedUpdate.ReadPackage(Zip, "3.5.1", "3.5.0",
+            TestContext.Current.CancellationToken, key, _root.FullName, build);
+        Assert.Throws<CryptographicException>(() => Stage(other));
+        Assert.False(File.Exists(Staged));
+        Assert.Equal(Hash, Stage(target));
+    }
 
     [Fact]
     public void Only_the_expected_desktop_file_can_be_staged()

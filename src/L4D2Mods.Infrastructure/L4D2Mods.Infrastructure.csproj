@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>L4D2Mods.Infrastructure</RootNamespace>
+    <DefineConstants Condition="'$(SafehouseCompatibility)' == 'true'">$(DefineConstants);SAFEHOUSE_COMPAT</DefineConstants>
     <AssemblyName>L4D2Mods.Infrastructure</AssemblyName>
   </PropertyGroup>
 

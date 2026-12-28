@@ -24,11 +24,11 @@ public static class SignedUpdate
         CancellationToken token, string? stagingDirectory = null) =>
         ReadPackage(zipPath, version, currentVersion, token, Key.Value, stagingDirectory);
 
-    internal static byte[] SignedData(string version, long length, string sha256) => Encoding.ASCII.GetBytes(
-        string.Create(CultureInfo.InvariantCulture, $"LOUISKADE/l4d2modmanager\nwin-x64\nv{version}\n{length}\n{sha256}\n"));
+    internal static byte[] SignedData(string version, long length, string sha256, UpdateTarget? target = null) => Encoding.ASCII.GetBytes(
+        string.Create(CultureInfo.InvariantCulture, $"LOUISKADE/l4d2modmanager\n{(target ?? UpdateTarget.Current).Id}\nv{version}\n{length}\n{sha256}\n"));
 
     internal static string ReadPackage(string zipPath, string version, string currentVersion,
-        CancellationToken token, string publicKey, string? stagingDirectory = null)
+        CancellationToken token, string publicKey, string? stagingDirectory = null, UpdateTarget? target = null)
     {
         token.ThrowIfCancellationRequested();
         if (!ReleaseClient.IsNewerStable(version, currentVersion) || version.StartsWith('v') || version.StartsWith('V'))
@@ -72,7 +72,7 @@ public static class SignedUpdate
             string digest = Convert.ToHexString(hash.GetHashAndReset());
             using var verifier = ECDsa.Create();
             verifier.ImportFromPem(publicKey);
-            if (!verifier.VerifyData(SignedData(version, count, digest), proof, HashAlgorithmName.SHA256,
+            if (!verifier.VerifyData(SignedData(version, count, digest, target), proof, HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                 throw new CryptographicException("Invalid release signature.");
             token.ThrowIfCancellationRequested();
