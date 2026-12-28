@@ -75,6 +75,14 @@ public sealed class ReadablePayload352Tests : IDisposable
         Assert.True(ArchiveHeaderSniffer.IsPlainText(broken.Problem));
         Assert.Equal(1, scanner.Index(_game, cancellationToken: token).Reused);
         Assert.Equal(1, MemoryBudgetAnalyzer.Analyze([broken], null).BrokenOrPlaceholderCount);
+        foreach (var enabled in new[] { false, true })
+        {
+            var check = MemoryBudgetAnalyzer.Analyze([broken with { Enabled = enabled }], null);
+            Assert.Equal(MemoryRiskLevel.Healthy, check.RiskLevel);
+            Assert.Equal(0, check.EnabledVpkCount);
+            Assert.Equal(0, check.EnabledTotalBytes);
+            Assert.Single(check.BrokenModKeys);
+        }
         VpkPatchWriter.WriteVpk1(FilePath, new Dictionary<string, byte[]> { ["scripts/small.txt"] = "Hello"u8.ToArray() });
         scanner.Index(_game, cancellationToken: token);
         var valid = Assert.Single(db.Query(id));

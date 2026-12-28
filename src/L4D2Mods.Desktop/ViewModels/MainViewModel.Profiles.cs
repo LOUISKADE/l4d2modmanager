@@ -57,9 +57,18 @@ public sealed partial class MainViewModel
     public bool ShowSavedLoadoutActions => CanCreateLoadout && !HasNoProfiles;
     public bool ShowFirstLoadout => HasInstallation && HasNoProfiles;
     public bool HasLibraryIssues => HasTrustedSnapshot && BrokenModCount > 0;
-    public string LibraryIssueSummary => Loc.Pick(
-        $"{BrokenModCount} 项 MOD 需要核对。扫描未能完整读取文件。",
-        $"{BrokenModCount} {(BrokenModCount == 1 ? "mod needs" : "mods need")} review. Some files could not be read completely.");
+    public string LibraryIssueSummary
+    {
+        get
+        {
+            var textFiles = _allMods.Count(m => m.IsTextOnly && m.HasEffectiveProblem);
+            if (textFiles > 0)
+                return Loc.Pick($"{BrokenModCount} 项 MOD 需要核对。其中 {textFiles} 项是纯文本，游戏无法挂载。",
+                    $"Review {BrokenModCount} mod(s). Text-only files that the game cannot mount: {textFiles}.");
+            return Loc.Pick($"{BrokenModCount} 项 MOD 需要核对。请检查文件格式与分卷是否完整。",
+                $"{BrokenModCount} {(BrokenModCount == 1 ? "mod needs" : "mods need")} review. Check file formats and missing volumes.");
+        }
+    }
     public string FirstLoadoutTitle => CanCreateLoadout ? Loc.Pick("保存第一套方案", "Save your first loadout")
         : !HasTrustedSnapshot ? Loc.Pick("等待可用的本机索引", "Waiting for the local index")
         : Loc.Pick("这个目录里还没有 MOD", "No mods here yet");

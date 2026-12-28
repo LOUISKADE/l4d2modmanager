@@ -78,7 +78,7 @@ public static class MemoryBudgetAnalyzer
                 });
             }
 
-            if (mod.Enabled != true) continue;
+            if (mod.Enabled != true || mod.TotalBytes == 0 || ArchiveHeaderSniffer.IsPlainText(mod.Problem)) continue;
             enabledCount++;
             totalBytes += mod.TotalBytes;
 
@@ -135,7 +135,7 @@ public static class MemoryBudgetAnalyzer
             headline = $"32 位内存高风险：{enabledCount} 个启用包 · {totalGb:F2} GB（贴图 {texMb:F0} MB，超大 VTF {oversizedTextures} 张）";
             advice = "极易在换图或尸潮时触发 32 位 OOM 闪退！建议开启「VPK 智能合包」减少挂载数、停用部分 4K 贴图/高模，并在游戏视频设置将「页池内存」设为「低」。";
         }
-        else if (totalGb >= 4.0 || texMb >= 1200 || oversizedTextures >= 4 || enabledCount >= 65 || brokenKeys.Count > 0)
+        else if (totalGb >= 4.0 || texMb >= 1200 || oversizedTextures >= 4 || enabledCount >= 65)
         {
             risk = MemoryRiskLevel.Caution;
             headline = $"负载偏高：{enabledCount} 个启用包 · {totalGb:F2} GB（超大贴图 {oversizedTextures} 张，需核对文件 {brokenKeys.Count} 个）";
@@ -147,8 +147,9 @@ public static class MemoryBudgetAnalyzer
         {
             risk = MemoryRiskLevel.Healthy;
             headline = $"健康可控：{enabledCount} 个启用包 · {totalGb:F2} GB（32 位内存压力较低）";
-            advice = "当前 MOD 体积与挂载数量处于 L4D2 32 位引擎安全区间。";
+            advice = "当前启用包的估算负载较低。实际占用随场景变化。";
         }
+        if (brokenKeys.Count > 0) advice += $" 库内另有 {brokenKeys.Count} 项需核对文件格式。";
 
         return new MemoryBudgetReport
         {

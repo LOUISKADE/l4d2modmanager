@@ -25,9 +25,13 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.False(item.CanUnsubscribeDirectly);
                 Assert.True(item.HasEffectiveProblem);
                 await Language(vm, "zh-CN");
+                Assert.Contains("纯文本", vm.LibraryIssueSummary);
+                Assert.DoesNotContain("76561198000000088", vm.AccountText);
+                Assert.Contains("7656***0088", vm.AccountText);
                 Assert.Contains("纯文本", item.ProblemGuidance);
                 Assert.DoesNotContain("损坏", item.CleanProblemText);
                 await Language(vm, "en-US");
+                Assert.Contains("Text-only", vm.LibraryIssueSummary);
                 EnglishOnly(item.ProblemGuidance, item.CleanProblemText, item.EffectSubtitle, item.StatusLabel, item.FileIssueLabel);
                 await vm.UnsubscribeWorkshopModCommand.ExecuteAsync(item);
                 Assert.Equal(0, dialog.Count);
