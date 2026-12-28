@@ -229,6 +229,86 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Scoped352_mixed_switches_keep_the_new_slot_and_only_undo_the_unrelated_reactivation()
+    {
+        const string old = """
+            "workshop\21.vpk" "1"
+            "workshop\22.vpk" "0"
+            "workshop\23.vpk" "0"
+            "workshop\24.vpk" "1"
+            """;
+        var mods = _mods.Append(Mod("24")).ToArray();
+        _history.Inspect(_game, List(old), mods, true);
+        var written = List("""
+            "workshop\24.vpk" "0"
+            "workshop\23.vpk" "1"
+            "workshop\22.vpk" "1" // newly enabled
+            "local.vpk" "1"
+            "workshop\21.vpk" "1"
+            """);
+        var choices = new Dictionary<string, bool> { ["WORKSHOP/22.vpk"] = true, ["workshop/24.vpk"] = false };
+        var review = _history.Inspect(_game, written, mods, true, written.Sha256, choices);
+        Assert.False(review.HasOrderChange);
+        Assert.Equal(1, review.SwitchedOnCount);
+        var edit = Assert.IsType<AddonEditResult>(review.Repair);
+        Assert.Equal("workshop\\23.vpk", Assert.Single(edit.Changes).Key);
+        var restart = new WorkshopListContinuity(Path.Combine(_root, "app"));
+        Assert.Equal(edit.NewSha256, restart.Inspect(_game, written, mods, false).Repair?.NewSha256);
+        var repaired = AddonListReader.Parse(written.Path, edit.Bytes);
+        Assert.Equal(written.Entries.Select(e => e.Key), repaired.Entries.Select(e => e.Key));
+        Assert.Equal([false, false, true, true, true], repaired.Entries.Select(e => e.Enabled));
+        Assert.Contains("// newly enabled", repaired.Text);
+        Assert.Equal(written.RawBytes, File.ReadAllBytes(written.Path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Scoped352_old_active_rows_still_require_review_when_the_new_row_moved(bool keep)
+    {
+        Observe(Full);
+        var written = List("\"workshop\\22.vpk\" \"1\"\n\"workshop\\23.vpk\" \"1\"\n\"local.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"");
+        var review = _history.Inspect(_game, written, _mods, true, written.Sha256,
+            new Dictionary<string, bool> { ["workshop/22.vpk"] = true });
+        Assert.Equal(["workshop/22.vpk", "workshop/21.vpk", "workshop/23.vpk"], review.RestoredOrder);
+        var edit = Assert.IsType<AddonEditResult>(review.Repair);
+        Assert.Empty(edit.Changes);
+        Assert.Equal(edit.NewSha256, _history.Inspect(_game, written, _mods, false).Repair?.NewSha256);
+        if (keep)
+        {
+            var accepted = _history.Inspect(_game, written, _mods, true, written.Sha256);
+            Assert.False(accepted.HasExternalChoices);
+        }
+        else
+        {
+            var writer = new AddonListApplier(Path.Combine(_root, "app"));
+            var applied = writer.Apply(_game, edit, requireGameStopped: false, TestContext.Current.CancellationToken);
+            Assert.True(applied.Success, applied.Error);
+            var restored = new AddonListReader().Read(written.Path);
+            Assert.Equal(["workshop/22.vpk", "workshop/21.vpk", "local.vpk", "workshop/23.vpk"],
+                restored.Entries.Select(e => e.NormalizedKey));
+            Assert.False(_history.Inspect(_game, restored, _mods, true, applied.AfterSha256).HasExternalChoices);
+            var reverted = writer.Revert(applied.JournalPath!, TestContext.Current.CancellationToken, written.Path);
+            Assert.True(reverted.Success, reverted.Error);
+            Assert.False(_history.Inspect(_game, written, _mods, true, reverted.AfterSha256).HasExternalChoices);
+        }
+        Assert.Equal(written.RawBytes, File.ReadAllBytes(written.Path));
+        Assert.False(_history.Inspect(_game, written, _mods, true).HasExternalChoices);
+    }
+
+    [Fact]
+    public void Scoped352_two_new_switches_take_their_written_order_without_hiding_a_later_sort()
+    {
+        var initial = Full.Replace("\"1\"", "\"0\"", StringComparison.Ordinal);
+        Observe(initial);
+        var written = List("\"workshop\\22.vpk\" \"1\"\n\"workshop\\23.vpk\" \"0\"\n\"workshop\\21.vpk\" \"1\"");
+        var choices = new Dictionary<string, bool> { ["workshop/21.vpk"] = true, ["workshop/22.vpk"] = true };
+        Assert.False(_history.Inspect(_game, written, _mods, true, written.Sha256, choices).HasExternalChoices);
+        var moved = Observe("\"workshop\\21.vpk\" \"1\"\n\"workshop\\23.vpk\" \"0\"\n\"workshop\\22.vpk\" \"1\"");
+        Assert.Equal(written.Sha256, moved.Repair?.NewSha256);
+    }
+
+    [Fact]
     public void Order352_only_the_relative_order_of_jointly_active_workshop_rows_is_restored()
     {
         var original = Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal)

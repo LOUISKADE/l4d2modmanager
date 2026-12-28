@@ -170,8 +170,8 @@ public sealed class WorkshopListContinuity(string workDirectory)
         }
     }
 
-    // Rebase only explicit choices onto the last full reference. Never add or
-    // reorder keys here, or use this application-side reference for direct writes.
+    // The checkpoint is for comparison only. A scoped approval never accepts
+    // someone else's switch or changes the relative priority of existing active mods.
     private static Checkpoint WithReviewedSwitches(Checkpoint previous, AddonListDocument current,
         IReadOnlyDictionary<string, bool> choices)
     {
@@ -184,10 +184,41 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 updates[row.Key] = desired;
         }
         if (updates.Count == 0) return previous;
-        var edit = new AddonListEditor().Compute(baseline, updates);
+        var editor = new AddonListEditor();
+        var edit = editor.Compute(baseline, updates);
         if (edit.Warnings.Count != 0 || edit.Changes.Count != updates.Count ||
             edit.Changes.Any(change => change.Kind != AddonChangeKind.Set)) return previous;
+
+        if (updates.ContainsValue(true))
+        {
+            // The game moves disabled rows freely. Newly enabled rows have no old
+            // priority: keep their written slots while preserving the old active order.
+            var updated = AddonListReader.Parse(current.Path, edit.Bytes);
+            if (updated.Problem is not null) return previous;
+            var retained = SharedActiveOrder(baseline, current);
+            var written = SharedActiveOrder(current, updated);
+            var approved = FillSlots(written, retained);
+            var target = FillSlots(updated.Entries.Select(e => e.NormalizedKey), approved);
+            edit = editor.ComputeReorder(updated, target);
+            if (edit.Warnings.Count != 0) return previous;
+        }
         return previous with { Bytes = edit.Bytes, Digest = edit.NewSha256 };
+    }
+
+    private static string[] SharedActiveOrder(AddonListDocument source, AddonListDocument other) =>
+        source.Entries.Where(e => e.Enabled && e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal)
+            && other.Find(e.Key)?.Enabled == true).Select(e => e.NormalizedKey).ToArray();
+
+    // Both inputs have unique normalized keys. Only permute the selected subset,
+    // leaving all other positions (including local and disabled entries) intact.
+    private static string[] FillSlots(IEnumerable<string> keys, string[] order)
+    {
+        var slots = order.ToHashSet(StringComparer.Ordinal);
+        var result = keys.ToArray();
+        var next = 0;
+        for (var i = 0; i < result.Length; i++)
+            if (slots.Contains(result[i])) result[i] = order[next++];
+        return result;
     }
 
     private static WorkshopListReview ReviewMissingOverride(GameInstallation game, AddonListDocument current,
@@ -226,39 +257,34 @@ public sealed class WorkshopListContinuity(string workDirectory)
              e.NormalizedKey == ConflictOverrideService.PatchFileName)).ToArray();
         // L4D2 routinely moves disabled rows and local files. Only compare the relative
         // order of Workshop items active on both sides, retaining every other slot.
-        var common = current.Entries.Where(e => e.Enabled && e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) &&
-            previous.Find(e.Key)?.Enabled == true).Select(e => e.NormalizedKey).ToHashSet(StringComparer.Ordinal);
-        var original = previous.Entries.Where(e => common.Contains(e.NormalizedKey)).Select(e => e.NormalizedKey).ToArray();
-        var present = current.Entries.Where(e => common.Contains(e.NormalizedKey)).Select(e => e.NormalizedKey);
+        var original = SharedActiveOrder(previous, current);
+        var present = SharedActiveOrder(current, previous);
         var reorder = !present.SequenceEqual(original);
         if (switched.Length == 0 && !reorder) return null;
 
-        var indexed = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
-        foreach (var mod in mods)
-            if (!string.IsNullOrWhiteSpace(mod.AddonListKey) && !indexed.TryAdd(AddonListDocument.Normalize(mod.AddonListKey), mod))
-                return null;
         var warning = new WorkshopListReview(0, CapturedAt: old.At, SwitchedOnCount: switched.Length)
         {
             RestoredOrder = reorder ? original : [],
         };
-        foreach (var row in switched.Concat(reorder ? current.Entries.Where(e => common.Contains(e.NormalizedKey)) : []))
+        var indexed = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
+        foreach (var mod in mods)
+            if (!string.IsNullOrWhiteSpace(mod.AddonListKey) && !indexed.TryAdd(AddonListDocument.Normalize(mod.AddonListKey), mod))
+                return warning;
+        foreach (var key in switched.Select(e => e.NormalizedKey).Concat(warning.RestoredOrder))
         {
-            if (!indexed.TryGetValue(row.NormalizedKey, out var mod)) return warning;
+            if (!indexed.TryGetValue(key, out var mod)) return warning;
             if (mod.Source == ModSource.Workshop)
             {
-                if (!IsCurrentWorkshopFile(game, row.NormalizedKey, mod)) return warning;
+                if (!IsCurrentWorkshopFile(game, key, mod)) return warning;
             }
-            else if (Path.GetFileName(row.NormalizedKey) != row.NormalizedKey ||
-                !row.NormalizedKey.EndsWith(".vpk", StringComparison.Ordinal) ||
-                !MatchesFile(Path.Combine(game.AddonsRoot, row.NormalizedKey), mod)) return warning;
+            else if (Path.GetFileName(key) != key || !key.EndsWith(".vpk", StringComparison.Ordinal) ||
+                !MatchesFile(Path.Combine(game.AddonsRoot, key), mod)) return warning;
         }
         var desired = switched.ToDictionary(e => e.Key, _ => false, StringComparer.OrdinalIgnoreCase);
         var editor = new AddonListEditor();
         var edit = editor.Compute(current, desired);
         if (edit.Warnings.Count > 0 || edit.Changes.Count != switched.Length) return warning;
-        var slot = 0;
-        var target = current.Entries.Select(e => reorder && common.Contains(e.NormalizedKey)
-            ? original[slot++] : e.NormalizedKey).ToArray();
+        var target = FillSlots(current.Entries.Select(e => e.NormalizedKey), original);
         if (reorder)
         {
             var ordered = editor.ComputeReorder(AddonListReader.Parse(current.Path, edit.Bytes), target);
