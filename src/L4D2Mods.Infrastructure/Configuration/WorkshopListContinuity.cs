@@ -14,7 +14,12 @@ public sealed record WorkshopListReview(
     AddonEditResult? Repair = null,
     DateTimeOffset? CapturedAt = null,
     bool HistoryUnavailable = false,
-    int SwitchedOnCount = 0);
+    int SwitchedOnCount = 0)
+{
+    public IReadOnlyList<string> RestoredOrder { get; init; } = [];
+    public bool HasOrderChange => RestoredOrder.Count > 0;
+    public bool HasExternalChoices => HasOrderChange || SwitchedOnCount > 0;
+}
 
 /// <summary>
 /// L4D2 may temporarily write only local entries and disabled Workshop items.
@@ -92,7 +97,7 @@ public sealed class WorkshopListContinuity(string workDirectory)
             if (missing.Length == 0)
             {
                 if (old is not null && old.Digest != current.Sha256 && current.Sha256 != acknowledgedDigest &&
-                    ReviewReactivated(game, current, mods, old) is { } changed)
+                    ReviewExternalChanges(game, current, mods, old) is { } changed)
                     return changed;
                 if (rememberComplete && old?.Digest != current.Sha256 &&
                     new AddonListReader().Read(game.AddonListPath).Sha256 == current.Sha256)
@@ -141,22 +146,32 @@ public sealed class WorkshopListContinuity(string workDirectory)
 
     // In a real partial Workshop refresh the game restored all rows, but changed 70
     // disabled records to enabled. Never count rows alone or overwrite that checkpoint.
-    private static WorkshopListReview? ReviewReactivated(GameInstallation game, AddonListDocument current,
+    private static WorkshopListReview? ReviewExternalChanges(GameInstallation game, AddonListDocument current,
         IReadOnlyList<CachedMod> mods, Checkpoint old)
     {
         var previous = AddonListReader.Parse(current.Path, old.Bytes);
         if (previous.Problem is not null) return null;
-        var switched = current.Entries.Where(e => e.Enabled && previous.Find(e.Key)?.Enabled == false).ToArray();
-        if (switched.Length == 0 || !switched.Any(e => e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) ||
-                e.NormalizedKey == ConflictOverrideService.PatchFileName))
-            return null;
+        var switched = current.Entries.Where(e => e.Enabled && previous.Find(e.Key)?.Enabled == false &&
+            (e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) ||
+             e.NormalizedKey == ConflictOverrideService.PatchFileName)).ToArray();
+        // L4D2 routinely moves disabled rows and local files. Only compare the relative
+        // order of Workshop items active on both sides, retaining every other slot.
+        var common = current.Entries.Where(e => e.Enabled && e.NormalizedKey.StartsWith("workshop/", StringComparison.Ordinal) &&
+            previous.Find(e.Key)?.Enabled == true).Select(e => e.NormalizedKey).ToHashSet(StringComparer.Ordinal);
+        var original = previous.Entries.Where(e => common.Contains(e.NormalizedKey)).Select(e => e.NormalizedKey).ToArray();
+        var present = current.Entries.Where(e => common.Contains(e.NormalizedKey)).Select(e => e.NormalizedKey);
+        var reorder = !present.SequenceEqual(original);
+        if (switched.Length == 0 && !reorder) return null;
 
         var indexed = new Dictionary<string, CachedMod>(StringComparer.Ordinal);
         foreach (var mod in mods)
             if (!string.IsNullOrWhiteSpace(mod.AddonListKey) && !indexed.TryAdd(AddonListDocument.Normalize(mod.AddonListKey), mod))
                 return null;
-        var warning = new WorkshopListReview(0, CapturedAt: old.At, SwitchedOnCount: switched.Length);
-        foreach (var row in switched)
+        var warning = new WorkshopListReview(0, CapturedAt: old.At, SwitchedOnCount: switched.Length)
+        {
+            RestoredOrder = reorder ? original : [],
+        };
+        foreach (var row in switched.Concat(reorder ? current.Entries.Where(e => common.Contains(e.NormalizedKey)) : []))
         {
             if (!indexed.TryGetValue(row.NormalizedKey, out var mod)) return warning;
             if (mod.Source == ModSource.Workshop)
@@ -168,11 +183,20 @@ public sealed class WorkshopListContinuity(string workDirectory)
                 !File.Exists(Path.Combine(game.AddonsRoot, row.NormalizedKey))) return warning;
         }
         var desired = switched.ToDictionary(e => e.Key, _ => false, StringComparer.OrdinalIgnoreCase);
-        var edit = new AddonListEditor().Compute(current, desired);
-        if (!edit.Changed || edit.Warnings.Count > 0 || edit.Changes.Count != switched.Length) return warning;
+        var editor = new AddonListEditor();
+        var edit = editor.Compute(current, desired);
+        if (edit.Warnings.Count > 0 || edit.Changes.Count != switched.Length) return warning;
+        var slot = 0;
+        var target = current.Entries.Select(e => reorder && common.Contains(e.NormalizedKey)
+            ? original[slot++] : e.NormalizedKey).ToArray();
+        if (reorder)
+        {
+            var ordered = editor.ComputeReorder(AddonListReader.Parse(current.Path, edit.Bytes), target);
+            if (!ordered.Changed || ordered.Warnings.Count > 0) return warning;
+            edit = ordered with { BaselineSha256 = current.Sha256, Changes = edit.Changes };
+        }
         var result = AddonListReader.Parse(current.Path, edit.Bytes);
-        if (result.Problem is not null || !current.Entries.Select(e => e.NormalizedKey)
-            .SequenceEqual(result.Entries.Select(e => e.NormalizedKey)) ||
+        if (!edit.Changed || result.Problem is not null || !target.SequenceEqual(result.Entries.Select(e => e.NormalizedKey)) ||
             current.Entries.Any(e => result.Find(e.Key)?.Enabled != (e.Enabled && !desired.ContainsKey(e.Key)))) return warning;
         return warning with { Repair = edit };
     }

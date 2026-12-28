@@ -11,8 +11,9 @@ public sealed partial class MainViewModel
     private bool _listReviewNeedsRefresh;
     private bool _listReviewDismissed;
 
-    public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 || _listReview.SwitchedOnCount > 0);
-    public string ReviewListButtonText => _listReview.SwitchedOnCount > 0
+    public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 || _listReview.HasExternalChoices);
+    public string ReviewListButtonText => _listReview.HasOrderChange
+        ? Loc.Pick("核对清单", "Review list") : _listReview.SwitchedOnCount > 0
         ? Loc.Pick("核对启用项", "Review enabled items") : Loc.Pick("核对缺项", "Review missing entries");
     public bool CanReviewWorkshopRepair => _listReview.Repair is not null && !_listReviewNeedsRefresh &&
         !IsGameRunning && !IsLaunchPending && !IsReadOnlyMode && !HasPendingChanges;
@@ -21,6 +22,15 @@ public sealed partial class MainViewModel
         get
         {
             var missing = _listReview.MissingCount;
+            if (_listReview.HasOrderChange)
+            {
+                var orderIntro = _listReview.SwitchedOnCount > 0
+                    ? Loc.Pick($"工坊顺序变了，另有 {_listReview.SwitchedOnCount} 项重新启用。", $"Workshop order changed and {_listReview.SwitchedOnCount} items turned back on. ")
+                    : Loc.Pick("已启用的工坊项目顺序发生变化。", "The order of active Workshop items changed. ");
+                return orderIntro + (CanReviewWorkshopRepair
+                    ? Loc.Pick("可对照上次清单，或在冲突页选择同名资源。", "Review the previous list or choose matching resources in Conflicts.")
+                    : Loc.Pick("请在游戏退出后刷新并核对草稿。", "Refresh and check your draft after exiting the game."));
+            }
             if (_listReview.SwitchedOnCount is > 0 and var changed)
             {
                 var message = Loc.Pick($"有 {changed} 个原本停用的 MOD 变成了启用。", $"{changed} previously disabled mods are now enabled. ");
@@ -97,20 +107,27 @@ public sealed partial class MainViewModel
         var on = edit.Changes.Count(x => x.To);
         var off = edit.Changes.Count - on;
         var time = preview.CapturedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
-        var drift = preview.SwitchedOnCount > 0;
+        var drift = preview.HasExternalChoices;
         var keys = string.Join("\n", edit.Changes.Select(x => $"{(x.To ? "1" : "0")}   {x.Key}"));
+        var order = string.Join("\n", preview.RestoredOrder.Select((key, i) => $"{i + 1}. {key}"));
         var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
-            Title = drift ? Loc.Pick("核对重新启用的 MOD", "Review re-enabled mods")
+            Title = preview.HasOrderChange ? Loc.Pick("核对清单顺序", "Review list order")
+                : drift ? Loc.Pick("核对重新启用的 MOD", "Review re-enabled mods")
                           : Loc.Pick("核对工坊清单缺项", "Review missing Workshop entries"),
-            Message = drift ? Loc.Pick(
+            Message = preview.HasOrderChange ? Loc.Pick(
+                $"将参照 {time} 的清单，恢复两次都启用的工坊项目的相对顺序，其他位置不动。同时将 {off} 个重新启用的条目改回停用。游戏再次挂载时可能重排。若想沿用当前选择，请保留现状。",
+                $"Restore the relative order from {time} for Workshop items active in both lists, keeping other slots fixed. Turn {off} re-enabled entries back off. The game may reorder them again. Choose Keep to accept the current list.")
+                : drift ? Loc.Pick(
                 $"本库 {time} 的清单中，以下 {off} 项原为停用。提前离开正在加载的附加内容页可能触发这种变化。可备份后只停用列出的项目，保留当前顺序和其他开关。若这是你自己的选择，可保留现状并更新本机对照记录。",
                 $"{off} items were off in this library at {time}. Leaving Add-ons while it is loading can cause this. Back up and disable only the listed items, preserving order and other choices. If intentional, keep the current list as your new reference.")
                 : Loc.Pick(
                     $"参照本库 {time} 的完整记录，按原顺序补回 {edit.Changes.Count} 项。启用 {on} 项，无法加载的 {off} 项写为停用。现有条目的开关和相对顺序保持不变。\n\n将先备份 addonlist.txt，可撤销。不会更改工坊订阅或 VPK 文件。",
                     $"Use this library’s complete list from {time} to add {edit.Changes.Count} missing entries in order. Enable {on} and mark {off} unreadable entries off. Existing choices and relative order stay intact.\n\nA backup supports Undo. Subscriptions and VPK files stay unchanged."),
-            DetailText = Loc.Pick("拟写入值（1 启用，0 停用）\n", "Proposed values (1 on, 0 off)\n") + keys,
-            PrimaryButtonText = drift ? Loc.Pick("备份并停用", "Back up and disable") : Loc.Pick("备份并补齐", "Back up and restore"),
+            DetailText = (keys.Length == 0 ? "" : Loc.Pick("拟写入值（1 启用，0 停用）\n", "Proposed values (1 on, 0 off)\n") + keys)
+                + (order.Length == 0 ? "" : Loc.Pick("\n拟恢复顺序\n", "\nProposed order\n") + order),
+            PrimaryButtonText = preview.HasOrderChange ? Loc.Pick("备份并恢复", "Back up and restore")
+                : drift ? Loc.Pick("备份并停用", "Back up and disable") : Loc.Pick("备份并补齐", "Back up and restore"),
             SecondaryButtonText = drift ? Loc.Pick("保留现状", "Keep current list") : null,
             CancelButtonText = Loc.Pick("取消", "Cancel"),
             DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Pending,
@@ -167,7 +184,9 @@ public sealed partial class MainViewModel
             _targetGuard.RecordLastJournal(game);
             LastJournalPath = result.JournalPath;
             ActiveProfileId = null;
-            Activity.Record(ActivityKind.Apply, drift
+            Activity.Record(ActivityKind.Apply, preview.HasOrderChange
+                ? Loc.Pick("核对并恢复工坊清单顺序", "Reviewed and restored Workshop order")
+                : drift
                 ? Loc.Pick($"恢复停用 {off} 项", $"Restored {off} disabled entries")
                 : Loc.Pick($"补齐 {edit.Changes.Count} 个工坊清单条目", $"Restored {edit.Changes.Count} Workshop entries"));
             EndBusy(ref lease);

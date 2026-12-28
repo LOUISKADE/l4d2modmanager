@@ -98,6 +98,40 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Workshop352_manual_reordering_stands_until_the_game_reorders_again()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                var initial = File.ReadAllBytes(path);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                vm.SelectedMod = vm.FilteredMods.Single(m => m.WorkshopId == "8100002");
+                await vm.MoveSelectedModToTopCommand.ExecuteAsync(null);
+                var confirmed = File.ReadAllBytes(path);
+                Assert.NotEqual(initial, confirmed);
+                Assert.False(vm.HasWorkshopListNotice);
+                File.WriteAllBytes(path, initial);
+                await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
+                Assert.True(vm.HasWorkshopListNotice);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanReviewWorkshopRepair);
+                await vm.ReviewWorkshopRepairCommand.ExecuteAsync(null);
+                Assert.Equal(confirmed, File.ReadAllBytes(path));
+                Assert.True(vm.CanUndoLastApply);
+                Assert.False(vm.HasWorkshopListNotice);
+                await vm.RevertLastApplyCommand.ExecuteAsync(null);
+                Assert.Equal(initial, File.ReadAllBytes(path));
+                Assert.False(vm.HasWorkshopListNotice);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void Workshop352_equal_counts_require_a_choice_and_accepting_does_not_touch_the_game()
     {
         RunOnStaAndWait(async () =>

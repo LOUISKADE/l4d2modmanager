@@ -136,7 +136,8 @@
     <sys:String x:Key="Str.Lib.MetaLobby">Lobby</sys:String>
     <sys:String x:Key="Str.Lib.MetaSource">Source</sys:String>
     <sys:String x:Key="Str.Lib.MetaSize">Size</sys:String>
-    <sys:String x:Key="Str.Lib.LoadOrderTitle">LOAD ORDER (HIGHER = HIGHER PRIORITY)</sys:String>
+    <sys:String x:Key="Str.Lib.LoadOrderTitle">LIST ORDER</sys:String>
+    <sys:String x:Key="Str.Lib.LoadOrderHint">Changes are saved immediately and can be undone. The game may reorder Workshop items while mounting. Check after Add-ons loads. Use Conflicts to choose between matching files.</sys:String>
     <sys:String x:Key="Str.Lib.MoveTop">Top</sys:String>
     <sys:String x:Key="Str.Lib.MoveUp">Move Up</sys:String>
     <sys:String x:Key="Str.Lib.MoveDown">Move Down</sys:String>

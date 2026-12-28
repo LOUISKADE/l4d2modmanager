@@ -136,7 +136,8 @@
     <sys:String x:Key="Str.Lib.MetaLobby">联机</sys:String>
     <sys:String x:Key="Str.Lib.MetaSource">来源</sys:String>
     <sys:String x:Key="Str.Lib.MetaSize">体积</sys:String>
-    <sys:String x:Key="Str.Lib.LoadOrderTitle">加载优先级（越靠前优先级越高）</sys:String>
+    <sys:String x:Key="Str.Lib.LoadOrderTitle">清单顺序</sys:String>
+    <sys:String x:Key="Str.Lib.LoadOrderHint">调整后立即写入，可撤销。游戏挂载工坊时可能重新排序，请在附加内容加载完成后核对。要指定同名资源，请查看冲突页。</sys:String>
     <sys:String x:Key="Str.Lib.MoveTop">置顶</sys:String>
     <sys:String x:Key="Str.Lib.MoveUp">上移一位</sys:String>
     <sys:String x:Key="Str.Lib.MoveDown">下移一位</sys:String>

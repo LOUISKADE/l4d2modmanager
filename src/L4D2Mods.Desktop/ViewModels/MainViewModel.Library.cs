@@ -123,6 +123,7 @@ public sealed partial class MainViewModel
         var targetKey = SelectedMod.AddonListKey!;
         var targetName = SelectedMod.DisplayName;
         string? journal = null;
+        string? appliedDigest = null;
         var lease = BeginBusy("reorder-addonlist", Loc.Pick($"正在调整「{targetName}」在 addonlist.txt 中的加载顺序…", $"Updating the load order for “{targetName}”…"));
 
         try
@@ -167,9 +168,13 @@ public sealed partial class MainViewModel
 
                 var apply = new L4D2Mods.Infrastructure.Operations.AddonListApplier(
                     _workDirectory).Apply(installation, edit, requireGameStopped: true);
-                if (apply.Success) journal = apply.JournalPath;
+                if (apply.Success)
+                {
+                    journal = apply.JournalPath;
+                    appliedDigest = apply.AfterSha256;
+                }
                 return apply.Success
-                    ? (Ok: true, Changed: true, Message: new UiMessage($"已将「{targetName}」移至第 {newIdx + 1} 位（越靠前优先级越高）。", $"Moved “{targetName}” to position {newIdx + 1}. Earlier entries have higher priority."))
+                    ? (Ok: true, Changed: true, Message: new UiMessage($"已将「{targetName}」移至清单第 {newIdx + 1} 位。游戏挂载工坊后可能重排。", $"Moved “{targetName}” to position {newIdx + 1} in the list. The game may reorder Workshop items."))
                     : (Ok: false, Changed: false, Message: new UiMessage(apply.Error ?? "写入 addonlist.txt 失败。", "Could not update addonlist.txt. Check the diagnostic log."));
             });
 
@@ -183,7 +188,8 @@ public sealed partial class MainViewModel
                     ShowApplyReceipt(reordered: true);
                 }
                 Activity.Record(Services.ActivityKind.Apply, Loc.Pick($"调整加载顺序：{targetName}", $"Reordered “{targetName}”"), outcome.Message.Text);
-                await LoadAndIndexAsync(installation.InstallRoot);
+                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: false,
+                    acknowledgedListDigest: _listReview.SwitchedOnCount == 0 ? appliedDigest : null);
                 ShowLocalizedToast(outcome.Message.Chinese, outcome.Message.English, "success");
             }
             else

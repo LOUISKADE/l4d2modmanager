@@ -545,7 +545,7 @@ public sealed partial class MainViewModel
                 }
                 EndBusy(ref lease);
                 await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true,
-                    acknowledgedListDigest: written && _listReview.SwitchedOnCount == 0 ? result.AfterSha256 : null);
+                    acknowledgedListDigest: written && !_listReview.HasExternalChoices ? result.AfterSha256 : null);
                 if (!saved.Succeeded)
                     ShowOperationError("已核对游戏配置，但更新工作区失败", "Checked game settings but could not save the workspace.", saved.ErrorMessage, "warning");
                 else if (remaining.Count > 0)

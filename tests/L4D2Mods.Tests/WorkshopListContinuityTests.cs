@@ -155,6 +155,42 @@ public sealed class WorkshopListContinuityTests : IDisposable
     }
 
     [Fact]
+    public void Order352_only_the_relative_order_of_jointly_active_workshop_rows_is_restored()
+    {
+        var original = Full.Replace("22.vpk\" \"0", "22.vpk\" \"1", StringComparison.Ordinal)
+            .Replace("23.vpk\" \"1", "23.vpk\" \"0", StringComparison.Ordinal);
+        Observe(original);
+        const string moved = "\"workshop\\22.vpk\" \"1\"\n\"local.vpk\" \"1\"\n\"workshop\\23.vpk\" \"0\"\n\"workshop\\21.vpk\" \"1\" // info";
+        var review = Observe(moved);
+        Assert.True(review.HasOrderChange);
+        Assert.Equal(0, review.SwitchedOnCount);
+        var edit = Assert.IsType<AddonEditResult>(review.Repair);
+        var document = AddonListReader.Parse(_game.AddonListPath, edit.Bytes);
+        Assert.Equal(["workshop/21.vpk", "local.vpk", "workshop/23.vpk", "workshop/22.vpk"],
+            document.Entries.Select(e => e.NormalizedKey));
+        Assert.Contains("// info", edit.Text);
+        Assert.Equal([true, true, false, true], document.Entries.Select(e => e.Enabled));
+        var retainedOrder = _history.Inspect(_game, document, _mods, false);
+        Assert.Null(retainedOrder.Repair);
+        Assert.False(retainedOrder.HasOrderChange);
+    }
+
+    [Fact]
+    public void Order352_combined_switch_and_order_repair_only_disables_reactivated_items()
+    {
+        Observe(Full);
+        var result = Observe("\"workshop\\23.vpk\" \"1\"\n\"workshop\\22.vpk\" \"1\"\n\"local.vpk\" \"1\"\n\"workshop\\21.vpk\" \"1\"");
+        Assert.True(result.HasOrderChange);
+        Assert.Equal(1, result.SwitchedOnCount);
+        var edit = Assert.IsType<AddonEditResult>(result.Repair);
+        Assert.False(Assert.Single(edit.Changes).To);
+        var doc = AddonListReader.Parse(_game.AddonListPath, edit.Bytes);
+        Assert.Equal(["workshop/21.vpk", "workshop/22.vpk", "local.vpk", "workshop/23.vpk"],
+            doc.Entries.Select(e => e.NormalizedKey));
+        Assert.False(doc.Find("workshop/22.vpk")!.Enabled);
+    }
+
+    [Fact]
     public void Damaged_history_never_writes_a_game_file()
     {
         Observe(Full);

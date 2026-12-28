@@ -572,7 +572,8 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Patch, "置顶安全屋补丁优先级");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
-                ShowToast("已将覆盖补丁与着色器修复包置顶至 addonlist.txt 首部，确保最高加载优先级。", "success");
+                ShowLocalizedToast("已将补丁移至清单首部。游戏刷新附加内容时可能重排，请核对实际效果。",
+                    "Patches moved to the start of the list. Check in-game results after refreshing Add-ons.", "success");
                 return;
             }
 
