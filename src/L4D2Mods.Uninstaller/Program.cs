@@ -4,11 +4,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace L4D2Mods.Uninstaller
 {
@@ -28,6 +30,7 @@ namespace L4D2Mods.Uninstaller
             UninstallerExeName
         };
 
+        private const string HelperPrefix = "l4d2mods-selfclean-";
         private const int MOVEFILE_DELAY_UNTIL_REBOOT = 0x4;
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -37,9 +40,9 @@ namespace L4D2Mods.Uninstaller
         private static int Main(string[] args)
         {
             // 内部自清理辅助模式（无 cmd.exe，直接按字面路径执行 File.Delete / 非递归 Directory.Delete）
-            if (args.Length >= 2 && string.Equals(args[0], "--self-clean", StringComparison.OrdinalIgnoreCase))
+            if (args.Length > 0 && string.Equals(args[0], "--self-clean", StringComparison.OrdinalIgnoreCase))
             {
-                return RunSelfCleanHelper(args[1]);
+                return args.Length == 2 ? RunSelfCleanHelper(args[1]) : 1;
             }
 
             bool silent = false;
@@ -63,10 +66,33 @@ namespace L4D2Mods.Uninstaller
                     overrideDir = a.Substring("--dir=".Length).Trim('"');
             }
 
+            try
+            {
+                return Uninstall(silent, dryRun, purgeData, closeRunning, overrideDir);
+            }
+            catch (Exception ex)
+            {
+                ReportError(silent, "无法安全确认安装或数据目录，卸载已中止。" + ex.Message);
+                return 2;
+            }
+        }
+
+        private static int Uninstall(bool silent, bool dryRun, bool purgeData, bool closeRunning, string overrideDir)
+        {
             string selfPath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
-            string installDir = string.IsNullOrWhiteSpace(overrideDir)
-                ? Path.GetDirectoryName(selfPath)
-                : Path.GetFullPath(overrideDir);
+            string installDir = Path.GetDirectoryName(selfPath);
+            // External directories are for inspection only. A real operation always uses
+            // the executing uninstaller's directory, even for paths differing only by case.
+            if (overrideDir != null)
+            {
+                if (string.IsNullOrWhiteSpace(overrideDir)) return 2;
+                if (dryRun) installDir = Path.GetFullPath(overrideDir);
+                else if (!IsDirectChildOf(selfPath, overrideDir))
+                {
+                    ReportError(silent, "请使用要卸载的管理器目录中的 Uninstall.exe。");
+                    return 2;
+                }
+            }
 
             if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir))
             {
@@ -131,6 +157,13 @@ namespace L4D2Mods.Uninstaller
                 return 8;
             }
 
+            string mainExePath = Path.Combine(installDir, MainExeName);
+            if (!IsDesktopBinary(mainExePath))
+            {
+                ReportError(silent, "未找到可确认的安全屋主程序。文件和设置均已保留。");
+                return 2;
+            }
+
             if (!silent)
             {
                 Application.EnableVisualStyles();
@@ -147,11 +180,13 @@ namespace L4D2Mods.Uninstaller
             }
 
             // 1. 检查是否仅在当前目录运行着 L4D2Mods.Desktop.exe（绝不误杀其他目录进程）
-            string mainExePath = Path.Combine(installDir, MainExeName);
             if (!EnsureSameDirProcessStopped(mainExePath, closeRunning, silent))
             {
                 return 4;
             }
+
+            // Files and the portable directory can change while confirmation is open.
+            if (!IsDesktopBinary(mainExePath)) return 2;
 
             // 2. 可选清理当前实例实际使用的数据目录（默认保留，绝不触碰其他实例的数据或游戏目录）
             if (purgeData && hasActiveData)
@@ -207,30 +242,9 @@ namespace L4D2Mods.Uninstaller
             // 3B. 便携版 / 单文件模式：严格白名单逐文件删除，无 cmd.exe，绝不递归删除目录！
             try
             {
-                if (File.Exists(mainExePath) && IsDirectChildOf(mainExePath, installDir))
-                {
-                    File.Delete(mainExePath);
-                }
-
-                bool selfInInstallDir = IsDirectChildOf(selfPath, installDir);
-                bool canTryRemoveEmptyDir = !IsProtectedDirectory(installDir);
-
-                if (selfInInstallDir)
-                {
-                    ScheduleLiteralSelfCleanup(selfPath, installDir, canTryRemoveEmptyDir);
-                }
-                else
-                {
-                    string uninstInDir = Path.Combine(installDir, UninstallerExeName);
-                    if (File.Exists(uninstInDir) && IsDirectChildOf(uninstInDir, installDir))
-                    {
-                        File.Delete(uninstInDir);
-                    }
-                    if (canTryRemoveEmptyDir)
-                    {
-                        TryRemoveEmptyDirectory(installDir);
-                    }
-                }
+                if (!IsDesktopBinary(mainExePath)) return 2;
+                File.Delete(mainExePath);
+                ScheduleLiteralSelfCleanup(selfPath, installDir, !IsProtectedDirectory(installDir));
 
                 if (!silent)
                 {
@@ -339,6 +353,24 @@ namespace L4D2Mods.Uninstaller
             return false;
         }
 
+        private static bool IsDesktopBinary(string path)
+        {
+            if (!IsPlainFile(path)) return false;
+            var version = FileVersionInfo.GetVersionInfo(path);
+            return version.ProductName == "L4D2ModManager" &&
+                (version.FileDescription == "L4D2Mods.Desktop" ||
+                 version.FileDescription == "L4D2Mods.Desktop (Compatibility)");
+        }
+
+        private static bool IsPlainFile(string path)
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            for (var dir = file.Directory; dir != null; dir = dir.Parent)
+                if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            return true;
+        }
+
         private static bool IsValidInnoUninstallerBinary(string exePath)
         {
             try
@@ -386,12 +418,14 @@ namespace L4D2Mods.Uninstaller
         /// </summary>
         private static void ScheduleLiteralSelfCleanup(string selfPath, string installDir, bool tryRemoveEmptyDir)
         {
+            if (!string.Equals(Path.GetFileName(selfPath), UninstallerExeName, StringComparison.OrdinalIgnoreCase))
+                return;
             string tempDir = Path.GetTempPath();
             string token = Guid.NewGuid().ToString("N");
-            string helperExe = Path.Combine(tempDir, "l4d2mods-selfclean-" + token + ".exe");
-            string specFile = Path.Combine(tempDir, "l4d2mods-selfclean-" + token + ".spec");
+            string helperExe = Path.Combine(tempDir, HelperPrefix + token + ".exe");
+            string specFile = Path.Combine(tempDir, HelperPrefix + token + ".spec");
 
-            File.Copy(selfPath, helperExe, true);
+            File.Copy(selfPath, helperExe, false);
             string specContent = string.Join("\n", new[]
             {
                 "PID=" + Process.GetCurrentProcess().Id,
@@ -399,7 +433,9 @@ namespace L4D2Mods.Uninstaller
                 "DIR=" + Path.GetFullPath(installDir),
                 "RMDIR=" + (tryRemoveEmptyDir ? "1" : "0")
             });
-            File.WriteAllText(specFile, specContent, new UTF8Encoding(false));
+            using (var stream = new FileStream(specFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                writer.Write(specContent);
 
             var psi = new ProcessStartInfo
             {
@@ -413,88 +449,93 @@ namespace L4D2Mods.Uninstaller
             Process.Start(psi);
         }
 
+        private static bool IsCleanupPair(string helper, string spec)
+        {
+            var name = Path.GetFileNameWithoutExtension(helper);
+            Guid token;
+            return IsDirectChildOf(helper, Path.GetTempPath()) &&
+                name.StartsWith(HelperPrefix, StringComparison.Ordinal) &&
+                Guid.TryParseExact(name.Substring(HelperPrefix.Length), "N", out token) &&
+                string.Equals(Path.GetExtension(helper), ".exe", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(spec, Path.ChangeExtension(helper, ".spec"), StringComparison.OrdinalIgnoreCase) &&
+                IsPlainFile(helper) && IsPlainFile(spec);
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+            IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int value, int size);
+
+        // Verify and remove the same open file, not whatever happens to be at the path later.
+        private static bool DeleteMatchingUninstaller(string helper, string target)
+        {
+            const uint ReadAndDelete = 0x80010000;
+            const uint OpenReparsePoint = 0x00200000;
+            const int FileDispositionInfo = 4;
+            if (!IsPlainFile(target)) return false;
+            using (var handle = CreateFileW(target, ReadAndDelete, FileShare.Read, IntPtr.Zero,
+                FileMode.Open, OpenReparsePoint, IntPtr.Zero))
+            {
+                if (handle.IsInvalid) return false;
+                using (var source = File.OpenRead(helper))
+                using (var file = new FileStream(handle, FileAccess.Read))
+                using (var hash = SHA256.Create())
+                {
+                    if (file.Length != source.Length ||
+                        Convert.ToBase64String(hash.ComputeHash(file)) != Convert.ToBase64String(hash.ComputeHash(source)))
+                        return false;
+                    int delete = 1;
+                    return SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, sizeof(int));
+                }
+            }
+        }
+
         private static int RunSelfCleanHelper(string specPath)
         {
             string helperPath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+            bool paired = false;
             try
             {
-                if (!File.Exists(specPath)) return 1;
+                if (!IsCleanupPair(helperPath, specPath)) return 1;
+                paired = true;
+                if (new FileInfo(specPath).Length > 8192) return 1;
                 string[] lines = File.ReadAllLines(specPath, Encoding.UTF8);
-                int parentPid = 0;
-                string targetSelf = null;
-                string targetDir = null;
-                bool tryRmdir = false;
+                int pid;
+                if (lines.Length != 4 || !lines[0].StartsWith("PID=", StringComparison.Ordinal) ||
+                    !int.TryParse(lines[0].Substring(4), out pid) || pid <= 0 ||
+                    !lines[1].StartsWith("SELF=", StringComparison.Ordinal) ||
+                    !lines[2].StartsWith("DIR=", StringComparison.Ordinal) ||
+                    (lines[3] != "RMDIR=0" && lines[3] != "RMDIR=1")) return 1;
 
-                foreach (string line in lines)
+                string target = lines[1].Substring(5);
+                string dir = lines[2].Substring(4);
+                if (!string.Equals(target, Path.GetFullPath(Path.Combine(dir, UninstallerExeName)), StringComparison.OrdinalIgnoreCase)
+                    || !IsDirectChildOf(target, dir) || IsRootDirectory(dir)) return 1;
+
+                try
                 {
-                    if (line.StartsWith("PID=", StringComparison.Ordinal))
-                        int.TryParse(line.Substring(4), out parentPid);
-                    else if (line.StartsWith("SELF=", StringComparison.Ordinal))
-                        targetSelf = line.Substring(5);
-                    else if (line.StartsWith("DIR=", StringComparison.Ordinal))
-                        targetDir = line.Substring(4);
-                    else if (line.StartsWith("RMDIR=", StringComparison.Ordinal))
-                        tryRmdir = line.Substring(6).Trim() == "1";
+                    using (var parent = Process.GetProcessById(pid))
+                        if (!parent.WaitForExit(15000)) return 1;
                 }
+                catch (ArgumentException) { /* Parent already exited. */ }
 
-                if (parentPid > 0)
-                {
-                    try
-                    {
-                        using (Process parent = Process.GetProcessById(parentPid))
-                        {
-                            parent.WaitForExit(15000);
-                        }
-                    }
-                    catch
-                    {
-                        // 父进程已退出
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(targetSelf) && !string.IsNullOrWhiteSpace(targetDir))
-                {
-                    string fileName = Path.GetFileName(targetSelf);
-                    if (AllowlistedFiles.Contains(fileName) && IsDirectChildOf(targetSelf, targetDir))
-                    {
-                        for (int i = 0; i < 30 && File.Exists(targetSelf); i++)
-                        {
-                            try
-                            {
-                                File.Delete(targetSelf);
-                                break;
-                            }
-                            catch
-                            {
-                                Thread.Sleep(150);
-                            }
-                        }
-                    }
-
-                    if (tryRmdir && !IsProtectedDirectory(targetDir))
-                    {
-                        for (int i = 0; i < 10 && Directory.Exists(targetDir); i++)
-                        {
-                            TryRemoveEmptyDirectory(targetDir);
-                            if (!Directory.Exists(targetDir)) break;
-                            Thread.Sleep(150);
-                        }
-                    }
-                }
+                if (!DeleteMatchingUninstaller(helperPath, target)) return 1;
+                if (lines[3] == "RMDIR=1" && !IsProtectedDirectory(dir))
+                    TryRemoveEmptyDirectory(dir);
+                return 0;
             }
-            catch
-            {
-            }
+            catch { return 1; }
             finally
             {
-                try { if (File.Exists(specPath)) File.Delete(specPath); } catch { }
-                // 非管理员（PrivilegesRequired=lowest）时 MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT) 会静默失败；
-                // 额外派生延迟自删命令确保退出后清理 %TEMP% 下的副本，不再泄漏临时 exe。
-                TryScheduleSelfDelete(helperPath);
-                try { MoveFileEx(helperPath, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
+                if (paired)
+                {
+                    try { File.Delete(specPath); } catch { }
+                    TryScheduleSelfDelete(helperPath);
+                    try { MoveFileEx(helperPath, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
+                }
             }
-
-            return 0;
         }
 
         /// <summary>
@@ -526,7 +567,7 @@ namespace L4D2Mods.Uninstaller
                 string helperName = Path.GetFileName(fullHelper);
 
                 if (!string.Equals(helperDir, tempDir, StringComparison.OrdinalIgnoreCase)) return;
-                if (!helperName.StartsWith("l4d2mods-selfclean-", StringComparison.OrdinalIgnoreCase)) return;
+                if (!helperName.StartsWith(HelperPrefix, StringComparison.OrdinalIgnoreCase)) return;
                 if (!helperName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
 
                 string encodedScript = Convert.ToBase64String(Encoding.Unicode.GetBytes(StaticSelfDeletePsScript));
@@ -559,15 +600,21 @@ namespace L4D2Mods.Uninstaller
             if (!string.IsNullOrWhiteSpace(envOverride))
             {
                 mode = "env-override";
-                return Path.GetFullPath(envOverride.Trim());
+                return Path.GetFullPath(envOverride.Trim().Trim('"'));
             }
 
             string portableDir = Path.Combine(Path.GetFullPath(installDir), PortableDataFolderName);
-            if (Directory.Exists(portableDir))
+            // Access denied or a non-directory collision must never redirect a purge
+            // to the shared LocalAppData folder. Only true absence enables fallback.
+            try
             {
+                var attributes = File.GetAttributes(portableDir);
+                if ((attributes & FileAttributes.Directory) == 0)
+                    throw new IOException("portable_data 不是目录。");
                 mode = "portable";
-                return Path.GetFullPath(portableDir);
+                return portableDir;
             }
+            catch (FileNotFoundException) { }
 
             mode = "localappdata";
             string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
@@ -576,6 +623,9 @@ namespace L4D2Mods.Uninstaller
                 local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             }
             if (string.IsNullOrWhiteSpace(local)) return null;
+            local = local.Trim().Trim('"');
+            if (!Path.IsPathRooted(local) || Path.GetPathRoot(local).Length < 3)
+                throw new IOException("LOCALAPPDATA 不是完整路径。");
             return Path.Combine(Path.GetFullPath(local), LocalDataFolderName);
         }
 
@@ -598,14 +648,10 @@ namespace L4D2Mods.Uninstaller
                 return false;
             }
 
-            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-            if (string.IsNullOrWhiteSpace(local))
-            {
-                local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            }
-            if (string.IsNullOrWhiteSpace(local)) return false;
-            string expectedLocal = NormalizeDir(Path.Combine(local, LocalDataFolderName));
-            return string.Equals(normDir, expectedLocal, StringComparison.OrdinalIgnoreCase);
+            string currentMode;
+            string current = ResolveInstanceDataDir(installDir, out currentMode);
+            return currentMode == mode && current != null &&
+                string.Equals(normDir, NormalizeDir(current), StringComparison.OrdinalIgnoreCase);
         }
 
         private static List<string> FindAllowlistedFiles(string installDir)

@@ -58,6 +58,102 @@ public sealed class UninstallerSafetyTests : IDisposable
     private static string Sha256(string path) =>
         Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
 
+    // Metadata-only executable. Tests never need the app or an actual installation.
+    private void CreateDesktop(string path, bool compatibility = false)
+    {
+        var title = compatibility ? "L4D2Mods.Desktop (Compatibility)" : "L4D2Mods.Desktop";
+        var source = Path.Combine(_root, "desktop.cs");
+        File.WriteAllText(source, $$"""
+            using System.Reflection;
+            [assembly: AssemblyProduct("L4D2ModManager")]
+            [assembly: AssemblyTitle("{{title}}")]
+            class Example { static void Main() {} }
+            """);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var csc = Path.Combine(windows, @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+        var start = new ProcessStartInfo(csc)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root,
+            ArgumentList = { "/nologo", "/target:winexe", "/out:" + path, source },
+        };
+        using var process = Process.Start(start)!;
+        Assert.True(process.WaitForExit(15000));
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    private int Run(string exe, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root,
+        };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        start.Environment["TEMP"] = start.Environment["TMP"] = _root;
+        start.Environment["LOCALAPPDATA"] = Path.Combine(_root, "local");
+        start.Environment.Remove("L4D2MODS_DATA_DIR");
+        using var proc = Process.Start(start)!;
+        Assert.True(proc.WaitForExit(20000));
+        return proc.ExitCode;
+    }
+
+    [Theory]
+    [InlineData("outside")]
+    [InlineData("absent")]
+    [InlineData("unrelated")]
+    [InlineData("invalid-portable")]
+    public void Unconfirmed_installation_or_data_location_cannot_be_purged(string kind)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "target")).FullName;
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        var exe = Path.Combine(dir, "Uninstall.exe");
+        File.Copy(_builtUninstaller, exe);
+        if (kind == "unrelated") File.Copy(_builtUninstaller, app);
+        else if (kind != "absent") CreateDesktop(app);
+        var portable = Path.Combine(dir, "portable_data");
+        if (kind == "invalid-portable") File.WriteAllText(portable, "unrelated");
+        else Directory.CreateDirectory(portable);
+        var data = kind == "invalid-portable"
+            ? Directory.CreateDirectory(Path.Combine(_root, "local", "L4D2ModManager")).FullName : portable;
+        var marker = Path.Combine(data, "keep.txt");
+        File.WriteAllText(marker, "keep");
+        var tool = kind == "outside" ? _builtUninstaller : exe;
+        Assert.NotEqual(0, Run(tool, "--silent", "--purge-data", "--dir=" + dir));
+        Assert.True(File.Exists(exe));
+        Assert.Equal(kind != "absent", File.Exists(app));
+        Assert.Equal("keep", File.ReadAllText(marker));
+        if (kind == "outside") Assert.Equal(0, Run(_builtUninstaller, "--silent", "--dry-run", "--dir=" + dir));
+    }
+
+    [Fact]
+    public void A_regular_uninstaller_cannot_consume_a_file_as_a_cleanup_spec()
+    {
+        var notes = Path.Combine(_root, "notes.txt");
+        File.WriteAllText(notes, "private");
+        Assert.NotEqual(0, Run(_builtUninstaller, "--self-clean", notes));
+        Assert.Equal("private", File.ReadAllText(notes));
+    }
+
+    [Theory]
+    [InlineData("other-spec")]
+    [InlineData("other-uninstaller")]
+    [InlineData("desktop")]
+    public void Helper_rejects_unpaired_specs_or_unrelated_targets(string kind)
+    {
+        var stem = Path.Combine(_root, "l4d2mods-selfclean-" + Guid.NewGuid().ToString("N"));
+        var helper = stem + ".exe";
+        File.Copy(_builtUninstaller, helper);
+        var spec = kind == "other-spec" ? Path.Combine(_root, "other.spec") : stem + ".spec";
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "product")).FullName;
+        var target = Path.Combine(dir, kind == "desktop" ? "L4D2Mods.Desktop.exe" : "Uninstall.exe");
+        if (kind == "other-uninstaller") File.WriteAllText(target, "not this uninstaller");
+        else File.Copy(_builtUninstaller, target);
+        var original = Sha256(target);
+        File.WriteAllText(spec, $"PID=2147483647\nSELF={target}\nDIR={dir}\nRMDIR=1");
+        Assert.NotEqual(0, Run(helper, "--self-clean", spec));
+        Assert.Equal(original, Sha256(target));
+        if (kind == "other-spec") Assert.True(File.Exists(spec));
+    }
+
     [Fact]
     public void Portable_uninstall_handles_cjk_spaces_special_chars_and_preserves_unrelated_and_portable_data()
     {
@@ -74,7 +170,7 @@ public sealed class UninstallerSafetyTests : IDisposable
         var unrelatedSubFile = Path.Combine(unrelatedSubDir, "save.dat");
         var portableState = Path.Combine(portableDataDir, "workspace_state.json");
 
-        File.WriteAllBytes(desktopExe, Encoding.UTF8.GetBytes("fake-desktop-exe"));
+        CreateDesktop(desktopExe);
         File.Copy(_builtUninstaller, uninstExe);
         File.WriteAllText(unrelatedFile1, "DO NOT DELETE MY NOTES");
         File.WriteAllBytes(unrelatedFile2, new byte[] { 0x4D, 0x5A, 0x90, 0x00 });
@@ -131,7 +227,7 @@ public sealed class UninstallerSafetyTests : IDisposable
 
         var desktopExe = Path.Combine(dir, "L4D2Mods.Desktop.exe");
         var uninstExe = Path.Combine(dir, "Uninstall.exe");
-        File.WriteAllBytes(desktopExe, Encoding.UTF8.GetBytes("fake-desktop-exe"));
+        CreateDesktop(desktopExe, compatibility: true);
         File.Copy(_builtUninstaller, uninstExe);
         File.WriteAllText(Path.Combine(portableData, "profiles.json"), "[]");
 
@@ -228,7 +324,7 @@ public sealed class UninstallerSafetyTests : IDisposable
         var exe = Path.Combine(dir, "Uninstall.exe");
         File.Copy(_builtUninstaller, exe);
         var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
-        File.WriteAllText(app, "fixture");
+        CreateDesktop(app);
         var psi = new ProcessStartInfo(exe, "--silent --purge-data")
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root,
