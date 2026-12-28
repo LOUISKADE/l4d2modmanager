@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using L4D2Mods.Desktop.ViewModels;
 using L4D2Mods.Desktop.Views.Shell;
+using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Watching;
 using Xunit;
 
@@ -42,6 +43,36 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 if (visual is UIElement element && element.Visibility != Visibility.Visible) return false;
             return true;
         }
+    }
+
+    [Fact]
+    public void Notice352_live_changes_report_every_risk_even_while_entries_are_missing()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var previous = vm.CurrentLanguage;
+            var path = env.Installation.AddonListPath;
+            try
+            {
+                var old = File.ReadAllText(path).Replace("\"1\"", "\"0\"", StringComparison.Ordinal);
+                File.WriteAllText(path, old);
+                var baseline = new AddonListReader().Read(path);
+                File.WriteAllText(path, "\"AddonList\"\n{\n\"workshop\\8100001.vpk\" \"1\"\n}\n");
+                var live = Assert.IsType<WorkshopListReview>(WorkshopListContinuity.SampleRunning(baseline));
+                await Language(vm, "zh-CN");
+                var zh = MainViewModel.DescribeListChanges(live, gameActive: true);
+                Assert.Contains("还缺 1", zh);
+                Assert.Contains("重新启用", zh);
+                await Language(vm, "en-US");
+                var en = MainViewModel.DescribeListChanges(live, gameActive: true);
+                EnglishOnly(en);
+                Assert.Contains("missing", en);
+                Assert.Contains("turned back on", en);
+            }
+            finally { await Language(vm, previous); vm.ShutdownOnExit(); }
+        });
     }
 
     [Fact]

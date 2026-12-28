@@ -13,59 +13,68 @@ public sealed partial class MainViewModel
 
     public bool HasWorkshopListNotice => !_listReviewDismissed && (_listReview.MissingCount > 0 ||
         _listReview.HasExternalChoices || _listReview.MissingOverride);
-    public string ReviewListButtonText => _listReview.HasOrderChange
-        ? Loc.Pick("核对清单", "Review list") : _listReview.SwitchedOnCount > 0
-        ? Loc.Pick("核对启用项", "Review enabled items") : Loc.Pick("核对缺项", "Review missing entries");
-    public bool CanReviewWorkshopRepair => _listReview.Repair is not null && !_listReviewNeedsRefresh &&
-        CanRefreshFromNotice && !IsReadOnlyMode && !HasPendingChanges;
-    public string WorkshopListNotice
+    public string ReviewListButtonText => _listReview switch
     {
-        get
-        {
-            var missing = _listReview.MissingCount;
-            if (_listReview.MissingOverride && missing == 0)
-            {
-                if (IsGameRunning || IsLaunchPending)
-                    return Loc.Pick("游戏清单不再列出本地覆盖包。请等待游戏返回菜单，退出后再刷新。",
-                        "The local override is no longer listed. Wait for the menu, exit and refresh.");
-                return CanReviewWorkshopRepair
-                    ? Loc.Pick("覆盖包仍在，清单缺少登记。可核对上次开关，并在 MOD 详情里检查补丁信息。",
-                        "The override still exists but is unlisted. Review its last switch and check the patch information in the library.")
-                    : Loc.Pick("本地覆盖包未登记。请刷新并在 MOD 详情中核对开关及补丁信息。",
-                        "Local override unlisted. Refresh, then check the switch and patch information in the library.");
-            }
-            if (_listReview.HasOrderChange)
-            {
-                var orderIntro = _listReview.SwitchedOnCount > 0
-                    ? Loc.Pick($"工坊顺序变了，另有 {_listReview.SwitchedOnCount} 项重新启用。", $"Workshop order changed and {_listReview.SwitchedOnCount} items turned back on. ")
-                    : Loc.Pick("已启用的工坊项目顺序发生变化。", "The order of active Workshop items changed. ");
-                return orderIntro + (CanReviewWorkshopRepair
-                    ? Loc.Pick("可对照上次清单，或在冲突页选择同名资源。", "Review the previous list or choose matching resources in Conflicts.")
-                    : Loc.Pick("请在游戏退出后刷新并核对草稿。", "Refresh and check your draft after exiting the game."));
-            }
-            if (_listReview.SwitchedOnCount is > 0 and var changed)
-            {
-                var message = Loc.Pick($"有 {changed} 个原本停用的 MOD 变成了启用。", $"{changed} previously disabled mods are now enabled. ");
-                if (IsGameRunning || IsLaunchPending)
-                    return message + Loc.Pick("请先核对附加内容，正常退出后再处理。", "Check Add-ons before playing and review after exiting.");
-                return message + (_listReviewNeedsRefresh || _listReview.Repair is null
-                    ? Loc.Pick("请刷新后核对开关。", "Refresh to review changes.")
-                    : HasPendingChanges ? Loc.Pick("请先处理草稿，再核对开关。", "Review your draft first.")
-                    : Loc.Pick("请在下次进关前核对。", "Check the list before playing again."));
-            }
-            if (IsGameRunning || IsLaunchPending)
-                return Loc.Pick($"工坊清单还缺 {missing} 项。请等待附加内容全部加载，再按「完成」或进关，避免已停用项重新启用。",
-                    $"{missing} Workshop entries are missing. Wait for Add-ons to finish loading before selecting Done or starting a map. Disabled items could turn back on.");
-            var intro = Loc.Pick($"清单未列出 {missing} 个工坊包，不能据此判定已停用。", $"{missing} Workshop files are unlisted. They may still be active. ");
-            if (_listReviewNeedsRefresh)
-                return intro + Loc.Pick("请先刷新，核对退出后的清单。", "Refresh to check the list saved on exit.");
-            if (CanReviewWorkshopRepair)
-                return intro + Loc.Pick("可对照上次完整清单补齐。", "Compare with the last complete list.");
-            if (HasPendingChanges && _listReview.Repair is not null)
-                return intro + Loc.Pick("请先处理草稿，再核对缺项。", "Review your draft before restoring entries.");
-            return intro + Loc.Pick("请在游戏主菜单等候工坊加载，查看附加内容后正常退出并刷新。",
-                "Wait for the Workshop at the main menu, check Add-ons, quit normally and refresh.");
-        }
+        { HasOrderChange: true } => Loc.Pick("核对清单", "Review list"),
+        { SwitchedOnCount: > 0 } => Loc.Pick("核对启用项", "Review enabled items"),
+        _ => Loc.Pick("核对缺项", "Review missing entries")
+    };
+
+    public bool CanReviewWorkshopRepair => _listReview.Repair is not null && !_listReviewNeedsRefresh &&
+        !GameMayRewriteList && !IsReadOnlyMode && !HasPendingChanges;
+
+    public string WorkshopListNotice => HasWorkshopListNotice
+        ? DescribeListChanges(_listReview, GameMayRewriteList) + Loc.Pick("", " ") + WorkshopListGuidance()
+        : string.Empty;
+
+    // A single game write can both drop rows and turn other mods back on.
+    // Report each observation, then choose just one safe next action.
+    internal static string DescribeListChanges(WorkshopListReview review, bool gameActive)
+    {
+        var details = new List<string>(4);
+        if (review.MissingCount is > 0 and var missing)
+            details.Add(gameActive
+                ? Loc.Pick($"工坊清单还缺 {missing} 项。", missing == 1
+                    ? "1 Workshop entry is missing." : $"{missing} Workshop entries are missing.")
+                : Loc.Pick($"清单未列出 {missing} 个工坊包，不能据此判定已停用。",
+                    missing == 1 ? "1 Workshop file is unlisted. It may still be active."
+                        : $"{missing} Workshop files are unlisted. They may still be active."));
+        if (review.MissingOverride)
+            details.Add(Loc.Pick("本地覆盖包未登记。", "The local override is unlisted."));
+        if (review.HasOrderChange)
+            details.Add(Loc.Pick("已启用的工坊项目顺序发生变化。", "Active Workshop items changed order."));
+        if (review.SwitchedOnCount is > 0 and var changed)
+            details.Add(Loc.Pick($"有 {changed} 个原本停用的 MOD 重新启用。", changed == 1
+                ? "1 previously disabled mod turned back on." : $"{changed} previously disabled mods turned back on."));
+        return string.Join(Loc.Pick("", " "), details);
+    }
+
+    private string WorkshopListGuidance()
+    {
+        if (GameMayRewriteList)
+            return _listReview.MissingCount > 0
+                ? Loc.Pick("请等待附加内容全部加载，再按「完成」或进关，避免已停用项重新启用。",
+                    "Wait for Add-ons to finish loading before selecting Done or starting a map. Disabled items could turn back on.")
+                : Loc.Pick("请先核对附加内容，正常退出后再处理。", "Check Add-ons before playing and review after exiting.");
+
+        if (_listReviewNeedsRefresh)
+            return Loc.Pick("请先刷新，再核对最新清单。", "Refresh to review the latest list.");
+        if (HasPendingChanges && _listReview.Repair is not null)
+            return Loc.Pick("请先处理草稿，再核对清单。", "Review your draft before checking the list.");
+        if (_listReview.MissingOverride)
+            return CanReviewWorkshopRepair
+                ? Loc.Pick("可核对上次开关，并在 MOD 详情里检查补丁信息。", "Review the last switch and check patch information in the library.")
+                : Loc.Pick("请刷新并在 MOD 详情中核对开关及补丁信息。", "Refresh, then check the switch and patch information in the library.");
+        if (!CanReviewWorkshopRepair)
+            return _listReview.MissingCount > 0
+                ? Loc.Pick("请在游戏主菜单等候工坊加载，查看附加内容后正常退出并刷新。",
+                    "Wait for the Workshop at the main menu, check Add-ons, quit normally and refresh.")
+                : Loc.Pick("请刷新后核对清单。", "Refresh to review changes.");
+        if (_listReview.HasOrderChange)
+            return Loc.Pick("可对照上次清单，或在冲突页选择同名资源。", "Review the previous list or choose matching resources in Conflicts.");
+        return _listReview.SwitchedOnCount > 0
+            ? Loc.Pick("请在下次进关前核对。", "Check the list before playing again.")
+            : Loc.Pick("可对照上次完整清单补齐。", "Compare with the last complete list.");
     }
 
     private void NotifyWorkshopListReview()

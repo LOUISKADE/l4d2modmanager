@@ -888,7 +888,8 @@ public sealed partial class MainViewModel
 
     // One refresh scans both the list and the library. Give the more specific
     // notice the action when a VPK change or a source warning is also visible.
-    public bool CanRefreshFromNotice => !IsGameRunning && !IsLaunchPending;
+    private bool GameMayRewriteList => IsGameRunning || IsLaunchPending;
+    public bool CanRefreshFromNotice => !GameMayRewriteList;
     public bool ShowExternalRefresh => CanRefreshFromNotice && !HasWorkshopListNotice;
 
     partial void OnHasExternalWatchSourceWarningChanged(bool value) =>
@@ -904,7 +905,7 @@ public sealed partial class MainViewModel
     private void SyncExternalWatchProperties()
     {
         ExternalFileChangeBannerText = _watchNotification.FormatBanner(
-            Loc.IsEnglish, gameActive: !CanRefreshFromNotice, listNoticeVisible: HasWorkshopListNotice);
+            Loc.IsEnglish, gameActive: GameMayRewriteList, listNoticeVisible: HasWorkshopListNotice);
         HasExternalFileChanges = ExternalFileChangeBannerText.Length > 0;
         HasExternalWatchSourceWarning = _watchNotification.HasSourceWarning;
     }
