@@ -21,11 +21,12 @@ internal sealed class UpdateArchive
 
     internal string FilePath => _path;
 
-    internal static UpdateArchive? Capture(DirectoryInfo root, string path, ReleaseInfo release, UpdateTarget? target = null)
+    internal static UpdateArchive? Capture(DirectoryInfo root, DownloadedPackage package, ReleaseInfo release,
+        UpdateTarget? target = null)
     {
         try
         {
-            var file = new FileInfo(path);
+            var file = new FileInfo(package.Path);
             var folder = file.Directory;
             if (folder?.Parent?.FullName != root.FullName ||
                 !root.Name.StartsWith("Safehouse-Update-", StringComparison.Ordinal) ||
@@ -37,10 +38,12 @@ internal sealed class UpdateArchive
             if (handle.IsInvalid) return null;
             using var stream = new FileStream(handle, FileAccess.Read);
             var stamp = ReadStamp(stream, release.Size);
-            if (stamp is null || (release.Digest is { } digest &&
-                !string.Equals("sha256:" + stamp.Value.Digest, digest, StringComparison.OrdinalIgnoreCase)))
+            if (stamp is not { } captured ||
+                (package.Identity is { } id && id != $"{captured.Volume:X8}-{captured.High:X8}-{captured.Low:X8}") ||
+                (package.Sha256 is { } sha && sha != captured.Digest) ||
+                (release.Digest is { } digest && !string.Equals("sha256:" + captured.Digest, digest, StringComparison.OrdinalIgnoreCase)))
                 return null;
-            return new(root.FullName, folder.FullName, file.FullName, stamp.Value);
+            return new(root.FullName, folder.FullName, file.FullName, captured);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }

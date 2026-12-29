@@ -11,6 +11,7 @@ public sealed class UpdateComponent : ObservableObject
 {
     private readonly AppUpdatesViewModel _owner;
     private bool _selected;
+    private bool _invalidFeed;
 
     internal UpdateComponent(AppUpdatesViewModel owner, UpdateTarget target, UpdateOperations operations) =>
         (_owner, Target, Operations) = (owner, target, operations);
@@ -22,6 +23,7 @@ public sealed class UpdateComponent : ObservableObject
     internal UpdateArchive? Archive { get; set; }
     internal bool Notified { get; set; }
     internal bool Rejected { get; set; }
+    internal bool BlocksInstall => Rejected || _invalidFeed;
     internal bool IsLauncher => Target == UpdateTarget.Launcher;
     internal bool FailedCheck => State is FeedState.Offline or FeedState.Limited or FeedState.Invalid;
     internal string Page => Release?.Page.AbsoluteUri ?? Target.LatestPage;
@@ -82,6 +84,9 @@ public sealed class UpdateComponent : ObservableObject
     internal void SetResult(FeedState state, ReleaseInfo? next)
     {
         State = state;
+        // A timeout or a missing local file cannot overturn a prior integrity failure.
+        if (state == FeedState.Invalid) _invalidFeed = true;
+        if (state is FeedState.Available or FeedState.Current) _invalidFeed = false;
         if (FailedCheck && (IsVerified || Rejected)) return; // A failed refresh grants no new authority.
         var changed = Release is not { } old || next is null || old.Version != next.Version ||
             old.Page != next.Page || old.PackageUrl != next.PackageUrl || old.Size != next.Size ||
@@ -90,7 +95,7 @@ public sealed class UpdateComponent : ObservableObject
         if (!changed) return;
         ForgetArchive();
         Notified = false;
-        if (!FailedCheck) Rejected = false;
+        if (state is FeedState.Available or FeedState.Current) Rejected = false;
         _selected = CanSelect && !Skipped;
     }
 

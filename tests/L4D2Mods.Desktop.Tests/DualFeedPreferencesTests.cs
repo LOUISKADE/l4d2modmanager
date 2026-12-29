@@ -181,6 +181,23 @@ public sealed class DualFeedPreferencesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_launcher_fix_joins_an_unread_desktop_notice_only_once()
+    {
+        _launcher.Latest = null;
+        var vm = Window();
+        await vm.TickAsync();
+        Assert.True(vm.Desktop.Notified);
+        Assert.False(vm.Launcher.Notified);
+        _launcher.Latest = "1.0.1";
+        _now = _now.AddHours(4);
+        await vm.TickAsync();
+        Assert.True(vm.Desktop.Notified && vm.Launcher.Notified);
+        Assert.Contains("1.0.1", vm.Notice);
+        vm.TryNotify();
+        Assert.Equal(2, _notices);
+    }
+
+    [Fact]
     public async Task A_single_reservation_covers_both_sources_and_all_windows_for_four_hours()
     {
         var first = Window();

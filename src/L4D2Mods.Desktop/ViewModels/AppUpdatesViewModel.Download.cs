@@ -83,14 +83,14 @@ public sealed partial class AppUpdatesViewModel
                 OnPropertyChanged(nameof(Percent));
                 OnPropertyChanged(nameof(IsIndeterminate));
             });
-            var path = await item.Operations.Download(release, directory.FullName, progress, cts.Token);
+            var package = await item.Operations.Download(release, directory.FullName, progress, cts.Token);
             _phase = Phase.Verifying;
             Refresh();
             // Capture even if canceled after the final write, so we can clean just our file.
-            pending = await Task.Run(() => UpdateArchive.Capture(directory, path, release, item.Target));
+            pending = await Task.Run(() => UpdateArchive.Capture(directory, package, release, item.Target));
             cts.Token.ThrowIfCancellationRequested();
             if (pending is null) throw new InvalidDataException();
-            await item.Operations.Verify(path, release.Version, cts.Token);
+            await item.Operations.Verify(package.Path, release.Version, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             item.Archive = pending;
             item.Rejected = false;

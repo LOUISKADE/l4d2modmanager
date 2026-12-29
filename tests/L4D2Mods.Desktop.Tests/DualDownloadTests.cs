@@ -55,7 +55,7 @@ public sealed class DualDownloadTests : IDisposable
                 Path = System.IO.Path.Combine(folder.FullName, target.FileName(Version));
                 File.WriteAllText(Path, "original");
                 OnWritten?.Invoke();
-                return Task.FromResult(Path);
+                return Task.FromResult(new DownloadedPackage(Path));
             },
             (_, _, _) => Reject ? throw new InvalidDataException() : Task.CompletedTask,
             () => DateTimeOffset.UtcNow);
@@ -119,6 +119,47 @@ public sealed class DualDownloadTests : IDisposable
         Assert.False(File.Exists(_desktop.Path));
         Assert.False(File.Exists(_launcher.Path));
         Assert.False(_vm.CanDiscard);
+        Assert.Equal(0, _starts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Losing_a_selected_source_on_refresh_requires_explicit_desktop_reselection(bool bothVerified)
+    {
+        if (!bothVerified) _launcher.DownloadError = new HttpRequestException();
+        await _vm.CheckCommand.ExecuteAsync(null);
+        await _vm.DownloadCommand.ExecuteAsync(null);
+        Assert.Equal(bothVerified, _vm.Launcher.IsVerified);
+        _launcher.CheckError = new TimeoutException();
+        await _vm.CheckCommand.ExecuteAsync(null);
+        Assert.True(_vm.Desktop.IsVerified);
+        Assert.False(_vm.Desktop.IsSelected);
+        await _vm.RestartCommand.ExecuteAsync(null);
+        Assert.Equal(0, _starts);
+        _vm.Desktop.IsSelected = true;
+        await _vm.RestartCommand.ExecuteAsync(null);
+        Assert.Equal(1, _starts);
+        Assert.Equal(1, _desktop.Downloads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_refresh_or_missing_local_launcher_cannot_clear_an_integrity_rejection(bool metadata)
+    {
+        if (metadata) _launcher.CheckError = new InvalidDataException("duplicate");
+        else _launcher.Reject = true;
+        await _vm.CheckCommand.ExecuteAsync(null);
+        await _vm.DownloadCommand.ExecuteAsync(null);
+        _launcher.CheckError = new TimeoutException();
+        await _vm.CheckCommand.ExecuteAsync(null);
+        _installed = null;
+        await _vm.CheckCommand.ExecuteAsync(null);
+        _vm.Desktop.IsSelected = true;
+        Assert.True(_vm.Desktop.IsVerified);
+        Assert.False(_vm.CanRestart);
+        await _vm.RestartCommand.ExecuteAsync(null);
         Assert.Equal(0, _starts);
     }
 

@@ -47,7 +47,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     var folder = Directory.CreateDirectory(Path.Combine(directory, "download-" + Guid.NewGuid().ToString("N")));
                     var path = Path.Combine(folder.FullName, UpdateTarget.Current.FileName(release.Version));
                     File.WriteAllText(path, "original");
-                    return path;
+                    return new DownloadedPackage(path);
                 },
                 (_, _, _) =>
                 {

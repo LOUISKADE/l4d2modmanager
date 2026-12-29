@@ -22,7 +22,9 @@ public sealed class Rc7UpdateArchiveTests
             var path = Path.Combine(folder.FullName, UpdateTarget.Launcher.FileName(release.Version));
             Assert.True(path.Length >= 260);
             File.WriteAllText(path, "original");
-            var package = UpdateArchive.Capture(root, path, release, UpdateTarget.Launcher);
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(path, Identity: "wrong"), release, UpdateTarget.Launcher));
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(path, Sha256: new string('0', 64)), release, UpdateTarget.Launcher));
+            var package = UpdateArchive.Capture(root, new DownloadedPackage(path), release, UpdateTarget.Launcher);
             Assert.NotNull(package);
             Assert.True(package.IsIntact());
             package.Clean();
@@ -53,7 +55,7 @@ public sealed class Rc7UpdateArchiveTests
                 package = Path.Combine(folder.FullName, UpdateTarget.Current.FileName("9.1.0"));
                 File.WriteAllText(package, "original");
                 if (scenario == "canceled") vm!.CancelCommand.Execute(null);
-                return Task.FromResult(package);
+                return Task.FromResult(new DownloadedPackage(package));
             },
             (_, _, _) => scenario == "failed" ? throw new InvalidDataException("signature") : Task.CompletedTask,
             () => DateTimeOffset.UtcNow);
@@ -97,9 +99,9 @@ public sealed class Rc7UpdateArchiveTests
             var other = UpdateTarget.Current.IsCompatibility ? "win-x64" : "win-x64-compat";
             var unrelated = Path.Combine(dir.FullName, $"L4D2ModManager-Update-v9.1.0-{other}.zip");
             File.Move(path, unrelated);
-            Assert.Null(UpdateArchive.Capture(root, unrelated, release));
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(unrelated), release));
             File.Move(unrelated, path);
-            var stamp = UpdateArchive.Capture(root, path, release);
+            var stamp = UpdateArchive.Capture(root, new DownloadedPackage(path), release);
             Assert.NotNull(stamp);
             Assert.Equal(path, stamp.FilePath);
             Assert.True(stamp.IsIntact());
@@ -146,12 +148,12 @@ public sealed class Rc7UpdateArchiveTests
             var other = Path.Combine(folder.FullName, UpdateTarget.Current.FileName(release.Version));
             File.WriteAllBytes(path, payload);
             File.WriteAllBytes(other, payload);
-            Assert.Null(UpdateArchive.Capture(root, path, release));
-            Assert.Null(UpdateArchive.Capture(root, other, release, launcher));
-            Assert.Null(UpdateArchive.Capture(root, path, release with { Size = payload.Length + 1 }, launcher));
-            Assert.Null(UpdateArchive.Capture(root, path, release with { Digest = "sha256:" + new string('0', 64) }, launcher));
-            var app = UpdateArchive.Capture(root, other, release);
-            var archive = UpdateArchive.Capture(root, path, release, launcher);
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(path), release));
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(other), release, launcher));
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(path), release with { Size = payload.Length + 1 }, launcher));
+            Assert.Null(UpdateArchive.Capture(root, new DownloadedPackage(path), release with { Digest = "sha256:" + new string('0', 64) }, launcher));
+            var app = UpdateArchive.Capture(root, new DownloadedPackage(other), release);
+            var archive = UpdateArchive.Capture(root, new DownloadedPackage(path), release, launcher);
             Assert.NotNull(app);
             Assert.NotNull(archive);
             Assert.Equal(path, archive.FilePath);

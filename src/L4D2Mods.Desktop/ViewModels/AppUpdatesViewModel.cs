@@ -35,14 +35,14 @@ internal sealed record UpdatePreferences(bool Automatic = true, DateTimeOffset? 
 
 internal sealed record UpdateOperations(
     Func<string, CancellationToken, Task<ReleaseInfo?>> Check,
-    Func<ReleaseInfo, string, IProgress<DownloadProgress>?, CancellationToken, Task<string>> Download,
+    Func<ReleaseInfo, string, IProgress<DownloadProgress>?, CancellationToken, Task<DownloadedPackage>> Download,
     Func<string, string, CancellationToken, Task> Verify,
     Func<DateTimeOffset> Clock)
 {
     internal static UpdateOperations Create(UpdateTarget target, Func<string?> installed)
     {
         var client = new ReleaseClient(target);
-        return new(client.CheckStableAsync, client.DownloadAsync,
+        return new(client.CheckStableAsync, client.DownloadPackageAsync,
             (path, version, token) => AppUpdateInstaller.VerifyAsync(target, path, version, installed(), token),
             () => DateTimeOffset.UtcNow);
     }
@@ -132,7 +132,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public bool CanCheck => !IsWorking && !_closed;
     public bool CanCancel => IsWorking && !IsHandingOff;
     public bool CanDownload => CanCheck && Components.Any(x => x.NeedsDownload);
-    private bool Blocked => Components.Any(x => x.Rejected || x.State == FeedState.Invalid);
+    private bool Blocked => Components.Any(x => x.BlocksInstall);
     // The existing helper accepts one desktop V1 package only. Never shrink the selection implicitly.
     public bool CanRestart => CanCheck && Desktop.IsSelected && Desktop.IsVerified && !Launcher.IsSelected && !Blocked;
     public bool CanDiscard => CanCheck && Components.Any(x => x.IsVerified);
@@ -175,6 +175,9 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         Phase.Canceled => Loc.Pick("已取消，未安装任何更新。", "Canceled. Nothing was installed."),
         Phase.Checked when Blocked => Loc.Pick("有一项未通过核验，已暂停安装。", "A check failed. Installation paused."),
         Phase.Checked when CanRestart => Loc.Pick("重启只安装主程序，保留草稿，启动器不变。", "Restart to install the manager only. Your draft is saved."),
+        Phase.Checked when Desktop.IsVerified && !Desktop.IsSelected && Desktop.CanSelect && !Launcher.IsSelected =>
+            Loc.Pick("已保留主程序包。若只安装主程序，请重新勾选它。",
+                "Manager package retained. Select the manager again to install it alone."),
         Phase.Checked when Launcher.IsSelected && Launcher.IsVerified => Loc.Pick(
             "启动器已验签，暂未开放内置安装。关闭窗口将清除临时包。",
             "Launcher signature verified. In-app installation is pending. Closing the window clears the download."),
@@ -212,6 +215,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         if (saved.IsAllCorrupted) throw new InvalidDataException("Unreadable update preferences.");
         var latest = saved.Value ?? new UpdatePreferences();
         var previous = _prefs;
+        var includedLauncher = Launcher.IsSelected;
         _prefs = _localOptOut ? latest with { Automatic = false } : latest;
         foreach (var item in Components)
         {
@@ -219,6 +223,14 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             if (item.Skipped && !item.IsVerified && previous.For(item).Skipped != _prefs.For(item).Skipped)
                 item.Unselect();
         }
+        RequireExplicitDesktopChoice(includedLauncher);
+    }
+
+    // An unavailable source or a skip in a different window is not consent
+    // to reduce a confirmed two-component plan to a desktop-only handoff.
+    private void RequireExplicitDesktopChoice(bool includedLauncher)
+    {
+        if (includedLauncher && !Launcher.IsSelected && Desktop.IsVerified) Desktop.Unselect();
     }
 
     // Merge only the fields this command owns. Make the decision about a background
@@ -270,7 +282,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             if (item.State != FeedState.Available || item.Release is not { } release) continue;
             if (onlyNotified && !item.Notified) continue;
             var reminder = prefs.For(item);
-            if (notify && !reminder.Due(release.Version, now)) continue;
+            if (notify && (item.Notified || !reminder.Due(release.Version, now))) continue;
             prefs = prefs.With(item, reminder with { Reminded = release.Version, ReminderTime = now });
         }
         return prefs;
@@ -279,10 +291,10 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     internal void TryNotify()
     {
         OnPropertyChanged(nameof(HasNotice));
-        if (_phase != Phase.Checked || !CanCheck || !_prefs.Automatic || HasNotice || !_canNotify() || CanDiscard) return;
+        if (_phase != Phase.Checked || !CanCheck || !_prefs.Automatic || !_canNotify() || CanDiscard) return;
         var now = Now;
         bool DueForNotice(UpdateComponent item, UpdatePreferences p) =>
-            item.State == FeedState.Available && item.Release is { } r && p.For(item).Due(r.Version, now);
+            !item.Notified && item.State == FeedState.Available && item.Release is { } r && p.For(item).Due(r.Version, now);
         if (!Components.Any(x => DueForNotice(x, _prefs))) return;
         UpdatePreferences? before = null;
         if (!Save(p =>
@@ -291,7 +303,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             before = p;
             return MarkSeen(p, now, notify: true);
         })) { Refresh(); return; }
-        foreach (var item in Components) item.Notified = DueForNotice(item, before!);
+        foreach (var item in Components) item.Notified |= DueForNotice(item, before!);
         Refresh();
         NewNotice?.Invoke();
     }
@@ -377,8 +389,10 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             if (!background) ClearNotice();
             if (_launcher is { } old && local.Version != old.Version) Launcher.ForgetArchive();
             _launcher = local;
+            var includedLauncher = Launcher.IsSelected;
             Desktop.SetResult(desktop.State, desktop.Release);
             Launcher.SetResult(launcher.State, launcher.Release);
+            RequireExplicitDesktopChoice(includedLauncher);
             _phase = Phase.Checked;
             if (!background)
             {

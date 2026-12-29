@@ -5,9 +5,16 @@ using L4D2Mods.Infrastructure.Persistence;
 
 namespace L4D2Mods.Infrastructure.Updates;
 
+// The local identity and streaming hash belong to this transfer, not to the remote feed.
+public sealed record DownloadedPackage(string Path, string? Identity = null, string? Sha256 = null);
+
 public sealed partial class ReleaseClient
 {
     public async Task<string> DownloadAsync(ReleaseInfo release, string directory,
+        IProgress<DownloadProgress>? progress, CancellationToken token) =>
+        (await DownloadPackageAsync(release, directory, progress, token).ConfigureAwait(false)).Path;
+
+    public async Task<DownloadedPackage> DownloadPackageAsync(ReleaseInfo release, string directory,
         IProgress<DownloadProgress>? progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -25,7 +32,7 @@ public sealed partial class ReleaseClient
         finally { _state.Downloads.Release(); }
     }
 
-    private async Task<string> DownloadOnceAsync(ReleaseInfo release, string root,
+    private async Task<DownloadedPackage> DownloadOnceAsync(ReleaseInfo release, string root,
         IProgress<DownloadProgress>? progress, CancellationToken token)
     {
         CheckDirectory(root);
@@ -49,11 +56,12 @@ public sealed partial class ReleaseClient
         try
         {
             CheckDirectory(folder);
-            using var hash = release.Digest is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var watch = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;
             var buffer = new byte[81920];
             long received = 0;
+            byte[] sha256;
             long nextCheck = 8 * 1024 * 1024;
             var magic = new byte[4];
             await using (var file = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
@@ -70,7 +78,7 @@ public sealed partial class ReleaseClient
                     if (count > release.Size - received) throw new InvalidDataException("下载超过更新包标明的长度。");
                     if (received < magic.Length)
                         buffer.AsSpan(0, Math.Min(count, magic.Length - (int)received)).CopyTo(magic.AsSpan((int)received));
-                    hash?.AppendData(buffer, 0, count);
+                    hash.AppendData(buffer, 0, count);
                     await file.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                     received += count;
                     if (received >= nextCheck)
@@ -86,8 +94,9 @@ public sealed partial class ReleaseClient
                 }
                 if (received != release.Size || !magic.AsSpan().SequenceEqual("PK\u0003\u0004"u8))
                     throw new InvalidDataException("更新包内容不完整或格式不正确。");
-                if (hash is not null && release.Digest is { } digest &&
-                    !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(digest[7..])))
+                sha256 = hash.GetHashAndReset();
+                if (release.Digest is { } digest &&
+                    !CryptographicOperations.FixedTimeEquals(sha256, Convert.FromHexString(digest[7..])))
                     throw new InvalidDataException("更新包与 GitHub 提供的 SHA-256 摘要不符。");
                 await file.FlushAsync(token).ConfigureAwait(false);
                 file.Flush(flushToDisk: true);
@@ -98,7 +107,7 @@ public sealed partial class ReleaseClient
             if (LocalStagingService.IdentityOf(part) != identity) throw new IOException("更新临时文件已改变。");
             File.Move(part, output, overwrite: false);
             complete = true;
-            return output;
+            return new(output, identity, Convert.ToHexString(sha256));
         }
         finally
         {

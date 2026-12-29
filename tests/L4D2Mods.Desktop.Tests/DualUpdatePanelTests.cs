@@ -40,7 +40,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 var path = Path.Combine(folder.FullName, target.FileName(version));
                 using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
                 output.SetLength(size);
-                return Task.FromResult(path);
+                return Task.FromResult(new DownloadedPackage(path));
             },
             (_, _, _) => Task.CompletedTask, () => DateTimeOffset.UtcNow);
     }
