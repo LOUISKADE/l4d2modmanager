@@ -43,7 +43,7 @@
 
 在「插件与诊断 → 软件更新」查看正式版、更新日志和上次检查时间。启动约 8 秒后检查是否到期，运行期间每 4 小时检查，自动检查默认开启，可随时关闭。手动检查不受自动开关限制。同一版本 24 小时内最多自动提醒一次，支持跳过或恢复提醒。只访问公开仓库正式 Release，无须 GitHub 登录，不检查开发分支或预发布。
 
-点击「立即更新」才下载。校验通过后，点击「重启并安装」才替换程序。请先退出游戏，关闭其他实例，处理恢复记录。更新只替换当前目录下的主程序，保留卸载器、用户设置与 MOD；出现启动失败会尝试还原原版。若程序目录不可写、缺少匹配更新包或需要更新安装登记，请使用官方发布页。遇到人工恢复提示，请先保留整个更新目录和备份。
+点击「立即更新」才下载。校验通过后，点击「重启并安装」才替换程序。请先退出游戏，关闭其他实例，处理恢复记录。当前内置更新只替换主程序，启动器采用独立版本号，需要维修时仍使用完整包。用户设置、卸载器和 MOD 保持原样。主程序启动失败会尝试还原原版。若程序目录不可写、缺少匹配更新包或需要更新安装登记，请使用官方发布页。遇到人工恢复提示，请先保留整个更新目录和备份。
 
 工坊原件不完整时保留代理。未完成的库事务应先恢复，再应用其他启停或撤销。多个导入条目对同一文件提出相反的启停要求时，会同时标为受阻并保留本机状态。生成材质补丁以前请先应用或放弃草稿。旧日志无法证明暂存文件归属时，程序保留文件供人工核对。
 
@@ -202,13 +202,13 @@ dotnet test --project tests/L4D2Mods.Desktop.Tests -c Release --no-build
 ~~~powershell
 $out = Join-Path $PWD "artifacts\candidate"
 pwsh -NoProfile -File tools/Publish-Desktop.ps1 -OutputDirectory $out
-pwsh -NoProfile -File tools/Publish-Desktop.ps1 -OutputDirectory $out -Compatibility
+pwsh -NoProfile -File tools/Publish-Desktop.ps1 -OutputDirectory $out -Compatibility -LauncherExe "$out\win-x64\SafehouseLauncher.exe"
 pwsh -NoProfile -File tools/Test-LauncherCheck.ps1 -Launcher "$out\win-x64\SafehouseLauncher.exe" -WorkRoot "$out\qa"
 # 二合一。单独编译某一版时仅传其对应的 SourceDir，省略 CompatSourceDir。
 ISCC.exe "/DSourceDir=$out\win-x64" "/DCompatSourceDir=$out\win-x64-compat" installer/L4D2ModManager.iss
 ~~~
 
-安装时写入所选主程序、原生启动器、独立卸载器、许可和第三方声明。编译二合一安装器时需能调用 PowerShell 7.4+。便携包还应包含空的 `portable_data` 目录，勿附带 PDB、测试结果、配置和签名密钥。当前候选不含 Valve 的 `steam_api64.dll`。使用真实 Steamworks 账号操作需要已获授权的兼容运行库和已登录的客户端。可参考 [Steamworks SDK](https://partner.steamgames.com/)。源工程检测到本地原生 DLL 时可能随发布嵌入。分发前须另行核对授权。
+安装时写入所选主程序、原生启动器、独立卸载器、许可和第三方声明。编译安装器需要 PowerShell 7.4+。两个目标共用同一次构建的原生启动器，版本源、离线打包及校验步骤见 [启动器独立发行约定](docs/LAUNCHER-PACKAGE.md)。便携包还应包含空的 `portable_data` 目录，勿附带 PDB、测试结果、配置和签名密钥。当前候选不含 Valve 的 `steam_api64.dll`。使用真实 Steamworks 账号操作需要已获授权的兼容运行库和已登录的客户端。可参考 [Steamworks SDK](https://partner.steamgames.com/)。源工程检测到本地原生 DLL 时可能随发布嵌入。分发前须另行核对授权。
 
 ---
 
