@@ -10,14 +10,21 @@ namespace L4D2Mods.Desktop;
 
 public partial class App : System.Windows.Application
 {
-    private const string CheckStartup = "--safehouse-check-startup";
-
-    public App() : this(launchMainWindow: System.Environment.GetCommandLineArgs().ElementAtOrDefault(1)
-        is not (AppUpdateInstaller.ApplyCommand or CheckStartup)) { }
+    public App() : this(true, DesktopLaunch.Parse(System.Environment.GetCommandLineArgs()[1..])) { }
 
     // Leave StartupUri unset until storage is usable. A resource-only host has no window.
     private readonly bool _launchMainWindow;
-    internal App(bool launchMainWindow) => _launchMainWindow = launchMainWindow;
+    private readonly DesktopLaunchMode _mode;
+    internal App(bool launchMainWindow) : this(launchMainWindow, DesktopLaunchMode.Normal) { }
+
+    private App(bool launchMainWindow, DesktopLaunchMode mode)
+    {
+        _launchMainWindow = launchMainWindow;
+        _mode = mode;
+        // Before InitializeComponent, resource loading, and the first WPF window.
+        if (mode is DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+    }
 
     public const int MetricsSlot = 0;
     internal bool StartupFaulted { get; private set; }
@@ -28,16 +35,34 @@ public partial class App : System.Windows.Application
     {
         // Diagnostic launches load real WPF resources and native SQLite but no preferences,
         // game library, network, tray icon or window. Exit codes are documented in tools/.
-        if (e.Args.FirstOrDefault() == CheckStartup)
+        if (_mode == DesktopLaunchMode.Invalid)
+        {
+            System.Environment.ExitCode = 2;
+            Shutdown(2);
+            return;
+        }
+        if (_mode == DesktopLaunchMode.StartupCheck)
         {
             System.Environment.ExitCode = StartupDiagnostics.Check(e.Args);
             Shutdown(System.Environment.ExitCode);
             return;
         }
-        if (e.Args.FirstOrDefault() == AppUpdateInstaller.ApplyCommand)
+        if (_mode == DesktopLaunchMode.UpdateHelper)
         {
             System.Environment.ExitCode = AppUpdateInstaller.RunHelper(e.Args);
             Shutdown(System.Environment.ExitCode);
+            return;
+        }
+        if (_mode == DesktopLaunchMode.Safe)
+        {
+            // A separate shell can open even if the selected data folder is unavailable.
+            // Do not instantiate MainViewModel, stores, watchers, updater or tray icon.
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            base.OnStartup(e);
+            ApplyReducedMotion(Resources, animationsEnabled: false);
+            MainWindow = new SafeModeWindow();
+            ObserveFirstFrame(MainWindow);
+            MainWindow.Show();
             return;
         }
         if (_launchMainWindow && !AppDataPaths.TryPrepareForStartup(out var error))
@@ -97,6 +122,19 @@ public partial class App : System.Windows.Application
                 MessageBoxImage.Error);
             args.Handled = true;
         };
+    }
+
+    // MainWindow is normally created by WPF via StartupUri. Only its first rendered
+    // frame (or the dedicated safe shell's) can acknowledge an interactive launch.
+    internal void ObserveFirstFrame(Window window)
+    {
+        if (!_launchMainWindow || _mode == DesktopLaunchMode.UpdateBoot) return;
+        window.ContentRendered += OnRendered;
+        void OnRendered(object? sender, EventArgs e)
+        {
+            window.ContentRendered -= OnRendered;
+            LaunchReadiness.Notify();
+        }
     }
 
     /// <summary>
