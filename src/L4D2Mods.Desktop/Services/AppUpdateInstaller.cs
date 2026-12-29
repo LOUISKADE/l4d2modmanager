@@ -87,7 +87,7 @@ public static class AppUpdateInstaller
         }
     }
 
-    private static bool GameRunning() => GameProcessDetector.IsProcessAlive("left4dead2");
+    private static bool GameMayBeRunning() => !GameProcessDetector.Probe("left4dead2").IsConfirmedStopped;
 
     private static bool OtherInstance(string target, int except) =>
         OtherInstance(target, () => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target)),
@@ -149,7 +149,7 @@ public static class AppUpdateInstaller
         string? oldHash = null;
         try
         {
-            if (GameRunning()) throw new IOException("Game running.");
+            if (GameMayBeRunning()) throw new IOException("Game running.");
             swap = new UpdateSwap(Path.GetDirectoryName(path)!, id);
             var free = new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace;
             if (free < new FileInfo(path).Length + SignedUpdate.MaximumSize + 16 * 1024 * 1024)
@@ -170,7 +170,7 @@ public static class AppUpdateInstaller
             while (!ready.WaitOne(100))
                 if (helper.HasExited || deadline.Elapsed > TimeSpan.FromSeconds(90))
                     throw new IOException("Updater unavailable.");
-            if (helper.HasExited || GameRunning()) throw new IOException("Handoff interrupted.");
+            if (helper.HasExited || GameMayBeRunning()) throw new IOException("Handoff interrupted.");
             allow.Set();
         }
         catch (Exception ex)
@@ -201,7 +201,7 @@ public static class AppUpdateInstaller
             !long.TryParse(args[4], CultureInfo.InvariantCulture, out var started)) return 2;
         UpdateSwap? swap = null;
         string? original = null, next = null;
-        bool restart = false;
+        bool CanStart() => swap is not null && !GameMayBeRunning() && !OtherInstance(swap.Target, 0);
         try
         {
             using var ready = EventWaitHandle.OpenExisting(EventName(id, "ready"));
@@ -214,7 +214,7 @@ public static class AppUpdateInstaller
                 || !string.Equals(swap.Target, parentPath, StringComparison.OrdinalIgnoreCase)) return 4;
             UpdateSwap.CheckDirectory(swap.DirectoryPath);
             original = UpdateSwap.Digest(swap.Helper);
-            if (original != UpdateSwap.Digest(swap.Target) || GameRunning()) return 5;
+            if (original != UpdateSwap.Digest(swap.Target) || GameMayBeRunning()) return 5;
             next = SignedUpdate.Verify(args[5], args[2], AppVersionInfo.FullVersion, CancellationToken.None, swap.DirectoryPath);
             var staged = FileVersionInfo.GetVersionInfo(swap.Candidate);
             var expectedHost = UpdateTarget.Current.IsCompatibility
@@ -224,21 +224,18 @@ public static class AppUpdateInstaller
                 return 6;
             ready.Set();
             if (!allow.WaitOne(TimeSpan.FromSeconds(15)) || !parent.WaitForExit(90_000)) return 7;
-            restart = true;
-            var ok = swap.Apply(original, next, () => !GameRunning() && !OtherInstance(swap.Target, 0),
-                () => StartAndConfirm(swap, id, original));
-            if (ok) { restart = false; return 0; }
-            return 8;
+            return swap.Apply(original, next, CanStart, () => StartAndConfirm(swap, id, original)) ? 0 : 8;
         }
         catch (Exception) { return 9; }
         finally
         {
             if (swap is not null && next is not null) swap.DiscardOwned(swap.Candidate, next);
-            if (restart && swap is not null && original is not null)
+            if (swap is not null && original is not null)
             {
                 try
                 {
-                    if (UpdateSwap.Digest(swap.Target) == original)
+                    var recovery = swap.GetRecovery(original, CanStart);
+                    if (recovery == UpdateRecovery.Restart)
                     {
                         using var restored = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "restored"));
                         using var old = Launch(swap.Target, RollbackCommand, id.ToString("N"), original,
@@ -253,16 +250,27 @@ public static class AppUpdateInstaller
                             break;
                         }
                     }
-                    else ShowRecoveryPath(swap);
+                    else if (recovery != UpdateRecovery.None) ShowRecoveryPath(swap, recovery);
                 }
                 catch (Exception) { ShowRecoveryPath(swap); }
             }
         }
     }
 
-    private static void ShowRecoveryPath(UpdateSwap swap) => System.Windows.MessageBox.Show(
-        $"更新未完成。退出管理器，保留现场，核对 previous.exe 后再还原。\nUpdate incomplete. Close the app and verify previous.exe before restoring it.\n{swap.DirectoryPath}",
-        "L4D2 MOD Manager", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+    private static void ShowRecoveryPath(UpdateSwap swap, UpdateRecovery recovery = UpdateRecovery.Inspect)
+    {
+        var message = recovery switch
+        {
+            UpdateRecovery.NotApplied =>
+                "未开始替换程序。请关闭游戏和其他管理器，检查程序目录后重试。\nNo replacement was attempted. Close the game and other instances, check the app folder, and retry.",
+            UpdateRecovery.Restored =>
+                "已还原程序文件，未自动重启。请确认游戏和其他管理器已关闭后手动启动。\nPrevious files restored. Close the game and other instances before starting manually.",
+            _ => "更新未完成。请保留更新目录，退出管理器后核对程序和备份（如有 previous.exe）。\nUpdate incomplete. Keep the update folder. Close the app and verify the program and previous.exe if present."
+        };
+        var path = recovery == UpdateRecovery.Inspect ? swap.DirectoryPath : swap.Target;
+        System.Windows.MessageBox.Show($"{message}\n{path}", "L4D2 MOD Manager",
+            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+    }
 
     private static bool StartAndConfirm(UpdateSwap swap, Guid id, string original)
     {
@@ -301,12 +309,15 @@ public static class AppUpdateInstaller
             !Guid.TryParseExact(args[1], "N", out var id) || args[2].Length != 64 ||
             !int.TryParse(args[3], CultureInfo.InvariantCulture, out var helperId)) return;
         var recovery = args[0] == RollbackCommand;
+        var signalName = EventName(id, recovery ? "restored" : "health");
+        app.StartupState.PendingUpdateSignal = signalName;
         var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, app.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         int tries = 0;
         timer.Tick += (_, _) =>
         {
             if (++tries > 295) { timer.Stop(); return; }
-            if (app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
+            if (!app.StartupState.FirstFrameObserved ||
+                app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
                 System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
             if (!recovery && window.InitialLoadSucceeded is null) return;
             timer.Stop();
@@ -314,7 +325,7 @@ public static class AppUpdateInstaller
             try
             {
                 var swap = new UpdateSwap(AppContext.BaseDirectory, id);
-                using var signal = EventWaitHandle.OpenExisting(EventName(id, recovery ? "restored" : "health"));
+                using var signal = EventWaitHandle.OpenExisting(signalName);
                 helper = Process.GetProcessById(helperId);
                 if (!string.Equals(ImagePath(helper), swap.Helper, StringComparison.OrdinalIgnoreCase)) return;
                 // Take the process handle before releasing the helper, including on rollback.
@@ -334,6 +345,7 @@ public static class AppUpdateInstaller
                 cleanup.Start();
                 helper = null; // The worker owns the handle only after a successful start.
                 signal.Set();
+                app.StartupState.PendingUpdateSignal = null;
                 if (recovery)
                     System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
             }

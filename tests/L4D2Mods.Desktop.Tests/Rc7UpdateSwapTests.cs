@@ -46,6 +46,8 @@ public sealed class Rc7UpdateSwapTests : IDisposable
         else Assert.Equal(mode == "healthy", Apply());
         Assert.Equal(mode == "healthy" ? _after : _before, UpdateSwap.Digest(_swap.Target));
         Assert.False(File.Exists(_swap.Backup));
+        Assert.Equal(mode == "healthy" ? UpdateRecovery.None : UpdateRecovery.Restart,
+            _swap.GetRecovery(_before, () => true));
         foreach (var key in keep) Assert.Equal("unchanged " + key, File.ReadAllText(Path.Combine(_root.FullName, key)));
     }
 
@@ -65,6 +67,51 @@ public sealed class Rc7UpdateSwapTests : IDisposable
             Assert.ThrowsAny<IOException>(() => _swap.Apply(_before, _after, () => condition != "running", () => true));
         Assert.Equal(actual, UpdateSwap.Digest(_swap.Target));
         if (condition == "backup") Assert.Equal("external", File.ReadAllText(_swap.Backup));
+        Assert.Equal(condition == "occupied" ? UpdateRecovery.Inspect : UpdateRecovery.NotApplied,
+            _swap.GetRecovery(_before, () => true));
+    }
+
+    [Fact]
+    public void A_new_blocker_after_replacement_prevents_launch_and_preserves_both_files()
+    {
+        Assert.Throws<UpdateStillRunningException>(() => _swap.Apply(_before, _after,
+            () => !File.Exists(_swap.Backup), () => throw new InvalidOperationException("unexpected launch")));
+        Assert.Equal(UpdateRecovery.Inspect, _swap.GetRecovery(_before, () => true));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Backup));
+        Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
+    }
+
+    [Fact]
+    public void Restored_files_do_not_authorize_restart_if_a_game_or_peer_is_now_active()
+    {
+        Assert.False(_swap.Apply(_before, _after, () => true, () => false));
+        Assert.Equal(UpdateRecovery.Restored, _swap.GetRecovery(_before, () => false));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Target));
+    }
+
+    [Fact]
+    public void A_change_during_the_final_process_check_revokes_restart()
+    {
+        Assert.False(_swap.Apply(_before, _after, () => true, () => false));
+        Assert.Equal(UpdateRecovery.Inspect, _swap.GetRecovery(_before, () =>
+        {
+            File.WriteAllText(_swap.Target, "external");
+            return true;
+        }));
+        Assert.Equal("external", File.ReadAllText(_swap.Target));
+    }
+
+    [Fact]
+    public void The_original_hash_alone_cannot_attest_to_rollback()
+    {
+        Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () => true, () =>
+        {
+            File.Copy(_swap.Backup, _swap.Target, overwrite: true);
+            return false;
+        }));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Target));
+        Assert.Equal(UpdateRecovery.Inspect, _swap.GetRecovery(_before, () => true));
+        Assert.True(File.Exists(_swap.Backup));
     }
 
     [Theory]

@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Updates;
 using Xunit;
@@ -125,19 +126,94 @@ public sealed class SafeLaunchTests
         }
     }
 
-    [Fact]
-    public void Pre_first_frame_unhandled_error_suppresses_blocking_dialog_when_observed()
+    [Theory]
+    [InlineData(AppUpdateInstaller.BootCommand)]
+    [InlineData(AppUpdateInstaller.RollbackCommand)]
+    public void Update_window_records_real_frame_without_signalling_normal_launch(string command)
     {
-        Assert.True(App.ShouldSuppressErrorDialogBeforeFirstFrame(
-            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: true));
-        Assert.True(App.ShouldSuppressErrorDialogBeforeFirstFrame(
-            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.UpdateBoot, readinessObserved: false));
-        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
-            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: false));
-        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
-            launchMainWindow: true, firstFrameObserved: true, DesktopLaunchMode.Normal, readinessObserved: true));
-        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
-            launchMainWindow: false, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: true));
+        StaTestRunner.Run(() =>
+        {
+            var token = Guid.NewGuid().ToString("N");
+            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ReadyPrefix + token);
+            var previous = Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN");
+            var signalName = @"Local\Safehouse.Update." + token +
+                (command == AppUpdateInstaller.BootCommand ? ".health" : ".restored");
+            var startup = new App.WindowStartup(DesktopLaunch.Parse([command])) { PendingUpdateSignal = signalName };
+            var window = new Window
+            {
+                Left = -10000, Top = -10000, Width = 80, Height = 80, ShowActivated = false, ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Content = new TextBlock { Text = "startup" },
+            };
+            try
+            {
+                Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", token);
+                startup.ObserveFirstFrame(window);
+                Assert.Equal((false, (int?)29), DispatchUiError(startup));
+                var frame = new DispatcherFrame();
+                window.ContentRendered += (_, _) => frame.Continue = false;
+                var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                timeout.Tick += (_, _) => frame.Continue = false;
+                timeout.Start();
+                try { window.Show(); Dispatcher.PushFrame(frame); }
+                finally { timeout.Stop(); }
+                Assert.True(startup.FirstFrameObserved);
+                Assert.False(ready.WaitOne(0));
+                Assert.Equal(token, Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN"));
+                // An interrupted handoff leaves no helper event.
+                Assert.Equal((true, (int?)null), DispatchUiError(startup));
+                using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
+                Assert.Equal((false, (int?)1), DispatchUiError(startup));
+                signal.Set();
+                Assert.Equal((true, (int?)null), DispatchUiError(startup));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", previous);
+                window.Close();
+            }
+        });
+    }
+
+    private static (bool ShowDialog, int? ExitCode) DispatchUiError(App.WindowStartup startup)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var frame = new DispatcherFrame();
+        var fault = new InvalidOperationException("isolated startup fault");
+        (bool, int?)? response = null;
+        void OnFault(object sender, DispatcherUnhandledExceptionEventArgs args)
+        {
+            if (args.Exception != fault) return;
+            response = startup.HandleUiError(args);
+        }
+        dispatcher.UnhandledException += OnFault;
+        try
+        {
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => throw fault));
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            Assert.NotNull(response);
+            return response.Value;
+        }
+        finally { dispatcher.UnhandledException -= OnFault; }
+    }
+
+    [Fact]
+    public void Ordinary_window_before_first_frame_suppresses_error_only_with_a_live_launcher()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var token = Guid.NewGuid().ToString("N");
+            var previous = Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN");
+            try
+            {
+                var startup = new App.WindowStartup(DesktopLaunchMode.Normal);
+                Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", token);
+                Assert.Equal((true, (int?)29), DispatchUiError(startup));
+                using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ReadyPrefix + token);
+                Assert.Equal((false, (int?)29), DispatchUiError(startup));
+            }
+            finally { Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", previous); }
+        });
     }
 
     [Fact]

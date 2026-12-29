@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Windows;
+using System.Windows.Threading;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Persistence;
 
@@ -15,13 +16,14 @@ public partial class App : System.Windows.Application
     // Leave StartupUri unset until storage is usable. A resource-only host has no window.
     private readonly bool _launchMainWindow;
     private readonly DesktopLaunchMode _mode;
-    private bool _firstFrameObserved;
+    internal WindowStartup StartupState { get; }
     internal App(bool launchMainWindow) : this(launchMainWindow, DesktopLaunchMode.Normal) { }
 
     private App(bool launchMainWindow, DesktopLaunchMode mode)
     {
         _launchMainWindow = launchMainWindow;
         _mode = mode;
+        StartupState = new(mode);
         if (launchMainWindow && mode is DesktopLaunchMode.Normal or DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
             LaunchReadiness.NotifyManagedEntered();
         // Before InitializeComponent, resource loading, and the first WPF window.
@@ -110,11 +112,9 @@ public partial class App : System.Windows.Application
         {
             StartupFaulted = true;
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);
-            var exitBeforeFrame = _launchMainWindow && !_firstFrameObserved;
-            var suppressDialog = exitBeforeFrame &&
-                (_mode == DesktopLaunchMode.UpdateBoot || LaunchReadiness.IsObserved());
+            var (showDialog, exitCode) = StartupState.HandleUiError(args);
 
-            if (!suppressDialog)
+            if (showDialog)
             {
                 var body = Loc.Pick(
                     $"程序遇到未预期错误：{args.Exception.Message}",
@@ -133,30 +133,55 @@ public partial class App : System.Windows.Application
                     MessageBoxImage.Error);
             }
 
-            args.Handled = true;
-            if (exitBeforeFrame)
+            if (exitCode is int code)
             {
-                System.Environment.ExitCode = ExitCodeUiBeforeFrame;
-                Shutdown(ExitCodeUiBeforeFrame);
+                System.Environment.ExitCode = code;
+                Shutdown(code);
             }
         };
     }
 
-    internal static bool ShouldSuppressErrorDialogBeforeFirstFrame(
-        bool launchMainWindow, bool firstFrameObserved, DesktopLaunchMode mode, bool readinessObserved) =>
-        launchMainWindow && !firstFrameObserved && (mode == DesktopLaunchMode.UpdateBoot || readinessObserved);
-
-    // MainWindow is normally created by WPF via StartupUri. Only its first rendered
-    // frame (or the dedicated safe shell's) can acknowledge an interactive launch.
     internal void ObserveFirstFrame(Window window)
     {
-        if (!_launchMainWindow || _mode == DesktopLaunchMode.UpdateBoot) return;
-        window.ContentRendered += OnRendered;
-        void OnRendered(object? sender, EventArgs e)
+        if (_launchMainWindow) StartupState.ObserveFirstFrame(window);
+    }
+
+    internal sealed class WindowStartup(DesktopLaunchMode mode)
+    {
+        internal bool FirstFrameObserved { get; private set; }
+        internal string? PendingUpdateSignal { get; set; }
+
+        internal void ObserveFirstFrame(Window window)
         {
-            window.ContentRendered -= OnRendered;
-            _firstFrameObserved = true;
-            LaunchReadiness.Notify();
+            window.ContentRendered += OnRendered;
+            void OnRendered(object? sender, EventArgs e)
+            {
+                window.ContentRendered -= OnRendered;
+                FirstFrameObserved = true;
+                // Update and rollback have separate health/restored signals.
+                if (mode != DesktopLaunchMode.UpdateBoot) LaunchReadiness.Notify();
+            }
+        }
+
+        internal (bool ShowDialog, int? ExitCode) HandleUiError(DispatcherUnhandledExceptionEventArgs args)
+        {
+            args.Handled = true;
+            if (!FirstFrameObserved)
+                return (mode != DesktopLaunchMode.UpdateBoot && !LaunchReadiness.IsObserved(), ExitCodeUiBeforeFrame);
+
+            // A modal dialog here would stall a waiting helper. Do not suppress
+            // ordinary errors after the helper has gone away or been signalled.
+            if (PendingUpdateSignal is not { } name) return (true, null);
+            try
+            {
+                using var signal = EventWaitHandle.OpenExisting(name);
+                return signal.WaitOne(0) ? (true, null) : (false, 1);
+            }
+            catch (Exception error) when (error is WaitHandleCannotBeOpenedException or
+                UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            {
+                return (true, null);
+            }
         }
     }
 

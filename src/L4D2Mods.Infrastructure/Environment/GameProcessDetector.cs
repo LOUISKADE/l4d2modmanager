@@ -41,6 +41,10 @@ public sealed record GameProcessProbeResult
 
     public bool IsRunning => Processes.Any(p => p.IsLive);
 
+    // Update handoffs require a successful snapshot. An error is not an empty process list.
+    internal bool SnapshotComplete { get; init; }
+    public bool IsConfirmedStopped => SnapshotComplete && !IsRunning;
+
     public int ZombieCount => Processes.Count(p => p.IsZombie);
 
     public bool HasZombies => ZombieCount > 0;
@@ -77,7 +81,11 @@ public static class GameProcessDetector
     }
 
     /// <summary>探测指定镜像名的全部进程实例，分别给出真实存活列表与被过滤的僵尸 PID 列表。</summary>
-    public static GameProcessProbeResult Probe(string processNameWithoutExtension, string? expectedInstallRoot = null)
+    public static GameProcessProbeResult Probe(string processNameWithoutExtension, string? expectedInstallRoot = null) =>
+        Probe(processNameWithoutExtension, expectedInstallRoot, Process.GetProcessesByName);
+
+    internal static GameProcessProbeResult Probe(string processNameWithoutExtension, string? expectedInstallRoot,
+        Func<string, Process[]> enumerate)
     {
         if (string.IsNullOrWhiteSpace(processNameWithoutExtension))
         {
@@ -101,7 +109,7 @@ public static class GameProcessDetector
         Process[] processes;
         try
         {
-            processes = Process.GetProcessesByName(processNameWithoutExtension);
+            processes = enumerate(processNameWithoutExtension);
         }
         catch
         {
@@ -128,7 +136,8 @@ public static class GameProcessDetector
             }
         }
 
-        return new GameProcessProbeResult { Processes = detected };
+        // A process that vanished or could not be inspected warrants a later retry.
+        return new GameProcessProbeResult { Processes = detected, SnapshotComplete = detected.Count == processes.Length };
     }
 
     /// <summary>

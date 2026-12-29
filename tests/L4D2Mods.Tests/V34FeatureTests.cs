@@ -66,6 +66,16 @@ public sealed class V34FeatureTests : IDisposable
     // ==================== MODULE A: ZOMBIE-SAFE PROCESS DETECTION ====================
 
     [Fact]
+    public void Failed_process_enumeration_cannot_confirm_that_the_game_stopped()
+    {
+        var unknown = GameProcessDetector.Probe("left4dead2", null, _ => throw new UnauthorizedAccessException());
+        Assert.False(unknown.IsConfirmedStopped);
+        Assert.False(GameProcessDetector.Probe("left4dead2", null, _ => [new Process()]).IsConfirmedStopped);
+        Assert.True(GameProcessDetector.Probe("left4dead2", null, _ => []).IsConfirmedStopped);
+        Assert.False(GameProcessDetector.Probe("left4dead2", null, _ => [Process.GetCurrentProcess()]).IsConfirmedStopped);
+    }
+
+    [Fact]
     public void ModuleA_GameProcessDetector_detects_current_process_as_alive_and_missing_pid_as_null()
     {
         var selfProbe = GameProcessDetector.InspectPid(Environment.ProcessId);

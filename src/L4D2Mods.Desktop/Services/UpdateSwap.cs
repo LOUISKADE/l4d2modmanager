@@ -4,11 +4,14 @@ using L4D2Mods.Infrastructure.Updates;
 
 namespace L4D2Mods.Desktop.Services;
 
-internal sealed class UpdateStillRunningException() : IOException("The new application is still running.");
+internal sealed class UpdateStillRunningException() : IOException("The program may be in use.");
+
+internal enum UpdateRecovery { None, NotApplied, Inspect, Restored, Restart }
 
 // This is the entire write set of an update. No folder enumeration or recursive removal.
 internal sealed class UpdateSwap
 {
+    private UpdateRecovery _recovery;
     internal string DirectoryPath { get; }
     internal string Target { get; }
     internal string Candidate => Path.Combine(DirectoryPath, "candidate.exe");
@@ -57,24 +60,37 @@ internal sealed class UpdateSwap
         }
     }
 
-    internal bool Apply(string original, string approved, Func<bool> canReplace, Func<bool> startAndConfirm)
+    internal UpdateRecovery GetRecovery(string original, Func<bool> canStart)
     {
+        // Matching the old bytes alone does not prove that we restored them.
+        if (_recovery != UpdateRecovery.Restored) return _recovery;
+        bool allowed = canStart();
         CheckDirectory(DirectoryPath);
-        if (!canReplace() || Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
+        if (Digest(Target) != original) return UpdateRecovery.Inspect;
+        return allowed ? UpdateRecovery.Restart : UpdateRecovery.Restored;
+    }
+
+    internal bool Apply(string original, string approved, Func<bool> canStart, Func<bool> startAndConfirm)
+    {
+        _recovery = UpdateRecovery.NotApplied;
+        CheckDirectory(DirectoryPath);
+        if (!canStart() || Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
             Digest(Candidate) != approved || Digest(Target) != original)
             throw new IOException("The update preconditions changed.");
 
         bool healthy;
         try
         {
+            _recovery = UpdateRecovery.Inspect;
             File.Replace(Candidate, Target, Backup);
+            if (!canStart()) throw new UpdateStillRunningException();
             if (Digest(Target) != approved || Digest(Backup) != original)
                 throw new IOException("Unexpected file after update.");
             healthy = startAndConfirm();
         }
         catch (UpdateStillRunningException)
         {
-            // The candidate still owns the executable. Leave the recovery copy alone.
+            // Another process may own the executable. Leave the recovery copy alone.
             throw;
         }
         catch (Exception launchError)
@@ -103,6 +119,7 @@ internal sealed class UpdateSwap
         CheckDirectory(DirectoryPath);
         if (Digest(Target) != approved) throw new IOException("The installed file changed during startup.");
         DiscardOwned(Backup, original);
+        _recovery = UpdateRecovery.None;
         return true;
     }
 
@@ -117,5 +134,6 @@ internal sealed class UpdateSwap
             File.Replace(Backup, Target, null);
         }
         if (Digest(Target) != original) throw new IOException("Could not verify rollback.");
+        _recovery = UpdateRecovery.Restored;
     }
 }
