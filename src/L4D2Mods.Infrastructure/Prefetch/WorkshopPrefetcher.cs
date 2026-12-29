@@ -135,7 +135,8 @@ public sealed class WorkshopPrefetcher
         long? expectedBytes = null,
         bool overwriteExisting = true,
         bool allowVersionMismatch = false,
-        bool installAsLocalProxy = false)
+        bool installAsLocalProxy = false,
+        Func<bool>? isAccountCurrent = null)
     {
         ArgumentNullException.ThrowIfNull(installation);
         ArgumentNullException.ThrowIfNull(meta);
@@ -146,6 +147,8 @@ public sealed class WorkshopPrefetcher
         }
 
         var wid = numericWorkshopId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        const string accountChanged = "Steam 账号已变化，已停止下载操作，请刷新后重试。";
+        if (isAccountCurrent?.Invoke() == false) return Fail(wid, accountChanged);
         var title = meta.Title ?? wid;
         var versionUnverified = string.IsNullOrWhiteSpace(expectedSha256);
 
@@ -202,6 +205,7 @@ public sealed class WorkshopPrefetcher
             using var response = await SendFollowingValidatedRedirectsAsync(
                 meta.FileUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             response.EnsureSuccessStatusCode();
+            if (isAccountCurrent?.Invoke() == false) return Fail(wid, accountChanged);
 
             var contentLength = response.Content.Headers.ContentLength;
             if (contentLength is long cl)
@@ -211,7 +215,7 @@ public sealed class WorkshopPrefetcher
                     return Fail(wid, $"远端响应大小（{DiskSpaceEstimator.FormatBytes(cl)}）超过下载安全上限（{DiskSpaceEstimator.FormatBytes(_maxDownloadBytes)}），已中止。");
                 }
 
-                if (expectedBytes is > 0 && cl != expectedBytes.Value)
+                if (!allowVersionMismatch && expectedBytes is > 0 && cl != expectedBytes.Value)
                 {
                     return new PrefetchDownloadResult
                     {
@@ -345,9 +349,9 @@ public sealed class WorkshopPrefetcher
                 };
             }
 
-            if (!allowVersionMismatch
-                && !string.IsNullOrWhiteSpace(expectedSha256)
-                && !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            var digestDiffers = !versionUnverified &&
+                !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase);
+            if (!allowVersionMismatch && digestDiffers)
             {
                 return new PrefetchDownloadResult
                 {
@@ -362,6 +366,9 @@ public sealed class WorkshopPrefetcher
                     Error = $"版本差异：工坊最新版 SHA-256 与分享清单不符；已丢弃临时文件并保留现有文件与配置。",
                 };
             }
+
+            // Allowing a newer file is not proof it equals the shared revision.
+            versionUnverified |= digestDiffers || (expectedBytes is > 0 && written != expectedBytes.Value);
 
             // 校验 Source VPK 魔数与目录可读性
             progress?.Report(new PrefetchProgress
@@ -412,6 +419,8 @@ public sealed class WorkshopPrefetcher
                 }
 
                 // 严格遵守「先落盘 VPK 文件，后登记 addonlist.txt」，防止移包失败留下悬空配置条目
+                cancellationToken.ThrowIfCancellationRequested();
+                if (isAccountCurrent?.Invoke() == false) throw new IOException(accountChanged);
                 Directory.CreateDirectory(targetDir);
                 if (existedBeforeMove)
                 {
@@ -429,6 +438,7 @@ public sealed class WorkshopPrefetcher
                     File.Move(tempVpk, targetVpk);
                 }
                 movedToTarget = true;
+                if (mayModifyConfig && isAccountCurrent?.Invoke() == false) throw new IOException(accountChanged);
 
                 if (desiredEnabledState.HasValue)
                 {
@@ -509,7 +519,7 @@ public sealed class WorkshopPrefetcher
             if (!string.IsNullOrWhiteSpace(meta.PreviewUrl) && (_allowNonOfficialUrls || IsOfficialSteamCdnUrl(meta.PreviewUrl)))
             {
                 var previewPath = Path.Combine(targetDir, Path.GetFileNameWithoutExtension(targetFileName) + ".jpg");
-                targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, previewPath, cancellationToken);
+                targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, previewPath, cancellationToken, isAccountCurrent);
             }
 
             return new PrefetchDownloadResult
@@ -622,7 +632,7 @@ public sealed class WorkshopPrefetcher
         return _diskSpaceEstimator.Evaluate(demands);
     }
 
-    private async Task<string?> TryDownloadPreviewAsync(string url, string targetPath, CancellationToken ct)
+    private async Task<string?> TryDownloadPreviewAsync(string url, string targetPath, CancellationToken ct, Func<bool>? isAccountCurrent)
     {
         var temp = targetPath + $".{Guid.NewGuid():N}.tmp";
         try
@@ -661,6 +671,8 @@ public sealed class WorkshopPrefetcher
                 return null;
             }
 
+            ct.ThrowIfCancellationRequested();
+            if (isAccountCurrent?.Invoke() == false) throw new IOException("Steam 账号已变化，已停止写入预览图。");
             File.Move(temp, targetPath, overwrite: true);
             return targetPath;
         }
