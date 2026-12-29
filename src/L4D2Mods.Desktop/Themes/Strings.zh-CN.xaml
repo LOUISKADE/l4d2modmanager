@@ -7,9 +7,9 @@
 
     <sys:String x:Key="Str.Update.Title">软件更新</sys:String>
     <sys:String x:Key="Str.Update.Auto">自动检查正式版</sys:String>
-    <sys:String x:Key="Str.Update.AutoHelp">启动后和运行期间每 4 小时检查主程序和启动器。每项同一版本 24 小时内最多提醒一次，不自动下载。</sys:String>
+    <sys:String x:Key="Str.Update.AutoHelp">启动后和运行期间每 4 小时检查主程序正式版。同一版本 24 小时内最多提醒一次，不自动下载。</sys:String>
     <sys:String x:Key="Str.Update.Notes">更新日志</sys:String>
-    <sys:String x:Key="Str.Update.Install">重启并安装主程序</sys:String>
+    <sys:String x:Key="Str.Update.Install">重启并安装更新</sys:String>
     <sys:String x:Key="Str.Update.Cancel">取消</sys:String>
     <sys:String x:Key="Str.Update.Page">官方发布页</sys:String>
     <sys:String x:Key="Str.Update.Copy">复制链接</sys:String>

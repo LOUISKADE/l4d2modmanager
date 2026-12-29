@@ -274,10 +274,49 @@ public sealed class SafeLaunchTests
             Assert.Equal(recognized ? productVersion : null, local.Version);
             var text = AppUpdateInstaller.DescribeLauncherStatus(local);
             Assert.Contains(recognized ? "v" + productVersion : SignedUpdate.LauncherFile, text);
-            Assert.Contains(Loc.Pick("只更新主程序", "only the main application"), text);
+            Assert.Contains(Loc.Pick("自动同步", "synced automatically"), text);
             Assert.DoesNotContain(Loc.Pick("旧版", "Older launcher"), text);
             Assert.DoesNotContain(Loc.Pick("最新", "up to date"), text);
         }
         finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Launcher_inspection_reads_metadata_on_long_paths_without_long_paths_enabled()
+    {
+        var work = Directory.CreateTempSubdirectory("safehouse-launcher-long-");
+        try
+        {
+            var shortDir = work.CreateSubdirectory("short");
+            File.WriteAllText(Path.Combine(shortDir.FullName, "fixture.cs"), $$"""
+                using System.Reflection;
+                [assembly: AssemblyProduct("L4D2ModManager")]
+                [assembly: AssemblyTitle("Safehouse Launcher")]
+                [assembly: AssemblyDescription("{{SignedUpdate.LauncherProtocol}}")]
+                [assembly: AssemblyFileVersion("1.0.0.0")]
+                [assembly: AssemblyInformationalVersion("1.0.0")]
+                class Fixture { static void Main() {} }
+                """);
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            using var compiler = Process.Start(new ProcessStartInfo(Path.Combine(windows, @"Microsoft.NET\Framework64\v4.0.30319\csc.exe"))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = shortDir.FullName,
+                ArgumentList = { "/nologo", "/target:winexe", "/platform:x64", "/out:" + SignedUpdate.LauncherFile, "fixture.cs" },
+            })!;
+            Assert.True(compiler.WaitForExit(15000));
+            Assert.Equal(0, compiler.ExitCode);
+
+            var longDir = Path.Combine(work.FullName, new string('a', 110), new string('b', 110), "app");
+            Directory.CreateDirectory(longDir);
+            var longPath = Path.Combine(longDir, SignedUpdate.LauncherFile);
+            Assert.True(longPath.Length >= 270);
+            File.Copy(Path.Combine(shortDir.FullName, SignedUpdate.LauncherFile), longPath);
+
+            Assert.Equal("L4D2ModManager", SignedUpdate.ReadVersionInfo(longPath).ProductName);
+            var local = AppUpdateInstaller.InspectLauncher(longDir);
+            Assert.Equal(AppUpdateInstaller.LauncherPresence.Present, local.State);
+            Assert.Equal("1.0.0", local.Version);
+        }
+        finally { work.Delete(recursive: true); }
     }
 }

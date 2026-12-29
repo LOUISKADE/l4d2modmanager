@@ -37,7 +37,8 @@ try {
             $h.PEHeader.Magic -ne 'PE32Plus' -or $h.PEHeader.Subsystem -ne 'WindowsGui' -or !$h.PEHeader.AddressOfEntryPoint) {
             throw 'Expected a native x64 GUI launcher.'
         }
-        $v = $file.VersionInfo
+        $versionPath = if ($path.Length -ge 248 -and -not $path.StartsWith('\\?\', [StringComparison]::Ordinal)) { "\\?\$path" } else { $path }
+        $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($versionPath)
         if ($v.ProductName -cne 'L4D2ModManager' -or $v.FileDescription -cne 'Safehouse Launcher' -or
             $v.OriginalFilename -cne 'SafehouseLauncher.exe' -or $v.InternalName -cne 'SafehouseLauncher' -or
             $v.Comments -cne 'Safehouse.Launcher.Protocol/1' -or $v.ProductVersion -cne $version -or

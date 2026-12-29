@@ -60,6 +60,13 @@ public partial class MainWindow : Window
             {
                 _vm.StartGameMonitor();
                 InitialLoadSucceeded = await _vm.LoadForStartupAsync(null);
+                if (InitialLoadSucceeded == true &&
+                    System.Reflection.Assembly.GetEntryAssembly() == typeof(MainWindow).Assembly &&
+                    (System.Windows.Application.Current as App)?.StartupState.PendingUpdateSignal is null)
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                        new Action(() => _ = _vm.Updates.TrySyncEmbeddedLauncherAsync()));
+                }
             }
         };
         Closed += (_, _) =>
@@ -151,7 +158,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (_updateExit)
+        var awaitingUpdateConfirm = (System.Windows.Application.Current as App)?.StartupState.PendingUpdateSignal is not null;
+        if (_updateExit || awaitingUpdateConfirm)
         {
             base.OnClosing(e);
             return;

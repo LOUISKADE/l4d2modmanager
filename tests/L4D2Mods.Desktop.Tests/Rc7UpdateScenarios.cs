@@ -62,7 +62,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     Starts++;
                     if (RejectStart) throw new InvalidOperationException("busy");
                     return Task.CompletedTask;
-                }, operations, inspectLauncher: () => (AppUpdateInstaller.LauncherPresence.Missing, null));
+                }, operations, inspectLauncher: () => (AppUpdateInstaller.LauncherPresence.Missing, null),
+                canInstallInPlace: () => true);
             _sessions.Add(updates);
             updates.NewNotice += () => Notices++;
             return updates;

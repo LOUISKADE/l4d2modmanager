@@ -694,16 +694,8 @@
                                 <Border Margin="0,8,0,0" Padding="12,10" Background="{DynamicResource Brush.Surface.Sunken}"
                                         CornerRadius="{DynamicResource Theme.Radius.S}">
                                     <StackPanel>
-                                        <DockPanel>
-                                            <CheckBox DockPanel.Dock="Left" Style="{StaticResource Style.CheckBox.Box}" Margin="0,0,8,0"
-                                                      VerticalAlignment="Center" AutomationProperties.Name="{Binding Summary}"
-                                                      AutomationProperties.AutomationId="{Binding SelectionId}"
-                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                      IsEnabled="{Binding DataContext.CanCheck, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                      Visibility="{Binding CanSelect, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" Text="{Binding Summary}" VerticalAlignment="Center" />
-                                        </DockPanel>
+                                        <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" Text="{Binding Summary}" VerticalAlignment="Center" />
                                         <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding Status}"
                                                    Margin="0,4,0,0" AutomationProperties.AutomationId="{Binding StatusId}" />
                                         <WrapPanel Margin="0,6,0,0">
@@ -723,6 +715,8 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding LauncherStatus}"
+                               Margin="0,8,0,0" AutomationProperties.AutomationId="UpdateLauncherStatus" />
                     <StackPanel Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
                         <ProgressBar Height="6" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
                                      IsIndeterminate="{Binding IsIndeterminate}" AutomationProperties.Name="{DynamicResource Str.Update.Title}" />

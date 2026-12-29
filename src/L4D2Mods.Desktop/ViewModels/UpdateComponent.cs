@@ -27,7 +27,7 @@ public sealed class UpdateComponent : ObservableObject
     internal bool IsLauncher => Target == UpdateTarget.Launcher;
     internal bool FailedCheck => State is FeedState.Offline or FeedState.Limited or FeedState.Invalid;
     internal string Page => Release?.Page.AbsoluteUri ?? Target.LatestPage;
-    internal bool NeedsDownload => IsSelected && !IsVerified;
+    internal bool NeedsDownload => CanSelect && !IsVerified;
     internal bool Skipped => Release is { } item && _owner.Reminder(this).Skipped == item.Version;
 
     public string Name => IsLauncher ? Loc.Pick("启动器", "Launcher") : Loc.Pick("主程序", "Manager");

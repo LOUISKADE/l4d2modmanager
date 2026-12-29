@@ -1,6 +1,25 @@
-# 项目接续 · 3.6.0-rc.1 · 2026-12-29
+# 项目接续 · 3.6.0-rc.1 · 2026-12-30
 
-## 2026-12-30 · 3.6 本地阶段 3
+## 2026-12-30 · 方案 S1 落地与 P0/P1 修复（本地 `work/3.6`，未推送）
+
+- 已按独立架构审查结论落地 **方案 S1（单源 V1 + 内嵌启动器进程内同步）**，不再创建第二个启动器公开仓，也不再实施 `H -> L -> D` 三跳替换：
+  - **构建与内嵌**：`tools/Publish-Desktop.ps1` 先构建/核验原生启动器并嵌入 `Safehouse.EmbeddedLauncher`；发布目录 `SafehouseLauncher.exe` 在加读锁状态下二次复核 SHA-256。
+  - **运行期同步与回滚**：新增 `src/L4D2Mods.Desktop/Services/LauncherSyncService.cs`，仅在健康确认信号置位（非恢复模式）且首帧加载成功后执行；`%TEMP%` 预检、版本单调递增、`File.Replace` 原子替换、`--check` 自检（移除 `SAFEHOUSE_READY_TOKEN`）、失败回滚（含 `DefaultRunCheck` 捕获 `Win32Exception` 等进程启动异常返回 `-1` 并干净回滚）。
+  - **P0/P1 修复**：`SignedUpdate.ReadVersionInfo` / `VerifyLauncherImage`、`tools/Get-LauncherVersion.ps1` 与 `installer/Verify-CombinedSources.ps1` 修复 `LongPathsEnabled=0` 下长路径 `FileVersionInfo` 读取失败；`MainWindow.OnClosing` 允许 `PendingUpdateSignal != null` 时关闭以便超时回滚；`OnUpdateTick` 在待确认更新期间暂停；`CleanHelper` 增加重试；`ReleaseClient.Download.cs` `.part` 身份不符改抛 `InvalidDataException`；`AppUpdatesViewModel` 收敛单源并在只读目录阻断下载/重启。
+  - **安装与卸载加固**：`installer/L4D2ModManager.iss` 移除硬编码哈希，改为 `LauncherVer0..3` + `ShouldInstallLauncher` 防降级，并在 `CurUninstallStepChanged` 核验 `ProductLabel` 与非重解析点后再删除启动器；同步更新 `src/L4D2Mods.Uninstaller/Program.cs` 确认文案。
+  - **测试替换**：移除旧双源测试 `DualFeedPreferencesTests.cs` / `DualDownloadTests.cs` / `DualUpdatePanelTests.cs`，新增 `LauncherSyncServiceTests.cs`、`SingleFeedUpdateTests.cs` 与长路径检测用例。
+- **本轮本地验证结果**（Windows 11 x64、.NET SDK `10.0.405`、Zig `0.14.1`、Inno Setup `6.7.3`、`LongPathsEnabled=0`）：
+  - UI 严检 `verify-ui.ps1 -Stage Strict`：**PASS（0 违规，54 XAML / 731 资源键 / 149 命令）**。
+  - Release 构建 `L4D2Mods.sln`：**0 警告，0 错误**。
+  - 核心测试 `L4D2Mods.Tests`：**1,053/1,053 通过**（0 失败，0 跳过）。
+  - 桌面测试 `L4D2Mods.Desktop.Tests`：**391/391 通过**（0 失败，0 跳过）。
+  - 兼容版复核 `Workbench_library_keeps_switch_in_place_and_space_only_changes_focused_rows`：**1/1 通过**（确认此前为偶然焦点抖动）。
+  - 真实 Zig 双目标发布与内嵌资源核验：`win-x64` / `win-x64-compat` 内嵌 `Safehouse.EmbeddedLauncher` 与 `L0(1.0.0)` 字节哈希一致；`Verify-CombinedSources.ps1` **OK**；`Test-LauncherCheck.ps1` **18/18 通过**。
+  - 真实 E2E `LauncherSyncService`：`CaseA`（常规路径真实 `--check` 升级至 `1.0.1`，`CheckExitCode=0`）**PASS**；`CaseB`（295 字符长路径，`VerifyLauncherImage` 返回 `v1.0.0`，`DefaultRunCheck` 捕获启动异常返回 `-1` 并干净回滚至 `1.0.0`）**PASS**；`CaseC`（`exit 54` 回滚至 `1.0.0`）**PASS**，全部零残留目录。
+  - Inno Setup `6.7.3` `IsolatedSmoke`（Standard + Combined）：**4/4 通过**（升级后卸载移除正版 `L1` 并保留 `keep.txt`、维修防降级保留 `L1`、卸载保护外部同名文件、二合一宿主切换保留 `L1` 并切换主程序至兼容版）。
+- **仍待实机验收项（未验证）**：Windows 10 21H2 `19044.1826` 硬件 CET 影子栈实机/来宾对照；正式注册表路径下的真实安装、升级与卸载；真实 Steam / Left 4 Dead 2 端到端冒烟验证。本轮未推送远端、未打标签、未使用生产私钥、未创建公开仓库。
+
+## 2026-12-30 · 3.6 本地阶段 3（历史记录）
 
 - 已接入固定双来源、按目标隔离的缓存、共享限流、逐项选择与临时包校验。主程序仍使用原 V1 和单文件助手。启动器被选中时不允许调用旧助手。协议及验证范围见 [启动器更新说明](docs/LAUNCHER-PACKAGE.md)。
 - 本轮只用模拟来源、一次性测试密钥和隔离目录。没有创建公开仓、使用生产私钥或发布。下一阶段仍需实现安装归属、启动器替换与回退、恢复和卸载。下列为历史记录。

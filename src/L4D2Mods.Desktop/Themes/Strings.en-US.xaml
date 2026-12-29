@@ -7,9 +7,9 @@
 
     <sys:String x:Key="Str.Update.Title">App updates</sys:String>
     <sys:String x:Key="Str.Update.Auto">Check for stable releases automatically</sys:String>
-    <sys:String x:Key="Str.Update.AutoHelp">Checks the manager and launcher at startup and every 4 hours. One reminder per component version every 24 hours. No automatic downloads.</sys:String>
+    <sys:String x:Key="Str.Update.AutoHelp">Checks for stable manager releases at startup and every 4 hours. One reminder per version every 24 hours. No automatic downloads.</sys:String>
     <sys:String x:Key="Str.Update.Notes">Release notes</sys:String>
-    <sys:String x:Key="Str.Update.Install">Restart and install manager</sys:String>
+    <sys:String x:Key="Str.Update.Install">Restart and install</sys:String>
     <sys:String x:Key="Str.Update.Cancel">Cancel</sys:String>
     <sys:String x:Key="Str.Update.Page">Official release page</sys:String>
     <sys:String x:Key="Str.Update.Copy">Copy link</sys:String>

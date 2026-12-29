@@ -16,7 +16,11 @@
 #if GetStringFileInfo(LauncherFile, "FileDescription") != "Safehouse Launcher"
   #error Unexpected Safehouse launcher description
 #endif
-#define LauncherHash GetSHA256OfFile(LauncherFile)
+#define LauncherVer0 0
+#define LauncherVer1 0
+#define LauncherVer2 0
+#define LauncherVer3 0
+#expr ParseVersion(LauncherFile, LauncherVer0, LauncherVer1, LauncherVer2, LauncherVer3)
 #ifndef CompatSourceDir
   #define VerifyLauncherArgs "-NoProfile -NonInteractive -File ..\tools\Get-LauncherVersion.ps1 -LauncherExe """ + LauncherFile + """"
   #if Exec("pwsh.exe", VerifyLauncherArgs, SourcePath, 1, 0) != 0
@@ -42,7 +46,6 @@
   #if Exec("pwsh.exe", VerifyPairArgs, SourcePath, 1, 0) != 0
     #error Combined source checks failed. Run installer\Verify-CombinedSources.ps1 to inspect the two hosts
   #endif
-  #define CompatLauncherHash GetSHA256OfFile(CompatLauncher)
   ; [Files] entries with a runtime Check are excluded from the initial estimate.
   ; Only one complete set is installed, so account for the larger of the two.
   #define StandardBytes FileSize(ExeFile) + FileSize(LauncherFile) + FileSize(SourceDir + "\Uninstall.exe")
@@ -149,13 +152,13 @@ Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; 
 Source: "{#CompatSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
 Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not UseCompatibilityHost
 Source: "{#CompatSourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
-Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: not UseCompatibilityHost
-Source: "{#CompatSourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: UseCompatibilityHost
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: (not UseCompatibilityHost) and ShouldInstallLauncher
+Source: "{#CompatSourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: UseCompatibilityHost and ShouldInstallLauncher
 #else
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
-; The uninstall event below removes only the exact launcher supplied by this build.
-Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination
+; The uninstall event below removes a verified Safehouse launcher (including newer synced builds).
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: ShouldInstallLauncher
 #endif
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: onlyifdoesntexist
@@ -282,6 +285,24 @@ begin
   Result := ProductLabel(Dir, '{#LauncherName}') = 'Safehouse Launcher';
 end;
 
+function ShouldInstallLauncher: Boolean;
+var
+  Dir, Launcher: String;
+  Attr: LongWord;
+  ExistingVer, BundledVer: Int64;
+begin
+  Result := True;
+  Dir := ExpandConstant('{app}');
+  Launcher := AddBackslash(Dir) + '{#LauncherName}';
+  Attr := LauncherAttributes(Launcher);
+  if (Attr = $FFFFFFFF) or ((Attr and $410) <> 0) then exit;
+  if ProductLabel(Dir, '{#LauncherName}') <> 'Safehouse Launcher' then exit;
+  if not GetPackedVersion(Launcher, ExistingVer) then exit;
+  BundledVer := PackVersionComponents({#LauncherVer0}, {#LauncherVer1}, {#LauncherVer2}, {#LauncherVer3});
+  { Upgrade or repair equal/older builds; never silently downgrade a newer synced launcher. }
+  Result := ComparePackedVersion(ExistingVer, BundledVer) <= 0;
+end;
+
 procedure VerifyLauncherDestination;
 begin
   if not LauncherDestinationAllowed(ExpandConstant('{app}')) then
@@ -290,24 +311,16 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Launcher, FileHash: String;
+  Dir, Launcher: String;
   Attr: LongWord;
 begin
   if CurUninstallStep <> usPostUninstall then exit;
-  Launcher := ExpandConstant('{app}\{#LauncherName}');
+  Dir := ExpandConstant('{app}');
+  Launcher := AddBackslash(Dir) + '{#LauncherName}';
   Attr := LauncherAttributes(Launcher);
-  if (Attr and $410) <> 0 then exit;
-  try
-    FileHash := GetSHA256OfFile(Launcher);
-    if (CompareText(FileHash, '{#LauncherHash}') = 0)
-#ifdef CompatSourceDir
-       or (CompareText(FileHash, '{#CompatLauncherHash}') = 0)
-#endif
-       then
-      DeleteFile(Launcher);
-  except
-    Log('Could not verify the installed launcher. Preserving it.');
-  end;
+  if (Attr = $FFFFFFFF) or ((Attr and $410) <> 0) then exit;
+  if ProductLabel(Dir, '{#LauncherName}') = 'Safehouse Launcher' then
+    DeleteFile(Launcher);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

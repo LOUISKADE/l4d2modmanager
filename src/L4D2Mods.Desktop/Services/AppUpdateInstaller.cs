@@ -30,7 +30,7 @@ public static class AppUpdateInstaller
             var path = Path.Combine(baseDirectory, SignedUpdate.LauncherFile);
             if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 return (LauncherPresence.Unrecognized, null);
-            var info = FileVersionInfo.GetVersionInfo(path);
+            var info = SignedUpdate.ReadVersionInfo(path);
             return SignedUpdate.IsLauncherIdentity(info)
                 ? (LauncherPresence.Present, info.ProductVersion)
                 : (LauncherPresence.Unrecognized, null);
@@ -61,9 +61,29 @@ public static class AppUpdateInstaller
                 $"Could not identify the launcher version in {SignedUpdate.LauncherFile}.")
         };
         return local + Loc.Pick(
-            "重启安装目前只更新主程序。安装或修复启动器请使用官方完整安装包或便携包。",
-            " Restart installs only the main application. To install or repair the launcher, use the full official installer or portable package.");
+            "随主程序升级自动同步。安装或修复缺失的启动器请使用官方完整安装包或便携包。",
+            " Synced automatically with manager updates. To install or repair a missing launcher, use the full official installer or portable package.");
     }
+
+    internal static bool CanWriteInstallDirectory(string? directory = null)
+    {
+        try
+        {
+            var dir = Path.GetFullPath(directory ?? AppContext.BaseDirectory);
+            UpdateSwap.CheckDirectory(dir);
+            var probe = Path.Combine(dir, $".safehouse-write-probe-{Guid.NewGuid():N}.tmp");
+            using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            file.WriteByte(0x31);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsGameMayBeRunning() => GameMayBeRunning();
+    internal static bool IsOtherInstanceRunning(string target, int except) => OtherInstance(target, except);
 
     internal static async Task VerifyAsync(UpdateTarget target, string zipPath, string version, string? current,
         CancellationToken token)
@@ -211,7 +231,7 @@ public static class AppUpdateInstaller
             original = UpdateSwap.Digest(swap.Helper);
             if (original != UpdateSwap.Digest(swap.Target) || GameMayBeRunning()) return 5;
             next = SignedUpdate.Verify(args[5], args[2], AppVersionInfo.FullVersion, CancellationToken.None, swap.DirectoryPath);
-            var staged = FileVersionInfo.GetVersionInfo(swap.Candidate);
+            var staged = SignedUpdate.ReadVersionInfo(swap.Candidate);
             var expectedHost = UpdateTarget.Current.IsCompatibility
                 ? "L4D2Mods.Desktop (Compatibility)" : "L4D2Mods.Desktop";
             if (staged.ProductName != "L4D2ModManager" || staged.FileDescription != expectedHost ||
@@ -341,6 +361,11 @@ public static class AppUpdateInstaller
                 helper = null; // The worker owns the handle only after a successful start.
                 signal.Set();
                 app.StartupState.PendingUpdateSignal = null;
+                if (!recovery && window.DataContext is ViewModels.MainViewModel vm)
+                {
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                        new Action(() => _ = vm.Updates.TrySyncEmbeddedLauncherAsync()));
+                }
                 if (recovery)
                     System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
             }
@@ -357,7 +382,12 @@ public static class AppUpdateInstaller
         try
         {
             if (!helper.WaitForExit(30_000)) return;
-            swap.DiscardOwned(swap.Helper, expected);
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                swap.DiscardOwned(swap.Helper, expected);
+                if (!File.Exists(swap.Helper)) return;
+                Thread.Sleep(250);
+            }
         }
         catch (Exception) { /* Cleanup is optional. Never affect a healthy startup. */ }
         finally { helper.Dispose(); }

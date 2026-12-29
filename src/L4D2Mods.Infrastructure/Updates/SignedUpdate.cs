@@ -165,7 +165,16 @@ public static class SignedUpdate
             throw new CryptographicException("Invalid release signature.");
     }
 
-    // Resource strings identify a supported build, not a publisher.
+    // Resource checks identify a supported build, not a publisher.
+    public static FileVersionInfo ReadVersionInfo(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (full.Length >= 248 && !full.StartsWith(@"\\", StringComparison.Ordinal) &&
+            Path.GetPathRoot(full)?.Length == 3)
+            full = @"\\?\" + full;
+        return FileVersionInfo.GetVersionInfo(full);
+    }
+
     public static bool IsLauncherIdentity(FileVersionInfo info)
     {
         if (info.ProductVersion is not { } text || text.Contains('+') ||
@@ -177,17 +186,25 @@ public static class SignedUpdate
             info.FileMajorPart == version.Major && info.FileMinorPart == version.Minor && info.FileBuildPart == version.Build;
     }
 
-    private static void CheckLauncher(FileStream file, string version)
+    public static string VerifyLauncherImage(string path, string? expectedVersion = null)
+    {
+        using var file = OpenImage(path, UpdateTarget.Launcher);
+        return CheckLauncher(file, expectedVersion);
+    }
+
+    private static string CheckLauncher(FileStream file, string? version)
     {
         file.Position = 0;
         using var pe = new PEReader(file, PEStreamOptions.LeaveOpen);
         var headers = pe.PEHeaders;
-        var info = FileVersionInfo.GetVersionInfo(file.Name);
+        var info = ReadVersionInfo(file.Name);
         if (headers.CoffHeader.Machine != Machine.Amd64 || headers.IsDll || headers.CorHeader is not null ||
             headers.PEHeader is not { Magic: PEMagic.PE32Plus, Subsystem: Subsystem.WindowsGui, AddressOfEntryPoint: not 0 } ||
-            !IsLauncherIdentity(info) || info.InternalName != "SafehouseLauncher" || info.ProductVersion != version ||
+            !IsLauncherIdentity(info) || info.InternalName != "SafehouseLauncher" ||
+            (version is not null && info.ProductVersion != version) ||
             info.ProductMajorPart != info.FileMajorPart || info.ProductMinorPart != info.FileMinorPart ||
             info.ProductBuildPart != info.FileBuildPart || info.ProductPrivatePart != 0)
             throw new InvalidDataException("Unsupported launcher identity or protocol.");
+        return info.ProductVersion!;
     }
 }

@@ -12,94 +12,68 @@ public sealed partial class AppUpdatesViewModel
     [RelayCommand]
     private async Task DownloadAsync()
     {
-        if (!CanDownload) return;
+        if (!CanDownload || Desktop.Release is not { } release) return;
         ClearNotice();
-        // ReleaseInfo is immutable. Selection and rechecks stay locked until this batch ends.
-        var plan = Components.Where(x => x.IsSelected).ToArray();
-        _transfer = plan[0];
         var cts = Begin(Phase.Downloading);
-        try
-        {
-            foreach (var item in plan.Where(x => x.IsVerified))
-            {
-                _transfer = item;
-                _phase = Phase.Verifying;
-                Refresh();
-                await RequireIntactAsync(item, cts.Token);
-            }
-
-            foreach (var item in plan.Where(x => !x.IsVerified))
-            {
-                _transfer = item;
-                try { await DownloadOneAsync(item, cts); }
-                catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException or UnauthorizedAccessException
-                    && !cts.IsCancellationRequested && _phase == Phase.Downloading)
-                {
-                    var limited = ex is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests };
-                    if (_detail is not null && !limited)
-                    {
-                        _detail = () => Loc.Pick("两项下载均未完成。请检查网络和可用空间。", "Both downloads failed. Check the network and free space.");
-                        break;
-                    }
-                    _detail = () => limited ? Loc.Pick("下载已限速，请稍后重试。", "Download rate limited. Try later.")
-                        : Loc.Pick($"{item.Name}下载失败，可重试未完成项。", $"{item.Name} download failed. Retry unfinished downloads.");
-                    if (limited) break;
-                }
-            }
-            cts.Token.ThrowIfCancellationRequested();
-            _phase = _detail is null ? Phase.Checked : Phase.Failed;
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            foreach (var item in plan) item.ForgetArchive();
-            _phase = Phase.Canceled;
-        }
-        catch
-        {
-            var failed = _transfer!;
-            failed.Rejected = true;
-            _detail = () => Loc.Pick($"{failed.Name}更新包未通过核验，已暂停安装。请重新下载。",
-                $"{failed.Name} package check failed. Installation paused. Download again.");
-            _phase = Phase.Failed;
-        }
-        finally { End(cts); }
-    }
-
-    private async Task DownloadOneAsync(UpdateComponent item, CancellationTokenSource cts)
-    {
-        _phase = Phase.Downloading;
-        _progress = null;
-        Refresh();
-        var release = item.Release!;
         var directory = Directory.CreateTempSubdirectory("Safehouse-Update-");
         UpdateArchive? pending = null;
         try
         {
             var progress = new Progress<DownloadProgress>(value =>
             {
-                if (_active != cts || _phase != Phase.Downloading || _transfer != item) return;
+                if (_active != cts || _phase != Phase.Downloading) return;
                 _progress = value;
                 OnPropertyChanged(nameof(ProgressText));
                 OnPropertyChanged(nameof(Percent));
                 OnPropertyChanged(nameof(IsIndeterminate));
             });
-            var package = await item.Operations.Download(release, directory.FullName, progress, cts.Token);
+            var package = await Desktop.Operations.Download(release, directory.FullName, progress, cts.Token);
             _phase = Phase.Verifying;
             Refresh();
-            // Capture even if canceled after the final write, so we can clean just our file.
-            pending = await Task.Run(() => UpdateArchive.Capture(directory, package, release, item.Target));
+            pending = await Task.Run(() => UpdateArchive.Capture(directory, package, release, Desktop.Target));
             cts.Token.ThrowIfCancellationRequested();
             if (pending is null) throw new InvalidDataException();
-            await item.Operations.Verify(package.Path, release.Version, cts.Token);
+            await Desktop.Operations.Verify(package.Path, release.Version, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            item.Archive = pending;
-            item.Rejected = false;
+            Desktop.Archive = pending;
+            Desktop.Rejected = false;
             pending = null;
+            _phase = Phase.Checked;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Desktop.ForgetArchive();
+            _phase = Phase.Canceled;
+        }
+        catch (InvalidDataException ex)
+        {
+            Desktop.Rejected = true;
+            _detail = () => string.IsNullOrWhiteSpace(ex.Message)
+                ? Loc.Pick("更新包未通过核验，已暂停安装。请重新下载。", "Package verification failed. Download again.")
+                : ex.Message;
+            _phase = Phase.Failed;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            _detail = () => Loc.Pick("下载已限速，请稍后重试。", "Download rate limited. Try later.");
+            _phase = Phase.Failed;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException or UnauthorizedAccessException)
+        {
+            _detail = () => Loc.Pick("下载失败，未安装。请检查网络和可用空间后重试。",
+                "Download failed. Check your connection and free space, then retry.");
+            _phase = Phase.Failed;
+        }
+        catch (Exception ex)
+        {
+            Desktop.Rejected = true;
+            _detail = () => ex.Message;
+            _phase = Phase.Failed;
         }
         finally
         {
             pending?.Clean();
-            if (!item.IsVerified && pending is null)
+            if (!Desktop.IsVerified && pending is null)
             {
                 try
                 {
@@ -109,6 +83,7 @@ public sealed partial class AppUpdatesViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
+            End(cts);
         }
     }
 
@@ -126,7 +101,8 @@ public sealed partial class AppUpdatesViewModel
     private void Discard()
     {
         if (!CanDiscard) return;
-        foreach (var item in Components) item.ForgetArchive();
+        Desktop.ForgetArchive();
+        Desktop.Rejected = false;
         SelectionChanged();
     }
 
@@ -134,7 +110,6 @@ public sealed partial class AppUpdatesViewModel
     private async Task RestartAsync()
     {
         if (!CanRestart || Desktop.Release is not { } release || Desktop.Archive is not { } archive) return;
-        _transfer = Desktop;
         var cts = Begin(Phase.Verifying);
         try
         {

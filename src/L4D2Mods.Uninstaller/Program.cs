@@ -960,7 +960,7 @@ namespace L4D2Mods.Uninstaller
             {
                 sb.AppendLine("  · L4D2Mods.Desktop.exe、Uninstall.exe、unins000.exe/dat 及安装快捷方式/卸载项");
                 if (targetFiles.Contains("SafehouseLauncher.exe"))
-                    sb.AppendLine("  · SafehouseLauncher.exe（仅移除与安装包一致的启动器）");
+                    sb.AppendLine("  · SafehouseLauncher.exe（仅移除经核验的安全屋启动器）");
             }
             else
             {

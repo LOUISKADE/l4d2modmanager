@@ -104,7 +104,7 @@ public sealed partial class ReleaseClient
             }
             token.ThrowIfCancellationRequested();
             CheckDirectory(folder);
-            if (LocalStagingService.IdentityOf(part) != identity) throw new IOException("更新临时文件已改变。");
+            if (LocalStagingService.IdentityOf(part) != identity) throw new InvalidDataException("更新临时文件已改变。");
             File.Move(part, output, overwrite: false);
             complete = true;
             return new(output, identity, Convert.ToHexString(sha256));

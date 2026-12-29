@@ -20,8 +20,17 @@ if ($LauncherExe) {
 }
 $work = Join-Path $root "build-$target-$([guid]::NewGuid().ToString('N'))"
 $project = "src/L4D2Mods.Desktop/L4D2Mods.Desktop.csproj"
+$launcherSource = $LauncherExe
+if (!$launcherSource) {
+    $nativeStage = Join-Path $work 'native'
+    & "$PSScriptRoot/Build-Launcher.ps1" -OutputDirectory $nativeStage -Zig $Zig | Out-Null
+    $launcherSource = Join-Path $nativeStage 'SafehouseLauncher.exe'
+}
+$null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcherSource
+$launcherSourceHash = (Get-FileHash -LiteralPath $launcherSource -Algorithm SHA256).Hash
 $options = @('--artifacts-path', $work, '--disable-build-servers',
-    "-p:SafehouseCompatibility=$($Compatibility.IsPresent)", '-p:Configuration=Release')
+    "-p:SafehouseCompatibility=$($Compatibility.IsPresent)", '-p:Configuration=Release',
+    "-p:SafehouseEmbeddedLauncher=$launcherSource")
 $feed = @()
 if ($OfflineSource) {
     $feed = @('--source', (Resolve-Path -LiteralPath $OfflineSource).Path, '-p:NuGetAudit=false')
@@ -50,19 +59,18 @@ try {
     }
     & "$PSScriptRoot/../src/L4D2Mods.Uninstaller/build-uninstaller.ps1" -OutputExe "$destination/Uninstall.exe"
     $launcher = Join-Path $destination 'SafehouseLauncher.exe'
-    if ($LauncherExe) {
-        # The desktop build can take minutes. Recheck under a short read lock and copy that exact stream.
-        $source = [IO.File]::OpenRead($LauncherExe)
-        try {
-            $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $LauncherExe
-            $output = [IO.File]::Open($launcher, 'CreateNew', 'Write', 'None')
-            try { $source.CopyTo($output) } finally { $output.Dispose() }
-        } finally { $source.Dispose() }
-        $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcher
-        Get-FileHash -LiteralPath $launcher -Algorithm SHA256
-    } else {
-        & "$PSScriptRoot/Build-Launcher.ps1" -OutputDirectory $destination -Zig $Zig
-    }
+    # The desktop build can take minutes. Recheck under a short read lock and copy that exact stream.
+    $source = [IO.File]::OpenRead($launcherSource)
+    try {
+        $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcherSource
+        $copyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($source))
+        if ($copyHash -cne $launcherSourceHash) { throw 'Launcher changed during desktop publish.' }
+        $source.Position = 0
+        $output = [IO.File]::Open($launcher, 'CreateNew', 'Write', 'None')
+        try { $source.CopyTo($output) } finally { $output.Dispose() }
+    } finally { $source.Dispose() }
+    $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcher
+    Get-FileHash -LiteralPath $launcher -Algorithm SHA256
     $process = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $destination -WindowStyle Hidden -PassThru
     try {
         if (!$process.WaitForExit(75000)) { throw 'Launcher self-check timed out.' }

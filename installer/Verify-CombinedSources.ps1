@@ -1,4 +1,4 @@
-#requires -Version 7.4
+﻿#requires -Version 7.4
 # Called by ISPP only for a combined build. Never launches any of the input files.
 [CmdletBinding()]
 param(
@@ -30,7 +30,8 @@ function Read-PackageIdentity([string]$Path, [string]$Description) {
             if ($pe.PEHeaders.CoffHeader.Machine -ne 'Amd64' -or $pe.PEHeaders.IsDll -or !$entryValid) {
                 throw "Expected an x64 executable: $Path"
             }
-            $v = $item.VersionInfo
+            $versionPath = if ($Path.Length -ge 248 -and -not $Path.StartsWith('\\?\', [StringComparison]::Ordinal)) { "\\?\$Path" } else { $Path }
+            $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($versionPath)
             if ($v.ProductName -cne 'L4D2ModManager' -or $v.FileDescription -cne $Description) {
                 throw "Product identity mismatch: $Path"
             }
