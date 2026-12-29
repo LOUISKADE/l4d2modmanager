@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.2「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.3「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.2-C8372D?style=flat-square" alt="v3.5.2-rc.2" />
+  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.3-C8372D?style=flat-square" alt="v3.5.2-rc.3" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,9 +21,9 @@
 
 ---
 
-## 3.5.2-rc.2 私有开发候选版
+## 3.5.2-rc.3 私有开发候选版
 
-当前分支为 `work/3.5.2`，只用于私有开发和离线验证。项目接续请看 [STATUS.md](STATUS.md) 和 [RC2 修复与回归记录](docs/REVIEW-3.5.2-rc.2.md)。此前的实机记录保存在 [RC1](docs/REVIEW-3.5.2-rc.1.md)，第二轮实机验收暂停在 R08。
+当前分支为 `work/3.5.2-account-switch`。切换 Steam 账号后先点「核对账号配置」，可沿用磁盘启停，或把个人设置载入草稿。游戏文件、实际加载顺序及覆盖补丁仍由同一安装共用。详见 [账号切换和 AG001 复核](docs/REVIEW-3.5.2-rc.3.md) 与 [项目接续](STATUS.md)。
 
 优先使用普通版。针对少数旧版 Windows 的早期启动故障，另有需明确选择的兼容构建。普通版保留默认的硬件栈保护，兼容版仅改变当前程序的 CET 标记。两种构建分别匹配更新包。详见 [Windows 启动与升级兼容性](docs/WINDOWS-COMPATIBILITY.md)。
 
