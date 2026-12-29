@@ -34,7 +34,7 @@ public sealed class ReorderedSwitchUndo
         IReadOnlyDictionary<string, bool> original)
     {
         if (!applied.Exists || applied.Problem is not null || original.Count == 0 ||
-            applied.Entries.Count < 2 || applied.RawBytes.Length > 2 * 1024 * 1024) return null;
+            applied.Entries.Count == 0 || applied.RawBytes.Length > 2 * 1024 * 1024) return null;
         var affected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var values = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in original)
@@ -65,6 +65,8 @@ public sealed class ReorderedSwitchUndo
         var editor = new AddonListEditor();
         if (!sameContentRewritten)
         {
+            // A single switch can be rewritten identically, but cannot be reordered.
+            if (_keys.Length < 2) return null;
             var restoredOrder = editor.ComputeReorder(current, _keys);
             if (!restoredOrder.Changed || restoredOrder.Warnings.Count != 0 || restoredOrder.NewSha256 != _appliedDigest)
                 return null;
