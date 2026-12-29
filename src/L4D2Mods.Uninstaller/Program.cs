@@ -106,14 +106,12 @@ namespace L4D2Mods.Uninstaller
                 return 3;
             }
 
-            string innoExeCandidate = Path.Combine(installDir, InnoUninsExeName);
-            string innoDatCandidate = Path.Combine(installDir, InnoUninsDatName);
-            bool hasInnoFiles = File.Exists(innoExeCandidate) || File.Exists(innoDatCandidate);
+            bool hasInnoEvidence = HasInnoEvidence(installDir, ReadInnoRegistration());
 
             string verifiedInnoExe = null;
             string innoVerifyError = null;
             bool isVerifiedInnoSetup = false;
-            if (hasInnoFiles)
+            if (hasInnoEvidence)
             {
                 isVerifiedInnoSetup = VerifyRegisteredInnoSetup(installDir, out verifiedInnoExe, out innoVerifyError);
             }
@@ -121,7 +119,7 @@ namespace L4D2Mods.Uninstaller
             // 解析当前实例实际使用的数据目录（与主程序 AppDataPaths 优先级完全对齐）
             string dataDirMode;
             string activeDataDir = ResolveInstanceDataDir(installDir, out dataDirMode);
-            bool canPurge = CanPurgePortableData(installDir, activeDataDir, dataDirMode, hasInnoFiles);
+            bool canPurge = CanPurgePortableData(installDir, activeDataDir, dataDirMode, hasInnoEvidence);
 
             List<string> targetFiles = FindAllowlistedFiles(installDir);
             int unrelatedFileCount;
@@ -134,7 +132,7 @@ namespace L4D2Mods.Uninstaller
                 // non-ANSI filenames and disagreeing with ReportError's UTF-8 output.
                 using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
                 {
-                    output.WriteLine("MODE=" + (isVerifiedInnoSetup ? "InnoSetup" : (hasInnoFiles ? "InnoRefused" : "Portable")));
+                    output.WriteLine("MODE=" + (isVerifiedInnoSetup ? "InnoSetup" : (hasInnoEvidence ? "InnoRefused" : "Portable")));
                     output.WriteLine("INSTALL_DIR=" + installDir);
                     output.WriteLine("TARGET_FILES=" + string.Join(";", targetFiles.ToArray()));
                     output.WriteLine("UNRELATED_FILES_PRESERVED=" + unrelatedFileCount);
@@ -148,13 +146,13 @@ namespace L4D2Mods.Uninstaller
                         output.WriteLine("INNO_REFUSE_REASON=" + innoVerifyError);
                     }
                 }
-                return hasInnoFiles && !isVerifiedInnoSetup ? 8 : 0;
+                return hasInnoEvidence && !isVerifiedInnoSetup ? 8 : 0;
             }
 
-            // 若同目录出现 unins000.exe/dat 但系统卸载登记校验未通过，严禁委托执行不受信任程序！
-            if (hasInnoFiles && !isVerifiedInnoSetup)
+            // Missing uninstall files do not turn a registered installation into a portable copy.
+            if (hasInnoEvidence && !isVerifiedInnoSetup)
             {
-                ReportError(silent, "安全拦截：检测到同目录存在 unins000.exe/unins000.dat，但系统正式安装登记校验未通过（" + innoVerifyError + "），已拒绝委托并中止卸载。");
+                ReportError(silent, "检测到本目录的安装记录或卸载文件，但校验未通过（" + innoVerifyError + "），已拒绝委托并中止卸载。请先修复安装，程序和数据已保留。");
                 return 8;
             }
 
@@ -228,7 +226,7 @@ namespace L4D2Mods.Uninstaller
             // Only the explicitly selected portable_data beside this standalone app may be purged.
             try
             {
-                if (File.Exists(innoExeCandidate) || File.Exists(innoDatCandidate)) return 8;
+                if (HasInnoEvidence(installDir, ReadInnoRegistration())) return 8;
                 if (purgeData && !CanPurgePortableData(installDir, activeDataDir, dataDirMode, false))
                 {
                     ReportError(silent, "便携数据目录发生变化，已中止卸载。");
@@ -239,7 +237,7 @@ namespace L4D2Mods.Uninstaller
                 if (purgeData)
                 {
                     if (File.Exists(mainExePath) || !CanPurgePortableData(installDir, activeDataDir, dataDirMode,
-                        File.Exists(innoExeCandidate) || File.Exists(innoDatCandidate)))
+                        HasInnoEvidence(installDir, ReadInnoRegistration())))
                     {
                         ReportError(silent, "卸载期间目录发生变化，已保留便携数据。");
                         return 5;
@@ -264,6 +262,41 @@ namespace L4D2Mods.Uninstaller
                 ReportError(silent, "卸载过程中发生错误：" + ex.Message);
                 return 7;
             }
+        }
+
+        // A partial record may block removal, never authorize delegation. Registry read
+        // failures propagate to the caller instead of being treated as a portable install.
+        private static IEnumerable<KeyValuePair<string, string>> ReadInnoRegistration()
+        {
+            foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                using (var root = RegistryKey.OpenBaseKey(hive, view))
+                using (var key = root.OpenSubKey(InnoUninstallRegSubKey, false))
+                {
+                    if (key == null) continue;
+                    foreach (string name in new[] { "InstallLocation", "Inno Setup: App Path", "UninstallString", "QuietUninstallString" })
+                        yield return new KeyValuePair<string, string>(name, key.GetValue(name) as string);
+                }
+            }
+        }
+
+        private static bool HasInnoEvidence(string installDir, IEnumerable<KeyValuePair<string, string>> registration)
+        {
+            if (File.Exists(Path.Combine(installDir, InnoUninsExeName)) ||
+                File.Exists(Path.Combine(installDir, InnoUninsDatName))) return true;
+            string expected = NormalizeDir(installDir);
+            foreach (var pair in registration)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Value)) continue;
+                bool command = pair.Key == "UninstallString" || pair.Key == "QuietUninstallString";
+                string path = command ? ExtractExecutablePath(pair.Value) : pair.Value.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path)) continue;
+                string directory = command ? Path.GetDirectoryName(path) : path;
+                if (!string.IsNullOrWhiteSpace(directory) &&
+                    string.Equals(NormalizeDir(directory), expected, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -635,9 +668,9 @@ namespace L4D2Mods.Uninstaller
             return Path.Combine(Path.GetFullPath(local), LocalDataFolderName);
         }
 
-        private static bool CanPurgePortableData(string installDir, string dir, string mode, bool hasInnoFiles)
+        private static bool CanPurgePortableData(string installDir, string dir, string mode, bool hasInnoEvidence)
         {
-            if (hasInnoFiles || mode != "portable" || string.IsNullOrWhiteSpace(dir)) return false;
+            if (hasInnoEvidence || mode != "portable" || string.IsNullOrWhiteSpace(dir)) return false;
             string normDir = NormalizeDir(dir);
             string expected = NormalizeDir(Path.Combine(installDir, PortableDataFolderName));
             if (!string.Equals(normDir, expected, StringComparison.OrdinalIgnoreCase)

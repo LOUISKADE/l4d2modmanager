@@ -306,6 +306,49 @@ public sealed class UninstallerSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Missing_inno_files_still_block_this_registered_directory_but_not_neighboring_portable_copies()
+    {
+        // Supply registration values in memory. No machine or user registry changes.
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic;
+        var evidence = program.GetMethod("HasInnoEvidence", flags)!;
+        var purge = program.GetMethod("CanPurgePortableData", flags)!;
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "安全屋 Test")).FullName;
+        var neighbor = Directory.CreateDirectory(dir + "-portable").FullName;
+        foreach (var path in new[] { dir, neighbor }) Directory.CreateDirectory(Path.Combine(path, "portable_data"));
+        bool Detected(string path, params KeyValuePair<string, string>[] values) =>
+            (bool)evidence.Invoke(null, [path, values])!;
+        bool CanPurge(string path, bool detected) =>
+            (bool)purge.Invoke(null, [path, Path.Combine(path, "portable_data"), "portable", detected])!;
+
+        Assert.False(Detected(dir));
+        var other = KeyValuePair.Create("InstallLocation", neighbor);
+        Assert.False(Detected(dir, other));
+        foreach (var field in new Dictionary<string, string>
+        {
+            ["InstallLocation"] = dir.ToUpperInvariant() + Path.DirectorySeparatorChar,
+            ["Inno Setup: App Path"] = $"\"{dir}\"",
+            ["UninstallString"] = $"\"{Path.Combine(dir, "unins000.exe")}\" /NORESTART",
+            ["QuietUninstallString"] = Path.Combine(dir, "unins000.exe") + " /VERYSILENT",
+        })
+        {
+            Assert.True(Detected(dir, other, field));
+            Assert.False(CanPurge(dir, Detected(dir, field)));
+            Assert.True(CanPurge(neighbor, Detected(neighbor, field)));
+        }
+        foreach (var file in new[] { "unins000.exe", "unins000.dat" })
+        {
+            var stub = Path.Combine(dir, file);
+            File.WriteAllText(stub, "fixture");
+            Assert.True(Detected(dir));
+            File.Delete(stub);
+        }
+        Assert.False(Detected(dir));
+    }
+
+    [Fact]
     public void Portable_data_is_preserved_if_the_desktop_file_cannot_be_removed()
     {
         var dir = Directory.CreateDirectory(Path.Combine(_root, "locked")).FullName;
