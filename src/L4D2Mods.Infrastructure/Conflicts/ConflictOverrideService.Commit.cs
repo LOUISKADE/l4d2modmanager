@@ -204,6 +204,7 @@ public sealed partial class ConflictOverrideService
 
         void CheckInputs(bool configApplied)
         {
+            installation.VerifySessionForWrite();
             if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
                 throw new IOException("游戏已启动，已中止补丁写入。");
             if (LibraryStamp.Read(patchPath) != (patchBefore.Exists ? new LibraryStamp(patchBefore.Sha256!, originalPatchIdentity) : null)

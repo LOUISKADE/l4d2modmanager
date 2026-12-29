@@ -88,6 +88,8 @@ public sealed class AddonListApplier
 
     private readonly string _workDir;
     internal Action<string>? BeforeJournalFlush { get; init; }
+    /// <summary>Optional last-moment session check for user actions. Roll back interrupted writes independently.</summary>
+    public Func<bool>? CanCommit { get; init; }
 
     public AddonListApplier(string workDirectory)
     {
@@ -405,6 +407,7 @@ public sealed class AddonListApplier
 
         try
         {
+            installation.VerifySessionForWrite();
             if (LibraryStamp.Read(stagedPath) != new LibraryStamp(edit.NewSha256, stagedIdentity)
                 || File.GetLastWriteTimeUtc(stagedPath).Ticks != stagedWriteTicks)
                 throw new IOException("暂存文件已被移走、替换或修改，未写入配置。");
@@ -671,12 +674,12 @@ public sealed class AddonListApplier
                     return Fail(ApplyStage.Failed, "目标目录无法解析，无法回滚。", log, journal.OperationId, journalPath);
                 }
 
-                RestoreSnapshot(journal, written, cancellationToken);
+                RestoreSnapshot(journal, written, cancellationToken, userUndo ? CanCommit : null);
                 log.Add($"已恢复为 {Short(journal.BeforeSha256)}");
             }
             else if (written is not null)
             {
-                if (cancellationToken.IsCancellationRequested || ConfigStamp.Read(target) != written)
+                if (cancellationToken.IsCancellationRequested || (userUndo && CanCommit?.Invoke() == false) || ConfigStamp.Read(target) != written)
                     return Fail(ApplyStage.Failed, "已取消或配置发生变化，未删除文件。", log, journal.OperationId, journalPath);
                 // 原来不存在 → 删掉我们创建的文件
                 if (File.Exists(target))
@@ -798,7 +801,8 @@ public sealed class AddonListApplier
 
     // Never touch metadata on the live path. Even a verified target can be replaced by
     // another process immediately after promotion. Prepare and verify on the target volume.
-    private static void RestoreSnapshot(ApplyJournal journal, ConfigStamp written, CancellationToken cancellationToken)
+    private static void RestoreSnapshot(ApplyJournal journal, ConfigStamp written, CancellationToken cancellationToken,
+        Func<bool>? canCommit = null)
     {
         var target = journal.TargetPath;
         var temp = Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-revert-{Guid.NewGuid():N}.tmp");
@@ -823,7 +827,7 @@ public sealed class AddonListApplier
                 throw new IOException("快照摘要或临时文件标识不符，已保留目标文件。");
             if (journal.BeforeLastWriteUtcTicks is long expected && prepared.LastWriteUtcTicks != expected)
                 throw new IOException("无法精确恢复原修改时间，已保留目标文件。");
-            if (cancellationToken.IsCancellationRequested || ConfigStamp.Read(target) != written)
+            if (cancellationToken.IsCancellationRequested || canCommit?.Invoke() == false || ConfigStamp.Read(target) != written)
                 throw new IOException("已取消或配置发生变化，已保留磁盘内容。");
             File.Replace(temp, target, null, ignoreMetadataErrors: true);
             created = false;

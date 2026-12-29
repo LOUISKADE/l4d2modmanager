@@ -23,6 +23,24 @@ public enum GameRunState
 /// </summary>
 public sealed class GameInstallation
 {
+    // A scan owns its session check. Sharing the same physical folder does not
+    // transfer permission to commit an operation started by another account.
+    private Func<bool>? _sessionCheck;
+
+    public GameInstallation WithSessionCheck(Func<bool> check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        var copy = (GameInstallation)MemberwiseClone();
+        copy._sessionCheck = check;
+        return copy;
+    }
+
+    public void VerifySessionForWrite()
+    {
+        if (_sessionCheck?.Invoke() == false)
+            throw new IOException("Steam 账号已变化，请刷新并核对当前账号。");
+    }
+
     /// <summary>Steam 库根，例如 <c>C:\Program Files (x86)\Steam</c>。</summary>
     public required string SteamLibraryRoot { get; init; }
 

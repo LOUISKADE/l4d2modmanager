@@ -331,6 +331,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         checkpoint?.Invoke(LibraryStep.Prepared);
         try
         {
+            _game.VerifySessionForWrite();
             foreach (var change in _changes.Where(c => c.Key != Manifest))
             {
                 token.ThrowIfCancellationRequested();
@@ -338,12 +339,14 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             }
             Record(LibraryStep.FilesPlaced);
             token.ThrowIfCancellationRequested();
+            _game.VerifySessionForWrite();
             var result = new AddonListApplier(_work).ApplyWithLockHeld(_game, edit, _requireStopped, token, ChildId, this);
             if (!result.Success) throw new IOException(result.Error ?? "配置提交失败。");
             Record(LibraryStep.ConfigApplied);
             token.ThrowIfCancellationRequested();
             beforeManifest?.Invoke();
             EnsureStopped();
+            _game.VerifySessionForWrite();
             foreach (var change in _changes.Where(c => c.Key == Manifest)) Place(change);
             Record(LibraryStep.ManifestApplied);
             token.ThrowIfCancellationRequested();

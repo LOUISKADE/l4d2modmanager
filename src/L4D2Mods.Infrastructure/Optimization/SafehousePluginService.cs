@@ -490,7 +490,7 @@ public sealed class SafehousePluginService
         var listen = Path.Combine(cfgDir, "listenserver.cfg");
 
         return ApplyTwoCfgFilesAtomically(
-            cfgDir,
+            installation, cfgDir,
             (autoexec, raw => ComputeUpsertedCfgBytes(raw, new[] { "cl_downloadfilter none", "sv_consistency 0" })),
             (listen, raw => ComputeUpsertedCfgBytes(raw, new[] { "sv_consistency 0" })),
             "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0）。");
@@ -515,7 +515,7 @@ public sealed class SafehousePluginService
         var listen = Path.Combine(cfgDir, "listenserver.cfg");
 
         return ApplyTwoCfgFilesAtomically(
-            cfgDir,
+            installation, cfgDir,
             (autoexec, ComputeRemovedCfgBytes),
             (listen, ComputeRemovedCfgBytes),
             "已一键拔除联机秒进防卡顿配置块，你的原有 cfg 编码、换行与内容完整保留。");
@@ -524,6 +524,7 @@ public sealed class SafehousePluginService
     private sealed record CfgFileSnapshot(string Path, bool Existed, byte[]? OriginalBytes, string? OriginalSha256);
 
     private static PluginOperationResult ApplyTwoCfgFilesAtomically(
+        GameInstallation installation,
         string cfgDir,
         (string Path, Func<byte[]?, byte[]?> Transform) file1,
         (string Path, Func<byte[]?, byte[]?> Transform) file2,
@@ -569,6 +570,7 @@ public sealed class SafehousePluginService
             // 提交文件 1
             if (staged1 is not null)
             {
+                installation.VerifySessionForWrite();
                 CommitStagedFile(staged1, snap1);
                 staged1 = null;
                 committed1 = true;
@@ -578,6 +580,7 @@ public sealed class SafehousePluginService
             // 提交文件 2
             if (staged2 is not null)
             {
+                installation.VerifySessionForWrite();
                 CommitStagedFile(staged2, snap2);
                 staged2 = null;
             }
