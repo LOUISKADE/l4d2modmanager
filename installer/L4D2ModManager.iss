@@ -1,5 +1,5 @@
 ﻿; Left 4 Dead 2 安全屋 MOD 管理器 - Inno Setup 6 安装包脚本
-; 版本号单一来源：直接从 publish-clean\L4D2Mods.Desktop.exe 读取（由 Directory.Build.props 统一控制）
+; 安装包沿用主程序版本。原生启动器单独核对版本与接口。
 #define MyAppName "L4D2 MOD 管理器"
 #define MyAppDisplayName "LEFT 4 DEAD 2 · 安全屋 MOD 管理器"
 #define MyAppPublisher "B站：Louizs（永久免费开源）"
@@ -17,6 +17,12 @@
   #error Unexpected Safehouse launcher description
 #endif
 #define LauncherHash GetSHA256OfFile(LauncherFile)
+#ifndef CompatSourceDir
+  #define VerifyLauncherArgs "-NoProfile -NonInteractive -File ..\tools\Get-LauncherVersion.ps1 -LauncherExe """ + LauncherFile + """"
+  #if Exec("pwsh.exe", VerifyLauncherArgs, SourcePath, 1, 0) != 0
+    #error Launcher image failed the build identity check
+  #endif
+#endif
 
 #define HostLabel GetStringFileInfo(ExeFile, "FileDescription")
 #ifdef CompatSourceDir

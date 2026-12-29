@@ -12,6 +12,7 @@ BEGIN
   BLOCK "040904b0"
   BEGIN
    VALUE "CompanyName", "L4D2ModManager"
+   VALUE "Comments", "Safehouse.Launcher.Protocol/1"
    VALUE "FileDescription", "Safehouse Launcher"
    VALUE "ProductName", "L4D2ModManager"
    VALUE "FileVersion", BUILD_TEXT

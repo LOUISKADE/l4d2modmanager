@@ -5,13 +5,19 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$Compatibility,
     [string]$OfflineSource,
-    [string]$Zig = $env:SAFEHOUSE_ZIG
+    [string]$Zig = $env:SAFEHOUSE_ZIG,
+    [ValidateNotNullOrEmpty()][string]$LauncherExe
 )
 $ErrorActionPreference = 'Stop'
 $target = if ($Compatibility) { 'win-x64-compat' } else { 'win-x64' }
 $root = [IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)
 $destination = Join-Path $root $target
 if (Test-Path -LiteralPath $destination) { throw "Choose a new output folder. Already exists: $destination" }
+if ($LauncherExe) {
+    # Both desktop targets may reuse a single trusted local build. Check before restoring or publishing.
+    $LauncherExe = [IO.Path]::GetFullPath($LauncherExe, $PWD.Path)
+    $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $LauncherExe
+}
 $work = Join-Path $root "build-$target-$([guid]::NewGuid().ToString('N'))"
 $project = "src/L4D2Mods.Desktop/L4D2Mods.Desktop.csproj"
 $options = @('--artifacts-path', $work, '--disable-build-servers',
@@ -43,8 +49,20 @@ try {
         } finally { $process.Dispose() }
     }
     & "$PSScriptRoot/../src/L4D2Mods.Uninstaller/build-uninstaller.ps1" -OutputExe "$destination/Uninstall.exe"
-    & "$PSScriptRoot/Build-Launcher.ps1" -OutputDirectory $destination -Zig $Zig
     $launcher = Join-Path $destination 'SafehouseLauncher.exe'
+    if ($LauncherExe) {
+        # The desktop build can take minutes. Recheck under a short read lock and copy that exact stream.
+        $source = [IO.File]::OpenRead($LauncherExe)
+        try {
+            $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $LauncherExe
+            $output = [IO.File]::Open($launcher, 'CreateNew', 'Write', 'None')
+            try { $source.CopyTo($output) } finally { $output.Dispose() }
+        } finally { $source.Dispose() }
+        $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcher
+        Get-FileHash -LiteralPath $launcher -Algorithm SHA256
+    } else {
+        & "$PSScriptRoot/Build-Launcher.ps1" -OutputDirectory $destination -Zig $Zig
+    }
     $process = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $destination -WindowStyle Hidden -PassThru
     try {
         if (!$process.WaitForExit(75000)) { throw 'Launcher self-check timed out.' }

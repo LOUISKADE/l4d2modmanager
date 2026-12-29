@@ -37,6 +37,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private readonly IShellService _shell;
     private readonly Func<bool> _canNotify;
     private readonly Func<string, string, Task> _handoff;
+    private (AppUpdateInstaller.LauncherPresence State, string? Version)? _launcher;
     private UpdatePreferences _prefs;
     private ReleaseInfo? _release;
     private DownloadProgress? _progress;
@@ -121,8 +122,9 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public string CheckTime => AppUpdateInstaller.Distribution + "   ·   " + (_prefs.Attempt is { } time
         ? Loc.Pick($"上次检查尝试　{time.ToLocalTime():yyyy-MM-dd HH:mm}", $"Last attempt   {time.ToLocalTime():yyyy-MM-dd HH:mm}")
         : Loc.Pick("尚未检查", "Not checked yet"));
-    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(AppContext.BaseDirectory, AppVersionInfo.DisplayTag);
-    public bool HasLauncherStatus => LauncherStatus.Length != 0;
+    // Cache the local metadata, not the translated text. A missing launcher also has repair guidance.
+    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(
+        _launcher ??= AppUpdateInstaller.InspectLauncher(AppContext.BaseDirectory));
     private string Link => _release?.Page.AbsoluteUri ?? Latest;
     public string Notice => Loc.Pick($"发现新版本 {Version}", $"Update available  {Version}");
     public string CheckLabel => _phase is Phase.Offline or Phase.Limited or Phase.CheckFailed
@@ -138,7 +140,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public string Status => _phase switch
     {
         Phase.Checking => Loc.Pick("正在检查正式版…", "Checking stable releases…"),
-        Phase.Current => Loc.Pick("当前没有更新的正式版。", "No newer stable release is available."),
+        Phase.Current => Loc.Pick("未发现更新的主程序正式版。", "No newer stable release of the main application was found."),
         Phase.Available when _release?.PackageUrl is null && UpdateTarget.Current.IsCompatibility =>
             Loc.Pick("此版本暂无匹配的兼容更新包。请保留当前版本，或到官方发布页查看兼容版。",
                 "No matching compatibility update. Keep this version or check the official release page."),
@@ -245,6 +247,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private async Task CheckCoreAsync(bool background)
     {
         if (!CanCheck) return;
+        if (!background) _launcher = null;
         var now = _operations.Clock();
         DateTimeOffset? previousAttempt = null;
         var attemptId = Guid.NewGuid();

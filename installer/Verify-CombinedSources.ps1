@@ -18,7 +18,7 @@ function Read-PackageIdentity([string]$Path, [string]$Description) {
         $pe = [System.Reflection.PortableExecutable.PEReader]::new($inputFile)
         try {
             # The x64 .NET Framework uninstaller uses a CLR MethodDef token and
-            # has no native entry RVA. Both the desktop host and launcher are native.
+            # has no native entry RVA. The desktop host is native.
             $isUninstaller = $Description -ceq 'L4D2 安全屋 MOD 管理器 卸载程序'
             $entryValid = if ($isUninstaller) {
                 $pe.HasMetadata -and
@@ -40,6 +40,7 @@ function Read-PackageIdentity([string]$Path, [string]$Description) {
 }
 
 $version = $null
+$launcherHash = $null
 foreach ($pair in @(
     @{ Path = $StandardExe; Target = 'win-x64'; Label = 'L4D2Mods.Desktop' },
     @{ Path = $CompatibilityExe; Target = 'win-x64-compat'; Label = 'L4D2Mods.Desktop (Compatibility)' }
@@ -63,8 +64,12 @@ foreach ($pair in @(
     if ($remove.ProductVersion -cne $version.ProductVersion.Split('+')[0] -or $remove.FileVersion -cne $version.FileVersion) {
         throw "Uninstaller version mismatch: $folder"
     }
-    $launcher = Read-PackageIdentity "$folder\SafehouseLauncher.exe" 'Safehouse Launcher'
-    if ($launcher.ProductVersion -cne $version.ProductVersion.Split('+')[0] -or $launcher.FileVersion -cne $version.FileVersion) {
-        throw "Launcher version mismatch: $folder"
-    }
+    $launcher = Join-Path $folder 'SafehouseLauncher.exe'
+    $image = [IO.File]::OpenRead($launcher)
+    try {
+        $null = & "$PSScriptRoot\..\tools\Get-LauncherVersion.ps1" -LauncherExe $launcher
+        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
+    } finally { $image.Dispose() }
+    if ($launcherHash -and $digest -cne $launcherHash) { throw 'Both targets must use the same launcher bytes.' }
+    $launcherHash = $digest
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -222,15 +223,60 @@ public sealed class SafeLaunchTests
         var dir = Directory.CreateTempSubdirectory("safehouse-launcher-inspect-");
         try
         {
-            var (missingState, missingVer) = AppUpdateInstaller.InspectLauncher(dir.FullName, "3.6.0-rc.1");
-            Assert.Equal(AppUpdateInstaller.LauncherPresence.Missing, missingState);
-            Assert.Null(missingVer);
-            Assert.Contains("SafehouseLauncher.exe", AppUpdateInstaller.DescribeLauncherStatus(dir.FullName, "3.6.0-rc.1"));
+            var missing = AppUpdateInstaller.InspectLauncher(dir.FullName);
+            Assert.Equal(AppUpdateInstaller.LauncherPresence.Missing, missing.State);
+            Assert.Null(missing.Version);
+            Assert.Contains(SignedUpdate.LauncherFile, AppUpdateInstaller.DescribeLauncherStatus(missing));
 
-            File.WriteAllText(Path.Combine(dir.FullName, AppUpdateInstaller.LauncherFileName), "not a launcher");
-            var (badState, _) = AppUpdateInstaller.InspectLauncher(dir.FullName, "3.6.0-rc.1");
-            Assert.Equal(AppUpdateInstaller.LauncherPresence.Unrecognized, badState);
+            File.WriteAllText(Path.Combine(dir.FullName, SignedUpdate.LauncherFile), "not a launcher");
+            var bad = AppUpdateInstaller.InspectLauncher(dir.FullName);
+            Assert.Equal(AppUpdateInstaller.LauncherPresence.Unrecognized, bad.State);
+            Assert.Null(bad.Version);
             Assert.Single(dir.GetFiles());
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("1.0.0", "1.0.0.0", SignedUpdate.LauncherProtocol, true)]
+    [InlineData("1.1.0-rc.1", "1.1.0.0", SignedUpdate.LauncherProtocol, true)]
+    [InlineData("1.0.0", "1.0.0.0", "Safehouse.Launcher.Protocol/2", false)]
+    [InlineData("1.0.0", "1.0.1.0", SignedUpdate.LauncherProtocol, false)]
+    [InlineData("3.6.0", "3.6.0.0", "", false)]
+    [InlineData("3.6.0-rc.1", "3.6.0.0", "", false)]
+    public void Launcher_status_uses_independent_local_version_metadata(
+        string productVersion, string fileVersion, string protocol, bool recognized)
+    {
+        // Read real Win32 version resources without launching or signing the metadata fixture.
+        var dir = Directory.CreateTempSubdirectory("safehouse-launcher-version-");
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "fixture.cs"), $$"""
+                using System.Reflection;
+                [assembly: AssemblyProduct("L4D2ModManager")]
+                [assembly: AssemblyTitle("Safehouse Launcher")]
+                [assembly: AssemblyDescription("{{protocol}}")]
+                [assembly: AssemblyFileVersion("{{fileVersion}}")]
+                [assembly: AssemblyInformationalVersion("{{productVersion}}")]
+                class Fixture { static void Main() {} }
+                """);
+            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            using var compiler = Process.Start(new ProcessStartInfo(Path.Combine(windows, @"Microsoft.NET\Framework64\v4.0.30319\csc.exe"))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir.FullName,
+                ArgumentList = { "/nologo", "/target:winexe", "/platform:x64", "/out:" + SignedUpdate.LauncherFile, "fixture.cs" },
+            })!;
+            Assert.True(compiler.WaitForExit(15000));
+            Assert.Equal(0, compiler.ExitCode);
+            var local = AppUpdateInstaller.InspectLauncher(dir.FullName);
+            Assert.Equal(recognized ? AppUpdateInstaller.LauncherPresence.Present :
+                AppUpdateInstaller.LauncherPresence.Unrecognized, local.State);
+            Assert.Equal(recognized ? productVersion : null, local.Version);
+            var text = AppUpdateInstaller.DescribeLauncherStatus(local);
+            Assert.Contains(recognized ? "v" + productVersion : SignedUpdate.LauncherFile, text);
+            Assert.Contains(Loc.Pick("只更新主程序", "only the main application"), text);
+            Assert.DoesNotContain(Loc.Pick("旧版", "Older launcher"), text);
+            Assert.DoesNotContain(Loc.Pick("最新", "up to date"), text);
         }
         finally { dir.Delete(recursive: true); }
     }

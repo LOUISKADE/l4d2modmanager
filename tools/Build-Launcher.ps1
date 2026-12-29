@@ -15,10 +15,8 @@ if (!$Zig) { $Zig = (Get-Command zig.exe -CommandType Application).Source }
 $Zig = (Resolve-Path -LiteralPath $Zig).ProviderPath
 $toolVersion = & $Zig version
 if ($LASTEXITCODE -ne 0 -or $toolVersion -ne '0.14.1') { throw 'Use Zig 0.14.1 (SAFEHOUSE_ZIG or -Zig).' }
-$metadata = [xml](Get-Content -LiteralPath "$root\Directory.Build.props" -Raw)
-$v = [string]$metadata.Project.PropertyGroup[0].Version
-$fileVersion = [string]$metadata.Project.PropertyGroup[0].FileVersion
-if ($fileVersion -notmatch '^\d+\.\d+\.\d+\.\d+$' -or $v -notmatch '^[A-Za-z0-9.+-]+$') { throw 'Invalid version' }
+$v = & "$PSScriptRoot\Get-LauncherVersion.ps1"
+$fileVersion = $v.Split('-')[0] + '.0'
 $build = Join-Path ([IO.Path]::GetTempPath()) ('sh-launcher-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $build | Out-Null
 Push-Location -LiteralPath $build
@@ -33,17 +31,10 @@ try {
     if ($LASTEXITCODE) { throw "Native resources failed: $LASTEXITCODE" }
     & $Zig cc -target x86_64-windows-gnu -Os -municode -Wall -Wextra -Werror '-Wl,--subsystem,windows' -o SafehouseLauncher.exe launcher.c launcher.res -luser32 -lversion -lshell32 -lole32 -lcomctl32 -ladvapi32
     if ($LASTEXITCODE) { throw "Native build failed: $LASTEXITCODE" }
-    $exe = Get-Item -LiteralPath (Join-Path $build 'SafehouseLauncher.exe')
-    if ($exe.VersionInfo.ProductName -cne 'L4D2ModManager' -or $exe.VersionInfo.FileDescription -cne 'Safehouse Launcher' -or $exe.VersionInfo.ProductVersion -cne $v) { throw 'Unexpected launcher metadata' }
-    $file = $exe.OpenRead()
-    try {
-        $pe = [System.Reflection.PortableExecutable.PEReader]::new($file)
-        try {
-            if ($pe.PEHeaders.CoffHeader.Machine -ne 'Amd64' -or $pe.PEHeaders.PEHeader.Subsystem -ne 'WindowsGui' -or $pe.HasMetadata) { throw 'Expected native x64 GUI executable' }
-        } finally { $pe.Dispose() }
-    } finally { $file.Dispose() }
+    $exe = Join-Path $build 'SafehouseLauncher.exe'
+    $null = & "$PSScriptRoot\Get-LauncherVersion.ps1" -LauncherExe $exe
     [void][IO.Directory]::CreateDirectory($destination)
-    [IO.File]::Copy($exe.FullName,$path,$false)
+    [IO.File]::Copy($exe,$path,$false)
     Get-FileHash -LiteralPath $path -Algorithm SHA256
 } finally {
     Pop-Location

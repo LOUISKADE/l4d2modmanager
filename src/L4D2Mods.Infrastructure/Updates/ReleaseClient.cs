@@ -58,11 +58,11 @@ public sealed partial class ReleaseClient
     }
 
     // Require canonical, three-component versions. Only an installed RC may have a suffix.
-    private static Version? Stable(string text) =>
+    internal static Version? Stable(string text) =>
         Version.TryParse(text, out var value) && value.Build >= 0 && value.Revision == -1
         && value.ToString(3) == text ? value : null;
 
-    private static Version? Installed(string current, out bool rc)
+    internal static Version? Installed(string current, out bool rc)
     {
         rc = false;
         if (string.IsNullOrEmpty(current)) return null;
