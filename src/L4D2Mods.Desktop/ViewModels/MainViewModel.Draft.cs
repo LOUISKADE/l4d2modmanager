@@ -629,7 +629,11 @@ public sealed partial class MainViewModel
                         "Disk operation completed, but the refreshed list could not be verified. Rescan and check it. No automatic launch.", "warning");
                     return false;
                 }
-                if (written && saved.Succeeded && remaining.Count == 0 && !RememberAppliedSwitches()) return false;
+                // Another writer may have completed every requested switch before apply.
+                // The verified result is still the player's choice, but creates no undo entry.
+                if (saved.Succeeded && remaining.Count == 0 &&
+                    (written || merge.Decisions.All(d => d.Outcome == MergeOutcome.AlreadyMatches)) &&
+                    !RememberAppliedSwitches()) return false;
                 if (written && saved.Succeeded && remaining.Count == 0 &&
                     _draftUndoSwitches is { } undo && undo.Journal == result.JournalPath &&
                     undo.Original.Count == merge.ChangeCount)

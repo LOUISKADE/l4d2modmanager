@@ -111,6 +111,58 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void AccountDraft_all_targets_already_match_updates_switches_unless_a_target_was_removed(bool removeSecond)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var account = WorkshopTestAccount(101);
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(readSessionAccount: _ => account);
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                var library = PersonalLibrary(env, account);
+                var original = library.Read();
+                Assert.True(original.Switches["workshop:8100001"]);
+                Assert.True(original.Switches["workshop:8100002"]);
+                foreach (var mod in vm.FilteredMods.ToArray()) mod.DraftEnabled = false;
+                Assert.Equal(2, vm.PendingChangeCount);
+
+                // Another writer satisfies the draft or removes one of its target rows.
+                var path = env.Installation.AddonListPath;
+                var second = removeSecond ? "" : "\t\"workshop\\8100002.vpk\"\t\t\"0\"\r\n";
+                File.WriteAllText(path, "\"AddonList\"\r\n{\r\n\t\"workshop\\8100001.vpk\"\t\t\"0\"\r\n" + second + "}\r\n");
+                var external = File.ReadAllBytes(path);
+                var stamp = File.GetLastWriteTimeUtc(path);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.Equal(external, File.ReadAllBytes(path));
+                Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+                Assert.False(vm.CanUndoLastApply);
+                Assert.Empty(env.Shell.Opened);
+                var pending = PersonalDraft(env, account).LoadForInstallation(env.RootDir).Snapshot!.DraftOverrides;
+                var remembered = library.Read();
+                if (removeSecond)
+                {
+                    Assert.Equal(original.SavedAt, remembered.SavedAt);
+                    Assert.False(pending["workshop:8100002"]);
+                    Assert.True(vm.HasPendingChanges);
+                    return;
+                }
+                Assert.Empty(pending);
+                Assert.False(vm.HasPendingChanges);
+                Assert.False(remembered.Switches["workshop:8100001"]);
+                Assert.False(remembered.Switches["workshop:8100002"]);
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                Assert.False(vm.HasPendingChanges);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void AccountDraft_external_change_to_a_matching_personal_choice_blocks_apply_and_keeps_both_edits(bool remove)
     {
         RunOnStaAndWait(async () =>
