@@ -99,6 +99,44 @@ public sealed class Rc7UpdateSwapTests : IDisposable
     }
 
     [Fact]
+    public void AG001_process_lookup_failure_cannot_authorize_a_swap()
+    {
+        Assert.True(AppUpdateInstaller.OtherInstance<MemoryStream>(_swap.Target,
+            () => throw new System.ComponentModel.Win32Exception(5), _ => false, _ => false, _ => null));
+    }
+
+    [Theory]
+    [InlineData("denied", true)]
+    [InlineData("missing", true)]
+    [InlineData("relative", true)]
+    [InlineData("unknown", true)]
+    [InlineData("exited", false)]
+    [InlineData("matching", true)]
+    [InlineData("other", false)]
+    public void AG001_process_probe_blocks_unknown_instances_and_releases_the_entire_group(string mode, bool blocked)
+    {
+        var handles = new[] { new MemoryStream(), new MemoryStream(), new MemoryStream() };
+        string? Probe(MemoryStream process)
+        {
+            Assert.NotSame(handles[0], process);
+            if (process == handles[2]) return _swap.Helper;
+            return mode switch
+            {
+                "denied" => throw new System.ComponentModel.Win32Exception(5),
+                "missing" => null,
+                "relative" => Path.GetFileName(_swap.Target),
+                "unknown" or "exited" => throw new InvalidOperationException(),
+                "matching" => _swap.Target.ToUpperInvariant(),
+                _ => Path.Combine(_root.FullName, "other", Path.GetFileName(_swap.Target)),
+            };
+        }
+        var result = AppUpdateInstaller.OtherInstance(_swap.Target, () => handles,
+            p => p == handles[0], p => p == handles[1] && mode == "exited", Probe);
+        Assert.Equal(blocked, result);
+        Assert.All(handles, p => Assert.False(p.CanRead));
+    }
+
+    [Fact]
     public void Changes_during_the_process_check_are_not_replaced()
     {
         Assert.Throws<IOException>(() => _swap.Apply(_before, _after, () =>
@@ -108,6 +146,35 @@ public sealed class Rc7UpdateSwapTests : IDisposable
         }, () => true));
         Assert.Equal("a later revision", File.ReadAllText(_swap.Target));
         Assert.False(File.Exists(_swap.Backup));
+    }
+
+    [Fact]
+    public void AG001_confirmed_exit_after_timeout_still_allows_rollback()
+    {
+        var closed = false;
+        Assert.False(_swap.Apply(_before, _after, () => true, () => AppUpdateInstaller.WaitForConfirmation(
+            _ => closed, () => false, () => closed = true, TimeSpan.Zero)));
+        Assert.True(closed);
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Target));
+        Assert.False(File.Exists(_swap.Backup));
+    }
+
+    [Theory]
+    [InlineData("wait")]
+    [InlineData("close")]
+    [InlineData("recheck")]
+    public void AG001_uncertain_child_state_preserves_the_recovery_copy(string step)
+    {
+        bool Wait(int ms) => step == "wait" || (step == "recheck" && ms == 15_000)
+            ? throw new System.ComponentModel.Win32Exception(5) : false;
+        void Close()
+        {
+            if (step == "close") throw new System.ComponentModel.Win32Exception(5);
+        }
+        Assert.Throws<UpdateStillRunningException>(() => _swap.Apply(_before, _after, () => true,
+            () => AppUpdateInstaller.WaitForConfirmation(Wait, () => false, Close, TimeSpan.Zero)));
+        Assert.Equal(_before, UpdateSwap.Digest(_swap.Backup));
+        Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
     }
 
     [Fact]

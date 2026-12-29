@@ -219,12 +219,11 @@ namespace L4D2Mods.Uninstaller
                         UseShellExecute = false,
                         WorkingDirectory = Path.GetTempPath()
                     };
-                    Process p = Process.Start(psi);
                     int code = 0;
-                    if (silent && p != null)
+                    using (Process p = Process.Start(psi))
                     {
-                        p.WaitForExit(60000);
-                        code = p.HasExited ? p.ExitCode : 6;
+                        if (p == null) return 6;
+                        if (silent) code = p.WaitForExit(60000) ? p.ExitCode : 6;
                     }
                     if (code == 0 && IsDirectChildOf(selfPath, installDir))
                     {
@@ -429,7 +428,7 @@ namespace L4D2Mods.Uninstaller
             File.Copy(selfPath, helperExe, false);
             string specContent = string.Join("\n", new[]
             {
-                "PID=" + Process.GetCurrentProcess().Id,
+                "PID=" + CurrentProcessId(),
                 "SELF=" + Path.GetFullPath(selfPath),
                 "DIR=" + Path.GetFullPath(installDir),
                 "RMDIR=" + (tryRemoveEmptyDir ? "1" : "0")
@@ -447,7 +446,13 @@ namespace L4D2Mods.Uninstaller
                 UseShellExecute = false,
                 WorkingDirectory = tempDir
             };
-            Process.Start(psi);
+            using (Process helper = Process.Start(psi))
+                if (helper == null) throw new IOException("无法启动卸载清理程序。");
+        }
+
+        private static int CurrentProcessId()
+        {
+            using (Process self = Process.GetCurrentProcess()) return self.Id;
         }
 
         private static bool IsCleanupPair(string helper, string spec)
@@ -587,8 +592,8 @@ namespace L4D2Mods.Uninstaller
                     WorkingDirectory = tempDir
                 };
                 psi.EnvironmentVariables["L4D2MODS_CLEANUP_EXE"] = fullHelper;
-                psi.EnvironmentVariables["L4D2MODS_CLEANUP_PID"] = Process.GetCurrentProcess().Id.ToString();
-                Process.Start(psi);
+                psi.EnvironmentVariables["L4D2MODS_CLEANUP_PID"] = CurrentProcessId().ToString();
+                using (Process cleanup = Process.Start(psi)) { }
             }
             catch
             {
@@ -686,49 +691,58 @@ namespace L4D2Mods.Uninstaller
 
         private static bool EnsureSameDirProcessStopped(string mainExePath, bool allowClose, bool silent)
         {
-            if (!File.Exists(mainExePath)) return true;
-            string expected = Path.GetFullPath(mainExePath);
-            var matched = new List<Process>();
+            string error = CheckInstances(Path.GetFullPath(mainExePath), allowClose,
+                () => Process.GetProcessesByName("L4D2Mods.Desktop"), p => p.HasExited,
+                p => { using (var module = p.MainModule) return module == null ? null : module.FileName; },
+                p => { p.CloseMainWindow(); return p.WaitForExit(10000); });
+            if (error == null) return true;
+            ReportError(silent, error);
+            return false;
+        }
 
-            foreach (Process p in Process.GetProcessesByName("L4D2Mods.Desktop"))
+        private static string CheckInstances<T>(string expected, bool allowClose, Func<T[]> enumerate,
+            Func<T, bool> exited, Func<T, string> imagePath, Func<T, bool> closeAndWait) where T : IDisposable
+        {
+            const string unknown = "无法确认同名管理器进程的状态或路径。请关闭其他管理器，再重试卸载。";
+            T[] instances = null;
+            try
             {
-                try
+                // Verify the whole group before sending a close request to any window.
+                instances = enumerate();
+                var matched = new List<T>();
+                foreach (T p in instances)
                 {
-                    if (p.MainModule != null && string.Equals(Path.GetFullPath(p.MainModule.FileName), expected, StringComparison.OrdinalIgnoreCase))
+                    if (exited(p)) continue;
+                    string image;
+                    try { image = imagePath(p); }
+                    catch (InvalidOperationException)
                     {
-                        matched.Add(p);
+                        if (exited(p)) continue;
+                        return unknown;
                     }
+                    if (string.IsNullOrWhiteSpace(image) || !Path.IsPathRooted(image) || Path.GetPathRoot(image).Length < 3)
+                        return unknown;
+                    if (!string.Equals(Path.GetFullPath(image), expected, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!allowClose)
+                        return "检测到本目录下的 L4D2Mods.Desktop.exe 正在运行，请先关闭后再卸载（或传入 --close-running）。";
+                    matched.Add(p);
                 }
-                catch
+                foreach (T p in matched)
                 {
+                    if (exited(p)) continue;
+                    if (!string.Equals(imagePath(p), expected, StringComparison.OrdinalIgnoreCase)) return unknown;
+                    if (!closeAndWait(p)) return "管理器仍在运行，可能正在保存配置。请正常退出程序后再卸载。";
                 }
+                return null;
             }
-
-            if (matched.Count == 0) return true;
-            if (!allowClose)
+            catch (Exception ex)
             {
-                ReportError(silent, "检测到本目录下的 L4D2Mods.Desktop.exe 正在运行，请先关闭后再卸载（或传入 --close-running）。");
-                return false;
+                return unknown + " " + ex.Message;
             }
-
-            foreach (Process p in matched)
+            finally
             {
-                try
-                {
-                    p.CloseMainWindow();
-                    if (!p.WaitForExit(10000))
-                    {
-                        ReportError(silent, "管理器仍在运行，可能正在保存配置。请正常退出程序后再卸载。");
-                        return false;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ReportError(silent, "无法关闭正在运行的主程序：" + ex.Message);
-                    return false;
-                }
+                if (instances != null) foreach (T p in instances) p.Dispose();
             }
-            return true;
         }
 
         private static void TryRemoveEmptyDirectory(string dir)

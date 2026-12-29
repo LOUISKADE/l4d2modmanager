@@ -37,22 +37,45 @@ public static class AppUpdateInstaller
 
     private static bool GameRunning() => GameProcessDetector.IsProcessAlive("left4dead2");
 
-    private static bool OtherInstance(string target, int except)
+    private static bool OtherInstance(string target, int except) =>
+        OtherInstance(target, () => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target)),
+            p => p.Id == except, p => p.HasExited, ImagePath);
+
+    private static string? ImagePath(Process process)
     {
-        var instances = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target));
+        using var module = process.MainModule;
+        return module?.FileName;
+    }
+
+    private static bool ProcessCheckFailed(Exception ex) =>
+        ex is System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException
+            or System.Security.SecurityException or IOException or ArgumentException or NotSupportedException;
+
+    internal static bool OtherInstance<T>(string target, Func<T[]> enumerate,
+        Func<T, bool> isSelf, Func<T, bool> exited, Func<T, string?> imagePath) where T : IDisposable
+    {
+        T[] instances = [];
         try
         {
+            instances = enumerate();
             foreach (var process in instances)
             {
-                if (process.Id == except) continue;
+                if (isSelf(process) || exited(process)) continue;
                 try
                 {
-                    if (string.Equals(process.MainModule?.FileName, target, StringComparison.OrdinalIgnoreCase))
+                    var image = imagePath(process);
+                    if (string.IsNullOrWhiteSpace(image) || !Path.IsPathFullyQualified(image) ||
+                        string.Equals(Path.GetFullPath(image), target, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
-                catch (InvalidOperationException) { /* Already exited. */ }
+                catch (InvalidOperationException) when (exited(process)) { /* Exited during lookup. */ }
             }
             return false;
+        }
+        catch (Exception ex) when (ProcessCheckFailed(ex))
+        {
+            // An inaccessible peer may be running the exact binary that would be replaced.
+            return true;
         }
         finally { foreach (var instance in instances) instance.Dispose(); }
     }
@@ -68,7 +91,8 @@ public static class AppUpdateInstaller
             throw new InvalidOperationException(Loc.Pick("请使用已发布的单文件程序，或从官方发布页手动更新。",
                 "Use a published single-file build or update manually from the official release page."));
         if (OtherInstance(path, System.Environment.ProcessId))
-            throw new InvalidOperationException(Loc.Pick("请先关闭此目录下的其他管理器窗口。", "Close other instances of this installation first."));
+            throw new InvalidOperationException(Loc.Pick("其他管理器正在运行或无法核实。请先关闭其他管理器，再重试更新。",
+                "Another instance is running or could not be verified. Close other instances and retry."));
         UpdateSwap? swap = null;
         string? oldHash = null;
         try
@@ -132,7 +156,7 @@ public static class AppUpdateInstaller
             using var allow = EventWaitHandle.OpenExisting(EventName(id, "allow"));
             using var parent = Process.GetProcessById(pid);
             if (parent.StartTime.ToUniversalTime().Ticks != started) return 3;
-            var parentPath = parent.MainModule?.FileName ?? throw new IOException();
+            var parentPath = ImagePath(parent) ?? throw new IOException();
             swap = new UpdateSwap(Path.GetDirectoryName(parentPath)!, id);
             if (!string.Equals(swap.Helper, System.Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(swap.Target, parentPath, StringComparison.OrdinalIgnoreCase)) return 4;
@@ -193,17 +217,30 @@ public static class AppUpdateInstaller
         using var health = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "health"));
         using var child = Launch(swap.Target, BootCommand, id.ToString("N"), original,
             System.Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        return WaitForConfirmation(child.WaitForExit, () => health.WaitOne(0), () => child.CloseMainWindow(), TimeSpan.FromMinutes(5));
+    }
+
+    internal static bool WaitForConfirmation(Func<int, bool> waitForExit, Func<bool> healthy, Action requestClose, TimeSpan timeout)
+    {
         var wait = Stopwatch.StartNew();
-        while (!child.WaitForExit(200))
+        try
         {
-            if (health.WaitOne(0)) return true;
-            if (wait.Elapsed < TimeSpan.FromMinutes(5)) continue;
-            // Never force an unresponsive process to exit during an active write.
-            try { child.CloseMainWindow(); } catch (InvalidOperationException) { }
-            if (!child.WaitForExit(15_000)) throw new UpdateStillRunningException();
-            break;
+            while (!waitForExit(200))
+            {
+                if (healthy()) return true;
+                if (wait.Elapsed < timeout) continue;
+                // Never force an unresponsive process to exit during an active write.
+                try { requestClose(); } catch (InvalidOperationException) { /* Check for exit below. */ }
+                if (!waitForExit(15_000)) throw new UpdateStillRunningException();
+                break;
+            }
+            return false;
         }
-        return false;
+        catch (Exception ex) when (ex is not UpdateStillRunningException && ProcessCheckFailed(ex))
+        {
+            // Launch succeeded. An inaccessible child can still own the installed file.
+            throw new UpdateStillRunningException();
+        }
     }
 
     internal static void ObserveStart(string[] args, App app)
@@ -221,31 +258,29 @@ public static class AppUpdateInstaller
                 System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
             if (!recovery && window.InitialLoadSucceeded is null) return;
             timer.Stop();
+            Process? helper = null;
             try
             {
                 var swap = new UpdateSwap(AppContext.BaseDirectory, id);
                 using var signal = EventWaitHandle.OpenExisting(EventName(id, recovery ? "restored" : "health"));
-                var helper = Process.GetProcessById(helperId);
-                if (!string.Equals(helper.MainModule?.FileName, swap.Helper, StringComparison.OrdinalIgnoreCase))
-                {
-                    helper.Dispose();
-                    return;
-                }
+                helper = Process.GetProcessById(helperId);
+                if (!string.Equals(ImagePath(helper), swap.Helper, StringComparison.OrdinalIgnoreCase)) return;
                 // Take the process handle before releasing the helper, including on rollback.
                 _ = helper.Handle;
                 if (!recovery && (window.InitialLoadSucceeded != true || app.StartupFaulted))
                 {
-                    helper.Dispose();
                     app.Shutdown(28);
                     return;
                 }
                 // Closing the new window immediately must not abandon a large temporary
                 // updater half way through cleanup. The worker's wait is bounded.
-                var cleanup = new Thread(() => CleanHelper(swap, helper, args[2]))
+                var workerHandle = helper;
+                var cleanup = new Thread(() => CleanHelper(swap, workerHandle, args[2]))
                 {
                     Name = "Safehouse update cleanup", IsBackground = false,
                 };
                 cleanup.Start();
+                helper = null; // The worker owns the handle only after a successful start.
                 signal.Set();
                 if (recovery)
                     System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
@@ -253,6 +288,7 @@ public static class AppUpdateInstaller
             catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or ArgumentException or
                 InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
             { /* No valid handoff remains. Do not delete anything. */ }
+            finally { helper?.Dispose(); }
         };
         timer.Start();
     }

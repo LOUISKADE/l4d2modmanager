@@ -302,6 +302,52 @@ public sealed class UninstallerSafetyTests : IDisposable
     }
 
     [Fact]
+    public void AG001_uninstaller_verifies_all_instances_before_requesting_close_and_disposes_each_handle()
+    {
+        // Exercise the actual Framework-compiled guard with disposable stand-ins, never a live application.
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        var guard = program.GetMethod("CheckInstances", System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic)!.MakeGenericMethod(typeof(MemoryStream));
+        var target = Path.Combine(_root, "L4D2Mods.Desktop.exe");
+        var other = Path.Combine(_root, "other", Path.GetFileName(target));
+        foreach (var mode in new[] { "denied", "unknown", "missing", "relative", "enumeration", "exited",
+                     "no-consent", "timeout", "close-denied", "other", "close" })
+        {
+            var handles = new[] { new MemoryStream(), new MemoryStream(), new MemoryStream() };
+            var requests = new List<MemoryStream>();
+            MemoryStream[] Enumerate() => mode == "enumeration" ? throw new System.ComponentModel.Win32Exception(5) : handles;
+            bool Exited(MemoryStream p) => mode == "exited" && p == handles[1];
+            string? Image(MemoryStream p)
+            {
+                if (p == handles[0]) return mode is "other" or "exited" ? other : target;
+                if (p == handles[2]) return other;
+                return mode switch
+                {
+                    "denied" => throw new System.ComponentModel.Win32Exception(5),
+                    "unknown" or "exited" => throw new InvalidOperationException(),
+                    "missing" => null,
+                    "relative" => Path.GetFileName(target),
+                    _ => other,
+                };
+            }
+            bool Close(MemoryStream p)
+            {
+                requests.Add(p);
+                if (mode == "close-denied") throw new System.ComponentModel.Win32Exception(5);
+                return mode != "timeout";
+            }
+            var result = guard.Invoke(null, [target, mode != "no-consent", (Func<MemoryStream[]>)Enumerate,
+                (Func<MemoryStream, bool>)Exited, (Func<MemoryStream, string?>)Image, (Func<MemoryStream, bool>)Close]);
+            Assert.True((result is null) == (mode is "other" or "exited" or "close"), mode);
+            if (mode is "timeout" or "close-denied" or "close") Assert.Same(handles[0], Assert.Single(requests));
+            else Assert.Empty(requests);
+            if (mode != "enumeration") Assert.All(handles, p => Assert.False(p.CanRead));
+            else foreach (var p in handles) p.Dispose();
+        }
+    }
+
+    [Fact]
     public void Uninstaller_source_never_invokes_cmd_exe()
     {
         var programCs = Path.Combine(FindRepoRoot(), "src", "L4D2Mods.Uninstaller", "Program.cs");
