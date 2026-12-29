@@ -91,8 +91,17 @@ public sealed partial class MainViewModel
                 Confirm.RefreshLabels(buildRequest());
         }
 
+        var openedFor = _accountStore;
         PropertyChanged += RefreshPrompt;
-        try { return await _dialogService.ConfirmAsync(buildRequest()); }
+        try
+        {
+            var choice = await _dialogService.ConfirmAsync(buildRequest());
+            if (choice == ConfirmResult.Cancel || openedFor is null) return choice;
+            if (!ReferenceEquals(openedFor, _accountStore)) return ConfirmResult.Cancel;
+            if (IsAccountCurrent()) return choice;
+            MarkAccountStale();
+            return ConfirmResult.Cancel;
+        }
         finally { PropertyChanged -= RefreshPrompt; }
     }
     [ObservableProperty] private string? _toastMessage;
@@ -104,6 +113,7 @@ public sealed partial class MainViewModel
 
     partial void OnIsBusyChanged(bool value)
     {
+        OnPropertyChanged(nameof(CanEditAccountDraft));
         OnPropertyChanged(nameof(IsNotBusy));
         OnPropertyChanged(nameof(CanChangeVisibleMods));
         if (!HasInstallation) OnPropertyChanged(nameof(HeroProfileTitle));
@@ -168,7 +178,7 @@ public sealed partial class MainViewModel
     public bool ShowLibraryControls => !IsCompactWindow || !ShowLibraryInspector;
     public bool ShowNavSummary => HasTrustedSnapshot && !IsShortWindow;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
-    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending;
+    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview;
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
     public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
     public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;
@@ -567,7 +577,7 @@ public sealed partial class MainViewModel
         || HasWorkspaceConcurrencyConflict
         || HasUnassignedLegacyWorkspace;
 
-    public bool CanApplyDraftNow => IsNotBusy && !IsGameRunning && HasPendingChanges;
+    public bool CanApplyDraftNow => IsNotBusy && !IsGameRunning && HasPendingChanges && !NeedsAccountReview;
 
     public bool HasActivityItems => Activity.Items.Count > 0;
 

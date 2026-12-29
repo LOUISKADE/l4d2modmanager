@@ -6,6 +6,17 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
     <StackPanel>
+        <Border Visibility="{Binding ShowAccountNotice, Converter={StaticResource BoolToVis}}"
+                Margin="24,8,24,0" Padding="12,6" CornerRadius="{DynamicResource Theme.Radius.M}"
+                Background="{DynamicResource Brush.Surface.Overlay}" BorderBrush="{DynamicResource Brush.Signal.Pending}"
+                BorderThickness="{DynamicResource Dpi.Hairline}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{Binding ReviewAccountLabel}" Command="{Binding ReviewAccountCommand}"
+                        Style="{StaticResource Style.Button}" IsEnabled="{Binding IsNotBusy}" Margin="10,0,0,0" />
+                <TextBlock Text="{Binding AccountNotice}" Style="{StaticResource Style.Text.Body}" TextWrapping="Wrap"
+                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
         <Border DataContext="{Binding Updates}" Visibility="{Binding HasNotice, Converter={StaticResource BoolToVis}}"
                 Margin="24,8,24,0" Padding="12,6" CornerRadius="{DynamicResource Theme.Radius.M}"
                 Background="{DynamicResource Brush.Surface.Overlay}" BorderBrush="{DynamicResource Brush.Stroke.Default}"

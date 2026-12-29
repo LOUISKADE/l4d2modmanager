@@ -36,14 +36,14 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 await vm.LaunchGameCommand.ExecuteAsync(null);
                 vm.ObserveGameLaunch(System.Environment.TickCount64 + 50000);
                 Assert.Equal(Tone.Pending, vm.ToastTone);
-                vm.IsGameRunning = true;
+                vm.ObserveRunningCopy(matches: true);
                 Assert.Equal(Tone.Ok, vm.ToastTone);
                 vm.IsGameRunning = false;
                 Assert.False(vm.HasToast);
                 await vm.LaunchGameCommand.ExecuteAsync(null);
                 vm.ObserveGameLaunch(System.Environment.TickCount64 + 50000);
                 vm.ShowToast("different message", "warning");
-                vm.IsGameRunning = true;
+                vm.ObserveRunningCopy(matches: true);
                 vm.IsGameRunning = false;
                 Assert.Equal("different message", vm.ToastMessage);
             }

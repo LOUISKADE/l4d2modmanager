@@ -117,7 +117,7 @@ public sealed partial class MainViewModel
         var (document, review) = await Task.Run(() =>
         {
             var current = new AddonListReader().Read(game.AddonListPath);
-            return (current, new WorkshopListContinuity(_workDirectory).Inspect(game, current, mods, rememberComplete: false));
+            return (current, new WorkshopListContinuity(AccountHistoryRoot).Inspect(game, current, mods, rememberComplete: false));
         }, ct);
         if (!ct.IsCancellationRequested && ReferenceEquals(game, _installation) && ReferenceEquals(baseline, _baselineDocument)
             && !IsBusy && !IsGameRunning)
@@ -211,7 +211,7 @@ public sealed partial class MainViewModel
                     var current = new AddonListReader().Read(game.AddonListPath);
                     if (!current.Exists || current.Problem is not null || current.Sha256 != edit.BaselineSha256)
                         return null;
-                    var history = new WorkshopListContinuity(_workDirectory);
+                    var history = new WorkshopListContinuity(AccountHistoryRoot);
                     var fresh = history.Inspect(game, current, mods, rememberComplete: false);
                     if (fresh.Repair?.NewSha256 != edit.NewSha256 || !fresh.HasExternalChoices ||
                         fresh.MissingOverride != preview.MissingOverride) return null;
@@ -233,7 +233,7 @@ public sealed partial class MainViewModel
             {
                 var current = new AddonListReader().Read(game.AddonListPath);
                 if (current.Sha256 != edit.BaselineSha256) return null;
-                var fresh = new WorkshopListContinuity(_workDirectory).Inspect(game, current, mods, rememberComplete: false);
+                var fresh = new WorkshopListContinuity(AccountHistoryRoot).Inspect(game, current, mods, rememberComplete: false);
                 if (fresh.Repair is null || fresh.Repair.NewSha256 != edit.NewSha256) return null;
                 return new AddonListApplier(_workDirectory).Apply(game, fresh.Repair, requireGameStopped: true);
             });

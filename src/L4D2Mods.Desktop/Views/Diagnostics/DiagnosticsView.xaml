@@ -1266,6 +1266,25 @@
                                     </DockPanel>
                                 </Border>
 
+                                <Border Visibility="{Binding HasAccountContext, Converter={StaticResource BoolToVis}}"
+                                        BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
+                                        BorderThickness="{DynamicResource Dpi.Hairline.Top}" Padding="16,11">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding AccountPanelTitle}" Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding AccountDetails}" Style="{StaticResource Style.Text.Muted}"
+                                                   TextWrapping="Wrap" Margin="0,4,0,2" />
+                                        <WrapPanel IsEnabled="{Binding IsNotBusy}">
+                                            <Button Content="{Binding ReviewAccountLabel}" Command="{Binding ReviewAccountCommand}"
+                                                    Style="{StaticResource Style.Button}" Margin="0,6,8,0" />
+                                            <Button Content="{Binding SaveAccountLabel}" Command="{Binding SaveAccountSwitchesCommand}"
+                                                    Style="{StaticResource Style.Button}" Margin="0,6,8,0" />
+                                            <Button Content="{Binding CopyLegacyLabel}" Command="{Binding CopyPreviousWorkspaceCommand}"
+                                                    Visibility="{Binding HasPreviousWorkspace, Converter={StaticResource BoolToVis}}"
+                                                    Style="{StaticResource Style.Button}" Margin="0,6,0,0" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- SQLite Index & Perf Telemetry -->
                                 <Border BorderBrush="{DynamicResource Brush.Stroke.Subtle}"
                                         BorderThickness="{DynamicResource Dpi.Hairline.Top}"

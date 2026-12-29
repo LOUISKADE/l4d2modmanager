@@ -199,6 +199,7 @@ public sealed partial class MainViewModel
         }
 
         var installation = guard.Installation;
+        var accountGeneration = WorkshopAccountGeneration;
         CanCommitImport = false;
         LastImportReceipt = null;
         _verifiedLoadedPackSha256 = null;
@@ -212,6 +213,7 @@ public sealed partial class MainViewModel
         {
             // 先执行安全与大小校验；校验未通过立即停止，绝不再调用 BuildPlan 重复读取不受信任文件！
             var inspection = await Task.Run(() => new ModPackInspector().Inspect(packPath));
+            if (!IsWorkshopCurrent(accountGeneration)) return;
 
             ActiveSection = "Profiles";
             ShareSubTab = "Import";
@@ -259,6 +261,7 @@ public sealed partial class MainViewModel
                     _diskSpaceProbe);
                 return (builtPlan, estimate);
             });
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             _verifiedLoadedPackSha256 = inspection.PackFileSha256;
             _verifiedImportPlan = plan;
             _targetGuard.RecordLoadedPack(installation);
@@ -297,6 +300,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             ShowOperationError("读取联机包失败", "Could not read the pack.", ex.Message);
         }
         finally
@@ -363,6 +367,7 @@ public sealed partial class MainViewModel
         }
 
         var installation = guard.Installation;
+        var accountGeneration = WorkshopAccountGeneration;
         var path = LoadedPackPath;
         var expectedSha = _verifiedLoadedPackSha256;
         var preview = _verifiedImportPlan;
@@ -370,7 +375,7 @@ public sealed partial class MainViewModel
         var asLocalProxy = ImportWorkshopAsLocalProxy;
         if (HasImportFilter && VisibleImportItems.Count < ImportItems.Count)
         {
-            var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+            var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
                 Title = Loc.Pick("核对整份清单", "Review the full pack"),
                 Message = Loc.Pick($"当前只显示 {VisibleImportItems.Count}/{ImportItems.Count} 项。继续处理整份清单？",
@@ -381,7 +386,8 @@ public sealed partial class MainViewModel
                 CancelButtonText = Loc.Pick("取消", "Cancel"),
                 Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
             });
-            if (choice != ConfirmResult.Primary || IsBusy || !ReferenceEquals(preview, _verifiedImportPlan)
+            if (choice != ConfirmResult.Primary || IsBusy || accountGeneration != WorkshopAccountGeneration
+                || !ReferenceEquals(preview, _verifiedImportPlan)
                 || !ReferenceEquals(installation, _installation) || asLocalProxy != ImportWorkshopAsLocalProxy) return;
         }
         LastImportReceipt = null;
@@ -399,6 +405,7 @@ public sealed partial class MainViewModel
                         expectedPackSha256: expectedSha,
                         installWorkshopAsLocalProxy: asLocalProxy,
                         expectedPlan: preview));
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
 
             if (result.DiskSpaceEstimate is not null)
             {
@@ -410,14 +417,16 @@ public sealed partial class MainViewModel
             {
                 // R-06：若清单为 Schema v2（含加载顺序或结构化混搭规则），自动在好友端还原并显式报告所有告警与失败（绝不静默吞错）
                 ShareV2ApplyOutcome? v2Outcome = null;
-                if (loadedManifest is not null)
+                if (loadedManifest is { LoadOrder.Count: > 1 } or { OverrideRules.Count: > 0 })
                 {
                     v2Outcome = await Task.Run(() => ApplyImportedV2OrderAndOverrides(
                         installation,
                         loadedManifest,
                         asLocalProxy,
                         requireGameStopped: true,
-                        appliedKeys: result.AppliedAddonKeys));
+                        appliedKeys: result.AppliedAddonKeys,
+                        accountGeneration: accountGeneration));
+                    if (!EnsureWorkshopCurrent(accountGeneration)) return;
                     if (v2Outcome.AppliedOverrideRuleCount > 0)
                         LatestPatchReceipt = null;
                 }
@@ -466,10 +475,12 @@ public sealed partial class MainViewModel
                 var finalMsg = string.Join(" ｜ ", messageParts);
                 Activity.Record(ActivityKind.Import, $"导入联机包：{Path.GetFileName(path)}", finalMsg);
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
+                if (!await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: false) ||
+                    !IsWorkshopCurrent(accountGeneration)) return;
                 if (File.Exists(path))
                 {
                     await LoadPackForImportAsync(path);
+                    if (!IsWorkshopCurrent(accountGeneration)) return;
                 }
 
                 // 在重扫（会重置 DiagnosticLogs）与重览完成后追加 v2 日志与最终 Toast，防止被覆盖丢失！
@@ -497,6 +508,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowToast($"导入联机包异常：{ex.GetType().Name}: {ex.Message}", "error");
         }
         finally
@@ -524,7 +536,8 @@ public sealed partial class MainViewModel
         ModPackManifest manifest,
         bool installedAsLocalProxy,
         bool requireGameStopped = true,
-        IReadOnlyDictionary<string, string>? appliedKeys = null)
+        IReadOnlyDictionary<string, string>? appliedKeys = null,
+        int? accountGeneration = null)
     {
         var notes = new List<string>();
         var warnings = new List<string>();
@@ -544,6 +557,7 @@ public sealed partial class MainViewModel
 
         try
         {
+            var generation = accountGeneration ?? WorkshopAccountGeneration;
             var itemByKey = manifest.Items.ToDictionary(i => i.Key, StringComparer.Ordinal);
             if (hasOrder && appliedKeys is not null && manifest.LoadOrder!.Any(key => !appliedKeys.ContainsKey(key)))
             {
@@ -611,6 +625,7 @@ public sealed partial class MainViewModel
                     }
                     else if (reorder.Changed)
                     {
+                        if (generation != WorkshopAccountGeneration) throw new IOException("Steam 账号已变化，请重新核对联机包。");
                         var apply = new AddonListApplier(_workDirectory).Apply(installation, reorder, requireGameStopped);
                         if (apply.Success)
                         {
@@ -680,6 +695,7 @@ public sealed partial class MainViewModel
 
                 if (previews.Count > 0)
                 {
+                    if (!IsWorkshopCurrent(generation)) throw new IOException("Steam 账号已变化，请重新核对混搭规则。");
                     var batch = _overrideService.ApplyOverridesBatch(installation, previews, requireGameStopped);
                     if (batch.Warnings.Count > 0)
                     {

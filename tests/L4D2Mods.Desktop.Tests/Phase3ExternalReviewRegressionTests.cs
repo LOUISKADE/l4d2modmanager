@@ -429,7 +429,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         public required string ModBVpkPath { get; init; }
 
         public static DesktopTestEnv CreateTwoWorkshopMods(ILibraryScanCoordinator? scanner = null,
-            ISteamUgcClient? steamClient = null, IDialogService? dialogService = null, bool secondInstallation = false)
+            ISteamUgcClient? steamClient = null, IDialogService? dialogService = null, bool secondInstallation = false,
+            Func<string?, AccountScope>? readSessionAccount = null)
         {
             var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-{Guid.NewGuid():N}");
             var gameData = Path.Combine(root, "left4dead2");
@@ -453,7 +454,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 ["materials/weapons/skin_b.vtf"] = Encoding.UTF8.GetBytes("SKIN-B"),
             });
 
-            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner, steamClient, dialogService, secondInstallation);
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner, steamClient, dialogService, secondInstallation, readSessionAccount);
         }
 
         public static DesktopTestEnv CreateConflictingSharedDependencyMods()
@@ -495,7 +496,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             string widA,
             string widB,
             ILibraryScanCoordinator? scanner = null, ISteamUgcClient? steamClient = null, IDialogService? dialogService = null,
-            bool secondInstallation = false)
+            bool secondInstallation = false,
+            Func<string?, AccountScope>? readSessionAccount = null)
         {
             var installation = new GameInstallation
             {
@@ -555,6 +557,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 fileDialogService: new NoOpFileDialogService(),
                 activityLog: new InMemoryActivityLog(),
                 overrideService: overrideService,
+                readSessionAccount: readSessionAccount,
                 workDirectory: workDir);
 
             return new DesktopTestEnv
@@ -1421,7 +1424,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.Equal(Tone.Pending, vm.ToastTone);
                 await vm.LaunchGameCommand.ExecuteAsync(null);
                 Assert.Equal(2, env.Shell.Opened.Count);
-                vm.IsGameRunning = true;
+                vm.ObserveRunningCopy(matches: true);
                 Assert.False(vm.IsLaunchPending);
                 Assert.False(vm.CanLaunchGame);
                 Assert.Equal(Tone.Ok, vm.ToastTone);

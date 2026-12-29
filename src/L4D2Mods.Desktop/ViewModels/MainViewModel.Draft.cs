@@ -91,6 +91,11 @@ public sealed partial class MainViewModel
 
     private void RecalculatePending()
     {
+        if (!_suppressWorkspaceAutoSave && !AcceptDraftEdit())
+        {
+            ShowToast(AccountNotice, "warning");
+            return;
+        }
         var summary = ModLibraryDraftEngine.CountChanges(_allMods.Select(m => (m.IsModified, m.DraftEnabled)));
         PendingEnableCount = summary.PendingEnableCount;
         PendingDisableCount = summary.PendingDisableCount;
@@ -207,6 +212,11 @@ public sealed partial class MainViewModel
 
     private WorkspaceSaveResult PersistWorkspaceState(bool explicitUserAction = false)
     {
+        if (_accountStore is not null && !IsAccountCurrent())
+        {
+            MarkAccountStale();
+            return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.Failed, ErrorMessage = AccountNotice };
+        }
         if (!_targetGuard.HasTrustedSnapshot || _installation is null)
         {
             _workspaceAutoSave.MarkDirtyPending();
@@ -236,6 +246,7 @@ public sealed partial class MainViewModel
 
     private void FlushWorkspaceBeforeTransition()
     {
+        if (_accountStore is not null && (!_workspaceAutoSave.HasUnsavedChanges || !SessionStillMatches())) return;
         if (!_targetGuard.HasTrustedSnapshot || _installation is null)
         {
             return;
@@ -388,6 +399,8 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DiscardDraft()
     {
+        if (!AcceptDraftEdit()) return;
+        _pendingAccountChoices = null;
         foreach (var m in _allMods) m.SetDraftSilent(m.DiskEnabled);
         DraftDiscarded?.Invoke();
         RecalculatePending();
@@ -514,6 +527,7 @@ public sealed partial class MainViewModel
 
         var installation = guard.Installation;
         var baseline = _baselineDocument;
+        var reviewedAccount = _accountStore?.DirectoryPath;
         var lease = BeginBusy("apply-draft", Loc.Pick("正在执行三方合并与原子写入（含快照备份）…", "Checking changes, backing up and saving the configuration…"));
 
         try
@@ -587,6 +601,7 @@ public sealed partial class MainViewModel
                 // A failed or switched refresh can clear the visible draft. Only a
                 // refreshed copy of the reviewed result can authorize auto-launch.
                 if (!refreshed || !HasTrustedSnapshot || _baselineDocument is null ||
+                    reviewedAccount != _accountStore?.DirectoryPath || !IsAccountCurrent() ||
                     !OperationTargetGuard.PathsEqual(_installation?.InstallRoot, installation.InstallRoot) ||
                     _baselineDocument.Sha256 != result.AfterSha256)
                 {
@@ -594,6 +609,7 @@ public sealed partial class MainViewModel
                         "Disk operation completed, but the refreshed list could not be verified. Rescan and check it. No automatic launch.", "warning");
                     return false;
                 }
+                if (written && saved.Succeeded && remaining.Count == 0 && !RememberAppliedSwitches()) return false;
                 if (written && saved.Succeeded && remaining.Count == 0 &&
                     _draftUndoSwitches is { } undo && undo.Journal == result.JournalPath &&
                     undo.Original.Count == merge.ChangeCount)
@@ -645,7 +661,8 @@ public sealed partial class MainViewModel
 
         try
         {
-            var result = await Task.Run(() => new AddonListApplier(_workDirectory).Revert(journal, expectedTargetPath: installation.AddonListPath));
+            var result = await Task.Run(() => new AddonListApplier(_workDirectory) { CanCommit = IsAccountCurrent }
+                .Revert(journal, expectedTargetPath: installation.AddonListPath));
 
             if (result.Success)
             {
@@ -659,8 +676,11 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Revert, Loc.Pick("撤销上次配置写入", "Restored the previous configuration"));
                 ShowLocalizedToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "Restored the previous addonlist.txt snapshot byte for byte.", "success");
                 EndBusy(ref lease);
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256,
-                    acknowledgedSwitches: original);
+                var reviewedAccount = _accountStore?.DirectoryPath;
+                if (await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256,
+                    acknowledgedSwitches: original) && reviewedAccount == _accountStore?.DirectoryPath &&
+                    _baselineDocument?.Sha256 == result.AfterSha256)
+                    RememberAppliedSwitches();
                 return;
             }
 

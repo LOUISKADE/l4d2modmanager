@@ -21,6 +21,48 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _pendingSyncBannerText = string.Empty;
 
     private string? _pendingSizeText;
+    private int _workshopAccountGeneration;
+    private CancellationTokenSource? _workshopCloudCts;
+
+    // The same installation can be reopened by a different account while a request
+    // is outstanding. A matching path or a newly valid session alone is insufficient.
+    private int WorkshopAccountGeneration => Volatile.Read(ref _workshopAccountGeneration);
+    private bool IsWorkshopCurrent(int generation) =>
+        generation == WorkshopAccountGeneration && Volatile.Read(ref _shutdownExecuted) == 0 && IsAccountCurrent();
+
+    private bool EnsureWorkshopCurrent(int generation, bool requireSubscriptions = false)
+    {
+        if (generation != WorkshopAccountGeneration || Volatile.Read(ref _shutdownExecuted) != 0 || !EnsureAccountCurrent())
+            return false;
+        if (!requireSubscriptions || CanUseAccountSubscriptions) return true;
+        ShowLocalizedToast("请登录 Steam 并刷新，确认当前账号后再操作工坊订阅。",
+            "Sign in to Steam and refresh to verify the account before managing subscriptions.", "warning");
+        return false;
+    }
+
+    private void ClearPendingWorkshopItems()
+    {
+        PendingSyncItems.Clear();
+        _pendingSizeText = null;
+        PendingSyncBannerText = string.Empty;
+        _targetGuard.ClearPendingSync();
+        OnPropertyChanged(nameof(HasPendingSync));
+    }
+
+    private void ResetAccountWorkshopState()
+    {
+        Interlocked.Increment(ref _workshopAccountGeneration);
+        Interlocked.Increment(ref _workshopSyncGeneration);
+        CancelAutomaticSync();
+        _prefetchCts?.Cancel();
+        _workshopCloudCts?.Cancel();
+        ClearPendingWorkshopItems();
+        ClearSubscriptionState();
+        PrefetchPercent = 0;
+        PrefetchProgressText = string.Empty;
+        if (_workshopFailure is { } failure && BackgroundStatusText == failure.Text) ClearBackgroundStatus();
+        _workshopFailure = null;
+    }
 
     private void RefreshWorkshopLabels()
     {
@@ -80,16 +122,18 @@ public sealed partial class MainViewModel
         try { active.Cancel(); } catch (ObjectDisposedException) { }
     }
 
-    private async Task RunPostScanBackgroundWorkshopTasksAsync(GameInstallation installation, IReadOnlyList<string> missingMetaIds)
+    private async Task RunPostScanBackgroundWorkshopTasksAsync(GameInstallation installation, IReadOnlyList<string> missingMetaIds,
+        SubscriptionSnapshot? subscriptions)
     {
         if (!AutoSyncWorkshop) return;
+        var accountGeneration = WorkshopAccountGeneration;
         CancelAutomaticSync();
         using var source = new CancellationTokenSource();
         _autoSyncCts = source;
         var token = source.Token;
         try
         {
-            if (Volatile.Read(ref _shutdownExecuted) != 0)
+            if (!IsWorkshopCurrent(accountGeneration))
             {
                 return;
             }
@@ -100,18 +144,19 @@ public sealed partial class MainViewModel
                 await SyncWorkshopMetadataInternalAsync(missingMetaIds, silent: true, expectedInstallRoot: installation.InstallRoot, token: token);
             }
 
-            if (Volatile.Read(ref _shutdownExecuted) != 0)
+            if (!IsWorkshopCurrent(accountGeneration))
             {
                 return;
             }
 
             // 2) 检测 Steam 本地 550_subscriptions.vdf 中的新订阅 / 待更新项（D 通道）
             token.ThrowIfCancellationRequested();
-            await RefreshPendingSubscriptionsAsync(installation, token);
+            await RefreshPendingSubscriptionsAsync(installation, token, subscriptions);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             DiagnosticLogs.Add($"[workshop-sync] 后台巡检异常：{ex.GetType().Name}: {ex.Message}");
         }
         finally { Interlocked.CompareExchange(ref _autoSyncCts, null, source); }
@@ -125,7 +170,7 @@ public sealed partial class MainViewModel
         // 先重扫本地 addons / addons\workshop 目录，确保刚下载的新地图/新 VPK 立刻刷进列表；
         // 关闭内部自动后台同步，避免与下方手动全量同步并发触发两次重复请求。
         await LoadAndIndexInternalAsync(_manualRootOverride, skipPreFlush: false, triggerBackgroundWorkshopSync: false);
-        if (_installation is null || !HasTrustedSnapshot) return;
+        if (_installation is null || !HasTrustedSnapshot || !EnsureAccountCurrent()) return;
 
         var ids = _allMods
             .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(m.WorkshopId))
@@ -135,7 +180,17 @@ public sealed partial class MainViewModel
 
         if (ids.Count == 0)
         {
-            ShowLocalizedToast("已刷新本地 MOD 列表（当前库里没有可查询的 Steam 工坊条目）。", "Library refreshed. No Workshop items to check.", "info");
+            var accountGeneration = WorkshopAccountGeneration;
+            try
+            {
+                await RefreshPendingSubscriptionsAsync(_installation);
+                if (!IsWorkshopCurrent(accountGeneration) || HasPendingSync) return;
+                ShowLocalizedToast("已刷新本地 MOD 列表（当前库里没有可查询的 Steam 工坊条目）。", "Library refreshed. No Workshop items to check.", "info");
+            }
+            catch (Exception ex)
+            {
+                if (IsWorkshopCurrent(accountGeneration)) ReportWorkshopFailure($"工坊同步异常：{ex.Message}");
+            }
             return;
         }
 
@@ -145,6 +200,9 @@ public sealed partial class MainViewModel
     private async Task SyncWorkshopMetadataInternalAsync(IReadOnlyList<string> ids, bool silent, string? expectedInstallRoot = null, CancellationToken token = default)
     {
         var generation = Interlocked.Increment(ref _workshopSyncGeneration);
+        var accountGeneration = WorkshopAccountGeneration;
+        bool Current() => generation == Volatile.Read(ref _workshopSyncGeneration) && IsWorkshopCurrent(accountGeneration)
+            && (string.IsNullOrWhiteSpace(expectedInstallRoot) || OperationTargetGuard.PathsEqual(_installation?.InstallRoot, expectedInstallRoot));
 
         if (!silent)
         {
@@ -156,19 +214,7 @@ public sealed partial class MainViewModel
         {
             var sync = await _fetchWorkshopMetadata(ids, token);
             token.ThrowIfCancellationRequested();
-            if (generation != Volatile.Read(ref _workshopSyncGeneration)) return;
-
-            if (Volatile.Read(ref _shutdownExecuted) != 0)
-            {
-                return;
-            }
-
-            if (!string.IsNullOrWhiteSpace(expectedInstallRoot)
-                && (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, expectedInstallRoot)))
-            {
-                return;
-            }
-
+            if (!Current()) return;
 
             var metadataUpdated = false;
             foreach (var mod in _allMods)
@@ -187,7 +233,7 @@ public sealed partial class MainViewModel
             }
 
             token.ThrowIfCancellationRequested();
-            if (generation != Volatile.Read(ref _workshopSyncGeneration)) return;
+            if (!Current()) return;
             UpdateStats();
 
             // C3：工坊元数据异步返回后立即刷新列表筛选（确保 OnlyHasUpdate 与按新标题搜索立刻生效）
@@ -218,10 +264,8 @@ public sealed partial class MainViewModel
 
             if (!silent)
             {
-                if (_installation is not null)
-                {
-                    await RefreshPendingSubscriptionsAsync(_installation, token);
-                }
+                var subscriptionsChecked = _installation is not null && await RefreshPendingSubscriptionsAsync(_installation, token);
+                if (!Current()) return;
 
                 if (sync.NetworkSucceeded)
                 {
@@ -233,13 +277,18 @@ public sealed partial class MainViewModel
                         ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}；检测到 {RemoteUpdateCount} 项工坊有新版，另有 {PendingSyncItems.Count} 项可预下载。"
                         : PendingSyncItems.Count > 0
                             ? $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}；发现 {PendingSyncItems.Count} 个游戏外新订阅待预下载。"
-                            : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}，全部订阅均已就绪。";
+                            : $"已刷新本地目录并同步 {sync.UpdatedCount} 项工坊名称{nodeNote}。";
                     var missingNames = Math.Max(0, sync.Requested - sync.UpdatedCount);
                     if (missingNames > 0)
                         msg = $"已同步 {sync.UpdatedCount}/{sync.Requested} 项工坊名称，另有 {missingNames} 项未更新，已保留原有信息。";
                     var english = $"Workshop names updated {sync.UpdatedCount}/{sync.Requested}. " +
                         (missingNames > 0 ? "Previous details were kept for remaining items. " : "") +
                         $"New versions {RemoteUpdateCount} · Ready to download {PendingSyncItems.Count}.";
+                    if (!subscriptionsChecked)
+                    {
+                        msg += " 未能核对当前账号的订阅记录。";
+                        english += " Current account subscriptions could not be verified.";
+                    }
                     SetStatus(msg, english);
                     ShowStatusToast(missingNames > 0 || RemoteUpdateCount > 0 || PendingSyncItems.Count > 0 ? "warning" : "success");
                 }
@@ -254,7 +303,7 @@ public sealed partial class MainViewModel
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (token.IsCancellationRequested || generation != Volatile.Read(ref _workshopSyncGeneration)) return;
+            if (token.IsCancellationRequested || !Current()) return;
             // v3.0 B4：后台异常显式进入状态胶囊与诊断日志，不静默吞掉
             ReportWorkshopFailure($"工坊同步异常：{ex.Message}");
 
@@ -272,32 +321,27 @@ public sealed partial class MainViewModel
     /// D 通道：读取 Steam\userdata\&lt;uid&gt;\ugc\550_subscriptions.vdf，
     /// 找出「已订阅但 addons\workshop 里尚未下载」以及「远端有新版」的条目。
     /// </summary>
-    private async Task RefreshPendingSubscriptionsAsync(GameInstallation? targetInstallation = null, CancellationToken token = default)
+    private async Task<bool> RefreshPendingSubscriptionsAsync(GameInstallation? targetInstallation = null,
+        CancellationToken token = default, SubscriptionSnapshot? preloaded = null)
     {
         var installation = targetInstallation ?? _installation;
-        if (installation is null || _lastDetection is null || !_targetGuard.HasTrustedSnapshot) return;
+        if (installation is null || _lastDetection is null || !_targetGuard.HasTrustedSnapshot) return false;
+        var accountGeneration = WorkshopAccountGeneration;
+        var generation = Volatile.Read(ref _workshopSyncGeneration);
+        bool Current() => generation == Volatile.Read(ref _workshopSyncGeneration)
+            && OperationTargetGuard.PathsEqual(_installation?.InstallRoot, installation.InstallRoot)
+            && CanUseAccountSubscriptions && IsWorkshopCurrent(accountGeneration);
+        ClearPendingWorkshopItems();
+        if (!Current()) return false;
         var steamRoot = _lastDetection.SteamRoot;
         var account = _lastDetection.Account;
 
-        var snapshot = await Task.Run(() =>
-            _subscriptionReader.Read(steamRoot, account), token);
+        var snapshot = preloaded ?? await Task.Run(() =>
+            _subscriptionReader.ReadForExactAccount(steamRoot, account), token);
         token.ThrowIfCancellationRequested();
-
-        if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
-        {
-            return;
-        }
-
-        PendingSyncItems.Clear();
-        _pendingSizeText = null;
-        PendingSyncBannerText = string.Empty;
-        _targetGuard.ClearPendingSync();
-
-        if (!snapshot.Found)
-        {
-            OnPropertyChanged(nameof(HasPendingSync));
-            return;
-        }
+        if (!Current()) return false;
+        if (preloaded is null) UpdateAccountSummary(snapshot);
+        if (!snapshot.Found || snapshot.Problem is not null) return false;
 
         // 本地代理 _lm_<id>.vpk 与原工坊 workshop\<id>.vpk 可共享同一 WorkshopId，改用 HashSet 杜绝键重复异常
         var localWorkshopIds = _allMods
@@ -305,32 +349,24 @@ public sealed partial class MainViewModel
             .Select(m => m.WorkshopId!)
             .ToHashSet(StringComparer.Ordinal);
 
-        var missingIds = snapshot.Items
-            .Where(s => !s.DisabledLocally && !localWorkshopIds.Contains(s.WorkshopId))
+        var subscribedIds = snapshot.Items
+            .Where(s => !s.DisabledLocally)
             .Select(s => s.WorkshopId)
-            .ToList();
+            .ToHashSet(StringComparer.Ordinal);
+        var missingIds = subscribedIds.Where(id => !localWorkshopIds.Contains(id)).ToHashSet(StringComparer.Ordinal);
 
         var outdatedIds = _allMods
-            .Where(m => m.IsWorkshop && m.HasRemoteUpdate && !string.IsNullOrWhiteSpace(m.WorkshopId))
+            .Where(m => m.IsWorkshop && m.HasRemoteUpdate && m.WorkshopId is not null && subscribedIds.Contains(m.WorkshopId))
             .Select(m => m.WorkshopId!)
             .ToList();
 
         var candidateIds = missingIds.Concat(outdatedIds).Distinct(StringComparer.Ordinal).ToList();
-        if (candidateIds.Count == 0)
-        {
-            OnPropertyChanged(nameof(HasPendingSync));
-            return;
-        }
+        if (candidateIds.Count == 0) return true;
 
         // 拉取这些待同步条目的官方元数据（含 file_url 与 file_size）；统一走可注入委托避免测试期外网泄漏
         var sync = await _fetchWorkshopMetadata(candidateIds, token);
         token.ThrowIfCancellationRequested();
-        if (Volatile.Read(ref _shutdownExecuted) != 0
-            || _installation is null
-            || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
-        {
-            return;
-        }
+        if (!Current()) return false;
 
         long totalBytes = 0;
 
@@ -363,12 +399,15 @@ public sealed partial class MainViewModel
         _pendingSizeText = sizeText;
         RefreshWorkshopLabels();
         OnPropertyChanged(nameof(HasPendingSync));
+        return true;
     }
 
     [RelayCommand]
     private async Task PrefetchAllPendingAsync()
     {
         if (PendingSyncItems.Count == 0 || IsPrefetching || IsBusy) return;
+        var accountGeneration = WorkshopAccountGeneration;
+        if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
 
         var guard = _targetGuard.ValidateGameMutation(
             "预下载工坊 MOD",
@@ -401,12 +440,14 @@ public sealed partial class MainViewModel
             for (var i = 0; i < items.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
                 var item = items[i];
 
                 if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
                 {
                     // 再尝试刷一次最新元数据拿直链
                     var fresh = await _fetchWorkshopMetadata([item.WorkshopId], ct);
+                    if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
                     fresh.Items.TryGetValue(item.WorkshopId, out var freshMeta);
                     item.Metadata = freshMeta;
                 }
@@ -421,6 +462,7 @@ public sealed partial class MainViewModel
                 var total = items.Count;
                 var progress = new Progress<PrefetchProgress>(p =>
                 {
+                    if (accountGeneration != WorkshopAccountGeneration || ct.IsCancellationRequested || !IsPrefetching) return;
                     PrefetchPercent = p.Percent;
                     var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
                     var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
@@ -434,7 +476,9 @@ public sealed partial class MainViewModel
                     enableInAddonList: item.RegisterNewSubscription,
                     requireGameStopped: true,
                     progress: progress,
-                    cancellationToken: ct);
+                    cancellationToken: ct,
+                    isAccountCurrent: () => IsWorkshopCurrent(accountGeneration));
+                if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
 
                 if (res.Success)
                 {
@@ -457,10 +501,12 @@ public sealed partial class MainViewModel
         }
         catch (OperationCanceledException)
         {
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             ShowLocalizedToast("已取消预下载（未完成的临时文件已清理）。", "Download cancelled. Incomplete temporary files were cleaned up.", "info");
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowLocalizedToast($"预下载异常：{ex.GetType().Name}: {ex.Message}", $"Download failed — {ex.Message}", "error");
         }
         finally
@@ -478,6 +524,7 @@ public sealed partial class MainViewModel
             await LoadAndIndexAsync(installation.InstallRoot);
         }
 
+        if (!IsWorkshopCurrent(accountGeneration)) return;
         // A scan clears DiagnosticLogs. Publish the receipt only after it has completed.
         foreach (var detail in failed) DiagnosticLogs.Add($"[prefetch] {detail}");
         if (result is not null && (failed.Count > 0 || HasTrustedSnapshot))
@@ -504,6 +551,8 @@ public sealed partial class MainViewModel
             return;
         }
 
+        var accountGeneration = WorkshopAccountGeneration;
+        if (!EnsureWorkshopCurrent(accountGeneration)) return;
         var guard = _targetGuard.ValidateGameMutation(
             "下载联机包缺失工坊 MOD",
             scopedArtifactInstallRoot: _targetGuard.LoadedPackInstallRoot,
@@ -545,6 +594,7 @@ public sealed partial class MainViewModel
         {
             var ct = _prefetchCts.Token;
             var sync = await _fetchWorkshopMetadata(missingIds, ct);
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             var manifestByWid = LoadedManifest?.Items
                 .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
                 .GroupBy(m => m.WorkshopId!, StringComparer.Ordinal)
@@ -561,6 +611,7 @@ public sealed partial class MainViewModel
             for (var i = 0; i < missingIds.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!EnsureWorkshopCurrent(accountGeneration)) return;
                 var id = missingIds[i];
                 if (!sync.Items.TryGetValue(id, out var meta) || string.IsNullOrWhiteSpace(meta.FileUrl))
                 {
@@ -581,6 +632,7 @@ public sealed partial class MainViewModel
                 var total = missingIds.Count;
                 var progress = new Progress<PrefetchProgress>(p =>
                 {
+                    if (accountGeneration != WorkshopAccountGeneration || ct.IsCancellationRequested || !IsPrefetching) return;
                     PrefetchPercent = p.Percent;
                     var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
                     var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
@@ -600,7 +652,9 @@ public sealed partial class MainViewModel
                     expectedBytes: expectedBytes,
                     overwriteExisting: false,
                     allowVersionMismatch: AllowLatestWorkshopVersion,
-                    installAsLocalProxy: ImportWorkshopAsLocalProxy);
+                    installAsLocalProxy: ImportWorkshopAsLocalProxy,
+                    isAccountCurrent: () => IsWorkshopCurrent(accountGeneration));
+                if (!EnsureWorkshopCurrent(accountGeneration)) return;
 
                 if (res.Success)
                 {
@@ -635,9 +689,11 @@ public sealed partial class MainViewModel
             EndBusy(ref lease);
             var reloadPackPath = LoadedPackPath;
             await LoadAndIndexAsync(installation.InstallRoot);
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             if (!string.IsNullOrWhiteSpace(reloadPackPath) && File.Exists(reloadPackPath))
             {
                 await LoadPackForImportAsync(reloadPackPath);
+                if (!IsWorkshopCurrent(accountGeneration)) return;
             }
 
             // Do not replace a failure with the refreshed preview, or truncate the log to the first two items.
@@ -651,10 +707,12 @@ public sealed partial class MainViewModel
         }
         catch (OperationCanceledException)
         {
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             ShowLocalizedToast("已取消云端下载。", "Download cancelled.", "info");
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowLocalizedToast($"云端下载失败：{ex.Message}", $"Download failed — {ex.Message}", "error");
         }
         finally
@@ -672,6 +730,8 @@ public sealed partial class MainViewModel
     {
         mod ??= SelectedMod;
         if (mod is null || !mod.CanUnsubscribeDirectly || string.IsNullOrWhiteSpace(mod.WorkshopId) || IsBusy) return;
+        var accountGeneration = WorkshopAccountGeneration;
+        if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
 
         var guard = _targetGuard.ValidateGameMutation("云端退订并清理本地 MOD");
         if (!guard.Allowed || guard.Installation is null)
@@ -719,7 +779,7 @@ public sealed partial class MainViewModel
             CancelButtonText = Loc.Pick("取消", "Cancel"),
             Tone = Tone.Danger, IsDestructive = true, DefaultFocus = ConfirmDefaultFocus.Cancel,
         });
-        if (confirm != ConfirmResult.Primary) return;
+        if (confirm != ConfirmResult.Primary || !EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
         var current = _targetGuard.ValidateGameMutation("退订工坊 MOD");
         if (IsBusy || !mod.CanUnsubscribeDirectly || !current.Allowed || !ReferenceEquals(installation, current.Installation)
             || account != _lastDetection?.Account || !_allMods.Contains(mod))
@@ -729,6 +789,8 @@ public sealed partial class MainViewModel
         }
 
         var lease = BeginBusy("unsubscribe", Loc.Pick($"正在三阶段确认退订「{mod.DisplayName}」(#{mod.WorkshopId})…", $"Confirming unsubscription for {mod.DisplayName} (#{mod.WorkshopId})…"));
+        using var cloud = new CancellationTokenSource();
+        _workshopCloudCts = cloud;
 
         try
         {
@@ -737,8 +799,10 @@ public sealed partial class MainViewModel
                 mod.WorkshopId,
                 steamRoot,
                 account,
-                requireGameStopped: true);
+                requireGameStopped: true,
+                ct: cloud.Token);
 
+            if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
             if (res.CloudConfirmed)
             {
                 var status = Loc.Pick(res.Success ? $"已退订并清理「{mod.DisplayName}」" : $"已退订「{mod.DisplayName}」，本地待核对",
@@ -746,6 +810,7 @@ public sealed partial class MainViewModel
                 Activity.Record(ActivityKind.Unsubscribe, status, $"Workshop #{mod.WorkshopId} · {res.LocalCleanupStatus}");
                 EndBusy(ref lease);
                 await LoadAndIndexAsync(installation.InstallRoot);
+                if (!IsWorkshopCurrent(accountGeneration)) return;
                 if (!res.Success) DiagnosticLogs.Add($"[unsubscribe] {res.Error}");
                 ShowToast(res.Success || Loc.IsEnglish ? status : $"{status} · {res.Error}", res.Success ? "success" : "warning");
                 return;
@@ -756,10 +821,12 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowLocalizedToast($"云端退订异常（请重新扫描确认订阅与本地状态）：{ex.GetType().Name}: {ex.Message}", $"Unsubscription failed. Refresh to check subscriptions and local files. {ex.Message}", "error");
         }
         finally
         {
+            Interlocked.CompareExchange(ref _workshopCloudCts, null, cloud);
             EndBusy(ref lease);
         }
     }

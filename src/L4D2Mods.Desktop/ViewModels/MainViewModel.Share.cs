@@ -393,6 +393,8 @@ public sealed partial class MainViewModel
     private async Task ImportFromShareCodeOrCollectionAsync()
     {
         if (IsBusy) return;
+        var accountGeneration = WorkshopAccountGeneration;
+        if (!EnsureWorkshopCurrent(accountGeneration)) return;
         var input = ShareQuickInputText?.Trim();
         if (string.IsNullOrWhiteSpace(input))
         {
@@ -424,7 +426,8 @@ public sealed partial class MainViewModel
                 var titles = new Dictionary<string, string>(StringComparer.Ordinal);
                 if (payload.WorkshopIds.Count > 0)
                 {
-                    var sync = await _workshopClient.FetchAndCacheAsync(payload.WorkshopIds);
+                    var sync = await _fetchWorkshopMetadata(payload.WorkshopIds, CancellationToken.None);
+                    if (!EnsureWorkshopCurrent(accountGeneration)) return;
                     foreach (var (wid, meta) in sync.Items)
                     {
                         if (!string.IsNullOrWhiteSpace(meta.Title)) titles[wid] = meta.Title!;
@@ -436,6 +439,7 @@ public sealed partial class MainViewModel
             else
             {
                 var col = await _workshopClient.FetchCollectionAsync(input);
+                if (!EnsureWorkshopCurrent(accountGeneration)) return;
                 if (!col.Success)
                 {
                     ShowToast(col.Error ?? "解析 Steam 合集失败。", "error");
@@ -454,6 +458,7 @@ public sealed partial class MainViewModel
             }
 
             // 将解析后的清单写入持久化临时目录，再走统一的 LoadPackForImportAsync 安全预检流水线
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             var importDir = Path.Combine(AppDataPaths.RootDirectory, "imported-manifests");
             Directory.CreateDirectory(importDir);
             var fileName = $"{SanitizeFileName(manifest.Name)}-{DateTime.Now:HHmmss}.l4d2mods.json";
@@ -466,6 +471,7 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowToast($"解析输入异常：{ex.Message}", "error");
         }
         finally
@@ -506,6 +512,8 @@ public sealed partial class MainViewModel
     private async Task SubscribeMissingOnSteamAsync(CancellationToken cancellationToken)
     {
         if (IsBusy || IsPrefetching || IsSubscribing) return;
+        var accountGeneration = WorkshopAccountGeneration;
+        if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
         var preview = _verifiedImportPlan;
         var account = _lastDetection?.Account;
         var installation = _installation;
@@ -539,6 +547,7 @@ public sealed partial class MainViewModel
             Tone = Tone.Pending, DefaultFocus = ConfirmDefaultFocus.Cancel,
         }, cancellationToken);
         if (choice != ConfirmResult.Primary || cancellationToken.IsCancellationRequested) return;
+        if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
         if (IsBusy || IsPrefetching || !ReferenceEquals(preview, _verifiedImportPlan) ||
             !ReferenceEquals(installation, _installation) || account != _lastDetection?.Account)
         {
@@ -548,17 +557,20 @@ public sealed partial class MainViewModel
 
         var lease = BeginBusy("steam-subscribe-batch", Loc.Pick("正在连接 Steam…", "Connecting to Steam…"));
         IsSubscribing = true;
+        using var cloud = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _workshopCloudCts = cloud;
         try
         {
             var progress = new Progress<(int Done, int Total, string CurrentId)>(p =>
             {
-                if (!IsSubscribing || string.IsNullOrWhiteSpace(p.CurrentId)) return;
+                if (accountGeneration != WorkshopAccountGeneration || !IsSubscribing || string.IsNullOrWhiteSpace(p.CurrentId)) return;
                 var n = Math.Min(p.Total, p.Done + 1);
                 UpdateBusy(lease, Loc.Pick($"订阅 {n}/{p.Total} · #{p.CurrentId}", $"Subscribing {n}/{p.Total} · #{p.CurrentId}"));
             });
             var ids = pending.Select(i => i.WorkshopId!).ToArray();
             var res = await Task.Run(() => _unsubscriber.SubscribeBatchAsync(ids, requireGameStopped: true,
-                progress: progress, ct: cancellationToken, expectedAccount: account), cancellationToken);
+                progress: progress, ct: cloud.Token, expectedAccount: account), cloud.Token);
+            if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
             if (res.SubscribedCount > 0)
             {
                 _confirmedWorkshopIds.UnionWith(res.ConfirmedIds);
@@ -571,14 +583,17 @@ public sealed partial class MainViewModel
         }
         catch (OperationCanceledException)
         {
+            if (!IsWorkshopCurrent(accountGeneration)) return;
             ShowToast(Loc.Pick("订阅已停止，请在 Steam 核对状态。", "Stopped. Check your subscriptions in Steam."), "warning");
         }
         catch (Exception ex)
         {
+            if (!EnsureWorkshopCurrent(accountGeneration)) return;
             ShowToast(Loc.Pick($"订阅未完成，请在 Steam 核对。{ex.Message}", $"Check the subscription status in Steam. {ex.Message}"), "error");
         }
         finally
         {
+            Interlocked.CompareExchange(ref _workshopCloudCts, null, cloud);
             IsSubscribing = false;
             EndBusy(ref lease);
         }

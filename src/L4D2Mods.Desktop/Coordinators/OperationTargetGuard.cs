@@ -40,6 +40,8 @@ public sealed record TargetValidationResult
 /// </summary>
 public sealed class OperationTargetGuard
 {
+    // Resolve again at command execution, including calls made outside WPF bindings.
+    internal Func<string?>? AccountWriteBlocker { get; set; }
     public const string ReadOnlyMissingIndexMessage = "当前游戏目录尚无可用索引，请等待索引写入完成后刷新";
 
     public GameInstallation? CurrentInstallation { get; private set; }
@@ -300,6 +302,7 @@ public sealed class OperationTargetGuard
         string? scopedArtifactLabel = null,
         bool requireScopedArtifactPresent = false)
     {
+        if (AccountWriteBlocker?.Invoke() is { } blocked) return TargetValidationResult.Block(blocked);
         if (CurrentInstallation is null)
         {
             return TargetValidationResult.Block($"尚未定位 Left 4 Dead 2 游戏目录，无法{operationName}。");

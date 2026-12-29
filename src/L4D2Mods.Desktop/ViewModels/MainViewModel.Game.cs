@@ -181,11 +181,33 @@ public sealed partial class MainViewModel
 
     partial void OnGameRunStatusTextChanged(string value) => OnPropertyChanged(nameof(DisplayGameStatus));
 
-    internal void ObserveGameLaunch(long now)
+    // A running process protects every installation. It can confirm a launch only
+    // after the monitor has matched its executable and PID to the selected copy.
+    internal void ObserveRunningCopy(bool matches)
+    {
+        IsGameRunning = true;
+        if (matches)
+        {
+            ObserveGameLaunch(System.Environment.TickCount64, matched: true);
+            return;
+        }
+
+        _preLaunchConsole = null;
+        IsLaunchPending = false;
+        if (_installation is null) return;
+        DiagnosticLogs.Add(Loc.Pick("正在运行的游戏与当前目录未能唯一匹配。继续保护游戏文件，本次不关联此库的清单或退出报告。",
+            "The running instance could not be matched to this folder. Game files stay protected. The list and exit report will not be linked to this library."));
+        ShowLocalizedToast("游戏已启动，尚未匹配所选目录。请核对 Steam 中的安装位置。",
+            "Game detected. Check whether Steam launched the selected installation.", "warning");
+        _gameNotice = GameNotice.Running;
+    }
+
+    internal void ObserveGameLaunch(long now, bool matched = false)
     {
         if (!IsLaunchPending && !(IsGameRunning && _gameNotice == GameNotice.TimedOut)) return;
         if (IsGameRunning)
         {
+            if (!matched) return;
             IsLaunchPending = false;
             ShowLocalizedToast("游戏已启动。请等工坊加载完成，从附件页返回时点击「完成」。",
                 "Game detected. Wait for Workshop loading, then click Done when leaving Add-ons.", "success");
@@ -205,10 +227,10 @@ public sealed partial class MainViewModel
     {
         var selected = _installation;
         var baseline = _baselineDocument;
-        if (selected is null || !CanLaunchGame) return false;
+        if (selected is null || !EnsureAccountCurrent() || !CanLaunchGame) return false;
         if (baseline is null) return true; // No snapshot in a read-only, unindexed library.
         var current = await Task.Run(() => new AddonListReader().Read(selected.AddonListPath));
-        if (!CanLaunchGame || !ReferenceEquals(selected, _installation) || !ReferenceEquals(baseline, _baselineDocument))
+        if (!CanLaunchGame || !ReferenceEquals(selected, _installation) || !ReferenceEquals(baseline, _baselineDocument) || !EnsureAccountCurrent())
             return false;
         if (current.Exists == baseline.Exists && current.Sha256 == baseline.Sha256 && current.Problem == baseline.Problem)
             return true;
@@ -247,7 +269,7 @@ public sealed partial class MainViewModel
     private async Task<bool> ReviewGameLaunchAsync(string reviewedArguments, bool viaLoadout)
     {
         var original = _installation;
-        if (original is null || !CanLaunchGame) return false;
+        if (original is null || !EnsureAccountCurrent() || !CanLaunchGame) return false;
         var digest = _lastObservedDraftDigest;
         if (!await LaunchListStillCurrentAsync()) return false;
         var ambiguous = !original.ManifestValid || _lastDetection?.Candidates.Any(candidate =>
@@ -417,6 +439,7 @@ public sealed partial class MainViewModel
         double peakWsMb = 0;
         double peakVirtMb = 0;
         string lastZombieKey = string.Empty;
+        long nextSessionCheck = 0;
 
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1500));
         while (!ct.IsCancellationRequested)
@@ -432,6 +455,14 @@ public sealed partial class MainViewModel
 
             try
             {
+                var now = System.Environment.TickCount64;
+                if (_accountStore is not null && !_accountStale && now >= nextSessionCheck)
+                {
+                    nextSessionCheck = now + 5000;
+                    var context = _lastDetection;
+                    if (!await Task.Run(SessionStillMatches, ct) && ReferenceEquals(context, _lastDetection))
+                        MarkAccountStale();
+                }
                 if (trackedProc is null)
                 {
                     var gameDataRoot = _installation?.GameDataRoot;
@@ -491,19 +522,8 @@ public sealed partial class MainViewModel
                         sessionStart = procStartUtc;
                         peakWsMb = 0;
                         peakVirtMb = 0;
-                        IsGameRunning = true;
+                        ObserveRunningCopy(matches);
                         GameRunStatusText = matches ? Loc.Get("Status.GameRunningMonitoring") : OtherGameStatus;
-                        if (!matches && _installation is not null)
-                        {
-                            DiagnosticLogs.Add(Loc.Pick("正在运行的游戏与当前目录未能唯一匹配。继续保护游戏文件，本次不关联此库的清单或退出报告。",
-                                "The running instance could not be matched to this folder. Game files stay protected. The list and exit report will not be linked to this library."));
-                            if (_gameNotice == GameNotice.Running)
-                            {
-                                ShowLocalizedToast("游戏已启动，尚未匹配所选目录。请核对 Steam 中的安装位置。",
-                                    "Game detected. Check whether Steam launched the selected installation.", "warning");
-                                _gameNotice = GameNotice.Running;
-                            }
-                        }
                     }
                     else
                     {
@@ -584,7 +604,7 @@ public sealed partial class MainViewModel
                         IsGameRunning = false;
                         GameRunStatusText = Loc.Get("Status.GameNotRunning");
 
-                        if (trackedGame is not null && _installation is not null &&
+                        if (!_accountStale && trackedGame is not null && _installation is not null &&
                             string.Equals(_installation.InstallRoot, trackedGame.InstallRoot, StringComparison.OrdinalIgnoreCase))
                         {
                             // 给 Windows 事件日志与 .mdmp 留 1.2 秒落盘时间

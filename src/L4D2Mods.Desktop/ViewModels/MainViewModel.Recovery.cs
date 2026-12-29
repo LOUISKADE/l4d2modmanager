@@ -109,7 +109,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task RecoverStartupCandidateAsync(RecoveryCandidateViewModel? item)
     {
-        if (item is null || _installation is null || IsBusy) return;
+        if (item is null || _installation is null || IsBusy || !EnsureAccountCurrent()) return;
 
         var installation = _installation;
         var lease = BeginBusy("startup-recovery", Loc.Pick($"正在核对并恢复操作 {item.OperationId}…", $"Checking and restoring {item.OperationId}…"));
@@ -144,7 +144,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task RecoverAllSafeStartupItemsAsync()
     {
-        if (_installation is null || IsBusy || !HasAutoRecoverableStartupItems) return;
+        if (_installation is null || IsBusy || !HasAutoRecoverableStartupItems || !EnsureAccountCurrent()) return;
 
         var installation = _installation;
         var lease = BeginBusy("startup-recovery", Loc.Pick("正在核对并恢复可安全处理的项目…", "Checking and restoring eligible items…"));

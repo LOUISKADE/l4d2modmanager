@@ -27,8 +27,8 @@ public sealed partial class MainViewModel : ObservableObject
     private static readonly TimeSpan DefaultSearchDebounceDelay = TimeSpan.FromMilliseconds(120);
 
     private readonly ProfilePersistenceCoordinator _profilePersistence;
-    private readonly IWorkspaceStateStore _workspaceStateStore;
-    private readonly WorkspaceAutoSaveCoordinator _workspaceAutoSave;
+    private IWorkspaceStateStore _workspaceStateStore;
+    private WorkspaceAutoSaveCoordinator _workspaceAutoSave;
     private readonly IConflictAnalyzer _conflictAnalyzer;
     private readonly bool _usesDefaultConflictAnalyzer;
     private readonly ILibraryScanCoordinator _scanCoordinator;
@@ -149,7 +149,8 @@ public sealed partial class MainViewModel : ObservableObject
         CustomBackgroundService? backgroundService = null,
         LocalizationService? localizationService = null,
         FontScaleService? fontScaleService = null,
-        ISteamUgcClient? steamClient = null)
+        ISteamUgcClient? steamClient = null,
+        Func<string?, AccountScope>? readSessionAccount = null)
     {
         _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
             ? AddonListApplier.DefaultWorkDirectory
@@ -198,7 +199,16 @@ public sealed partial class MainViewModel : ObservableObject
         _overrideService = overrideService ?? new ConflictOverrideService();
         _profilePersistence = new ProfilePersistenceCoordinator(profileStore);
         _workspaceStateStore = workspaceStateStore ?? new WorkspaceStateStore();
-        _detectGame = detectGame ?? (manualPath => new GameProbe().Detect(manualPath, probeWriteCapability: false));
+        _readSessionAccount = readSessionAccount;
+        if (detectGame is null && readSessionAccount is null) _readSessionAccount = SteamSessionAccount.Read;
+        Func<string?, GameDetectionResult> detector = detectGame ??
+            (manualPath => new GameProbe().Detect(manualPath, probeWriteCapability: false));
+        _detectGame = readSessionAccount is null ? detector : path =>
+        {
+            var result = detector(path);
+            return result with { Account = readSessionAccount(result.SteamRoot) };
+        };
+        _targetGuard.AccountWriteBlocker = AccountWriteBlocker;
         _workspaceAutoSave = new WorkspaceAutoSaveCoordinator(_workspaceStateStore);
         _busyCoordinator = new BusyOperationCoordinator(OnBusyCoordinatorStateChanged);
         _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService(_workDirectory));
@@ -290,8 +300,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnIsGameRunningChanged(bool value)
     {
-        if (value) ObserveGameLaunch(System.Environment.TickCount64);
-        else if (_gameNotice == GameNotice.Running) DismissToast();
+        if (!value && _gameNotice == GameNotice.Running) DismissToast();
         NotifyWorkshopListReview();
         OnPropertyChanged(nameof(PendingSummaryText));
         // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态
@@ -357,6 +366,24 @@ public sealed partial class MainViewModel : ObservableObject
             cancellationToken.ThrowIfCancellationRequested();
             swProbe.Stop();
             var probeMs = swProbe.Elapsed.TotalMilliseconds;
+            var switchedAccount = HasChangedAccount(detection);
+            if (_accountStore is not null && _workspaceAutoSave.HasUnsavedChanges && !skipPreFlush)
+            {
+                if (switchedAccount) MarkAccountStale();
+                ShowLocalizedToast("原账号草稿尚未保存。请先处理工作区保存问题，再刷新账号。",
+                    "The previous account has unsaved edits. Resolve the save problem before switching.", "warning");
+                return false;
+            }
+            if (switchedAccount)
+            {
+                ResetAccountWorkshopState();
+                acknowledgedListDigest = null;
+                acknowledgedSwitches = null;
+                _draftUndoSwitches = null;
+                _reorderedUndo = null;
+                ActiveProfileId = null;
+                IsApplyReceiptVisible = false;
+            }
             _lastDetection = detection;
 
             SteamRootText = detection.SteamRoot ?? Loc.Pick("未检测到 Steam", "Steam not detected");
@@ -381,6 +408,7 @@ public sealed partial class MainViewModel : ObservableObject
             detectedInstallation = detection.Preferred;
             if (detectedInstallation is null)
             {
+                ClearAccountContext();
                 ClearInstallationUiSnapshot(
                     nextInstallation: null,
                     isIndexReadOnly: false,
@@ -399,8 +427,8 @@ public sealed partial class MainViewModel : ObservableObject
                 return true; // The first-use UI is usable without a game installation.
             }
 
-            var installation = detectedInstallation;
-            switchedDirectory = _targetGuard.BeginInstallationContext(installation);
+            var installation = BindAccountSession(detectedInstallation, detection);
+            switchedDirectory = _targetGuard.BeginInstallationContext(installation) || switchedAccount;
             if (switchedDirectory)
             {
                 // 切换游戏目录时立刻清空上一目录的 UI 快照与跨目录上下文，避免中途失败或只读缺索引时新旧混用
@@ -416,6 +444,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             _installation = installation;
+            PrepareAccountContext(detection, installation);
             if (!_hasInjectedOverrideService)
             {
                 _overrideService = new ConflictOverrideService(
@@ -511,11 +540,13 @@ public sealed partial class MainViewModel : ObservableObject
 
             var swUiCommit = Stopwatch.StartNew();
 
-            var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending;
-            var (workshopList, legacyPatch) = await Task.Run(() =>
-                (new WorkshopListContinuity(_workDirectory).Inspect(installation, baseline, mods,
+            var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview;
+            var (workshopList, legacyPatch, subscriptions) = await Task.Run(() =>
+                (new WorkshopListContinuity(AccountHistoryRoot).Inspect(installation, baseline, mods,
                     rememberList && !GameProcessDetector.IsProcessAlive(GameProbe.GameProcessName, installation.InstallRoot),
-                    acknowledgedListDigest, acknowledgedSwitches), _overrideService.InspectLegacyPatch(installation)),
+                    acknowledgedListDigest, acknowledgedSwitches), _overrideService.InspectLegacyPatch(installation),
+                    _accountStore is not null && detection.Account.IsActiveSession
+                        ? _subscriptionReader.ReadForExactAccount(detection.SteamRoot, detection.Account) : null),
                 cancellationToken);
             _installation = installation;
             _baselineDocument = baseline;
@@ -564,6 +595,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 workspaceLoad = _workspaceAutoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
                 var savedWorkspace = workspaceLoad.Snapshot ?? new WorkspaceStateSnapshot();
+                if (NeedsAccountReview) _pendingAccountChoices = savedWorkspace.DraftOverrides;
                 RestoreWorkspaceCollections(savedWorkspace);
 
                 if (savedWorkspace.DraftOverrides.Count > 0)
@@ -619,6 +651,13 @@ public sealed partial class MainViewModel : ObservableObject
             ApplyProfilePickerFilter();
             RebuildProfileCards();
 
+            UpdateAccountSummary(subscriptions);
+            if (!SessionStillMatches())
+            {
+                MarkAccountStale();
+                return false;
+            }
+            NotifyAccountContext();
             var portableWarning = AppDataPaths.PortableDataWarning;
             if (!string.IsNullOrWhiteSpace(portableWarning))
             {
@@ -716,7 +755,7 @@ public sealed partial class MainViewModel : ObservableObject
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
 
-                _ = RunPostScanBackgroundWorkshopTasksAsync(installation, missingMetaIds);
+                _ = RunPostScanBackgroundWorkshopTasksAsync(installation, missingMetaIds, subscriptions);
             }
             return true;
         }
@@ -832,6 +871,7 @@ public sealed partial class MainViewModel : ObservableObject
             HasInstallation = nextInstallation is not null;
             HasTrustedSnapshot = false;
             IsReadOnlyMode = isIndexReadOnly;
+            NotifyAccountContext();
             IsDraftConflictPreview = false;
             IsDraftConflictPreviewStale = false;
             UncheckedConflictModCount = 0;
@@ -865,6 +905,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshDiagnosticContextText()
     {
+        NotifyAccountContext();
         if (_installation is null)
         {
             InstallRootText = _lastDetection is { Preferred: null }

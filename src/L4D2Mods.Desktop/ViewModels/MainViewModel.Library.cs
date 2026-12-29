@@ -47,7 +47,7 @@ public sealed partial class MainViewModel
     public bool HasSelectedMod => SelectedMod is not null;
     public bool HasFilteredMods => FilteredMods.Count > 0;
     public bool ShowLibraryInspector => IsLibraryDrawerOpen && HasSelectedMod;
-    public bool CanChangeVisibleMods => HasFilteredMods && !IsBusy;
+    public bool CanChangeVisibleMods => HasFilteredMods && CanEditAccountDraft;
     private long _filteredBytes;
     public string LibrarySizeText => FilteredModCount == TotalModCount ? TotalSizeText :
         Loc.Pick($"当前 {ModItemViewModel.FormatBytes(_filteredBytes)} · 全库 {TotalSizeText}",

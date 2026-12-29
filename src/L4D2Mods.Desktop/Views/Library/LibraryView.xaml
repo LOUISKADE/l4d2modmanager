@@ -451,7 +451,7 @@
                                                      Visibility="{Binding IsModified, Converter={StaticResource BoolToVis}}" />
                                         </Grid>
                                         <CheckBox Style="{StaticResource Style.CheckBox.Switch}"
-                                                  IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                  IsEnabled="{Binding DataContext.CanEditAccountDraft, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                                   AutomationProperties.Name="{Binding DisplayName}"
                                                   AutomationProperties.HelpText="{DynamicResource Str.A11y.Toggle}"
                                                   IsChecked="{Binding DraftEnabled, Mode=TwoWay}" />
