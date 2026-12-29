@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using System.IO;
+using System.Runtime.CompilerServices;
 using L4D2Mods.Infrastructure.Updates;
 
 namespace L4D2Mods.Desktop.Services;
@@ -12,16 +14,24 @@ internal static class StartupDiagnostics
 
         try
         {
-            using var db = new SqliteConnection("Data Source=:memory:;Pooling=False");
-            db.Open();
-            using var command = db.CreateCommand();
-            command.CommandText = "SELECT 1";
-            return command.ExecuteScalar() is 1L ? 0 : 42;
+            return CheckSqlite();
         }
-        catch (Exception error) when (error is SqliteException or TypeInitializationException
-            or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        catch (Exception error) when (error is System.Data.Common.DbException or TypeInitializationException
+            or TypeLoadException or MissingMethodException or FileNotFoundException or FileLoadException
+            or BadImageFormatException)
         {
             return 42;
         }
+    }
+
+    // Keep the outer exception filter loadable even if the managed provider is absent.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int CheckSqlite()
+    {
+        using var db = new SqliteConnection("Data Source=:memory:;Pooling=False");
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "SELECT 1";
+        return command.ExecuteScalar() is 1L ? 0 : 42;
     }
 }

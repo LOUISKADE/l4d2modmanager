@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$Compatibility,
-    [string]$OfflineSource
+    [string]$OfflineSource,
+    [string]$Zig = $env:SAFEHOUSE_ZIG
 )
 $ErrorActionPreference = 'Stop'
 $target = if ($Compatibility) { 'win-x64-compat' } else { 'win-x64' }
@@ -42,6 +43,13 @@ try {
         } finally { $process.Dispose() }
     }
     & "$PSScriptRoot/../src/L4D2Mods.Uninstaller/build-uninstaller.ps1" -OutputExe "$destination/Uninstall.exe"
+    & "$PSScriptRoot/Build-Launcher.ps1" -OutputDirectory $destination -Zig $Zig
+    $launcher = Join-Path $destination 'SafehouseLauncher.exe'
+    $process = Start-Process -FilePath $launcher -ArgumentList '--check' -WorkingDirectory $destination -WindowStyle Hidden -PassThru
+    try {
+        if (!$process.WaitForExit(75000)) { throw 'Launcher self-check timed out.' }
+        if ($process.ExitCode -ne 0) { throw "Launcher diagnostics failed for $target (code $($process.ExitCode))." }
+    } finally { $process.Dispose() }
     Get-FileHash -LiteralPath $exe -Algorithm SHA256
 } finally {
     Pop-Location

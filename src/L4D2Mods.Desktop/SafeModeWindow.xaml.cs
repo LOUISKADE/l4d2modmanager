@@ -76,7 +76,7 @@ internal sealed class SafeModeDetails(bool english, bool softwareOnly)
     public string RestartLabel => Pick("恢复正常启动", "Start normally");
     public string RestartHint => Pick(
         "关闭此窗口即可退出。重新打开管理器时不要添加启动参数。若再次黑屏，可加 --software-rendering 启动完整界面，仅本次使用软件渲染。",
-        "Close this window to quit. Reopen the manager without arguments. If the screen goes blank again, add --software-rendering to run the full app with software rendering for one session.");
+        "Close this window, then reopen the manager without arguments.\nFor a blank screen, try --software-rendering for this session.");
     public string DiagnoseLabel => Pick("进一步检查启动问题", "Check startup problems");
     public string DiagnoseHint => Pick(
         "如需深度自检，请在管理器所在文件夹打开 PowerShell，运行同目录的启动器。",

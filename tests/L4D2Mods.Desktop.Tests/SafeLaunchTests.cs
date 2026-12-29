@@ -21,6 +21,8 @@ public sealed class SafeLaunchTests
         Assert.Equal(DesktopLaunchMode.Invalid, DesktopLaunch.Parse(["--safe-mode", "--safe-mode"]));
         Assert.Equal(DesktopLaunchMode.Invalid, DesktopLaunch.Parse(["--safe-mode=false"]));
         Assert.Equal(DesktopLaunchMode.Invalid, DesktopLaunch.Parse(["other", "--software-rendering"]));
+        Assert.Equal(DesktopLaunchMode.Invalid, DesktopLaunch.Parse(["--diagnose"]));
+        Assert.Equal(DesktopLaunchMode.Invalid, DesktopLaunch.Parse(["--CHECK"]));
     }
 
     [Theory]

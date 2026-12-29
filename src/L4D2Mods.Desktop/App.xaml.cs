@@ -69,7 +69,8 @@ public partial class App : System.Windows.Application
         {
             // The update helper waits for a health signal. Do not leave it waiting on a dialog.
             StartupFaulted = true;
-            if (e.Args.FirstOrDefault() is not (AppUpdateInstaller.BootCommand or AppUpdateInstaller.RollbackCommand))
+            if (e.Args.FirstOrDefault() is not (AppUpdateInstaller.BootCommand or AppUpdateInstaller.RollbackCommand)
+                && !LaunchReadiness.IsObserved())
                 System.Windows.MessageBox.Show(error, "L4D2 MOD Manager", MessageBoxButton.OK, MessageBoxImage.Error);
             System.Environment.ExitCode = 28;
             Shutdown(System.Environment.ExitCode);

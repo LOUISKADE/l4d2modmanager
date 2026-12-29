@@ -17,6 +17,9 @@ internal static class DesktopLaunch
         // Health checks and update handoffs must receive their original argument list.
         var first = args.FirstOrDefault();
         if (first == StartupCheck) return DesktopLaunchMode.StartupCheck;
+        if (args.Any(a => a.Equals("--check", StringComparison.OrdinalIgnoreCase)
+                       || a.Equals("--diagnose", StringComparison.OrdinalIgnoreCase)))
+            return DesktopLaunchMode.Invalid;
         var safe = args.Contains(SafeMode, StringComparer.OrdinalIgnoreCase);
         var software = args.Contains(SoftwareRendering, StringComparer.OrdinalIgnoreCase);
         if (safe || software)

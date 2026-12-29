@@ -26,7 +26,7 @@ public sealed partial class MainViewModel
     private string AccountHistoryRoot => _accountStore?.DirectoryPath ?? _workDirectory;
 
     public bool HasAccountContext => _accountStore is not null && HasTrustedSnapshot;
-    public bool CanEditAccountDraft => !_accountStale && !IsBusy;
+    public bool CanEditAccountDraft => !_accountStale && !IsBusy && _indexFault is null;
     public bool NeedsAccountReview => _accountStale || (_accountStore is not null && _accountState?.IsCurrentOwner != true);
     public bool ShowAccountNotice => HasAccountContext && NeedsAccountReview;
     public bool CanUseAccountSubscriptions => !_accountStale && _lastDetection?.Account.IsActiveSession == true;
@@ -126,8 +126,16 @@ public sealed partial class MainViewModel
     // in-memory baseline without emitting another edit or flushing to the previous user.
     private bool AcceptDraftEdit()
     {
-        if (_accountStore is null || IsAccountCurrent()) return true;
-        MarkAccountStale();
+        if (_indexFault is null)
+        {
+            if (_accountStore is null || IsAccountCurrent()) return true;
+            MarkAccountStale();
+        }
+        else
+        {
+            var notice = DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null);
+            ShowLocalizedToast(notice.Chinese, notice.English, "warning");
+        }
         var saved = _workspaceAutoSave.CurrentBaseline.BaseSnapshot ?? new WorkspaceStateSnapshot();
         RestoreWorkspaceCollections(saved);
         foreach (var mod in _allMods)
