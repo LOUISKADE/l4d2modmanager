@@ -4,10 +4,19 @@
 #define MyAppDisplayName "LEFT 4 DEAD 2 · 安全屋 MOD 管理器"
 #define MyAppPublisher "B站：Louizs（永久免费开源）"
 #define MyAppExeName "L4D2Mods.Desktop.exe"
+#define LauncherName "SafehouseLauncher.exe"
 #ifndef SourceDir
   #define SourceDir "..\artifacts\publish-clean"
 #endif
 #define ExeFile SourceDir + "\" + MyAppExeName
+#define LauncherFile SourceDir + "\" + LauncherName
+#if GetStringFileInfo(LauncherFile, "ProductName") != "L4D2ModManager"
+  #error Missing or unrecognized Safehouse launcher
+#endif
+#if GetStringFileInfo(LauncherFile, "FileDescription") != "Safehouse Launcher"
+  #error Unexpected Safehouse launcher description
+#endif
+#define LauncherHash GetSHA256OfFile(LauncherFile)
 
 #define HostLabel GetStringFileInfo(ExeFile, "FileDescription")
 #if HostLabel == "L4D2Mods.Desktop (Compatibility)"
@@ -100,6 +109,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The uninstall event below removes only the exact launcher supplied by this build.
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: onlyifdoesntexist
 #ifdef IncludeSteamRuntime
@@ -108,12 +119,14 @@ Source: "{#SourceDir}\steam_api64.dll"; DestDir: "{app}"; Flags: onlyifdoesntexi
 
 #ifndef IsolatedSmoke
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "Left 4 Dead 2 安全屋 MOD 管理器"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#LauncherName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "Left 4 Dead 2 安全屋 MOD 管理器"
+Name: "{group}\{#MyAppName} · 安全启动"; Filename: "{app}\{#LauncherName}"; Parameters: "--safe-mode"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "使用安全模式启动安全屋"
+Name: "{group}\{#MyAppName} · 启动诊断"; Filename: "{app}\{#LauncherName}"; Parameters: "--diagnose"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "检查安全屋启动环境"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{app}\Uninstall.exe"; Comment: "安全卸载 {#MyAppName}（绝不删除同目录无关文件）"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "Left 4 Dead 2 安全屋 MOD 管理器"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#LauncherName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "Left 4 Dead 2 安全屋 MOD 管理器"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#LauncherName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent
 #endif
 
 [Code]
@@ -135,6 +148,48 @@ begin
   end;
 end;
 
+function LauncherAttributes(const Name: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function LauncherDestinationAllowed(const Dir: String): Boolean;
+var
+  Attr, ErrorCode: LongWord;
+begin
+  Result := False;
+  Attr := LauncherAttributes(AddBackslash(Dir) + '{#LauncherName}');
+  if Attr = $FFFFFFFF then begin
+    ErrorCode := DLLGetLastError;
+    { Only file or directory absence is valid for an upgrade from a pre-launcher version. }
+    Result := (ErrorCode = 2) or (ErrorCode = 3);
+    exit;
+  end;
+  if (Attr and $410) <> 0 then exit;  { directory or reparse point }
+  Result := ProductLabel(Dir, '{#LauncherName}') = 'Safehouse Launcher';
+end;
+
+procedure VerifyLauncherDestination;
+begin
+  if not LauncherDestinationAllowed(ExpandConstant('{app}')) then
+    RaiseException('启动器目标发生变化。请保留原文件，核对安装目录后重试。');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Launcher: String;
+  Attr: LongWord;
+begin
+  if CurUninstallStep <> usPostUninstall then exit;
+  Launcher := ExpandConstant('{app}\{#LauncherName}');
+  Attr := LauncherAttributes(Launcher);
+  if (Attr and $410) <> 0 then exit;
+  try
+    if CompareText(GetSHA256OfFile(Launcher), '{#LauncherHash}') = 0 then
+      DeleteFile(Launcher);
+  except
+    Log('Could not verify the installed launcher. Preserving it.');
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Dir, LabelText, Notice: String;
@@ -142,6 +197,7 @@ var
 begin
   Dir := ExpandConstant('{app}');
   Result := '目标目录有无法确认归属的同名程序。已保留原文件，请选择其他目录。';
+  if not LauncherDestinationAllowed(Dir) then exit;
   HasHost := FileExists(AddBackslash(Dir) + '{#MyAppExeName}');
   LabelText := '';
   if HasHost then begin
