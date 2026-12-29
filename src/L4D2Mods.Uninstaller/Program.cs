@@ -17,6 +17,7 @@ namespace L4D2Mods.Uninstaller
     internal static class Program
     {
         private const string MainExeName = "L4D2Mods.Desktop.exe";
+        private const string LauncherExeName = "SafehouseLauncher.exe";
         private const string UninstallerExeName = "Uninstall.exe";
         private const string InnoUninsExeName = "unins000.exe";
         private const string InnoUninsDatName = "unins000.dat";
@@ -121,10 +122,13 @@ namespace L4D2Mods.Uninstaller
             string activeDataDir = ResolveInstanceDataDir(installDir, out dataDirMode);
             bool canPurge = CanPurgePortableData(installDir, activeDataDir, dataDirMode, hasInnoEvidence);
 
+            string launcherPath = Path.Combine(installDir, LauncherExeName);
+            string launcherDigest = IdentifyLauncher(launcherPath);
             List<string> targetFiles = FindAllowlistedFiles(installDir);
+            if (launcherDigest != null) targetFiles.Add(LauncherExeName);
             int unrelatedFileCount;
             int unrelatedDirCount;
-            CountUnrelatedEntries(installDir, isVerifiedInnoSetup, out unrelatedFileCount, out unrelatedDirCount);
+            CountUnrelatedEntries(installDir, isVerifiedInnoSetup, launcherDigest != null, out unrelatedFileCount, out unrelatedDirCount);
 
             if (dryRun)
             {
@@ -184,7 +188,10 @@ namespace L4D2Mods.Uninstaller
                 }
             }
 
-            // 1. 检查是否仅在当前目录运行着 L4D2Mods.Desktop.exe（绝不误杀其他目录进程）
+            // A launcher may still be diagnosing startup. Do not terminate it or other copies.
+            if (launcherDigest != null && !EnsureSameDirProcessStopped(launcherPath, false, silent))
+                return 4;
+
             if (!EnsureSameDirProcessStopped(mainExePath, closeRunning, silent))
             {
                 return 4;
@@ -232,8 +239,23 @@ namespace L4D2Mods.Uninstaller
                     ReportError(silent, "便携数据目录发生变化，已中止卸载。");
                     return 5;
                 }
-                if (!IsDesktopBinary(mainExePath)) return 2;
-                File.Delete(mainExePath);
+                // Keep the confirmed image locked through removal. A replacement between
+                // preview and commitment must never be deleted by its filename alone.
+                using (var launcher = launcherDigest == null ? null : OpenMatchingFile(launcherPath, launcherDigest))
+                {
+                    if (launcherDigest != null && launcher == null)
+                    {
+                        ReportError(silent, "启动器已被替换或占用，已中止卸载。请核对文件后重试。");
+                        return 7;
+                    }
+                    if (!IsDesktopBinary(mainExePath)) return 2;
+                    File.Delete(mainExePath);
+                    if (launcher != null && !MarkForDeletion(launcher))
+                    {
+                        ReportError(silent, "主程序已移除，启动器未能删除。已保留数据。");
+                        return 7;
+                    }
+                }
                 if (purgeData)
                 {
                     if (File.Exists(mainExePath) || !CanPurgePortableData(installDir, activeDataDir, dataDirMode,
@@ -404,6 +426,26 @@ namespace L4D2Mods.Uninstaller
             return true;
         }
 
+        // A 3.5.x installation or desktop-only update need not include a launcher.
+        // Unrecognized, linked or unreadable neighbors are not uninstall targets.
+        private static string IdentifyLauncher(string path)
+        {
+            try
+            {
+                if (!IsPlainFile(path)) return null;
+                using (var file = File.OpenRead(path))
+                {
+                    var version = FileVersionInfo.GetVersionInfo(path);
+                    if (version.ProductName != "L4D2ModManager" || version.FileDescription != "Safehouse Launcher")
+                        return null;
+                    return FileDigest(file);
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (System.ComponentModel.Win32Exception) { return null; }
+        }
+
         private static bool IsValidInnoUninstallerBinary(string exePath)
         {
             try
@@ -507,28 +549,49 @@ namespace L4D2Mods.Uninstaller
         [DllImport("kernel32.dll")]
         private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int value, int size);
 
-        // Verify and remove the same open file, not whatever happens to be at the path later.
-        private static bool DeleteMatchingUninstaller(string helper, string target)
+        private static string FileDigest(Stream file)
+        {
+            using (var hash = SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(file));
+        }
+
+        private static FileStream OpenMatchingFile(string target, string expected)
         {
             const uint ReadAndDelete = 0x80010000;
             const uint OpenReparsePoint = 0x00200000;
-            const int FileDispositionInfo = 4;
-            if (!IsPlainFile(target)) return false;
-            using (var handle = CreateFileW(target, ReadAndDelete, FileShare.Read, IntPtr.Zero,
-                FileMode.Open, OpenReparsePoint, IntPtr.Zero))
+            if (!IsPlainFile(target)) return null;
+            var handle = CreateFileW(target, ReadAndDelete, FileShare.Read, IntPtr.Zero,
+                FileMode.Open, OpenReparsePoint, IntPtr.Zero);
+            FileStream file = null;
+            try
             {
-                if (handle.IsInvalid) return false;
-                using (var source = File.OpenRead(helper))
-                using (var file = new FileStream(handle, FileAccess.Read))
-                using (var hash = SHA256.Create())
-                {
-                    if (file.Length != source.Length ||
-                        Convert.ToBase64String(hash.ComputeHash(file)) != Convert.ToBase64String(hash.ComputeHash(source)))
-                        return false;
-                    int delete = 1;
-                    return SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, sizeof(int));
-                }
+                if (handle.IsInvalid) return null;
+                file = new FileStream(handle, FileAccess.Read);
+                if (FileDigest(file) == expected) return file;
+                file.Dispose();
+                return null;
             }
+            catch
+            {
+                if (file != null) file.Dispose();
+                throw;
+            }
+            finally { if (file == null) handle.Dispose(); }
+        }
+
+        private static bool MarkForDeletion(FileStream file)
+        {
+            const int FileDispositionInfo = 4;
+            int delete = 1;
+            return SetFileInformationByHandle(file.SafeFileHandle, FileDispositionInfo, ref delete, sizeof(int));
+        }
+
+        // Verify and remove the same open file, not whatever happens to be at the path later.
+        private static bool DeleteMatchingUninstaller(string helper, string target)
+        {
+            using (var source = File.OpenRead(helper))
+            using (var file = OpenMatchingFile(target, FileDigest(source)))
+                return file != null && MarkForDeletion(file);
         }
 
         private static int RunSelfCleanHelper(string specPath)
@@ -694,7 +757,7 @@ namespace L4D2Mods.Uninstaller
             return result;
         }
 
-        private static void CountUnrelatedEntries(string installDir, bool isInnoSetup, out int files, out int dirs)
+        private static void CountUnrelatedEntries(string installDir, bool isInnoSetup, bool hasLauncher, out int files, out int dirs)
         {
             files = 0;
             dirs = 0;
@@ -702,6 +765,7 @@ namespace L4D2Mods.Uninstaller
             {
                 string name = Path.GetFileName(f);
                 if (AllowlistedFiles.Contains(name)) continue;
+                if (hasLauncher && name.Equals(LauncherExeName, StringComparison.OrdinalIgnoreCase)) continue;
                 if (isInnoSetup && (name.Equals(InnoUninsExeName, StringComparison.OrdinalIgnoreCase) || name.Equals(InnoUninsDatName, StringComparison.OrdinalIgnoreCase)))
                     continue;
                 files++;
@@ -712,7 +776,7 @@ namespace L4D2Mods.Uninstaller
         private static bool EnsureSameDirProcessStopped(string mainExePath, bool allowClose, bool silent)
         {
             string error = CheckInstances(Path.GetFullPath(mainExePath), allowClose,
-                () => Process.GetProcessesByName("L4D2Mods.Desktop"), p => p.HasExited,
+                () => Process.GetProcessesByName(Path.GetFileNameWithoutExtension(mainExePath)), p => p.HasExited,
                 p => { using (var module = p.MainModule) return module == null ? null : module.FileName; },
                 p => { p.CloseMainWindow(); return p.WaitForExit(10000); });
             if (error == null) return true;
@@ -744,7 +808,7 @@ namespace L4D2Mods.Uninstaller
                         return unknown;
                     if (!string.Equals(Path.GetFullPath(image), expected, StringComparison.OrdinalIgnoreCase)) continue;
                     if (!allowClose)
-                        return "检测到本目录下的 L4D2Mods.Desktop.exe 正在运行，请先关闭后再卸载（或传入 --close-running）。";
+                        return "检测到本目录下的 " + Path.GetFileName(expected) + " 正在运行，请先关闭后再卸载。";
                     matched.Add(p);
                 }
                 foreach (T p in matched)
@@ -895,6 +959,8 @@ namespace L4D2Mods.Uninstaller
             if (isInnoSetup)
             {
                 sb.AppendLine("  · L4D2Mods.Desktop.exe、Uninstall.exe、unins000.exe/dat 及安装快捷方式/卸载项");
+                if (targetFiles.Contains("SafehouseLauncher.exe"))
+                    sb.AppendLine("  · SafehouseLauncher.exe（仅移除与安装包一致的启动器）");
             }
             else
             {

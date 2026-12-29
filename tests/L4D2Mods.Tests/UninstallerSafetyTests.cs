@@ -62,10 +62,15 @@ public sealed class UninstallerSafetyTests : IDisposable
     private void CreateDesktop(string path, bool compatibility = false)
     {
         var title = compatibility ? "L4D2Mods.Desktop (Compatibility)" : "L4D2Mods.Desktop";
+        CreateProductFile(path, title);
+    }
+
+    private void CreateProductFile(string path, string title, string product = "L4D2ModManager")
+    {
         var source = Path.Combine(_root, "desktop.cs");
         File.WriteAllText(source, $$"""
             using System.Reflection;
-            [assembly: AssemblyProduct("L4D2ModManager")]
+            [assembly: AssemblyProduct("{{product}}")]
             [assembly: AssemblyTitle("{{title}}")]
             class Example { static void Main() {} }
             """);
@@ -216,6 +221,86 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.Equal(shaSub, Sha256(unrelatedSubFile));
         Assert.True(File.Exists(portableState));
         Assert.True(File.Exists(Path.Combine(otherMgrData, "profiles.json")));
+    }
+
+    [Fact]
+    public void Portable_cleanup_requires_both_launcher_markers_and_preserves_other_names()
+    {
+        var host = Path.Combine(_root, "host.exe");
+        CreateDesktop(host);
+        foreach (var kind in new[] { "ours", "other-product", "other-title", "data" })
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(_root, "portable " + kind)).FullName;
+            var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+            var launcher = Path.Combine(dir, "SafehouseLauncher.exe");
+            var exe = Path.Combine(dir, "Uninstall.exe");
+            File.Copy(host, app);
+            File.Copy(_builtUninstaller, exe);
+            if (kind == "data") File.WriteAllText(launcher, "keep unrelated file");
+            else if (kind == "other-title") File.Copy(host, launcher);
+            else CreateProductFile(launcher, "Safehouse Launcher", kind == "ours" ? "L4D2ModManager" : "AnotherProduct");
+            var original = Sha256(launcher);
+            var renamed = Path.Combine(dir, "Copy.exe");
+            File.Copy(launcher, renamed);
+            var start = new ProcessStartInfo(exe, "--silent --dry-run")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                StandardOutputEncoding = Encoding.UTF8, WorkingDirectory = _root,
+            };
+            start.Environment.Remove("L4D2MODS_DATA_DIR");
+            start.Environment["LOCALAPPDATA"] = Path.Combine(_root, "local");
+            using var dry = Process.Start(start)!;
+            var preview = dry.StandardOutput.ReadToEnd().Split('\n');
+            Assert.True(dry.WaitForExit(15000));
+            Assert.Equal(0, dry.ExitCode);
+            var files = preview.Single(s => s.StartsWith("TARGET_FILES=", StringComparison.Ordinal));
+            Assert.Equal(kind == "ours", files.Contains("SafehouseLauncher.exe", StringComparison.Ordinal));
+            Assert.Equal(original, Sha256(launcher));
+            Assert.Equal(0, Run(exe, "--silent"));
+            Assert.False(File.Exists(app));
+            if (kind == "ours") Assert.False(File.Exists(launcher));
+            else Assert.Equal(original, Sha256(launcher));
+            Assert.Equal(original, Sha256(renamed));
+        }
+    }
+
+    [Fact]
+    public void An_occupied_launcher_blocks_removal_before_the_desktop_or_profile_is_touched()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "launcher-locked")).FullName;
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        var exe = Path.Combine(dir, "Uninstall.exe");
+        var launcher = Path.Combine(dir, "SafehouseLauncher.exe");
+        var data = Directory.CreateDirectory(Path.Combine(dir, "portable_data")).FullName;
+        var marker = Path.Combine(data, "profile.json");
+        File.WriteAllText(marker, "keep");
+        CreateDesktop(app, compatibility: true);
+        CreateProductFile(launcher, "Safehouse Launcher");
+        File.Copy(_builtUninstaller, exe);
+        using var locked = File.Open(launcher, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Assert.Equal(7, Run(exe, "--silent", "--purge-data"));
+        Assert.True(File.Exists(app));
+        Assert.True(File.Exists(exe));
+        Assert.True(File.Exists(launcher));
+        Assert.Equal("keep", File.ReadAllText(marker));
+    }
+
+    [Fact]
+    public void A_launcher_replaced_after_preview_is_not_a_deletion_target()
+    {
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic;
+        var identify = program.GetMethod("IdentifyLauncher", flags)!;
+        var reopen = program.GetMethod("OpenMatchingFile", flags)!;
+        var launcher = Path.Combine(_root, "SafehouseLauncher.exe");
+        CreateProductFile(launcher, "Safehouse Launcher");
+        var preview = Assert.IsType<string>(identify.Invoke(null, [launcher]));
+        File.AppendAllText(launcher, "changed since preview");
+        var changed = Sha256(launcher);
+        Assert.Null(reopen.Invoke(null, [launcher, preview]));
+        Assert.Equal(changed, Sha256(launcher));
     }
 
     [Fact]
