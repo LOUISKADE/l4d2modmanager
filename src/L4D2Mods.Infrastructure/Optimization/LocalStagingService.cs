@@ -666,7 +666,16 @@ public sealed class LocalStagingService
 
     private string CreateLink(string sourcePath, string temp, GameInstallation game, int recordCount)
     {
-        if (TryLink(sourcePath, temp)) return "HardLink";
+        try
+        {
+            if (TryLink(sourcePath, temp)) return "HardLink";
+        }
+        catch (Exception error) when (error is NotSupportedException or EntryPointNotFoundException
+            or DllNotFoundException or BadImageFormatException)
+        {
+            // Unsupported host API. The same space check and no-overwrite copy
+            // as a rejected link apply. Access and identity failures still stop.
+        }
         // Hard links need no second VPK allocation. Recheck free space on each
         // actual fallback, after any earlier staged copies have consumed space.
         _space.Check(game, _workRoot, recordCount, new FileInfo(sourcePath).Length);

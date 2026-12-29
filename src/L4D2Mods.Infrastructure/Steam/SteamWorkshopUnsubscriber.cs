@@ -72,9 +72,9 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
             success = true;
             return true;
         }
-        catch (DllNotFoundException)
+        catch (Exception errorLoading) when (SteamComponent.IsUnavailable(errorLoading, loading: true))
         {
-            error = "缺少可用的 steam_api64.dll，无法修改订阅。可在 Steam 工坊页面操作。";
+            error = SteamComponent.Message;
             return false;
         }
         catch (Exception ex)
@@ -257,6 +257,21 @@ public sealed class SteamworksNetUgcClient : ISteamUgcClient
     }
 }
 
+internal static class SteamComponent
+{
+    internal const string Message = "Steamworks 组件缺失或不兼容（Steamworks.NET / steam_api64.dll）。请在 Steam 工坊核对订阅，本地 MOD 浏览仍可用。";
+
+    internal static bool IsUnavailable(Exception error, bool loading = false) => error.GetBaseException() switch
+    {
+        // A local VPK or subscription file can disappear after a cloud call.
+        // Preserve the actual recovery error instead of diagnosing a missing DLL.
+        FileNotFoundException => loading,
+        DllNotFoundException or FileLoadException or EntryPointNotFoundException or BadImageFormatException
+            or TypeLoadException or MissingMethodException or PlatformNotSupportedException => true,
+        _ => false,
+    };
+}
+
 public sealed record WorkshopBatchSubscribeResult
 {
     public required bool Success { get; init; }
@@ -326,6 +341,18 @@ public sealed class SteamWorkshopUnsubscriber
         _postVdfDelay = postVdfDelay ?? TimeSpan.FromMilliseconds(350);
     }
 
+    // An absent managed Steamworks assembly can fail during JIT, before the
+    // client's own TryInit body and its native-library exception handler run.
+    private bool TryStartSteam(out string? error)
+    {
+        try { return _ugcClient.TryInit(L4D2AppId, out error); }
+        catch (Exception ex) when (SteamComponent.IsUnavailable(ex, loading: true))
+        {
+            error = SteamComponent.Message;
+            return false;
+        }
+    }
+
     /// <summary>通过官方 Steamworks ISteamUGC::SubscribeItem 批量订阅好友分享的缺失工坊 MOD。</summary>
     public async Task<WorkshopBatchSubscribeResult> SubscribeBatchAsync(
         IReadOnlyList<string> workshopIds,
@@ -377,7 +404,7 @@ public sealed class SteamWorkshopUnsubscriber
             };
         }
 
-        if (!_ugcClient.TryInit(L4D2AppId, out var initErr))
+        if (!TryStartSteam(out var initErr))
         {
             return new WorkshopBatchSubscribeResult
             {
@@ -408,7 +435,7 @@ public sealed class SteamWorkshopUnsubscriber
             }
         }
         catch (OperationCanceledException) { interruption = "订阅已停止，请在 Steam 中核对最后一项。"; }
-        catch (Exception ex) { interruption = ex.Message; }
+        catch (Exception ex) { interruption = SteamComponent.IsUnavailable(ex) ? SteamComponent.Message : ex.Message; }
         finally { _ugcClient.Shutdown(); }
 
         var ok = confirmed.Count;
@@ -472,7 +499,7 @@ public sealed class SteamWorkshopUnsubscriber
         // but a confirmed request to unsubscribe can still be sent to the current account.
         var snapshot = await Task.Run(() => CaptureLocalState(installation, canonicalWorkshopId, ct)).ConfigureAwait(false);
         if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
-        if (!_ugcClient.TryInit(L4D2AppId, out var initErr))
+        if (!TryStartSteam(out var initErr))
             return Fail(initErr ?? "无法连接 Steam 客户端。");
 
         var cloudConfirmed = false;
@@ -552,7 +579,8 @@ public sealed class SteamWorkshopUnsubscriber
         }
         catch (Exception ex)
         {
-            var reason = ex is OperationCanceledException ? "操作已取消，请核对 Steam 状态。" : ex.Message;
+            var reason = ex is OperationCanceledException ? "操作已取消，请核对 Steam 状态。"
+                : SteamComponent.IsUnavailable(ex) ? SteamComponent.Message : ex.Message;
             if (!cloudConfirmed) return Fail(reason);
             return new WorkshopUnsubscribeResult
             {

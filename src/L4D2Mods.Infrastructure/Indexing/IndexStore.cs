@@ -74,34 +74,24 @@ public sealed class IndexStore : IDisposable
             return;
         }
 
-        var builder = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = IsReadOnly
-                ? SqliteOpenMode.ReadOnly
-                : SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Private,
-            Pooling = false,
-        };
-
-        if (!IsReadOnly)
-        {
-            var directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-        }
-
         try
         {
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = IsReadOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
+                Cache = SqliteCacheMode.Private,
+                Pooling = false,
+            };
+
+            // WriteLock already created the parent. A provider load failure here
+            // must release the lock just like a failed database open.
             _connection = new SqliteConnection(builder.ToString());
             _connection.Open();
         }
         catch
         {
-            _connection?.Dispose();
-            _writeLock.Dispose();
+            Dispose();
             throw;
         }
     }
@@ -143,6 +133,12 @@ public sealed class IndexStore : IDisposable
             return;
         }
 
+        // Reject a newer or unreadable cache before changing its journal mode.
+        var current = ScalarLong("PRAGMA user_version;");
+        if (current is < 0 or > SchemaVersion)
+            throw new InvalidOperationException(
+                $"库 schema 版本 {current} 不在本程序支持的 0–{SchemaVersion} 范围内；拒绝降级写入，请升级程序或换库文件。");
+
         // 只读进程不碰 journal_mode / synchronous —— 那会改库文件
         if (!IsReadOnly)
         {
@@ -152,7 +148,6 @@ public sealed class IndexStore : IDisposable
 
         Execute("PRAGMA foreign_keys=ON;");
 
-        var current = ScalarLong("PRAGMA user_version;");
         if (current == SchemaVersion)
         {
             _hasSchema = true;
@@ -300,11 +295,6 @@ public sealed class IndexStore : IDisposable
                     PRIMARY KEY (installation_id, stable_key)
                 );
                 """, tx);
-        }
-        else
-        {
-            throw new InvalidOperationException(
-                $"库 schema 版本 {current} 高于本程序支持的 {SchemaVersion}；拒绝降级写入，请升级程序或换库文件。");
         }
 
         Execute($"PRAGMA user_version={SchemaVersion};", tx);
@@ -997,10 +987,16 @@ public sealed class IndexStore : IDisposable
 
     public void Dispose()
     {
-        _upsertMod?.Dispose();
-        _clearMembers?.Dispose();
-        _insertMember?.Dispose();
-        _connection?.Dispose();
-        _writeLock.Dispose();
+        try
+        {
+            _upsertMod?.Dispose();
+            _clearMembers?.Dispose();
+            _insertMember?.Dispose();
+        }
+        finally
+        {
+            try { _connection?.Dispose(); }
+            finally { _writeLock.Dispose(); }
+        }
     }
 }

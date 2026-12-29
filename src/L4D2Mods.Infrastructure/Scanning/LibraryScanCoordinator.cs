@@ -56,10 +56,12 @@ public sealed record LibraryScanOutcome
     public required string DatabasePath { get; init; }
     public required bool IsIndexReadOnly { get; init; }
     public string? WriteLockOwner { get; init; }
+    /// <summary>Disk-only fallback: native-missing, native-incompatible, initialization or storage. Null for lock contention.</summary>
+    public string? IndexUnavailableReason { get; init; }
 
     /// <summary>
-    /// 仅当索引可写完成，或只读模式下严格按 <see cref="IndexStore.TryFindInstallationId(GameInstallation?)"/>
-    /// 命中当前安装目录时为 true；绝不回退到数据库首条其他安装记录。
+    /// 索引完成、只读库精确命中当前安装或直接读取当前安装时为 true。
+    /// 不授权写入，所有写入仍须独立检查 IsIndexReadOnly。
     /// </summary>
     public required bool HasTrustedSnapshot { get; init; }
 
@@ -142,6 +144,8 @@ public interface ILibraryScanCoordinator
 /// </summary>
 public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 {
+    internal Func<string, IndexStore> OpenIndex { get; init; } = path => new IndexStore(path);
+
     public async Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -177,15 +181,19 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             IReadOnlyList<CachedMod> queriedMods;
             string resolvedDbPath;
             string? writeLockOwner = null;
+            string? unavailable = null;
             long? matchedInstallId;
             bool trustedSnapshot;
             bool indexReadOnly;
             int installCount;
             Dictionary<string, CachedVpkEntryData> persistedEntryCache = new(StringComparer.Ordinal);
 
-            using (var store = new IndexStore(dbPathToUse))
+            var initializing = true;
+            try
             {
+                using var store = OpenIndex(dbPathToUse);
                 store.Initialize();
+                initializing = false;
                 var existingInstalls = store.ListInstallations().Count;
 
                 if (store.IsReadOnly)
@@ -227,6 +235,22 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                     indexReadOnly = false;
                     installCount = store.ListInstallations().Count;
                 }
+            }
+            catch (Exception ex) when ((unavailable = IndexFailure(ex, initializing)) is not null)
+            {
+                // Never seed from a partially read database. Only the current installation's
+                // discovery and list are used, and the desktop write gate stays closed.
+                cancellationToken.ThrowIfCancellationRequested();
+                discoveryDiagnostics.Add($"索引不可用（{unavailable}），已直接读取当前安装，限只读浏览。");
+                indexReadOnly = true;
+                writeLockOwner = null;
+                resolvedDbPath = dbPathToUse;
+                matchedInstallId = null;
+                installCount = 0;
+                indexRes = null;
+                persistedEntryCache.Clear();
+                queriedMods = ReadFromDisk(scanner, discovery, installation, doc, cancellationToken);
+                trustedSnapshot = true;
             }
 
             // Keep the last known state in the database if a formerly populated list becomes
@@ -346,9 +370,9 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                         writeStore.SaveVpkEntryCache(matchedInstallId.Value, cacheUpdates);
                     }
                 }
-                catch
+                catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
                 {
-                    // 持久化条目缓存失败不影响主扫描链路
+                    discoveryDiagnostics.Add("本轮 VPK 目录缓存未保存，下次扫描将重新读取。");
                 }
             }
 
@@ -378,6 +402,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 DatabasePath = resolvedDbPath,
                 IsIndexReadOnly = indexReadOnly,
                 WriteLockOwner = writeLockOwner,
+                IndexUnavailableReason = unavailable,
                 HasTrustedSnapshot = true,
                 MatchedInstallationId = matchedInstallId,
                 KnownInstallationCount = installCount,
@@ -461,6 +486,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             DatabasePath = preConflict.DatabasePath,
             IsIndexReadOnly = preConflict.IsIndexReadOnly,
             WriteLockOwner = preConflict.WriteLockOwner,
+            IndexUnavailableReason = preConflict.IndexUnavailableReason,
             HasTrustedSnapshot = true,
             MatchedInstallationId = preConflict.MatchedInstallationId,
             KnownInstallationCount = preConflict.KnownInstallationCount,
@@ -485,6 +511,52 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         };
     }
 
+    private static string? IndexFailure(Exception error, bool initializing)
+    {
+        if (error is OperationCanceledException) return null;
+        var cause = error.GetBaseException();
+        return cause switch
+        {
+            DllNotFoundException => "native-missing",
+            FileNotFoundException when initializing => "native-missing",
+            EntryPointNotFoundException or BadImageFormatException or TypeLoadException or
+                FileLoadException or MissingMethodException or PlatformNotSupportedException => "native-incompatible",
+            System.Data.Common.DbException or IOException or UnauthorizedAccessException or InvalidDataException or
+                InvalidCastException or FormatException or OverflowException => "storage",
+            InvalidOperationException when initializing => "initialization",
+            _ when error is TypeInitializationException && cause is not (OutOfMemoryException or OperationCanceledException)
+                => "initialization",
+            _ => null,
+        };
+    }
+
+    private static IReadOnlyList<CachedMod> ReadFromDisk(ModScanner scanner, ModDiscoveryResult discovery,
+        GameInstallation game, AddonListDocument list, CancellationToken token)
+    {
+        var observed = DateTimeOffset.UtcNow;
+        var results = new List<CachedMod>(discovery.Groups.Count);
+        foreach (var group in discovery.Groups)
+        {
+            token.ThrowIfCancellationRequested();
+            var mod = scanner.Inspect(group, game, list, null, token);
+            results.Add(new CachedMod
+            {
+                StableKey = mod.StableKey, Source = mod.Source, WorkshopId = mod.WorkshopId,
+                DisplayName = mod.DisplayName, AddonListKey = mod.AddonListKey, Shape = mod.Shape,
+                Enabled = list.Exists && list.Problem is null ? mod.Enabled : null,
+                PreviewPath = mod.PreviewImagePath, Problem = mod.Problem, TotalBytes = mod.TotalBytes,
+                EntryCount = mod.Vpk?.EntryCount ?? 0, HasMissions = mod.Vpk?.HasMissions == true,
+                PrimaryPath = mod.Members.FirstOrDefault()?.AbsolutePath, StatFingerprint = group.StatFingerprint,
+                DirectoryDigest = mod.Vpk?.DirectoryDigest, IndexedUtc = observed,
+                Members = mod.Members.Select(m => new CachedMember
+                {
+                    RelativeName = m.RelativeName, Role = m.Role, Bytes = m.Bytes, LastWriteUtc = m.LastWriteUtc,
+                }).ToArray(),
+            });
+        }
+        return results;
+    }
+
     private sealed class PreConflictState
     {
         public required ModScanner Scanner { get; init; }
@@ -494,6 +566,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         public required string DatabasePath { get; init; }
         public required bool IsIndexReadOnly { get; init; }
         public string? WriteLockOwner { get; init; }
+        public string? IndexUnavailableReason { get; init; }
         public required bool HasTrustedSnapshot { get; init; }
         public long? MatchedInstallationId { get; init; }
         public required int KnownInstallationCount { get; init; }
