@@ -37,6 +37,10 @@
     #error Combined source checks failed. Run installer\Verify-CombinedSources.ps1 to inspect the two hosts
   #endif
   #define CompatLauncherHash GetSHA256OfFile(CompatLauncher)
+  ; [Files] entries with a runtime Check are excluded from the initial estimate.
+  ; Only one complete set is installed, so account for the larger of the two.
+  #define StandardBytes FileSize(ExeFile) + FileSize(LauncherFile) + FileSize(SourceDir + "\Uninstall.exe")
+  #define CompatibilityBytes FileSize(CompatExe) + FileSize(CompatLauncher) + FileSize(CompatSourceDir + "\Uninstall.exe")
   #define HostTarget "win-x64-combined"
   #define HostTitle "（普通版和旧系统兼容版二选一）"
 #elif HostLabel == "L4D2Mods.Desktop (Compatibility)"
@@ -57,6 +61,13 @@
 #endif
 
 [Setup]
+#ifdef CompatSourceDir
+  #if StandardBytes >= CompatibilityBytes
+ExtraDiskSpaceRequired={#StandardBytes}
+  #else
+ExtraDiskSpaceRequired={#CompatibilityBytes}
+  #endif
+#endif
 #ifdef IsolatedSmoke
 AppId=SafehouseLocalFixture
 CreateUninstallRegKey=no
