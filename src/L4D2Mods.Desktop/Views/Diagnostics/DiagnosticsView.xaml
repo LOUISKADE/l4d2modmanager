@@ -684,13 +684,45 @@
                                    Foreground="{DynamicResource Brush.Text.Secondary}" Margin="0,0,8,0" />
                         <TextBlock Style="{StaticResource Style.Text.TitleS}" Text="{DynamicResource Str.Update.Title}"
                                    Margin="0,0,12,0" VerticalAlignment="Center" />
-                        <ctrl:Badge Tone="Patched" Text="{Binding ReleaseSummary}" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding CheckTime}" VerticalAlignment="Center" />
                     </WrapPanel>
                     <TextBlock Style="{StaticResource Style.Text.Body}" TextWrapping="Wrap" Text="{Binding Status}"
                                Margin="0,8,0,0" AutomationProperties.AutomationId="UpdateStatus" AutomationProperties.LiveSetting="Polite" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding CheckTime}" Margin="0,4,0,0" />
-                    <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding LauncherStatus}" Margin="0,4,0,0"
-                               AutomationProperties.AutomationId="UpdateLauncherStatus" />
+                    <ItemsControl ItemsSource="{Binding Components}" Margin="0,4,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Margin="0,8,0,0" Padding="12,10" Background="{DynamicResource Brush.Surface.Sunken}"
+                                        CornerRadius="{DynamicResource Theme.Radius.S}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <CheckBox DockPanel.Dock="Left" Style="{StaticResource Style.CheckBox.Box}" Margin="0,0,8,0"
+                                                      VerticalAlignment="Center" AutomationProperties.Name="{Binding Summary}"
+                                                      AutomationProperties.AutomationId="{Binding SelectionId}"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      IsEnabled="{Binding DataContext.CanCheck, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                      Visibility="{Binding CanSelect, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" Text="{Binding Summary}" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <TextBlock Style="{StaticResource Style.Text.Muted}" TextWrapping="Wrap" Text="{Binding Status}"
+                                                   Margin="0,4,0,0" AutomationProperties.AutomationId="{Binding StatusId}" />
+                                        <WrapPanel Margin="0,6,0,0">
+                                            <Button Content="{DynamicResource Str.Update.Page}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,8,2"
+                                                    AutomationProperties.AutomationId="{Binding OpenId}" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.OpenPageCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                            <Button Content="{DynamicResource Str.Update.Copy}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,8,2"
+                                                    AutomationProperties.AutomationId="{Binding CopyId}" CommandParameter="{Binding}"
+                                                    Command="{Binding DataContext.CopyLinkCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                            <Button Content="{Binding SkipLabel}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,0,2"
+                                                    AutomationProperties.AutomationId="{Binding SkipId}" CommandParameter="{Binding}"
+                                                    Visibility="{Binding CanRemind, Converter={StaticResource BoolToVis}}"
+                                                    Command="{Binding DataContext.SkipCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <StackPanel Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
                         <ProgressBar Height="6" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
                                      IsIndeterminate="{Binding IsIndeterminate}" AutomationProperties.Name="{DynamicResource Str.Update.Title}" />
@@ -709,10 +741,9 @@
                         <Button Content="{Binding CheckLabel}" Style="{StaticResource Style.Button}" Margin="0,0,8,6"
                                 AutomationProperties.AutomationId="UpdateCheck" Command="{Binding CheckCommand}"
                                 IsEnabled="{Binding CanCheck}" />
-                        <Button Content="{DynamicResource Str.Update.Page}" Style="{StaticResource Style.Button}" Margin="0,0,8,6"
-                                AutomationProperties.AutomationId="UpdateOpen" Command="{Binding OpenPageCommand}" />
-                        <Button Content="{DynamicResource Str.Update.Copy}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,8,6"
-                                AutomationProperties.AutomationId="UpdateCopy" Command="{Binding CopyLinkCommand}" />
+                        <Button Content="{Binding DiscardLabel}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,8,6"
+                                AutomationProperties.AutomationId="UpdateDiscard" Command="{Binding DiscardCommand}"
+                                Visibility="{Binding CanDiscard, Converter={StaticResource BoolToVis}}" />
                     </WrapPanel>
                     <TextBlock Text="{Binding Note}" Style="{StaticResource Style.Text.BodyS}" Margin="0,4,0,6"
                                TextWrapping="Wrap" Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
@@ -726,8 +757,6 @@
                             <WrapPanel Visibility="{Binding CanRemind, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
                                 <Button Content="{DynamicResource Str.Update.Later}" Style="{StaticResource Style.Button}" Margin="0,0,8,4"
                                         AutomationProperties.AutomationId="UpdateLater" Command="{Binding LaterCommand}" />
-                                <Button Content="{Binding SkipLabel}" Style="{StaticResource Style.Button.Ghost}" Margin="0,0,8,4"
-                                        AutomationProperties.AutomationId="UpdateSkip" Command="{Binding SkipCommand}" />
                             </WrapPanel>
                         </StackPanel>
                     </Border>

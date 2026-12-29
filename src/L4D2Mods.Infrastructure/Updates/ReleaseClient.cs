@@ -1,6 +1,7 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using L4D2Mods.Infrastructure.Persistence;
 
@@ -14,11 +15,8 @@ public sealed record DownloadProgress(long Received, long Total, double BytesPer
 /// <summary>Anonymous access to the public stable release only. The installer verifies the signed package.</summary>
 public sealed partial class ReleaseClient
 {
-    private const string Repo = "LOUISKADE/l4d2modmanager";
-    private const string Releases = "https://github.com/" + Repo + "/releases/";
-    private static readonly Uri Latest = new("https://api.github.com/repos/" + Repo + "/releases/latest");
     private const int MaxFeedBytes = 1024 * 1024;
-    internal const long MaxPackageBytes = 512L * 1024 * 1024;
+    internal const long MaxPackageBytes = SignedUpdate.MaximumSize;
     private static readonly HttpClient Shared = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseCookies = false, Credentials = null,
@@ -27,14 +25,23 @@ public sealed partial class ReleaseClient
 
     private sealed class FeedCache
     {
-        internal readonly SemaphoreSlim Gate = new(1, 1);
         internal ReleaseInfo? Value;
         internal EntityTagHeaderValue? ETag;
         internal DateTimeOffset Expires;
-        internal long RetryAt;
     }
 
-    private static readonly FeedCache SharedCache = new();
+    // One anonymous API budget per transport. Cached assets depend on the target,
+    // while a CDN delay must never suppress a metadata request (or vice versa).
+    private sealed class ClientState
+    {
+        internal readonly SemaphoreSlim Checks = new(1, 1);
+        internal readonly SemaphoreSlim Downloads = new(1, 1);
+        internal readonly ConcurrentDictionary<UpdateTarget, FeedCache> Feeds = new();
+        internal readonly ConcurrentDictionary<string, DateTimeOffset> RetryAt = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly ConditionalWeakTable<HttpClient, ClientState> States = new();
+    private readonly ClientState _state;
     private readonly FeedCache _cache;
     private readonly UpdateTarget _target;
     private readonly HttpClient _http;
@@ -44,13 +51,15 @@ public sealed partial class ReleaseClient
     private readonly TimeSpan _retryDelay;
 
     public ReleaseClient() : this(Shared) { }
+    public ReleaseClient(UpdateTarget target) : this(Shared, target: target ?? throw new ArgumentNullException(nameof(target))) { }
 
     internal ReleaseClient(HttpClient http, IDiskSpaceProbe? space = null, TimeProvider? clock = null,
         TimeSpan? idleTimeout = null, TimeSpan? retryDelay = null, UpdateTarget? target = null)
     {
         _http = http;
         _target = target ?? UpdateTarget.Current;
-        _cache = ReferenceEquals(http, Shared) ? SharedCache : new FeedCache();
+        _state = States.GetValue(http, static _ => new ClientState());
+        _cache = _state.Feeds.GetOrAdd(_target, static _ => new FeedCache());
         _space = space ?? DriveInfoDiskSpaceProbe.Instance;
         _clock = clock ?? TimeProvider.System;
         _idleTimeout = idleTimeout ?? TimeSpan.FromSeconds(30);
@@ -85,18 +94,25 @@ public sealed partial class ReleaseClient
         Stable(candidate) is { } next && Installed(current, out var rc) is { } installed
         && (next > installed || (next == installed && rc));
 
-    public async Task<ReleaseInfo?> CheckAsync(string currentVersion, CancellationToken token)
+    public Task<ReleaseInfo?> CheckAsync(string currentVersion, CancellationToken token) =>
+        CheckCoreAsync(currentVersion, token, requireStable: false);
+
+    /// <summary>Null means the installed version is at least as new as a confirmed stable release.</summary>
+    public Task<ReleaseInfo?> CheckStableAsync(string currentVersion, CancellationToken token) =>
+        CheckCoreAsync(currentVersion, token, requireStable: true);
+
+    private async Task<ReleaseInfo?> CheckCoreAsync(string currentVersion, CancellationToken token, bool requireStable)
     {
         token.ThrowIfCancellationRequested();
         if (Installed(currentVersion, out _) is null) throw new InvalidDataException("无法确认本机版本。");
-        await _cache.Gate.WaitAsync(token).ConfigureAwait(false);
+        await _state.Checks.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (_clock.GetUtcNow() >= _cache.Expires)
             {
                 await RetryAsync(async ct =>
                 {
-                    using var response = await SendAsync(Latest, check: true, ct).ConfigureAwait(false);
+                    using var response = await SendAsync(_target.Latest, check: true, ct).ConfigureAwait(false);
                     if (response.StatusCode == HttpStatusCode.NotModified && _cache.ETag is not null)
                         return true;
                     RequireOk(response);
@@ -112,9 +128,11 @@ public sealed partial class ReleaseClient
                 _cache.Expires = _clock.GetUtcNow().AddMinutes(1);
             }
             token.ThrowIfCancellationRequested();
+            if (requireStable && _cache.Value is null)
+                throw new InvalidDataException("未能确认有效的正式版本。");
             return _cache.Value is { } release && IsNewerStable(release.Version, currentVersion) ? release : null;
         }
-        finally { _cache.Gate.Release(); }
+        finally { _state.Checks.Release(); }
     }
 
     private ReleaseInfo? Parse(byte[] bytes)
@@ -130,13 +148,16 @@ public sealed partial class ReleaseClient
             var published = root.GetProperty("published_at").GetDateTimeOffset().ToUniversalTime();
             var notes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
             // Construct the browser link locally. Never open an arbitrary html_url from the response.
-            var page = new Uri(Releases + "tag/" + tag);
+            var page = new Uri(_target.ReleaseRoot + "tag/" + tag);
             var release = new ReleaseInfo(version, notes, published, page, null, 0, null);
             if (!root.TryGetProperty("assets", out var assets)) return release;
+            var expectedName = _target.FileName(version);
+            bool seen = false;
             foreach (var asset in assets.EnumerateArray())
             {
-                if (asset.GetProperty("name").GetString() != _target.FileName(version)) continue;
-                if (release.PackageUrl is not null) throw new InvalidDataException("正式更新包名称重复。");
+                if (asset.GetProperty("name").GetString() != expectedName) continue;
+                if (seen) throw new InvalidDataException("正式更新包名称重复。");
+                seen = true;
                 if (asset.TryGetProperty("state", out var state) && state.GetString() != "uploaded") continue;
                 if (!Uri.TryCreate(asset.GetProperty("browser_download_url").GetString(), UriKind.Absolute, out var url))
                     throw new InvalidDataException("更新包地址无效。");
@@ -157,13 +178,14 @@ public sealed partial class ReleaseClient
 
     private void ValidatePackage(ReleaseInfo release)
     {
-        if (Stable(release.Version) is null || release.Size is <= 0 or > MaxPackageBytes
+        if (Stable(release.Version) is null || release.Size <= 0 || release.Size > _target.SizeLimit
             || release.PackageUrl is not { IsAbsoluteUri: true } url || release.Page is not { IsAbsoluteUri: true })
             throw new InvalidDataException("版本或更新包大小不合法。");
-        var tag = release.Page.AbsoluteUri == Releases + "tag/v" + release.Version ? "v" + release.Version : release.Version;
-        if (release.Page.AbsoluteUri != Releases + "tag/" + tag
-            || !url.AbsoluteUri.StartsWith(Releases, StringComparison.OrdinalIgnoreCase)
-            || url.AbsoluteUri[Releases.Length..] != $"download/{tag}/{_target.FileName(release.Version)}")
+        var root = _target.ReleaseRoot;
+        var tag = release.Page.AbsoluteUri == root + "tag/v" + release.Version ? "v" + release.Version : release.Version;
+        if (release.Page.AbsoluteUri != root + "tag/" + tag
+            || !url.AbsoluteUri.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            || url.AbsoluteUri[root.Length..] != $"download/{tag}/{_target.FileName(release.Version)}")
             throw new InvalidDataException("更新包不属于指定的公开仓库和版本。");
         if (release.Digest is { } digest && (digest.Length != 71 || !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
             || !digest[7..].All(char.IsAsciiHexDigit)))
@@ -176,7 +198,7 @@ public sealed partial class ReleaseClient
         for (int redirects = 0; redirects <= 4; redirects++)
         {
             token.ThrowIfCancellationRequested();
-            if (_clock.GetUtcNow().UtcTicks < Interlocked.Read(ref _cache.RetryAt))
+            if (_state.RetryAt.TryGetValue(uri.Host, out var until) && _clock.GetUtcNow() < until)
                 throw Limited();
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("L4D2ModManager-Updater/1.0");
@@ -186,24 +208,9 @@ public sealed partial class ReleaseClient
             headers.CancelAfter(_idleTimeout);
             var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token)
                 .ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests ||
-                response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable &&
-                    (response.Headers.RetryAfter is not null || response.Headers.TryGetValues("X-RateLimit-Remaining", out var values)
-                    && values.Contains("0")))
+            if (ObserveLimit(uri.Host, response))
             {
-                using (response)
-                {
-                    var now = _clock.GetUtcNow();
-                    var delay = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - now
-                        ?? TimeSpan.FromMinutes(1);
-                    if (response.Headers.TryGetValues("X-RateLimit-Reset", out var reset)
-                        && long.TryParse(reset.FirstOrDefault(), out var seconds) && seconds is > 0 and <= 253402300799)
-                    {
-                        var until = DateTimeOffset.FromUnixTimeSeconds(seconds) - now;
-                        if (until > delay) delay = until;
-                    }
-                    Interlocked.Exchange(ref _cache.RetryAt, now.AddSeconds(Math.Clamp(delay.TotalSeconds, 1, 3600)).UtcTicks);
-                }
+                response.Dispose();
                 throw Limited();
             }
             if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found
@@ -220,6 +227,27 @@ public sealed partial class ReleaseClient
             }
         }
         throw new InvalidDataException("更新重定向次数过多。");
+    }
+
+    private bool ObserveLimit(string host, HttpResponseMessage response)
+    {
+        var headers = response.Headers;
+        var exhausted = headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.Contains("0");
+        var retry = headers.RetryAfter;
+        if (!exhausted && retry is null && response.StatusCode != HttpStatusCode.TooManyRequests) return false;
+
+        var now = _clock.GetUtcNow();
+        var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.Zero);
+        if (exhausted && headers.TryGetValues("X-RateLimit-Reset", out var reset)
+            && long.TryParse(reset.FirstOrDefault(), out var seconds) && seconds is > 0 and <= 253402300799)
+        {
+            var next = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            if (next > until) until = next;
+        }
+        if (until <= now) until = now.AddMinutes(1);
+        _state.RetryAt.AddOrUpdate(host, until, (_, previous) => previous > until ? previous : until);
+        // The final available request may have been successful, including a 304.
+        return response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable;
     }
 
     private static HttpRequestException Limited() =>

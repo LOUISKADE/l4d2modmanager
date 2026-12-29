@@ -61,15 +61,17 @@ public static class AppUpdateInstaller
                 $"Could not identify the launcher version in {SignedUpdate.LauncherFile}.")
         };
         return local + Loc.Pick(
-            "内置更新目前只更新主程序。如需安装、更新或修复启动器，请使用官方完整安装包或便携包。",
-            " In-app updates currently cover only the main application. To install, update or repair the launcher, use the full official installer or portable package.");
+            "重启安装目前只更新主程序。安装或修复启动器请使用官方完整安装包或便携包。",
+            " Restart installs only the main application. To install or repair the launcher, use the full official installer or portable package.");
     }
 
-    public static async Task VerifyAsync(string zipPath, string version, CancellationToken token)
+    internal static async Task VerifyAsync(UpdateTarget target, string zipPath, string version, string? current,
+        CancellationToken token)
     {
         try
         {
-            await Task.Run(() => SignedUpdate.Verify(zipPath, version, AppVersionInfo.FullVersion, token), token)
+            if (current is null) throw new InvalidDataException();
+            await Task.Run(() => SignedUpdate.VerifyPackage(target, zipPath, version, current, token), token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }

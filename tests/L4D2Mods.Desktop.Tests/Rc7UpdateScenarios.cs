@@ -17,6 +17,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     private sealed class UpdateFixture : IDisposable
     {
         internal readonly DirectoryInfo Root = Directory.CreateTempSubdirectory("safehouse-ui-updates-");
+        private readonly List<AppUpdatesViewModel> _sessions = [];
         internal readonly RecordingShellService Shell = new();
         internal DateTimeOffset Now = DateTimeOffset.UtcNow;
         internal bool Blocked;
@@ -24,7 +25,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         internal ReleaseInfo? Release = new("9.5.1", "Improved library support\nUpdated translations", DateTimeOffset.UtcNow,
             new Uri("https://github.com/LOUISKADE/l4d2modmanager/releases/tag/v9.5.1"),
             new Uri("https://github.com/LOUISKADE/l4d2modmanager/releases/download/v9.5.1/package.zip"),
-            31457280, null);
+            8, null);
         internal Func<CancellationToken, Task<ReleaseInfo?>>? Check;
         internal Func<IProgress<DownloadProgress>?, CancellationToken, Task>? Transfer;
         internal bool RejectVerification, RejectStart;
@@ -38,13 +39,15 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     Assert.Equal(AppVersionInfo.FullVersion, installed);
                     return Check is null ? Task.FromResult(Release) : Check(token);
                 },
-                async (_, directory, progress, token) =>
+                async (release, directory, progress, token) =>
                 {
                     Downloads++;
                     Assert.True(Directory.Exists(directory));
-                    Directory.Delete(directory); // Empty temporary directory created specifically for this fake transfer.
                     if (Transfer is not null) await Transfer(progress, token);
-                    return Path.Combine(Root.FullName, "package.zip");
+                    var folder = Directory.CreateDirectory(Path.Combine(directory, "download-" + Guid.NewGuid().ToString("N")));
+                    var path = Path.Combine(folder.FullName, UpdateTarget.Current.FileName(release.Version));
+                    File.WriteAllText(path, "original");
+                    return path;
                 },
                 (_, _, _) =>
                 {
@@ -59,12 +62,17 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                     Starts++;
                     if (RejectStart) throw new InvalidOperationException("busy");
                     return Task.CompletedTask;
-                }, operations);
+                }, operations, inspectLauncher: () => (AppUpdateInstaller.LauncherPresence.Missing, null));
+            _sessions.Add(updates);
             updates.NewNotice += () => Notices++;
             return updates;
         }
 
-        public void Dispose() => Root.Delete(recursive: true);
+        public void Dispose()
+        {
+            foreach (var vm in _sessions) vm.Shutdown();
+            Root.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -323,7 +331,6 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         Assert.True(vm.CanDownload);
         f.RejectVerification = false;
         await vm.DownloadCommand.ExecuteAsync(null);
-        File.WriteAllText(Path.Combine(f.Root.FullName, "package.zip"), "synthetic test file");
         f.RejectStart = true;
         await vm.RestartCommand.ExecuteAsync(null);
         Assert.True(vm.CanRestart);

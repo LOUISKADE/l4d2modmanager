@@ -11,9 +11,27 @@ using L4D2Mods.Infrastructure.Updates;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
+internal sealed record UpdateReminder(string? Skipped = null, string? Reminded = null, DateTimeOffset? ReminderTime = null)
+{
+    internal bool Due(string version, DateTimeOffset now) =>
+        Skipped != version && (Reminded != version || ReminderTime is not { } last ||
+                               now < last || now - last >= TimeSpan.FromDays(1));
+}
+
+// Preserve the original desktop JSON fields. If two editions share the data folder,
+// the first edition to migrate owns those fields, the other gets an independent slot.
 internal sealed record UpdatePreferences(bool Automatic = true, DateTimeOffset? Attempt = null,
     string? Skipped = null, string? Reminded = null, DateTimeOffset? ReminderTime = null,
-    Guid? AttemptId = null);
+    Guid? AttemptId = null, UpdateReminder? Launcher = null, string? DesktopId = null, UpdateReminder? Alternate = null)
+{
+    internal UpdateReminder For(UpdateComponent item) => item.IsLauncher ? Launcher ?? new() :
+        DesktopId is not null && DesktopId != item.Target.Id ? Alternate ?? new() : new(Skipped, Reminded, ReminderTime);
+
+    internal UpdatePreferences With(UpdateComponent item, UpdateReminder value) =>
+        item.IsLauncher ? this with { Launcher = value } :
+        DesktopId is not null && DesktopId != item.Target.Id ? this with { Alternate = value } :
+        this with { Skipped = value.Skipped, Reminded = value.Reminded, ReminderTime = value.ReminderTime };
+}
 
 internal sealed record UpdateOperations(
     Func<string, CancellationToken, Task<ReleaseInfo?>> Check,
@@ -21,41 +39,46 @@ internal sealed record UpdateOperations(
     Func<string, string, CancellationToken, Task> Verify,
     Func<DateTimeOffset> Clock)
 {
-    internal static UpdateOperations Create()
+    internal static UpdateOperations Create(UpdateTarget target, Func<string?> installed)
     {
-        var client = new ReleaseClient();
-        return new(client.CheckAsync, client.DownloadAsync, AppUpdateInstaller.VerifyAsync, () => DateTimeOffset.UtcNow);
+        var client = new ReleaseClient(target);
+        return new(client.CheckStableAsync, client.DownloadAsync,
+            (path, version, token) => AppUpdateInstaller.VerifyAsync(target, path, version, installed(), token),
+            () => DateTimeOffset.UtcNow);
     }
 }
 
 // All transitions run on the owning UI dispatcher. Checks never download or install anything.
 public sealed partial class AppUpdatesViewModel : ObservableObject
 {
-    private const string Latest = "https://github.com/LOUISKADE/l4d2modmanager/releases/latest";
-    private readonly UpdateOperations _operations;
     private readonly string _file;
     private readonly IShellService _shell;
     private readonly Func<bool> _canNotify;
     private readonly Func<string, string, Task> _handoff;
     private (AppUpdateInstaller.LauncherPresence State, string? Version)? _launcher;
     private UpdatePreferences _prefs;
-    private ReleaseInfo? _release;
+    private readonly Func<(AppUpdateInstaller.LauncherPresence State, string? Version)> _inspectLauncher;
     private DownloadProgress? _progress;
     private CancellationTokenSource? _active;
-    private string? _verified;
-    private UpdateArchive? _archive;
+    private UpdateComponent? _transfer;
     private (Guid Id, DateTimeOffset? Previous)? _inflightCheck;
-    private bool _background, _closed, _notice, _saveFailed, _localOptOut;
-    private enum Phase { Idle, Checking, Current, Available, Offline, Limited, CheckFailed, Downloading,
-        Verifying, Ready, Handoff, Failed, Canceled }
+    private bool _background, _closed, _saveFailed, _localOptOut;
+    private enum Phase { Idle, Checking, Checked, Downloading, Verifying, Handoff, Failed, Canceled }
     private Phase _phase;
-    private string? _detail;
+    private Func<string>? _detail;
     private Func<string>? _feedback;
 
     internal AppUpdatesViewModel(string directory, IShellService shell, Func<bool> canNotify,
-        Func<string, string, Task> handoff, UpdateOperations? operations = null)
+        Func<string, string, Task> handoff, UpdateOperations? operations = null,
+        UpdateOperations? launcherOperations = null,
+        Func<(AppUpdateInstaller.LauncherPresence State, string? Version)>? inspectLauncher = null)
     {
-        _operations = operations ?? UpdateOperations.Create();
+        _inspectLauncher = inspectLauncher ?? (() => AppUpdateInstaller.InspectLauncher(AppContext.BaseDirectory));
+        Desktop = new(this, UpdateTarget.Current, operations ??
+            UpdateOperations.Create(UpdateTarget.Current, () => AppVersionInfo.FullVersion));
+        Launcher = new(this, UpdateTarget.Launcher, launcherOperations ??
+            UpdateOperations.Create(UpdateTarget.Launcher, () => _inspectLauncher().Version));
+        Components = [Desktop, Launcher];
         _file = Path.Combine(directory, "app-updates.json");
         _shell = shell;
         _canNotify = canNotify;
@@ -87,52 +110,57 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             }
             if (!value)
             {
-                _notice = false;
+                ClearNotice();
                 if (_background) Cancel();
             }
             _feedback = null;
             Refresh();
         }
     }
-    public bool HasRelease => _release is not null;
-    public bool HasNotice => _notice && _canNotify();
+    public UpdateComponent Desktop { get; }
+    public UpdateComponent Launcher { get; }
+    public IReadOnlyList<UpdateComponent> Components { get; }
+    private DateTimeOffset Now => Desktop.Operations.Clock();
+    internal string? LauncherVersion => (_launcher ??= _inspectLauncher()).Version;
+    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(_launcher ??= _inspectLauncher());
+    internal UpdateReminder Reminder(UpdateComponent item) => _prefs.For(item);
+    public bool HasRelease => Components.Any(x => x.State == FeedState.Available);
+    public bool HasNotice => Components.Any(x => x.Notified) && _canNotify();
     public bool IsWorking => _active is not null;
     public bool IsTransferring => _phase is Phase.Downloading or Phase.Verifying;
     public bool IsHandingOff => _phase == Phase.Handoff;
     public bool CanCheck => !IsWorking && !_closed;
     public bool CanCancel => IsWorking && !IsHandingOff;
-    public bool CanDownload => CanCheck && _release?.PackageUrl is not null && _verified is null;
-    public bool CanRestart => CanCheck && _verified is not null;
-    public bool CanRemind => HasRelease && CanCheck && _verified is null;
+    public bool CanDownload => CanCheck && Components.Any(x => x.NeedsDownload);
+    private bool Blocked => Components.Any(x => x.Rejected || x.State == FeedState.Invalid);
+    // The existing helper accepts one desktop V1 package only. Never shrink the selection implicitly.
+    public bool CanRestart => CanCheck && Desktop.IsSelected && Desktop.IsVerified && !Launcher.IsSelected && !Blocked;
+    public bool CanDiscard => CanCheck && Components.Any(x => x.IsVerified);
+    public bool CanRemind => Components.Any(x => x.CanRemind);
     public bool HasProgress => IsTransferring || IsHandingOff || _phase == Phase.Checking;
     public bool IsIndeterminate => _phase != Phase.Downloading || _progress is not { Total: > 0 };
     public double Percent => _progress is { Total: > 0 } p ? Math.Clamp(100d * p.Received / p.Total, 0, 100) : 0;
     public string ProgressText => _phase == Phase.Downloading && _progress is { } p
-        ? $"{Percent:F0}%   ·   {p.Received / 1048576d:F1} / {p.Total / 1048576d:F1} MB   ·   {p.BytesPerSecond / 1048576d:F2} MB/s"
+        ? $"{Percent:F0}%   ·   {UpdateComponent.FormatSize(p.Received)} / {UpdateComponent.FormatSize(p.Total)}   ·   {p.BytesPerSecond / 1048576d:F2} MB/s"
         : "";
-    public string Version => _release is { } release ? "v" + release.Version : "";
     public string InstalledVersion => UpdateTarget.Current.IsCompatibility
         ? AppVersionInfo.DisplayTag + Loc.Pick("（兼容版）", " (Compatibility)")
         : AppVersionInfo.DisplayTag;
-    public string Notes => string.IsNullOrWhiteSpace(_release?.Notes)
-        ? Loc.Pick("本次发布没有附带说明。", "No release notes were provided.") : _release.Notes;
-    public string ReleaseSummary => _release is { } release
-        ? $"{InstalledVersion}  →  {Version}    ·    {release.PublishedUtc.ToLocalTime():yyyy-MM-dd}" +
-            (release.Size > 0 ? $"    ·    {release.Size / 1048576d:F1} MB" : "") : InstalledVersion;
+    public string Notes => string.Join("\n\n", Components.Where(x => x.State == FeedState.Available).Select(x =>
+        (Desktop.State == FeedState.Available && Launcher.State == FeedState.Available ? $"{x.Name}  v{x.Release!.Version}\n" : "") +
+        (string.IsNullOrWhiteSpace(x.Release!.Notes)
+            ? Loc.Pick("本次发布没有附带说明。", "No release notes were provided.") : x.Release.Notes)));
     public string CheckTime => AppUpdateInstaller.Distribution + "   ·   " + (_prefs.Attempt is { } time
         ? Loc.Pick($"上次检查尝试　{time.ToLocalTime():yyyy-MM-dd HH:mm}", $"Last attempt   {time.ToLocalTime():yyyy-MM-dd HH:mm}")
         : Loc.Pick("尚未检查", "Not checked yet"));
-    // Cache the local metadata, not the translated text. A missing launcher also has repair guidance.
-    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(
-        _launcher ??= AppUpdateInstaller.InspectLauncher(AppContext.BaseDirectory));
-    private string Link => _release?.Page.AbsoluteUri ?? Latest;
-    public string Notice => Loc.Pick($"发现新版本 {Version}", $"Update available  {Version}");
-    public string CheckLabel => _phase is Phase.Offline or Phase.Limited or Phase.CheckFailed
+    public string Notice => Loc.Pick("发现更新  ", "Updates available  ") +
+        string.Join("  ·  ", Components.Where(x => x.Notified).Select(x => $"{x.Name} v{x.Release!.Version}"));
+    public string CheckLabel => Components.Any(x => x.FailedCheck)
         ? Loc.Pick("重新检查", "Retry check") : Loc.Pick("检查更新", "Check for updates");
-    public string DownloadLabel => _phase is Phase.Failed or Phase.Canceled
-        ? Loc.Pick("重新下载", "Retry download") : Loc.Pick("立即更新", "Update now");
-    public string SkipLabel => _prefs.Skipped == _release?.Version
-        ? Loc.Pick("恢复提醒", "Unskip version") : Loc.Pick("跳过此版本", "Skip version");
+    public string DownloadLabel => (_phase is Phase.Failed or Phase.Canceled
+        ? Loc.Pick("重试下载", "Retry download") : Loc.Pick("下载并验证", "Download and verify")) + "  " +
+        UpdateComponent.FormatSize(Components.Where(x => x.NeedsDownload).Sum(x => x.Release!.Size));
+    public string DiscardLabel => Loc.Pick("清除已验包", "Discard downloads");
     public string Note => _saveFailed
         ? Loc.Pick("偏好设置无法保存。请检查数据目录权限。", "Could not save settings. Check access to the data folder.")
         : _feedback?.Invoke() ?? "";
@@ -140,34 +168,57 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public string Status => _phase switch
     {
         Phase.Checking => Loc.Pick("正在检查正式版…", "Checking stable releases…"),
-        Phase.Current => Loc.Pick("未发现更新的主程序正式版。", "No newer stable release of the main application was found."),
-        Phase.Available when _release?.PackageUrl is null && UpdateTarget.Current.IsCompatibility =>
-            Loc.Pick("此版本暂无匹配的兼容更新包。请保留当前版本，或到官方发布页查看兼容版。",
-                "No matching compatibility update. Keep this version or check the official release page."),
-        Phase.Available when _release?.PackageUrl is null =>
-            Loc.Pick("此版本请从官方发布页手动安装。", "Install this version manually from the official release page."),
-        Phase.Available when _prefs.Skipped == _release?.Version =>
-            Loc.Pick("已跳过此版本，仍可手动更新。", "Skipped for reminders. You can still install this version."),
-        Phase.Available => Loc.Pick("下载并校验后，由你确认重启安装。", "Download and verify first. You decide when to restart."),
-        Phase.Offline => Loc.Pick("更新服务暂不可用。请检查网络连接或稍后重试。", "Update service unavailable. Check your connection or retry later."),
-        Phase.Limited => Loc.Pick("已达到 GitHub 请求限制，请稍后重试。", "GitHub request limit reached. Try again later."),
-        Phase.CheckFailed => Loc.Pick("无法确认正式版信息。请重试或打开官方发布页。", "Could not verify the release details. Retry or open the release page."),
-        Phase.Downloading => Loc.Pick("正在下载更新…", "Downloading update…"),
-        Phase.Verifying => Loc.Pick("正在校验安装包…", "Verifying the package…"),
-        Phase.Ready => Loc.Pick("校验通过。重启将保存草稿，未应用的更改不会写入游戏。", "Verified. Restart saves your draft without applying it to the game."),
+        Phase.Downloading => Loc.Pick($"正在下载{_transfer?.Name}…", $"Downloading {_transfer?.Name}…"),
+        Phase.Verifying => Loc.Pick($"正在校验{_transfer?.Name}…", $"Verifying {_transfer?.Name}…"),
         Phase.Handoff => Loc.Pick("正在准备重启安装，请勿关闭程序…", "Preparing to restart. Keep the app open…"),
-        Phase.Failed => _detail ?? Loc.Pick("下载或校验失败，未安装。请重试或打开官方发布页。", "Download or verification failed. Retry or open the release page."),
-        Phase.Canceled => Loc.Pick("已取消。", "Canceled."),
+        Phase.Failed => _detail?.Invoke() ?? Loc.Pick("下载失败，未安装。请重试。", "Download failed. Retry to continue."),
+        Phase.Canceled => Loc.Pick("已取消，未安装任何更新。", "Canceled. Nothing was installed."),
+        Phase.Checked when Blocked => Loc.Pick("有一项未通过核验，已暂停安装。", "A check failed. Installation paused."),
+        Phase.Checked when CanRestart => Loc.Pick("重启只安装主程序，保留草稿，启动器不变。", "Restart to install the manager only. Your draft is saved."),
+        Phase.Checked when Launcher.IsSelected && Launcher.IsVerified => Loc.Pick(
+            "启动器已验签，暂未开放内置安装。关闭窗口将清除临时包。",
+            "Launcher signature verified. In-app installation is pending. Closing the window clears the download."),
+        Phase.Checked when Launcher.IsSelected => Loc.Pick(
+            Desktop.IsSelected ? "启动器可下载并验签，暂未开放内置安装。只更新主程序时请取消勾选启动器。"
+                : "主程序保持不变。启动器可下载并验签，暂未开放内置安装。",
+            Desktop.IsSelected ? "Launcher downloads can be verified. Deselect the launcher to install only the manager."
+                : "Manager unchanged. Launcher download and verification only. In-app installation is pending."),
+        Phase.Checked when Components.Any(x => x.State == FeedState.Limited) =>
+            Loc.Pick("GitHub 已限速，未检查的项目请稍后重试。", "GitHub rate limit reached. Retry unchecked items later."),
+        Phase.Checked when Components.Any(x => x.FailedCheck) =>
+            Loc.Pick("部分检查未完成，可稍后重试。", "Some checks did not finish. Try again later."),
+        Phase.Checked when Components.All(x => x.State == FeedState.Current) =>
+            Loc.Pick("主程序和启动器均无更新的正式版。", "No newer stable releases for either component."),
+        Phase.Checked when HasRelease && !Components.Any(x => x.CanSelect) =>
+            Loc.Pick("没有匹配的更新包，请查看对应发布页。", "No matching packages. See the release pages."),
+        Phase.Checked when HasRelease => Loc.Pick("选择要下载的更新。", "Select the updates to download."),
         _ => Loc.Pick("只检查正式版，下载前需要你确认。", "Stable releases only. Downloads require your approval."),
     };
+
+    internal void SelectionChanged()
+    {
+        _phase = Phase.Checked;
+        Refresh();
+    }
+
+    private void ClearNotice()
+    {
+        foreach (var item in Components) item.Notified = false;
+    }
 
     private void RefreshPreferences()
     {
         var saved = AppDataPaths.LoadJsonWithBackupFallback(_file, s => JsonSerializer.Deserialize<UpdatePreferences>(s));
         if (saved.IsAllCorrupted) throw new InvalidDataException("Unreadable update preferences.");
         var latest = saved.Value ?? new UpdatePreferences();
+        var previous = _prefs;
         _prefs = _localOptOut ? latest with { Automatic = false } : latest;
-        if (!_prefs.Automatic || _prefs.Skipped == _release?.Version) _notice = false;
+        foreach (var item in Components)
+        {
+            if (!_prefs.Automatic || item.Skipped) item.Notified = false;
+            if (item.Skipped && !item.IsVerified && previous.For(item).Skipped != _prefs.For(item).Skipped)
+                item.Unselect();
+        }
     }
 
     // Merge only the fields this command owns. Make the decision about a background
@@ -182,6 +233,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             _saveFailed = false;
             var next = change(_prefs);
             if (next is null) return false;
+            if (next.DesktopId is null) next = next with { DesktopId = Desktop.Target.Id };
             AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(next), maxRollingBackups: 1);
             _prefs = next;
             return true;
@@ -192,32 +244,54 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private static bool Due(UpdatePreferences p, DateTimeOffset now) =>
         p.Automatic && (p.Attempt is not { } last || now < last || now - last >= TimeSpan.FromHours(4));
 
-    internal void Refresh() => OnPropertyChanged(string.Empty);
+    internal void Refresh()
+    {
+        OnPropertyChanged(string.Empty);
+        foreach (var item in Components) item.Refresh();
+    }
 
     internal async Task TickAsync()
     {
         if (!CanCheck) return;
         try { RefreshPreferences(); }
-        catch { _saveFailed = true; _notice = false; Refresh(); return; }
+        catch { _saveFailed = true; ClearNotice(); Refresh(); return; }
         Refresh();
         if (!_prefs.Automatic) return;
-        if (_verified is null && Due(_prefs, _operations.Clock()))
-            await CheckCoreAsync(background: true);
+        if (!CanDiscard && Due(_prefs, Now)) await CheckCoreAsync(background: true);
         TryNotify();
+    }
+
+    // A single reservation covers both checks. Only the releases actually announced
+    // share a notification. Old desktop skips never suppress a launcher fix.
+    private UpdatePreferences MarkSeen(UpdatePreferences prefs, DateTimeOffset now, bool notify, bool onlyNotified = false)
+    {
+        foreach (var item in Components)
+        {
+            if (item.State != FeedState.Available || item.Release is not { } release) continue;
+            if (onlyNotified && !item.Notified) continue;
+            var reminder = prefs.For(item);
+            if (notify && !reminder.Due(release.Version, now)) continue;
+            prefs = prefs.With(item, reminder with { Reminded = release.Version, ReminderTime = now });
+        }
+        return prefs;
     }
 
     internal void TryNotify()
     {
         OnPropertyChanged(nameof(HasNotice));
-        if (_phase != Phase.Available || _closed || !_prefs.Automatic || _notice || !_canNotify() || IsWorking || _release is not { } release ||
-            _verified is not null || release.Version == _prefs.Skipped) return;
-        var now = _operations.Clock();
-        if (_prefs.Reminded == release.Version && _prefs.ReminderTime is { } last &&
-            now >= last && now - last < TimeSpan.FromDays(1)) return;
-        if (!Save(p => !p.Automatic || p.Skipped == release.Version ||
-            (p.Reminded == release.Version && p.ReminderTime is { } seen && now >= seen && now - seen < TimeSpan.FromDays(1))
-            ? null : p with { Reminded = release.Version, ReminderTime = now })) { Refresh(); return; }
-        _notice = true;
+        if (_phase != Phase.Checked || !CanCheck || !_prefs.Automatic || HasNotice || !_canNotify() || CanDiscard) return;
+        var now = Now;
+        bool DueForNotice(UpdateComponent item, UpdatePreferences p) =>
+            item.State == FeedState.Available && item.Release is { } r && p.For(item).Due(r.Version, now);
+        if (!Components.Any(x => DueForNotice(x, _prefs))) return;
+        UpdatePreferences? before = null;
+        if (!Save(p =>
+        {
+            if (!p.Automatic || !Components.Any(x => DueForNotice(x, p))) return null;
+            before = p;
+            return MarkSeen(p, now, notify: true);
+        })) { Refresh(); return; }
+        foreach (var item in Components) item.Notified = DueForNotice(item, before!);
         Refresh();
         NewNotice?.Invoke();
     }
@@ -236,6 +310,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private void End(CancellationTokenSource cts)
     {
         _active = null;
+        _transfer = null;
         cts.Dispose();
         Refresh();
         OperationEnded?.Invoke();
@@ -244,11 +319,26 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     [RelayCommand]
     private Task CheckAsync() => CheckCoreAsync(background: false);
 
+    private static async Task<(FeedState State, ReleaseInfo? Release)> CheckOneAsync(
+        UpdateComponent item, string current, CancellationToken token)
+    {
+        try
+        {
+            var found = await item.Operations.Check(current, token);
+            return (found is null ? FeedState.Current : FeedState.Available, found);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        { return (FeedState.Limited, null); }
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or OperationCanceledException)
+        { return (FeedState.Offline, null); }
+        catch { return (FeedState.Invalid, null); }
+    }
+
     private async Task CheckCoreAsync(bool background)
     {
         if (!CanCheck) return;
-        if (!background) _launcher = null;
-        var now = _operations.Clock();
+        var now = Now;
         DateTimeOffset? previousAttempt = null;
         var attemptId = Guid.NewGuid();
         // Only a scheduled check needs a cross-window reservation. A manual check
@@ -268,36 +358,48 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         var cts = Begin(Phase.Checking);
         try
         {
-            var found = await _operations.Check(AppVersionInfo.FullVersion, cts.Token);
+            var desktop = await CheckOneAsync(Desktop, AppVersionInfo.FullVersion, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            if (found is null || _release is null || found.Version != _release.Version ||
-                found.PackageUrl != _release.PackageUrl || found.Size != _release.Size ||
-                !string.Equals(found.Digest, _release.Digest, StringComparison.OrdinalIgnoreCase))
-                ForgetArchive();
-            if (!background || _release?.Version != found?.Version) _notice = false;
-            _release = found;
-            _phase = found is null ? Phase.Current : _verified is null ? Phase.Available : Phase.Ready;
+            if (background)
+            {
+                // Another window may have disabled both feeds while the first was in flight.
+                RefreshPreferences();
+                if (!_prefs.Automatic) cts.Cancel();
+                cts.Token.ThrowIfCancellationRequested();
+            }
+            var local = _inspectLauncher();
+            (FeedState State, ReleaseInfo? Release) launcher = local.Version is null
+                ? (FeedState.Repair, null)
+                : desktop.State == FeedState.Limited ? (FeedState.Limited, null)
+                : await CheckOneAsync(Launcher, local.Version, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+
+            if (!background) ClearNotice();
+            if (_launcher is { } old && local.Version != old.Version) Launcher.ForgetArchive();
+            _launcher = local;
+            Desktop.SetResult(desktop.State, desktop.Release);
+            Launcher.SetResult(launcher.State, launcher.Release);
+            _phase = Phase.Checked;
+            if (!background)
+            {
+                var completed = Now;
+                Save(p => MarkSeen(p with { Attempt = completed, AttemptId = null }, completed, notify: false));
+            }
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { _phase = Phase.Canceled; }
-        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { _phase = Phase.Limited; }
-        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or OperationCanceledException)
-        { _phase = Phase.Offline; }
-        catch { _phase = Phase.CheckFailed; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            _phase = Phase.Canceled;
+            ReleaseCanceledCheck();
+            ClearNotice();
+        }
+        catch
+        {
+            _phase = Phase.Failed;
+            _detail = () => Loc.Pick("检查未完成，请重试。", "Check incomplete. Try again.");
+            ClearNotice();
+        }
         finally
         {
-            if (!background && _phase != Phase.Canceled)
-            {
-                var completed = _operations.Clock();
-                Save(p => _phase is Phase.Available or Phase.Ready && _release is { } current
-                    ? p with { Attempt = completed, AttemptId = null, Reminded = current.Version, ReminderTime = completed }
-                    : p with { Attempt = completed, AttemptId = null });
-            }
-            if (_phase is Phase.Canceled or Phase.Offline or Phase.Limited or Phase.CheckFailed)
-            {
-                if (_phase == Phase.Canceled) ReleaseCanceledCheck();
-                _notice = false;
-                if (_verified is null) _release = null;
-            }
             _background = false;
             _inflightCheck = null;
             End(cts);
@@ -322,91 +424,20 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             : null);
     }
 
-    [RelayCommand]
-    private async Task DownloadAsync()
-    {
-        if (!CanDownload || _release is not { } release) return;
-        _notice = false;
-        var cts = Begin(Phase.Downloading);
-        DirectoryInfo? directory = null;
-        try
-        {
-            directory = Directory.CreateTempSubdirectory("Safehouse-Update-");
-            var progress = new Progress<DownloadProgress>(value =>
-            {
-                if (!ReferenceEquals(_active, cts) || _phase != Phase.Downloading) return;
-                _progress = value;
-                OnPropertyChanged(nameof(ProgressText));
-                OnPropertyChanged(nameof(Percent));
-                OnPropertyChanged(nameof(IsIndeterminate));
-            });
-            var path = await _operations.Download(release, directory.FullName, progress, cts.Token);
-            _archive = await Task.Run(() => UpdateArchive.Capture(directory, path, release));
-            cts.Token.ThrowIfCancellationRequested();
-            _phase = Phase.Verifying;
-            Refresh();
-            await _operations.Verify(path, release.Version, cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
-            _verified = path;
-            _phase = Phase.Ready;
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { _phase = Phase.Canceled; }
-        catch (Exception ex)
-        {
-            _detail = _phase == Phase.Verifying ? ex.Message : null;
-            _phase = Phase.Failed;
-        }
-        finally
-        {
-            if (_verified is null || _closed) ForgetArchive();
-            if (_archive is null && directory is not null)
-            {
-                try
-                {
-                    directory.Refresh();
-                    if (directory.Exists && !directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                        directory.Delete(recursive: false);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
-            End(cts);
-        }
-    }
+    private string Link(UpdateComponent? item) =>
+        (item ?? (Desktop.Release is null && Launcher.Release is not null ? Launcher : Desktop)).Page;
 
     [RelayCommand]
-    private async Task RestartAsync()
+    private void OpenPage(UpdateComponent? item)
     {
-        if (!CanRestart || _release is not { } release || _verified is not { } zip) return;
-        var cts = Begin(Phase.Verifying);
-        try
-        {
-            await _operations.Verify(zip, release.Version, cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
-            _phase = Phase.Handoff;
-            Refresh();
-            await _handoff(zip, release.Version);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { _phase = Phase.Canceled; }
-        catch (Exception ex)
-        {
-            if (_phase == Phase.Verifying || !File.Exists(zip)) ForgetArchive();
-            _detail = ex.Message;
-            _phase = Phase.Failed;
-        }
-        finally { End(cts); }
-    }
-
-    [RelayCommand]
-    private void OpenPage()
-    {
-        try { _shell.OpenUri(Link); }
+        try { _shell.OpenUri(Link(item)); }
         catch { _feedback = () => Loc.Pick("浏览器打开失败，请复制链接。", "Could not open the browser. Copy the link instead."); Refresh(); }
     }
 
     [RelayCommand]
-    private void CopyLink()
+    private void CopyLink(UpdateComponent? item)
     {
-        try { _shell.SetClipboardText(Link); _feedback = () => Loc.Pick("官方发布页链接已复制。", "Official release link copied."); }
+        try { _shell.SetClipboardText(Link(item)); _feedback = () => Loc.Pick("官方发布页链接已复制。", "Official release link copied."); }
         catch { _feedback = () => Loc.Pick("剪贴板暂不可用，请重试。", "Clipboard unavailable. Try again."); }
         Refresh();
     }
@@ -419,29 +450,38 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
 
     internal void MarkDetailsViewed()
     {
-        _notice = false;
+        ClearNotice();
         Refresh();
     }
 
     [RelayCommand]
     private void Later()
     {
-        if (_release is null) return;
-        Save(p => p with { Reminded = _release.Version, ReminderTime = _operations.Clock() });
-        _notice = false;
-        _feedback = () => Loc.Pick("已推迟此版本的提醒，24 小时内不再提示。", "Snoozed for 24 hours.");
+        if (!HasRelease) return;
+        var fromNotice = Components.Any(x => x.Notified);
+        Save(p => MarkSeen(p, Now, notify: false, onlyNotified: fromNotice));
+        ClearNotice();
+        _feedback = () => Loc.Pick("已推迟提醒，24 小时内不再提示。", "Snoozed for 24 hours.");
         Refresh();
     }
 
     [RelayCommand]
-    private void Skip()
+    private void Skip(UpdateComponent? item)
     {
-        if (!CanRemind || _release is null) return;
-        var skip = _prefs.Skipped != _release.Version;
-        Save(p => p with { Skipped = skip ? _release.Version : p.Skipped == _release.Version ? null : p.Skipped });
-        _notice = false;
-        _feedback = skip ? () => Loc.Pick("已跳过此版本。", "This version will not be announced again.")
-            : () => Loc.Pick("已恢复版本提醒。", "Reminders restored.");
+        item ??= Desktop;
+        if (!item.CanRemind || item.Release is not { } release) return;
+        var skip = !item.Skipped;
+        if (Save(p =>
+        {
+            var reminder = p.For(item);
+            return p.With(item, reminder with { Skipped = skip ? release.Version :
+                reminder.Skipped == release.Version ? null : reminder.Skipped });
+        }))
+        {
+            item.Notified = false;
+            item.IsSelected = !skip;
+            _feedback = null;
+        }
         Refresh();
     }
 
@@ -449,14 +489,6 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     {
         _closed = true;
         Cancel();
-        ForgetArchive();
-    }
-
-    private void ForgetArchive()
-    {
-        _verified = null;
-        var owned = _archive;
-        _archive = null;
-        owned?.Clean();
+        foreach (var item in Components) item.ForgetArchive();
     }
 }

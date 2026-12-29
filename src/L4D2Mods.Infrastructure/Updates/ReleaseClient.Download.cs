@@ -7,7 +7,7 @@ namespace L4D2Mods.Infrastructure.Updates;
 
 public sealed partial class ReleaseClient
 {
-    public Task<string> DownloadAsync(ReleaseInfo release, string directory,
+    public async Task<string> DownloadAsync(ReleaseInfo release, string directory,
         IProgress<DownloadProgress>? progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -16,7 +16,13 @@ public sealed partial class ReleaseClient
         if (!Path.IsPathFullyQualified(directory) || Path.GetFullPath(directory).StartsWith(@"\\", StringComparison.Ordinal))
             throw new IOException("更新缓存必须位于本地绝对路径。");
         var root = Path.GetFullPath(directory);
-        return RetryAsync(ct => DownloadOnceAsync(release, root, progress, ct), TimeSpan.FromMinutes(10), token);
+        await _state.Downloads.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            return await RetryAsync(ct => DownloadOnceAsync(release, root, progress, ct),
+                TimeSpan.FromMinutes(10), token).ConfigureAwait(false);
+        }
+        finally { _state.Downloads.Release(); }
     }
 
     private async Task<string> DownloadOnceAsync(ReleaseInfo release, string root,
@@ -43,7 +49,7 @@ public sealed partial class ReleaseClient
         try
         {
             CheckDirectory(folder);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var hash = release.Digest is null ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var watch = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;
             var buffer = new byte[81920];
@@ -64,7 +70,7 @@ public sealed partial class ReleaseClient
                     if (count > release.Size - received) throw new InvalidDataException("下载超过更新包标明的长度。");
                     if (received < magic.Length)
                         buffer.AsSpan(0, Math.Min(count, magic.Length - (int)received)).CopyTo(magic.AsSpan((int)received));
-                    hash.AppendData(buffer, 0, count);
+                    hash?.AppendData(buffer, 0, count);
                     await file.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                     received += count;
                     if (received >= nextCheck)
@@ -80,7 +86,7 @@ public sealed partial class ReleaseClient
                 }
                 if (received != release.Size || !magic.AsSpan().SequenceEqual("PK\u0003\u0004"u8))
                     throw new InvalidDataException("更新包内容不完整或格式不正确。");
-                if (release.Digest is { } digest &&
+                if (hash is not null && release.Digest is { } digest &&
                     !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(digest[7..])))
                     throw new InvalidDataException("更新包与 GitHub 提供的 SHA-256 摘要不符。");
                 await file.FlushAsync(token).ConfigureAwait(false);

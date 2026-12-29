@@ -16,6 +16,10 @@ public sealed class Rc7ReleaseClientTests : IDisposable
     private const string Repo = "https://github.com/LOUISKADE/l4d2modmanager/releases/";
     private const string Name = "L4D2ModManager-Update-v3.6.0-win-x64.zip";
     private const string Asset = Repo + "download/v3.6.0/" + Name;
+    private const string LauncherApi = "https://api.github.com/repos/LOUISKADE/l4d2modmanager-launcher/releases/latest";
+    private const string LauncherRepo = "https://github.com/LOUISKADE/l4d2modmanager-launcher/releases/";
+    private const string LauncherName = "SafehouseLauncher-Update-v1.0.1-win-x64.zip";
+    private const string LauncherAsset = LauncherRepo + "download/v1.0.1/" + LauncherName;
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("rc7-feed-");
     private readonly Clock _clock = new();
@@ -116,6 +120,188 @@ public sealed class Rc7ReleaseClientTests : IDisposable
         new(HttpStatusCode.Found) { Headers = { Location = new Uri(to) } };
 
     private HttpResponseMessage Zip() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(_zip) };
+
+    private ReleaseClient SameTransport(UpdateTarget target) =>
+        new(_clients.Single(), clock: _clock, retryDelay: TimeSpan.Zero, target: target);
+
+    private HttpResponseMessage LauncherFeed()
+    {
+        var response = Feed("v1.0.1", assets: [Package(LauncherName, LauncherAsset, digest: Digest)]);
+        response.Headers.ETag = new EntityTagHeaderValue("\"launcher\"");
+        return response;
+    }
+
+    [Fact]
+    public async Task Each_target_keeps_its_own_selected_asset_expiry_and_etag()
+    {
+        var desktop = Client(request =>
+        {
+            bool isLauncher = request.RequestUri!.AbsoluteUri == LauncherApi;
+            if (_calls.Count <= 2)
+            {
+                Assert.Empty(request.Headers.IfNoneMatch);
+                return isLauncher ? LauncherFeed() : Feed();
+            }
+            Assert.Equal(isLauncher ? "\"launcher\"" : "\"fixture\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
+            return new HttpResponseMessage(HttpStatusCode.NotModified);
+        });
+        var launcher = SameTransport(UpdateTarget.Launcher);
+        Assert.Equal(Repo + "latest", UpdateTarget.Standard.LatestPage);
+        Assert.Equal(LauncherRepo + "latest", UpdateTarget.Launcher.LatestPage);
+        var d = await desktop.CheckStableAsync("3.6.0-rc.90", Token);
+        _clock.Now = _clock.Now.AddSeconds(30);
+        var l = await launcher.CheckStableAsync("1.0.0", Token);
+        Assert.Equal(Asset, d!.PackageUrl!.AbsoluteUri);
+        Assert.Equal(LauncherAsset, l!.PackageUrl!.AbsoluteUri);
+        Assert.Null(await SameTransport(UpdateTarget.Standard).CheckStableAsync("3.6.0", Token));
+        _clock.Now = _clock.Now.AddSeconds(31);
+        Assert.Equal(d, await desktop.CheckStableAsync("3.5.0", Token));
+        Assert.Null(await launcher.CheckStableAsync("1.0.1", Token));
+        Assert.Equal(3, _calls.Count);
+        _clock.Now = _clock.Now.AddSeconds(30);
+        Assert.Equal(l, await launcher.CheckStableAsync("1.0.0", Token));
+        Assert.Equal(new[] { Api, LauncherApi, Api, LauncherApi }, _calls.Select(c => c.AbsoluteUri));
+    }
+
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("preview")]
+    [InlineData("bad-tag")]
+    public async Task Strict_check_cannot_report_an_invalid_cached_release_as_current(string kind)
+    {
+        var desktop = Client(request => request.RequestUri!.AbsoluteUri == LauncherApi ? LauncherFeed() :
+            Feed(kind == "bad-tag" ? "v3.6.0-rc.91" : "v3.6.0", kind == "draft", kind == "preview"));
+        Assert.Null(await desktop.CheckAsync("3.6.0-rc.90", Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => desktop.CheckStableAsync("3.6.0-rc.90", Token));
+        Assert.NotNull(await SameTransport(UpdateTarget.Launcher).CheckStableAsync("1.0.0", Token));
+        Assert.Equal(2, _calls.Count);
+    }
+
+    [Fact]
+    public async Task Missing_desktop_release_does_not_hide_a_launcher_update_or_authorize_cross_downloads()
+    {
+        var desktop = Client(request => request.RequestUri!.AbsoluteUri switch
+        {
+            Api => new HttpResponseMessage(HttpStatusCode.NotFound),
+            LauncherApi => LauncherFeed(),
+            LauncherAsset => Zip(),
+            _ => throw new InvalidOperationException("Unexpected network call"),
+        });
+        var launcher = SameTransport(UpdateTarget.Launcher);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => desktop.CheckStableAsync("3.5.0", Token));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+        var info = await launcher.CheckStableAsync("1.0.0", Token);
+        Assert.NotNull(info);
+        await Assert.ThrowsAsync<InvalidDataException>(() => desktop.DownloadAsync(info, _root.FullName, null, Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() => launcher.DownloadAsync(Candidate, _root.FullName, null, Token));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            launcher.DownloadAsync(info with { Size = 8 * 1024 * 1024 + 1 }, _root.FullName, null, Token));
+        var path = await launcher.DownloadAsync(info, _root.FullName, null, Token);
+        Assert.Equal(LauncherName, Path.GetFileName(path));
+        Assert.Equal(_zip, await File.ReadAllBytesAsync(path, Token));
+        Assert.Equal(3, _calls.Count);
+    }
+
+    [Theory]
+    [InlineData("oversize")]
+    [InlineData("wrong-repo")]
+    [InlineData("duplicate")]
+    public async Task Launcher_metadata_enforces_its_own_limit_and_asset_identity(string condition)
+    {
+        var asset = Package(LauncherName, condition == "wrong-repo" ? Asset : LauncherAsset,
+            size: condition == "oversize" ? 8 * 1024 * 1024 + 1 : _zip.Length);
+        var launcher = Client(_ => Feed("v1.0.1", assets: condition == "duplicate" ? [asset, asset] : [asset]),
+            target: UpdateTarget.Launcher);
+        await Assert.ThrowsAsync<InvalidDataException>(() => launcher.CheckStableAsync("1.0.0", Token));
+        Assert.Equal(LauncherApi, Assert.Single(_calls).AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData(200, 1, 70)]
+    [InlineData(403, 70, 1)]
+    [InlineData(429, 1, 70)]
+    public async Task Shared_api_budget_honors_the_later_deadline_even_beyond_an_hour(int status, int retry, int reset)
+    {
+        var desktop = Client(request =>
+        {
+            if (request.RequestUri!.AbsoluteUri == LauncherApi) return LauncherFeed();
+            if (request.RequestUri.AbsoluteUri == Asset) return Zip();
+            var response = status == 200 ? Feed() : new HttpResponseMessage((HttpStatusCode)status);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(retry));
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", _clock.Now.AddMinutes(reset).ToUnixTimeSeconds().ToString());
+            return response;
+        });
+        if (status == 200) Assert.NotNull(await desktop.CheckStableAsync("3.5.0", Token));
+        else await Assert.ThrowsAsync<HttpRequestException>(() => desktop.CheckStableAsync("3.5.0", Token));
+        _clock.Now = _clock.Now.AddMinutes(61);
+        var launcher = SameTransport(UpdateTarget.Launcher);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => launcher.CheckStableAsync("1.0.0", Token));
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Single(_calls);
+        Assert.True(File.Exists(await desktop.DownloadAsync(Candidate, _root.FullName, null, Token)));
+        _clock.Now = _clock.Now.AddMinutes(10);
+        Assert.NotNull(await launcher.CheckStableAsync("1.0.0", Token));
+        Assert.Equal(3, _calls.Count);
+    }
+
+    [Fact]
+    public async Task An_asset_limit_does_not_consume_the_api_budget()
+    {
+        var desktop = Client(request => request.RequestUri!.AbsoluteUri == LauncherApi ? LauncherFeed() :
+            new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        for (int i = 0; i < 2; i++)
+            await Assert.ThrowsAsync<HttpRequestException>(() => desktop.DownloadAsync(Candidate, _root.FullName, null, Token));
+        Assert.NotNull(await SameTransport(UpdateTarget.Launcher).CheckStableAsync("1.0.0", Token));
+        Assert.Equal(2, _calls.Count);
+    }
+
+    private sealed class PendingCheck(Task<HttpResponseMessage> first, Func<HttpResponseMessage> next) : HttpMessageHandler
+    {
+        internal int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            ++Calls == 1 ? first.WaitAsync(cancellationToken) : Task.FromResult(next());
+    }
+
+    [Fact]
+    public async Task Concurrent_checks_queue_by_transport_and_canceled_waiters_consume_no_request()
+    {
+        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new PendingCheck(pending.Task, LauncherFeed);
+        _clients.Add(new HttpClient(handler));
+        var desktop = SameTransport(UpdateTarget.Standard).CheckStableAsync("3.5.0", Token);
+        var launcher = SameTransport(UpdateTarget.Launcher);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var canceled = launcher.CheckStableAsync("1.0.0", cts.Token);
+        var queued = launcher.CheckStableAsync("1.0.0", Token);
+        cts.Cancel();
+        Assert.Equal(1, handler.Calls);
+        pending.SetResult(Feed());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+        Assert.Equal(Asset, (await desktop)!.PackageUrl!.AbsoluteUri);
+        Assert.Equal(LauncherAsset, (await queued)!.PackageUrl!.AbsoluteUri);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Exhausted_304_can_reuse_the_confirmed_response_but_not_send_the_next_request()
+    {
+        var desktop = Client(_ =>
+        {
+            if (_calls.Count == 1) return Feed();
+            var response = new HttpResponseMessage(HttpStatusCode.NotModified);
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", _clock.Now.AddMinutes(2).ToUnixTimeSeconds().ToString());
+            return response;
+        });
+        var first = await desktop.CheckStableAsync("3.5.0", Token);
+        _clock.Now = _clock.Now.AddMinutes(2);
+        Assert.Equal(first, await desktop.CheckStableAsync("3.5.0", Token));
+        var launcher = SameTransport(UpdateTarget.Launcher);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => launcher.CheckStableAsync("1.0.0", Token));
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal(2, _calls.Count);
+    }
 
     [Fact]
     public async Task A_compatibility_build_never_offers_or_downloads_the_standard_binary()

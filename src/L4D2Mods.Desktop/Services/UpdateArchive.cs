@@ -13,13 +13,15 @@ internal sealed class UpdateArchive
     private readonly string _path;
     private readonly string _root;
     private readonly string _folder;
-    private readonly record struct Stamp(uint Volume, uint High, uint Low, string Digest);
+    private readonly record struct Stamp(uint Volume, uint High, uint Low, long Length, string Digest);
     private readonly Stamp _stamp;
 
     private UpdateArchive(string root, string folder, string path, Stamp stamp) =>
         (_root, _folder, _path, _stamp) = (root, folder, path, stamp);
 
-    internal static UpdateArchive? Capture(DirectoryInfo root, string path, ReleaseInfo release)
+    internal string FilePath => _path;
+
+    internal static UpdateArchive? Capture(DirectoryInfo root, string path, ReleaseInfo release, UpdateTarget? target = null)
     {
         try
         {
@@ -29,11 +31,12 @@ internal sealed class UpdateArchive
                 !root.Name.StartsWith("Safehouse-Update-", StringComparison.Ordinal) ||
                 !folder.Name.StartsWith("download-", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(folder.Name[9..], "N", out _) ||
-                file.Name != UpdateTarget.Current.FileName(release.Version) ||
-                !Plain(root.FullName) || !Plain(folder.FullName) || !Plain(file.FullName) ||
-                file.Length != release.Size) return null;
-            using var stream = File.OpenRead(file.FullName);
-            var stamp = ReadStamp(stream);
+                file.Name != (target ?? UpdateTarget.Current).FileName(release.Version) ||
+                release.Size <= 0) return null;
+            using var handle = OpenPackage(folder.FullName, file.FullName, delete: false);
+            if (handle.IsInvalid) return null;
+            using var stream = new FileStream(handle, FileAccess.Read);
+            var stamp = ReadStamp(stream, release.Size);
             if (stamp is null || (release.Digest is { } digest &&
                 !string.Equals("sha256:" + stamp.Value.Digest, digest, StringComparison.OrdinalIgnoreCase)))
                 return null;
@@ -42,34 +45,53 @@ internal sealed class UpdateArchive
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    internal bool IsIntact() => CheckPackage(delete: false);
+
     internal void Clean()
     {
+        if (!CheckPackage(delete: true)) return;
         try
         {
-            if (!Plain(_root) || !Plain(_folder) || !Plain(_path)) return;
-            // Open the existing file with read + delete access, excluding writers. Mark
-            // that exact handle for deletion only after identity and content match.
-            using (var handle = CreateFileW(_path, 0x80010000, FileShare.Read, 0, FileMode.Open, 0x00200000, 0))
-            {
-                if (handle.IsInvalid) return;
-                using var stream = new FileStream(handle, FileAccess.Read);
-                if (ReadStamp(stream) != _stamp) return;
-                int delete = 1;
-                if (!SetFileInformationByHandle(handle, 4, ref delete, sizeof(int))) return;
-            }
             Directory.Delete(_folder, recursive: false);
             Directory.Delete(_root, recursive: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static bool Plain(string path) => !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    private static SafeFileHandle OpenPackage(string folder, string path, bool delete)
+    {
+        UpdateSwap.CheckDirectory(folder);
+        // FileInfo.FullName already normalized this local path. Win32 otherwise
+        // fails to reopen long temp paths that .NET successfully downloaded to.
+        if (path.Length >= 260 && Path.GetPathRoot(path)?.Length == 3) path = @"\\?\" + path;
+        // FILE_FLAG_OPEN_REPARSE_POINT keeps the final component from redirecting the open.
+        return CreateFileW(path, delete ? 0x80010000u : 0x80000000u, FileShare.Read, 0, FileMode.Open, 0x00200000, 0);
+    }
 
-    private static Stamp? ReadStamp(FileStream stream)
+    private bool CheckPackage(bool delete)
+    {
+        try
+        {
+            using var handle = OpenPackage(_folder, _path, delete);
+            if (handle.IsInvalid) return false;
+            using var stream = new FileStream(handle, FileAccess.Read);
+            if (ReadStamp(stream, _stamp.Length, _stamp) != _stamp) return false;
+            if (!delete) return true;
+            // Never authorize a path-based delete with an earlier IsIntact result.
+            int remove = 1;
+            return SetFileInformationByHandle(handle, 4, ref remove, sizeof(int));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static Stamp? ReadStamp(FileStream stream, long length, Stamp? expected = null)
     {
         if (!GetFileInformationByHandle(stream.SafeFileHandle, out var info) ||
-            (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0 || info.Links != 1) return null;
-        return new(info.Volume, info.High, info.Low, Convert.ToHexString(SHA256.HashData(stream)));
+            (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0 || info.Links != 1 ||
+            ((long)info.SizeHigh << 32 | info.SizeLow) != length) return null;
+        if (expected is { } prior && (info.Volume != prior.Volume || info.High != prior.High || info.Low != prior.Low))
+            return null;
+        return new(info.Volume, info.High, info.Low, length, Convert.ToHexString(SHA256.HashData(stream)));
     }
 
     [StructLayout(LayoutKind.Sequential)]
