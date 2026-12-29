@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.Versioning;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Steam;
@@ -105,7 +104,7 @@ public sealed class GameProbe
             ? GameRunState.Running
             : GameRunState.NotRunning;
 
-        var account = ResolveAccount(steamRoot, preferred, diagnostics);
+        var account = ResolveAccount(steamRoot, preferred?.LastOwner, diagnostics, SteamSessionAccount.Read);
 
         return new GameDetectionResult
         {
@@ -256,113 +255,22 @@ public sealed class GameProbe
         }
     }
 
-    private static AccountScope ResolveAccount(string? steamRoot, GameInstallation? preferred, List<string> diagnostics)
+    internal static AccountScope ResolveAccount(string? steamRoot, string? lastOwner, List<string> diagnostics,
+        Func<string?, AccountScope> readSession)
     {
-        if (steamRoot is null)
+        // LastOwner and login history can belong to the previous user for this installation.
+        // Missing subscription caches are also normal immediately after a first sign-in.
+        var current = readSession(steamRoot);
+        if (!current.IsActiveSession)
         {
-            diagnostics.Add("账号线索：无 Steam 根目录，无法读取 loginusers.vdf。");
-            return AccountScope.Unknown("no-steam");
+            diagnostics.Add("未能核对 Steam 活动账号。仍可查看本地文件，不采用历史账号的订阅记录。");
+            return current.SteamId64 is null ? current : AccountScope.Unknown("steam-session-unverified");
         }
 
-        var loginUsers = Path.Combine(steamRoot, "config", "loginusers.vdf");
-        string? bestId = null;
-        long bestTimestamp = -1;
-        var bestAutoLogin = false;
-        var candidates = new List<string>();
-
-        if (File.Exists(loginUsers))
-        {
-            try
-            {
-                using var stream = File.OpenRead(loginUsers);
-                var kv = ValveKeyValue.KVSerializer.Create(ValveKeyValue.KVSerializationFormat.KeyValues1Text);
-                var root = kv.Deserialize(stream).Root;
-                var users = root.Children.FirstOrDefault(c => c.Key.Equals("users", StringComparison.OrdinalIgnoreCase)).Value ?? root;
-
-                foreach (var user in users.Children)
-                {
-                    var userNode = user.Value;
-                    if (userNode is null || !user.Key.All(char.IsDigit))
-                    {
-                        continue;
-                    }
-
-                    var autoLogin = userNode.Children.FirstOrDefault(c => c.Key.Equals("AutoLogin", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture) == "1";
-                    var mostRecent = userNode.Children.FirstOrDefault(c => c.Key.Equals("MostRecent", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture) == "1";
-                    var preferredFlag = mostRecent || autoLogin;
-                    var timestampText = userNode.Children.FirstOrDefault(c => c.Key.Equals("timestamp", StringComparison.OrdinalIgnoreCase)).Value?.ToString(CultureInfo.InvariantCulture);
-                    var timestamp = long.TryParse(timestampText, out var ts) ? ts : 0;
-
-                    candidates.Add($"{MaskSteamId(user.Key)}(recent={mostRecent}, auto={autoLogin}, ts={timestamp})");
-
-                    // 优先 MostRecent=1 / AutoLogin=1；同组内取最近 timestamp
-                    var betterFlag = preferredFlag && !bestAutoLogin;
-                    if (bestId is null || betterFlag || (preferredFlag == bestAutoLogin && timestamp > bestTimestamp))
-                    {
-                        bestId = user.Key;
-                        bestTimestamp = timestamp;
-                        bestAutoLogin = preferredFlag;
-                    }
-                }
-
-                diagnostics.Add($"账号线索：loginusers.vdf 共 {candidates.Count} 条 → {string.Join("; ", candidates)}");
-            }
-            catch (Exception ex)
-            {
-                diagnostics.Add($"账号线索：loginusers.vdf 读取失败 ({ex.GetType().Name}: {ex.Message})。");
-            }
-        }
-        else
-        {
-            diagnostics.Add($"账号线索：{loginUsers} 不存在。");
-        }
-
-        var lastOwner = preferred?.LastOwner;
-
-        if (bestId is not null)
-        {
-            var matchesOwner = !string.IsNullOrEmpty(lastOwner) && string.Equals(lastOwner, bestId, StringComparison.Ordinal);
-            if (matchesOwner)
-            {
-                // 两个历史线索一致只能说明「这台机器上次被谁用过」，
-                // 不等于当前 Steam 会话登录的是这个账号（换号后 loginusers 里旧记录仍在）。
-                // 真正的会话确认要靠 Steam 会话内的 GetSteamID，本程序不读取凭证、不调用 Steam SDK。
-                diagnostics.Add($"账号推断：loginusers 首选 {MaskSteamId(bestId)} 与 appmanifest LastOwner 一致（历史推断，非会话确认）。");
-                return new AccountScope
-                {
-                    SteamId64 = bestId,
-                    Confidence = AccountConfidence.Medium,
-                    Evidence = "本机推断：loginusers.vdf AutoLogin/timestamp + appmanifest_550.LastOwner（历史记录，非会话确认）",
-                };
-            }
-
-            if (!string.IsNullOrEmpty(lastOwner))
-            {
-                diagnostics.Add($"账号推断：loginusers 首选 {MaskSteamId(bestId)} 与 appmanifest LastOwner {MaskSteamId(lastOwner)} 不一致，仅取 loginusers。");
-            }
-
-            return new AccountScope
-            {
-                SteamId64 = bestId,
-                Confidence = AccountConfidence.Low,
-                Evidence = bestAutoLogin
-                    ? "本机推断：loginusers.vdf AutoLogin=1（未与 LastOwner 交叉验证）"
-                    : "本机推断：loginusers.vdf timestamp 最新（AutoLogin 未开启）",
-            };
-        }
-
-        if (!string.IsNullOrEmpty(lastOwner))
-        {
-            diagnostics.Add($"账号线索：仅 appmanifest LastOwner={MaskSteamId(lastOwner)}，未验证登录状态。");
-            return new AccountScope
-            {
-                SteamId64 = lastOwner,
-                Confidence = AccountConfidence.Low,
-                Evidence = "appmanifest_550.acf:LastOwner",
-            };
-        }
-
-        return AccountScope.Unknown("unverified");
+        diagnostics.Add(!string.IsNullOrEmpty(lastOwner) && lastOwner != current.SteamId64
+            ? "当前 Steam 客户端账号与游戏上次使用者不同，按当前客户端账号读取本地订阅。"
+            : "已核对 Steam 客户端进程和本地活动账号，云端操作会另行确认登录状态。");
+        return current;
     }
 
     public static string MaskSteamId(string? id)

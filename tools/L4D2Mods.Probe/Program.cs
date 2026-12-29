@@ -238,7 +238,7 @@ internal static class Program
             },
             Account = new AccountInfo
             {
-                SteamId64 = result.Account.SteamId64,
+                SteamId64 = result.Account.SteamId64 is { } id ? GameProbe.MaskSteamId(id) : null,
                 Confidence = result.Account.Confidence,
                 Evidence = result.Account.Evidence,
             },

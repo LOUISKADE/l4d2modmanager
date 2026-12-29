@@ -26,8 +26,6 @@ public sealed record SubscriptionSnapshot
 /// </summary>
 public sealed class SteamSubscriptionReader
 {
-    private const long SteamId64Base = 76561197960265728L;
-
     public SubscriptionSnapshot Read(string? steamRoot, AccountScope? account = null, int appId = 550)
     {
         if (string.IsNullOrWhiteSpace(steamRoot))
@@ -35,7 +33,9 @@ public sealed class SteamSubscriptionReader
             return Empty(null, "未检测到 Steam 根目录。");
         }
 
-        if (account?.IsKnown == true) return ReadForExactAccount(steamRoot, account, appId);
+        // Only an explicitly unscoped preview may use a single cached list.
+        // A failed session check must never select the last user's cache instead.
+        if (account is not null) return ReadForExactAccount(steamRoot, account, appId);
         var vdfPath = ResolveSubscriptionsVdfPath(steamRoot, account, appId);
         if (vdfPath is null || !File.Exists(vdfPath))
         {
@@ -56,16 +56,15 @@ public sealed class SteamSubscriptionReader
             return Empty(null, "未检测到 Steam 根目录。");
         }
 
-        if (account is null || !account.IsKnown || !long.TryParse(account.SteamId64, out var sid64) || sid64 <= SteamId64Base)
+        if (account is null || !account.TryGetAccountId32(out var accountId))
         {
             return Empty(null, "无法确定当前 Steam 账号，拒绝读取其他账号的订阅清单。");
         }
 
-        var accountId32 = (sid64 - SteamId64Base).ToString(CultureInfo.InvariantCulture);
-        var direct = Path.Combine(steamRoot, "userdata", accountId32, "ugc", $"{appId}_subscriptions.vdf");
+        var direct = SubscriptionPath(steamRoot, accountId, appId);
         if (!File.Exists(direct))
         {
-            return Empty(direct, $"当前账号 ({accountId32}) 缺少 {appId}_subscriptions.vdf。");
+            return Empty(direct, $"当前账号缺少 {appId}_subscriptions.vdf。");
         }
 
         return ReadFromFile(direct, requireValidContainer: true, expectedAppId: appId);
@@ -170,9 +169,12 @@ public sealed class SteamSubscriptionReader
         }
         catch (Exception ex)
         {
-            return Empty(vdfPath, $"解析订阅清单失败：{ex.GetType().Name}: {ex.Message}");
+            return Empty(vdfPath, $"解析订阅清单失败：{ex.GetType().Name}。");
         }
     }
+
+    private static string SubscriptionPath(string steamRoot, uint accountId, int appId) =>
+        Path.Combine(steamRoot, "userdata", accountId.ToString(CultureInfo.InvariantCulture), "ugc", $"{appId}_subscriptions.vdf");
 
     public static string? ResolveSubscriptionsVdfPath(string steamRoot, AccountScope? account, int appId = 550)
     {
@@ -182,14 +184,12 @@ public sealed class SteamSubscriptionReader
             return null;
         }
 
-        // 1) 优先用已推断出的 SteamID64 转 32 位 AccountID
-        if (account?.IsKnown == true && long.TryParse(account.SteamId64, out var sid64) && sid64 > SteamId64Base)
+        if (account is not null)
         {
-            var accountId32 = (sid64 - SteamId64Base).ToString(CultureInfo.InvariantCulture);
-            var direct = Path.Combine(userdataDir, accountId32, "ugc", $"{appId}_subscriptions.vdf");
+            if (!account.TryGetAccountId32(out var accountId)) return null;
+            var direct = SubscriptionPath(steamRoot, accountId, appId);
             return File.Exists(direct) ? direct : null;
         }
-        if (!string.IsNullOrWhiteSpace(account?.SteamId64)) return null;
 
         // Only an unambiguous, single local listing can be used for a read-only preview.
         try
