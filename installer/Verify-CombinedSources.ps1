@@ -17,9 +17,17 @@ function Read-PackageIdentity([string]$Path, [string]$Description) {
     try {
         $pe = [System.Reflection.PortableExecutable.PEReader]::new($inputFile)
         try {
-            if ($pe.PEHeaders.CoffHeader.Machine -ne 'Amd64' -or $pe.PEHeaders.IsDll -or
-                $pe.PEHeaders.PEHeader.AddressOfEntryPoint -eq 0 -or
-                ($Description -eq 'Safehouse Launcher' -and $pe.HasMetadata)) {
+            # The x64 .NET Framework uninstaller uses a CLR MethodDef token and
+            # has no native entry RVA. Both the desktop host and launcher are native.
+            $isUninstaller = $Description -ceq 'L4D2 安全屋 MOD 管理器 卸载程序'
+            $entryValid = if ($isUninstaller) {
+                $pe.HasMetadata -and
+                    (($pe.PEHeaders.CorHeader.EntryPointTokenOrRelativeVirtualAddress -band 0xff000000) -eq 0x06000000) -and
+                    (($pe.PEHeaders.CorHeader.EntryPointTokenOrRelativeVirtualAddress -band 0xffffff) -gt 0)
+            } else {
+                !$pe.HasMetadata -and $pe.PEHeaders.PEHeader.AddressOfEntryPoint -ne 0
+            }
+            if ($pe.PEHeaders.CoffHeader.Machine -ne 'Amd64' -or $pe.PEHeaders.IsDll -or !$entryValid) {
                 throw "Expected an x64 executable: $Path"
             }
             $v = $item.VersionInfo

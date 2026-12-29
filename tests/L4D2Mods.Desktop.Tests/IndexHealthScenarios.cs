@@ -9,14 +9,55 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     private sealed class SimulatedIndexFailure(string reason) : ILibraryScanCoordinator
     {
         public bool Healthy { get; set; }
+        public TaskCompletionSource FaultReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReturnFault { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task<LibraryScanOutcome> ScanAsync(LibraryScanRequest request, CancellationToken cancellationToken = default)
         {
             var path = Path.Combine(request.Installation.InstallRoot, "test-catalog.db");
             var outcome = await new LibraryScanCoordinator().ScanAsync(request with { DatabasePath = path }, cancellationToken);
             if (Healthy) return outcome;
+            if (request.VerifyDigests)
+            {
+                FaultReady.TrySetResult();
+                await ReturnFault.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+            }
             return outcome with { IndexResult = null, IsIndexReadOnly = true, WriteLockOwner = null, IndexUnavailableReason = reason };
         }
+    }
+
+    [Fact]
+    public void IndexHealth_cancellation_after_fault_cannot_reuse_the_last_writable_snapshot()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var scanner = new SimulatedIndexFailure("storage") { Healthy = true };
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(scanner);
+            var vm = env.ViewModel;
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                var bytes = File.ReadAllBytes(env.Installation.AddonListPath);
+                vm.FilteredMods[0].DraftEnabled = false;
+                Assert.True(vm.HasPendingChanges);
+                scanner.Healthy = false;
+                var checking = vm.VerifyLibraryIndexCommand.ExecuteAsync(null);
+                await scanner.FaultReady.Task.WaitAsync(TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken);
+                vm.VerifyLibraryIndexCancelCommand.Execute(null);
+                scanner.ReturnFault.SetResult();
+                await checking;
+                Assert.True(vm.IsReadOnlyMode);
+                Assert.False(vm.CanLaunchGame);
+                Assert.False(vm.CanEditAccountDraft);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.Equal(bytes, File.ReadAllBytes(env.Installation.AddonListPath));
+                Assert.True(vm.HasPendingChanges);
+                scanner.Healthy = true;
+                await vm.RefreshAllAsync();
+                Assert.True(vm.CanEditAccountDraft);
+            }
+            finally { scanner.ReturnFault.TrySetResult(); vm.ShutdownOnExit(); }
+        });
     }
 
     [Theory]

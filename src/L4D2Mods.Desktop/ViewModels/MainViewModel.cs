@@ -511,8 +511,16 @@ public sealed partial class MainViewModel : ObservableObject
                 hasTrustedSnapshot, scanOutcome.WriteLockOwner);
             var readOnlyReason = isIndexReadOnly ? indexNotice.Text : null;
 
+            // A refresh of the same library retains its previous snapshot until the
+            // post-scan checks finish. Latch the failure before any notification or
+            // await: cancellation must not re-enable writes against that old snapshot.
+            if (scanOutcome.IndexUnavailableReason is { } failure)
+            {
+                _indexFault = failure;
+                IsReadOnlyMode = true;
+                DiagnosticLogs.Add($"[index] {failure}");
+            }
             DatabasePathText = dbPath;
-            IsReadOnlyMode = isIndexReadOnly;
 
             if (!hasTrustedSnapshot)
             {
@@ -560,11 +568,10 @@ public sealed partial class MainViewModel : ObservableObject
                 cancellationToken);
             _installation = installation;
             _baselineDocument = baseline;
-            _indexFault = isIndexReadOnly ? scanOutcome.IndexUnavailableReason : null;
             _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
             HasInstallation = true;
             HasTrustedSnapshot = true;
-            IsReadOnlyMode = isIndexReadOnly;
+            IsReadOnlyMode = isIndexReadOnly || _indexFault is not null;
             SetWorkshopListReview(workshopList, needsRefresh: false);
             SetLegacyPatch(legacyPatch);
             SyncWriteCapabilityDisplay();
@@ -598,7 +605,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             // A3 按安装目录隔离加载工作区状态（仅单安装时自动归属旧版 v1 数据，多安装保留旧数据供用户显式导入）
-            var allowAutoAttributeLegacy = _indexFault is null && detection.Candidates.Count <= 1 && knownInstallCount <= 1;
+            var allowAutoAttributeLegacy = !isIndexReadOnly && detection.Candidates.Count <= 1 && knownInstallCount <= 1;
             var restoredDraftCount = 0;
             WorkspaceLoadResult workspaceLoad;
             _suppressWorkspaceAutoSave = true;
@@ -670,6 +677,8 @@ public sealed partial class MainViewModel : ObservableObject
                 MarkAccountStale();
                 return false;
             }
+            _indexFault = scanOutcome.IndexUnavailableReason;
+            IsReadOnlyMode = isIndexReadOnly;
             NotifyAccountContext();
             var portableWarning = AppDataPaths.PortableDataWarning;
             if (!string.IsNullOrWhiteSpace(portableWarning))
