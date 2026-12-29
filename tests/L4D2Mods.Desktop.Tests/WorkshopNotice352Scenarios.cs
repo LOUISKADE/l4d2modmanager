@@ -226,10 +226,16 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 env.Watcher.Publish(ListChange(env));
                 await AssertRefreshButtons(host, 0);
                 Assert.Contains("等待", vm.WorkshopListNotice);
+                Assert.Contains("可能自行恢复", vm.WorkshopListNotice);
+                Assert.DoesNotContain("退出", vm.WorkshopListNotice);
+                Assert.False(vm.CanReviewWorkshopRepair);
                 Assert.False(vm.HasExternalFileChanges);
                 await Language(vm, "en-US");
                 EnglishOnly(vm.WorkshopListNotice);
                 Assert.Contains("Wait", vm.WorkshopListNotice);
+                Assert.Contains("may return", vm.WorkshopListNotice);
+                Assert.DoesNotContain("exit", vm.WorkshopListNotice, StringComparison.OrdinalIgnoreCase);
+                Assert.False(vm.CanReviewWorkshopRepair);
                 vm.IsGameRunning = false;
                 await AssertRefreshButtons(host, 1);
                 Assert.False(vm.CanReviewWorkshopRepair);

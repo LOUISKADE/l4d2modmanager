@@ -53,8 +53,8 @@ public sealed partial class MainViewModel
     {
         if (GameMayRewriteList)
             return _listReview.MissingCount > 0
-                ? Loc.Pick("请等待附加内容全部加载，再按「完成」或进关，避免已停用项重新启用。",
-                    "Wait for Add-ons to finish loading before selecting Done or starting a map. Disabled items could turn back on.")
+                ? Loc.Pick("工坊下载或加载期间，缺项可能自行恢复。请等待附加内容全部加载，再按「完成」或进关，避免已停用项重新启用。",
+                    "Missing entries may return as Workshop items download or load. Wait for Add-ons to finish loading before selecting Done or starting a map. Disabled items could turn back on.")
                 : Loc.Pick("请先核对附加内容，正常退出后再处理。", "Check Add-ons before playing and review after exiting.");
 
         if (_listReviewNeedsRefresh)
