@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     public MainWindow()
         : this(new MainViewModel(), enableAutoLoad: true, enableTrayIcon: true)
     {
+        (System.Windows.Application.Current as App)?.ObserveFirstFrame(this);
     }
 
     internal MainWindow(MainViewModel viewModel, bool enableAutoLoad = true, bool enableTrayIcon = true)

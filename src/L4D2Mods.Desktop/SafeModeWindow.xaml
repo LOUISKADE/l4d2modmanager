@@ -1,0 +1,58 @@
+<Window x:Class="L4D2Mods.Desktop.SafeModeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:L4D2Mods.Desktop.Controls"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Title="{Binding WindowTitle}" Width="672" Height="554"
+        MinWidth="380" MinHeight="300" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Brush.Surface.Base}" Foreground="{DynamicResource Brush.Text.Primary}"
+        FontFamily="{DynamicResource Theme.Font.Ui}" FontSize="{DynamicResource FontSize.Body}"
+        UseLayoutRounding="True" ShowInTaskbar="True">
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="22,12" Background="{DynamicResource Brush.Surface.Raised}"
+                BorderBrush="{DynamicResource Brush.Stroke.Default}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="ExitButton" Click="Exit" Content="{Binding ExitLabel}"
+                        Style="{StaticResource Style.Button}" MinWidth="80" Padding="16,6" Margin="10,0,0,0" />
+                <Button DockPanel.Dock="Right" x:Name="CopyButton" Click="CopyReport" Style="{StaticResource Style.Button.Primary}"
+                        Padding="16,6" AutomationProperties.Name="{Binding CopyLabel}">
+                    <StackPanel Orientation="Horizontal">
+                        <controls:Icon Data="{StaticResource Icon.Copy}" Size="15" Margin="0,0,7,0" />
+                        <TextBlock Text="{Binding CopyLabel}" />
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="CopyStatus" Style="{StaticResource Style.Text.Muted}" VerticalAlignment="Center"
+                           Margin="0,0,8,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24,22,24,20">
+                <DockPanel>
+                    <Button x:Name="LanguageButton" DockPanel.Dock="Right" Content="{Binding LanguageLabel}"
+                            Click="SwitchLanguage" VerticalAlignment="Center" Style="{StaticResource Style.Button}" />
+                    <Border DockPanel.Dock="Left" Background="{DynamicResource Brush.Signal.Pending.Soft}"
+                            CornerRadius="{DynamicResource Theme.Radius.M}" Width="40" Height="40" Margin="0,0,12,0">
+                        <controls:Icon Data="{StaticResource Icon.Nav.Diagnostics}" Size="23"
+                                       Foreground="{DynamicResource Brush.Signal.Pending.Fg}" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Style.Text.Title}" Text="{Binding Heading}" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource Style.Text.Muted}" Text="{Binding Attribution}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Margin="0,18,0,14" Text="{Binding Description}" TextWrapping="Wrap"
+                           Style="{StaticResource Style.Text.Body}" />
+                <TextBox x:Name="ReportText" Style="{StaticResource Style.TextBox}" Text="{Binding Report, Mode=OneWay}"
+                         AutomationProperties.Name="{Binding CopyLabel}" FontFamily="{DynamicResource Theme.Font.Mono}"
+                         IsReadOnly="True" TextWrapping="Wrap" Padding="14,11" />
+                <TextBlock Margin="0,18,0,4" Style="{StaticResource Style.Text.TitleS}" Text="{Binding RestartLabel}" />
+                <TextBlock Style="{StaticResource Style.Text.Body}" Text="{Binding RestartHint}" TextWrapping="Wrap" />
+                <TextBlock Margin="0,14,0,4" Style="{StaticResource Style.Text.TitleS}" Text="{Binding DiagnoseLabel}" />
+                <TextBlock Style="{StaticResource Style.Text.Body}" Text="{Binding DiagnoseHint}" TextWrapping="Wrap" />
+                <TextBox Margin="0,8,0,0" Style="{StaticResource Style.TextBox}" IsReadOnly="True"
+                         FontFamily="{DynamicResource Theme.Font.Mono}" TextWrapping="Wrap"
+                         AutomationProperties.Name="{Binding DiagnoseLabel}" Text=".\SafehouseLauncher.exe --diagnose" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
