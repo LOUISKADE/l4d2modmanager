@@ -77,6 +77,103 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void AccountSwitch_missing_row_preserves_its_personal_choice_when_saving_other_switches(
+        bool priorEnabled, bool applyOther)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var account = WorkshopTestAccount(101);
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(readSessionAccount: _ => account);
+            var vm = env.ViewModel;
+            var path = env.Installation.AddonListPath;
+            var store = PersonalLibrary(env, account);
+            const string first = "workshop:8100001";
+            const string second = "workshop:8100002";
+            try
+            {
+                var full = File.ReadAllText(path);
+                if (!priorEnabled)
+                    File.WriteAllText(path, full.Replace("8100001.vpk\"\t\t\"1\"", "8100001.vpk\"\t\t\"0\"", StringComparison.Ordinal));
+                await vm.LoadAndIndexAsync(env.RootDir);
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                Assert.Equal(priorEnabled, store.Read().Switches[first]);
+
+                // The VPK stays in the same installation. Only its list entry disappears.
+                var value = applyOther ? "1" : "0";
+                File.WriteAllText(path, $"\"AddonList\"\r\n{{\r\n\t\"workshop\\8100002.vpk\"\t\t\"{value}\"\r\n}}\r\n");
+                var partial = File.ReadAllBytes(path);
+                await vm.RefreshAllAsync();
+                Assert.True(vm.FilteredMods.Single(m => m.WorkshopId == "8100001").IsUnlisted);
+                if (applyOther)
+                {
+                    vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled = false;
+                    await vm.ApplyDraftCommand.ExecuteAsync(null);
+                }
+                else
+                {
+                    await vm.SaveAccountSwitchesCommand.ExecuteAsync(null);
+                    Assert.Equal(partial, File.ReadAllBytes(path));
+                }
+                var saved = store.Read().Switches;
+                Assert.Equal(priorEnabled, saved[first]);
+                Assert.False(saved[second]);
+                Assert.Null(new AddonListReader().Read(path).Find("workshop/8100001.vpk"));
+
+                File.WriteAllText(path, full);
+                await vm.RefreshAllAsync();
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                Assert.Equal(priorEnabled, vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                Assert.False(vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled);
+                Assert.Equal(full, File.ReadAllText(path));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
+    public void AccountSwitch_missing_row_does_not_borrow_another_account_or_replace_a_concurrent_save()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var account = WorkshopTestAccount(101);
+            var dialog = new PatchDialog();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: dialog, readSessionAccount: _ => account);
+            var vm = env.ViewModel;
+            var store = PersonalLibrary(env, account);
+            var other = PersonalLibrary(env, WorkshopTestAccount(202));
+            const string first = "workshop:8100001";
+            const string second = "workshop:8100002";
+            try
+            {
+                other.Save(other.Read(), new Dictionary<string, bool> { [first] = true });
+                var path = env.Installation.AddonListPath;
+                File.WriteAllText(path, "\"AddonList\"\r\n{\r\n\t\"workshop\\8100002.vpk\"\t\t\"1\"\r\n}\r\n");
+                var disk = File.ReadAllBytes(path);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                await vm.SaveAccountSwitchesCommand.ExecuteAsync(null);
+                Assert.Equal(second, Assert.Single(store.Read().Switches).Key);
+                Assert.True(other.Read().Switches[first]);
+
+                dialog.Respond = () =>
+                {
+                    store.Save(store.Read(), new Dictionary<string, bool> { [first] = true, [second] = false });
+                    return Task.FromResult(ConfirmResult.Primary);
+                };
+                await vm.SaveAccountSwitchesCommand.ExecuteAsync(null);
+                Assert.True(vm.NeedsAccountReview);
+                var winner = store.Read().Switches;
+                Assert.True(winner[first]);
+                Assert.False(winner[second]);
+                Assert.Equal(disk, File.ReadAllBytes(path));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
     [InlineData("write")]
     [InlineData("launch")]
     [InlineData("modal")]

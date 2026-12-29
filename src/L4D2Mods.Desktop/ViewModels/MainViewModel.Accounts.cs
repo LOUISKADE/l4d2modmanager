@@ -205,8 +205,19 @@ public sealed partial class MainViewModel
         try
         {
             if (rememberDisk)
-                store.Save(expected, _allMods.Where(m => IsAccountSwitch(m) && !m.IsUnlisted)
-                    .ToDictionary(m => m.StableKey, m => m.DiskEnabled, StringComparer.Ordinal));
+            {
+                var switches = new Dictionary<string, bool>(StringComparer.Ordinal);
+                foreach (var mod in _allMods)
+                {
+                    if (!IsAccountSwitch(mod) || IsSharedPatch(mod)) continue;
+                    // The game can drop a row without removing the VPK. A missing row
+                    // supplies no new choice. Keep only this account's reviewed value.
+                    if (!mod.IsUnlisted) switches.Add(mod.StableKey, mod.DiskEnabled);
+                    else if (expected.Switches.TryGetValue(mod.StableKey, out var previous))
+                        switches.Add(mod.StableKey, previous);
+                }
+                store.Save(expected, switches);
+            }
             else store.ConfirmOwner(expected);
             _accountState = store.Read();
             NotifyAccountContext();

@@ -109,6 +109,52 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AccountDraft_external_change_to_a_matching_personal_choice_blocks_apply_and_keeps_both_edits(bool remove)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var account = WorkshopTestAccount(101);
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(readSessionAccount: _ => account);
+            var vm = env.ViewModel;
+            try
+            {
+                var draft = PersonalDraft(env, account);
+                var saved = draft.TrySaveForInstallation(env.RootDir, new WorkspaceStateSnapshot
+                {
+                    DraftOverrides = new(StringComparer.Ordinal)
+                    {
+                        ["workshop:8100001"] = true, ["workshop:8100002"] = false,
+                    },
+                }, WorkspaceBaseline.Empty);
+                Assert.True(saved.Succeeded, saved.ErrorMessage);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                Assert.False(vm.NeedsAccountReview);
+                Assert.Equal(1, vm.PendingChangeCount);
+                var before = draft.LoadForInstallation(env.RootDir).Snapshot!.ContentDigest;
+                var owner = PersonalLibrary(env, account).Read();
+                var path = env.Installation.AddonListPath;
+                var first = remove ? "" : "\t\"workshop\\8100001.vpk\"\t\t\"0\"\r\n";
+                File.WriteAllText(path, "\"AddonList\"\r\n{\r\n" + first + "\t\"workshop\\8100002.vpk\"\t\t\"1\"\r\n}\r\n");
+                var external = File.ReadAllBytes(path);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.Equal(external, File.ReadAllBytes(path));
+                Assert.Equal(before, draft.LoadForInstallation(env.RootDir).Snapshot!.ContentDigest);
+                Assert.Equal(owner.SavedAt, PersonalLibrary(env, account).Read().SavedAt);
+                Assert.False(vm.CanUndoLastApply);
+                Assert.Empty(env.Shell.Opened);
+                await vm.RefreshAllAsync();
+                Assert.Equal(2, vm.PendingChangeCount);
+                Assert.True(vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                Assert.False(vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]

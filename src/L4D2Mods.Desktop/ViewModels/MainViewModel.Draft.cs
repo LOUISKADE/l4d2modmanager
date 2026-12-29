@@ -556,15 +556,26 @@ public sealed partial class MainViewModel
                 ShowLocalizedToast("没有可以写入的 MOD 条目，请刷新后重试。", "No mod entries to write. Refresh and retry.", "warning");
                 return false;
             }
+            // These choices were not shown as changes. Never submit them implicitly
+            // or clear them on the strength of an unrelated edit after a disk change.
+            var matchingChoices = _allMods.Where(m => !m.IsModified && HasMatchingPersonalChoice(m))
+                .Select(m => (Key: m.AddonListKey!, Enabled: m.DraftEnabled)).ToArray();
             var (merge, result) = await Task.Run(() =>
             {
                 var current = new AddonListReader().Read(installation.AddonListPath);
                 if (forLaunch && (current.Sha256 != baseline?.Sha256 || current.Problem is not null))
                     throw new InvalidOperationException(Loc.Pick("启动前清单已变化或无法读取，请刷新后重试。",
                         "The list changed or could not be read. Refresh before launching."));
+                if (matchingChoices.Any(choice => current.Find(choice.Key)?.Enabled != choice.Enabled))
+                    throw new InvalidOperationException(Loc.Pick("清单中的个人启停已在外部更改或移除。已保留草稿，请刷新后重新核对。",
+                        "A personal switch was changed or removed externally. Your draft was kept. Refresh and review it."));
                 var mergePlan = new AddonListMerger().Compute(baseline, current, desired);
                 var edit = new AddonListEditor().Compute(current, mergePlan.Effective);
-                var applier = new AddonListApplier(_workDirectory);
+                var applier = new AddonListApplier(_workDirectory) { CanCommit = IsAccountCurrent };
+                // Apply also has a no-write success path that skips the physical commit check.
+                if (applier.CanCommit() == false)
+                    throw new InvalidOperationException(Loc.Pick("Steam 账号已变化，请刷新并核对当前账号。",
+                        "The Steam account changed. Refresh and review the current account."));
                 var applyRes = applier.Apply(installation, edit, requireGameStopped: true);
                 return (mergePlan, applyRes);
             });
