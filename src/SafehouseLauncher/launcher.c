@@ -126,9 +126,10 @@ static BOOL checkProduct(void)
         compat=equal(value[1],L"L4D2Mods.Desktop (Compatibility)");
         if (!compat && !equal(value[1],L"L4D2Mods.Desktop")) goto finish;
         if (FAILED(StringCchCopyW(version,ARRAYSIZE(version),value[2]))) goto finish;
-        // Versions earlier than 3.6 do not speak the readiness protocol.
-        int major=0, minor=0;
-        if (swscanf(version,L"%d.%d",&major,&minor)!=2 || major<3 || (major==3 && minor<6)) goto finish;
+        // Versions earlier than 3.5.3 do not speak the readiness protocol.
+        int major=0, minor=0, patch=0;
+        if (swscanf(version,L"%d.%d.%d",&major,&minor,&patch)!=3 ||
+            major<3 || (major==3 && (minor<5 || (minor==5 && patch<3)))) goto finish;
         ok=TRUE;
     }
 finish:
@@ -347,8 +348,8 @@ static const WCHAR *explainPlan(const LauncherContext *ctx, const LauncherPlan *
         return ctx->status == MISSING
             ? TR("同一文件夹里找不到 L4D2Mods.Desktop.exe。请完整解压程序包或修复安装。",
                 "L4D2Mods.Desktop.exe is missing. Extract the full package or repair the installation.")
-            : TR("主程序不是可识别的安全屋 3.6 或更新版 x64 程序。请核对来源和版本，勿混用旧文件。",
-                "Expected a Safehouse 3.6 or newer x64 desktop host. Check the package and avoid mixing versions.");
+            : TR("主程序不是可识别的安全屋 3.5.3 或更新版 x64 程序。请核对来源和版本，勿混用旧文件。",
+                "Expected a Safehouse 3.5.3 or newer x64 desktop host. Check the package and avoid mixing versions.");
     case FAIL_WRONG_TARGET:
         return TR("主程序与运行目标标识不符，请重新安装对应版本。",
             "The program and its target do not match. Reinstall the matching package.");

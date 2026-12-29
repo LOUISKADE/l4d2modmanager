@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.6.0-rc.1「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.3「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.6.0--rc.1-C8372D?style=flat-square" alt="v3.6.0-rc.1" />
+  <img src="https://img.shields.io/badge/Version-v3.5.3-C8372D?style=flat-square" alt="v3.5.3" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,11 +21,9 @@
 
 ---
 
-## 3.6.0-rc.1 私有开发候选版
+## v3.5.3 正式版亮点
 
-换电脑开发请从私有仓库的 `work/3.6` 获取最新代码，按 [换机接续说明](docs/HANDOFF-3.6.md) 核对版本、依赖、已解决的问题和剩余验收项。
-
-当前分支为 `work/3.6`。建议从 `SafehouseLauncher.exe` 启动。它可以在 .NET 主程序尚未打开窗口时给出诊断，并提供本次软件渲染和只读安全模式入口。安装版可从开始菜单打开诊断或安全模式。详见 [3.6 启动与恢复指南](docs/COMPATIBILITY-3.6.md) 和 [项目接续](STATUS.md)。
+建议从 `SafehouseLauncher.exe` 启动。它可以在 .NET 主程序尚未打开窗口时给出诊断，并提供本次软件渲染和只读安全模式入口。安装版可从开始菜单打开诊断或安全模式。详见 [启动与恢复指南](docs/COMPATIBILITY-3.6.md) 和 [项目接续](STATUS.md)。
 
 切换 Steam 账号后先点「核对账号配置」，可沿用磁盘启停，或把个人设置载入草稿。游戏文件、实际加载顺序及覆盖补丁仍由同一安装共用。详见 [账号切换和 AG001 复核](docs/REVIEW-3.5.2-rc.3.md)。
 
@@ -41,9 +39,9 @@
 - 调整顺序会立即写入清单，游戏重新挂载后可能改变顺序。同名资源请先看冲突页。旧版覆盖包缺少说明时，在 MOD 详情里核对修复入口。修复前会验证来源并备份原件。
 - 诊断模式追加控制台记录。运行报告会把游戏拒载、同名冲突、部分资源语法问题和粒子依赖分别指到文件。第三方资源出现告警时可先在草稿中停用一项，再用相同地图对照。
 
-在「插件与诊断 → 软件更新」分别查看主程序和启动器的正式版、下载大小与更新日志。启动约 8 秒后检查是否到期，运行期间每 4 小时检查。自动检查默认开启，关闭后仍可手动检查。每项同一版本 24 小时内最多自动提醒一次，可以单独跳过。仅匿名查询公开正式版，不检查开发分支或预发布。启动器来源尚未上线，无法检查时看主程序这一行。
+在「插件与诊断 → 软件更新」查看主程序的正式版、下载大小与更新日志。启动约 8 秒后检查是否到期，运行期间每 4 小时检查。自动检查默认开启，关闭后仍可手动检查。同一版本 24 小时内最多自动提醒一次，可以跳过此版本。仅匿名查询公开正式版，不检查开发分支或预发布。
 
-勾选需要的项目，点击「下载并验证」。网络中断时，已验证的另一项可留在当前窗口，重试只补未完成的包。**本阶段启动器只支持下载和验签**，安装和维修仍需完整包。仅选主程序并验证通过后，点击「重启并安装主程序」才会替换主程序。请先退出游戏，关闭其他实例，处理恢复记录。用户设置、卸载器和 MOD 保持原样。主程序启动失败会尝试还原原版。若程序目录不可写、缺少匹配更新包或需要更新安装登记，请使用官方发布页。遇到人工恢复提示，请先保留整个更新目录和备份。
+下载并验证签名后，点击「重启并安装更新」才会替换主程序。请先退出游戏，关闭其他实例，处理恢复记录。用户设置、卸载器和 MOD 保持原样。主程序启动失败会尝试还原原版。**在线更新仅更新主程序**；安装或修复 `SafehouseLauncher.exe`、或安装在只读目录（如 `Program Files`）时，请使用官方完整安装包或便携包。遇到人工恢复提示，请先保留整个更新目录和备份。
 
 工坊原件不完整时保留代理。未完成的库事务应先恢复，再应用其他启停或撤销。多个导入条目对同一文件提出相反的启停要求时，会同时标为受阻并保留本机状态。生成材质补丁以前请先应用或放弃草稿。旧日志无法证明暂存文件归属时，程序保留文件供人工核对。
 
@@ -143,13 +141,15 @@
 
 ## 下载、安装与首次运行（SmartScreen 指引）
 
-以下为旧版 v3.5.0 的发布文件命名示例，实际文件以 Releases 页面为准。当前候选版尚未发布。
-
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.5.0-win-x64.exe` | **标准安装版（推荐）**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.5.0-win-x64.zip` | **绿色便携版**：解压即用，内置 `L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Setup-v3.5.3-win-x64-combined.exe` | **二合一安装版（推荐）**：默认选择普通版，仅旧系统确认存在 CET 兼容问题时手动选择兼容版 |
+| `L4D2ModManager-Setup-v3.5.3-win-x64.exe` | **标准安装版**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.5.3-win-x64.zip` | **绿色便携版（普通）**：解压即用，内置 `SafehouseLauncher.exe`、`L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Portable-v3.5.3-win-x64-compat.zip` | **绿色便携版（旧系统兼容）**：针对部分旧 Windows 早期运行时 CET 故障，仅在普通版无法启动时选用 |
 | `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10` ReadyToRun，无需额外安装运行时） |
+| `L4D2ModManager-Update-v3.5.3-win-x64.zip` | 主程序签名在线更新包（普通版，供已安装 V1 签名更新客户端使用） |
+| `L4D2ModManager-Update-v3.5.3-win-x64-compat.zip` | 主程序签名在线更新包（旧系统兼容版） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
 ### Windows SmartScreen 首次运行说明
@@ -157,7 +157,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.5.0-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.5.3-win-x64-combined.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 

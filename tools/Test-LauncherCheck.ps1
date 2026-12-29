@@ -70,7 +70,7 @@ function Invoke-HiddenChild {
 # from an explicit target rejection by the fixture.
 function New-TestHost {
     param([string]$Name, [string]$Description, [string]$Target, [string]$Product = 'L4D2ModManager',
-          [string]$Version = '3.6.0-rc.1', [string]$Arch = 'x64')
+          [string]$Version = '3.5.3', [string]$Arch = 'x64')
     $cs = Join-Path $run "$Name.cs"
     $exe = Join-Path $run "$Name.exe"
     $code = @"
@@ -80,7 +80,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("$Description")]
 [assembly:AssemblyProduct("$Product")]
 [assembly:AssemblyInformationalVersion("$Version")]
-[assembly:AssemblyFileVersion("3.6.0.0")]
+[assembly:AssemblyFileVersion("3.5.3.0")]
 class CheckHost {
     static int Main(string[] args) {
         if (args.Length != 2 || args[0] != "--safehouse-check-startup" || args[1] != "$Target") return 97;

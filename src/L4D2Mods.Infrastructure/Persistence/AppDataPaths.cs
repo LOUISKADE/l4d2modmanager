@@ -29,7 +29,11 @@ public static partial class AppDataPaths
     /// <summary>
     /// 原子写入文本并在覆盖前自动维护 .bak 与最多 5 份滚动历史备份，避免断电/崩溃导致数据归零。
     /// </summary>
-    public static void AtomicWriteWithBackup(string targetPath, string content, int maxRollingBackups = 5)
+    public static void AtomicWriteWithBackup(
+        string targetPath,
+        string content,
+        int maxRollingBackups = 5,
+        Func<string, bool>? validateExisting = null)
     {
         var fullTarget = Path.GetFullPath(targetPath);
         var dir = Path.GetDirectoryName(fullTarget);
@@ -38,43 +42,45 @@ public static partial class AppDataPaths
             Directory.CreateDirectory(dir);
         }
 
-        // 若已有旧文件，先同步一份 .bak 与滚动备份
-        if (File.Exists(fullTarget))
-        {
-            try
-            {
-                var bakPath = fullTarget + ".bak";
-                File.Copy(fullTarget, bakPath, overwrite: true);
-
-                if (maxRollingBackups > 0 && !string.IsNullOrEmpty(dir))
-                {
-                    var backupDir = Path.Combine(dir, "backups");
-                    Directory.CreateDirectory(backupDir);
-                    var baseName = Path.GetFileName(fullTarget);
-                    var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
-                    var rolled = Path.Combine(backupDir, $"{baseName}.{stamp}.bak");
-                    File.Copy(fullTarget, rolled, overwrite: true);
-
-                    var existing = Directory.GetFiles(backupDir, $"{baseName}.*.bak")
-                        .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
-                        .Skip(maxRollingBackups)
-                        .ToList();
-                    foreach (var old in existing)
-                    {
-                        try { File.Delete(old); } catch { }
-                    }
-                }
-            }
-            catch
-            {
-                // 备份失败不阻塞主写入
-            }
-        }
-
+        // 先写临时文件；若临时文件写入失败，不动原文件也不触碰有效备份
         var temp = fullTarget + $".{Guid.NewGuid():N}.tmp";
         try
         {
             File.WriteAllText(temp, content, new UTF8Encoding(false));
+
+            // 仅在现有主文件通过完整性校验时才轮转备份，防止损坏主文件覆盖最后一份有效 .bak
+            if (File.Exists(fullTarget) && IsExistingBackupValid(fullTarget, validateExisting))
+            {
+                try
+                {
+                    var bakPath = fullTarget + ".bak";
+                    File.Copy(fullTarget, bakPath, overwrite: true);
+
+                    if (maxRollingBackups > 0 && !string.IsNullOrEmpty(dir))
+                    {
+                        var backupDir = Path.Combine(dir, "backups");
+                        Directory.CreateDirectory(backupDir);
+                        var baseName = Path.GetFileName(fullTarget);
+                        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
+                        var rolled = Path.Combine(backupDir, $"{baseName}.{stamp}.bak");
+                        File.Copy(fullTarget, rolled, overwrite: true);
+
+                        var existing = Directory.GetFiles(backupDir, $"{baseName}.*.bak")
+                            .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
+                            .Skip(maxRollingBackups)
+                            .ToList();
+                        foreach (var old in existing)
+                        {
+                            try { File.Delete(old); } catch { }
+                        }
+                    }
+                }
+                catch
+                {
+                    // 备份失败不阻塞主写入
+                }
+            }
+
             File.Move(temp, fullTarget, overwrite: true);
         }
         catch
@@ -85,6 +91,23 @@ public static partial class AppDataPaths
             }
 
             throw;
+        }
+    }
+
+    private static bool IsExistingBackupValid(string path, Func<string, bool>? validateExisting)
+    {
+        try
+        {
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            if (validateExisting is not null) return validateExisting(text);
+            if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            using var _ = System.Text.Json.JsonDocument.Parse(text);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

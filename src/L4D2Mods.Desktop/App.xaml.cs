@@ -151,6 +151,22 @@ public partial class App : System.Windows.Application
         internal bool FirstFrameObserved { get; private set; }
         internal string? PendingUpdateSignal { get; set; }
 
+        internal bool IsPendingUpdateHelperAlive()
+        {
+            if (PendingUpdateSignal is not { } name) return false;
+            try
+            {
+                using var signal = EventWaitHandle.OpenExisting(name);
+                if (!signal.WaitOne(0)) return true;
+            }
+            catch (Exception error) when (error is WaitHandleCannotBeOpenedException or
+                UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            {
+            }
+            PendingUpdateSignal = null;
+            return false;
+        }
+
         internal void ObserveFirstFrame(Window window)
         {
             window.ContentRendered += OnRendered;

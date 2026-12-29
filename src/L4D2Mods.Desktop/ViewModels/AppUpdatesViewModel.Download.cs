@@ -13,12 +13,20 @@ public sealed partial class AppUpdatesViewModel
     private async Task DownloadAsync()
     {
         if (!CanDownload || Desktop.Release is not { } release) return;
+        _installWritable = _canInstallInPlace();
+        if (!CanInstallInPlace)
+        {
+            _phase = Phase.Checked;
+            Refresh();
+            return;
+        }
         ClearNotice();
         var cts = Begin(Phase.Downloading);
-        var directory = Directory.CreateTempSubdirectory("Safehouse-Update-");
+        DirectoryInfo? directory = null;
         UpdateArchive? pending = null;
         try
         {
+            directory = _createTempDirectory();
             var progress = new Progress<DownloadProgress>(value =>
             {
                 if (_active != cts || _phase != Phase.Downloading) return;
@@ -45,12 +53,11 @@ public sealed partial class AppUpdatesViewModel
             Desktop.ForgetArchive();
             _phase = Phase.Canceled;
         }
-        catch (InvalidDataException ex)
+        catch (InvalidDataException)
         {
             Desktop.Rejected = true;
-            _detail = () => string.IsNullOrWhiteSpace(ex.Message)
-                ? Loc.Pick("更新包未通过核验，已暂停安装。请重新下载。", "Package verification failed. Download again.")
-                : ex.Message;
+            _detail = () => Loc.Pick("更新包未通过核验，已暂停安装。请重新下载。",
+                "Package verification failed. Download again.");
             _phase = Phase.Failed;
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
@@ -73,7 +80,7 @@ public sealed partial class AppUpdatesViewModel
         finally
         {
             pending?.Clean();
-            if (!Desktop.IsVerified && pending is null)
+            if (!Desktop.IsVerified && pending is null && directory is not null)
             {
                 try
                 {
@@ -110,6 +117,13 @@ public sealed partial class AppUpdatesViewModel
     private async Task RestartAsync()
     {
         if (!CanRestart || Desktop.Release is not { } release || Desktop.Archive is not { } archive) return;
+        _installWritable = _canInstallInPlace();
+        if (!CanInstallInPlace)
+        {
+            _phase = Phase.Checked;
+            Refresh();
+            return;
+        }
         var cts = Begin(Phase.Verifying);
         try
         {

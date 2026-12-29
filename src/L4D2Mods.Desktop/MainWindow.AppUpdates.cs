@@ -53,7 +53,7 @@ public partial class MainWindow
     private async void OnUpdateTick(object? sender, EventArgs e)
     {
         if (_updateTimer is null) return;
-        if ((System.Windows.Application.Current as App)?.StartupState.PendingUpdateSignal is not null) return;
+        if ((System.Windows.Application.Current as App)?.StartupState.IsPendingUpdateHelperAlive() == true) return;
         _updateTimer.Interval = TimeSpan.FromMinutes(1);
         await _vm.Updates.TickAsync();
     }

@@ -49,8 +49,8 @@ internal sealed record UpdateOperations(
 }
 
 // All transitions run on the owning UI dispatcher. Checks never download or install anything.
-// Scheme S1: single stable Desktop V1 feed only; native launcher updates are embedded inside
-// the signed Desktop executable and synced in-process after startup succeeds.
+// Single stable Desktop V1 feed only; native launcher installation and repair use the full
+// official installer or portable package.
 public sealed partial class AppUpdatesViewModel : ObservableObject
 {
     private readonly string _file;
@@ -58,8 +58,8 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private readonly Func<bool> _canNotify;
     private readonly Func<string, string, Task> _handoff;
     private readonly Func<bool> _canInstallInPlace;
+    private readonly Func<DirectoryInfo> _createTempDirectory;
     private (AppUpdateInstaller.LauncherPresence State, string? Version)? _launcher;
-    private LauncherSyncResult? _launcherSync;
     private bool? _installWritable;
     private UpdatePreferences _prefs;
     private readonly Func<(AppUpdateInstaller.LauncherPresence State, string? Version)> _inspectLauncher;
@@ -75,10 +75,12 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     internal AppUpdatesViewModel(string directory, IShellService shell, Func<bool> canNotify,
         Func<string, string, Task> handoff, UpdateOperations? operations = null,
         Func<(AppUpdateInstaller.LauncherPresence State, string? Version)>? inspectLauncher = null,
-        Func<bool>? canInstallInPlace = null)
+        Func<bool>? canInstallInPlace = null,
+        Func<DirectoryInfo>? createTempDirectory = null)
     {
         _inspectLauncher = inspectLauncher ?? (() => AppUpdateInstaller.InspectLauncher(AppContext.BaseDirectory));
         _canInstallInPlace = canInstallInPlace ?? (() => AppUpdateInstaller.CanWriteInstallDirectory());
+        _createTempDirectory = createTempDirectory ?? (() => Directory.CreateTempSubdirectory("Safehouse-Update-"));
         Desktop = new(this, UpdateTarget.Current, operations ??
             UpdateOperations.Create(UpdateTarget.Current, () => AppVersionInfo.FullVersion));
         Components = [Desktop];
@@ -129,22 +131,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public bool CanInstallInPlace => _installWritable ??= _canInstallInPlace();
     private bool NeedsAdminInstaller => Desktop.State == FeedState.Available && Desktop.Release?.PackageUrl is not null && !CanInstallInPlace;
 
-    public string LauncherStatus => _launcherSync?.Outcome switch
-    {
-        LauncherSyncOutcome.Updated => Loc.Pick(
-            $"本机启动器已同步至 v{_launcherSync.CurrentVersion}（已通过自检）。",
-            $"Local launcher updated to v{_launcherSync.CurrentVersion} (self-check passed)."),
-        LauncherSyncOutcome.RolledBack => Loc.Pick(
-            $"内置启动器同步自检未通过（退出码 {_launcherSync.CheckExitCode}），已自动还原至 v{_launcherSync.PreviousVersion}。主程序不受影响。",
-            $"Embedded launcher self-check failed (exit {_launcherSync.CheckExitCode}); restored v{_launcherSync.PreviousVersion}. The manager is unaffected."),
-        LauncherSyncOutcome.NeedsManualRepair => Loc.Pick(
-            $"本机启动器同步未完成，已保留备份目录。请运行官方完整安装包修复。",
-            $"Launcher sync did not complete; backup kept. Run the official full installer to repair."),
-        LauncherSyncOutcome.InstallDirReadOnly when _launcherSync.PreviousVersion is { } ver => Loc.Pick(
-            $"本机启动器 v{ver}（安装目录只读，更新启动器请运行官方安装器）。",
-            $"Local launcher v{ver} (installation folder is read-only; run the official installer to update it)."),
-        _ => AppUpdateInstaller.DescribeLauncherStatus(_launcher ??= _inspectLauncher()),
-    };
+    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(_launcher ??= _inspectLauncher());
 
     internal UpdateReminder Reminder(UpdateComponent item) => _prefs.For(item);
     public bool HasRelease => Desktop.State == FeedState.Available;
@@ -156,7 +143,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public bool CanCancel => IsWorking && !IsHandingOff;
     public bool CanDownload => CanCheck && Desktop.NeedsDownload && CanInstallInPlace;
     private bool Blocked => Desktop.BlocksInstall;
-    public bool CanRestart => CanCheck && Desktop.IsVerified && CanInstallInPlace && !Blocked;
+    public bool CanRestart => CanCheck && Desktop.CanSelect && Desktop.IsVerified && CanInstallInPlace && !Blocked;
     public bool CanDiscard => CanCheck && Desktop.IsVerified;
     public bool CanRemind => Desktop.CanRemind;
     public bool HasProgress => IsTransferring || IsHandingOff || _phase == Phase.Checking;
@@ -198,16 +185,16 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         Phase.Failed => _detail?.Invoke() ?? Loc.Pick("下载失败，未安装。请重试。", "Download failed. Retry to continue."),
         Phase.Canceled => Loc.Pick("已取消，未安装任何更新。", "Canceled. Nothing was installed."),
         Phase.Checked when Blocked => Loc.Pick("更新包未通过核验，已暂停安装。", "Verification failed. Installation paused."),
+        Phase.Checked when Desktop.State == FeedState.Limited =>
+            Loc.Pick("GitHub 已限速，请稍后重试。", "GitHub rate limit reached. Try again later."),
+        Phase.Checked when Desktop.FailedCheck =>
+            Loc.Pick("检查未完成，可稍后重试。", "Could not check for updates. Try again later."),
         Phase.Checked when NeedsAdminInstaller => Loc.Pick(
             "当前安装目录需要管理员权限，暂不支持内置更新。请从官方发布页下载安装器升级。",
             "The installation folder requires administrator permissions. Download the official installer from the release page to update."),
         Phase.Checked when CanRestart => Loc.Pick(
             "签名已验证。重启即可安装更新并保留草稿。",
             "Signature verified. Restart to install the update; your draft is saved."),
-        Phase.Checked when Desktop.State == FeedState.Limited =>
-            Loc.Pick("GitHub 已限速，请稍后重试。", "GitHub rate limit reached. Try again later."),
-        Phase.Checked when Desktop.FailedCheck =>
-            Loc.Pick("检查未完成，可稍后重试。", "Could not check for updates. Try again later."),
         Phase.Checked when Desktop.State == FeedState.Current =>
             Loc.Pick("当前已是最新正式版。", "You are up to date with the latest stable release."),
         Phase.Checked when HasRelease && !Desktop.CanSelect =>
@@ -221,24 +208,6 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     {
         _phase = Phase.Checked;
         Refresh();
-    }
-
-    internal async Task<LauncherSyncResult> TrySyncEmbeddedLauncherAsync()
-    {
-        try
-        {
-            var result = await Task.Run(() => LauncherSyncService.SyncFromEmbeddedResource(AppContext.BaseDirectory));
-            _launcherSync = result;
-            _launcher = _inspectLauncher();
-            OnPropertyChanged(nameof(LauncherStatus));
-            return result;
-        }
-        catch (Exception ex)
-        {
-            var failed = new LauncherSyncResult(LauncherSyncOutcome.NotEmbedded, Detail: ex.Message);
-            _launcherSync = failed;
-            return failed;
-        }
     }
 
     private void ClearNotice() => Desktop.Notified = false;
@@ -263,7 +232,8 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             var next = change(_prefs);
             if (next is null) return false;
             if (next.DesktopId is null) next = next with { DesktopId = Desktop.Target.Id };
-            AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(next), maxRollingBackups: 1);
+            AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(next), maxRollingBackups: 1,
+                validateExisting: s => JsonSerializer.Deserialize<UpdatePreferences>(s) is not null);
             _prefs = next;
             return true;
         }

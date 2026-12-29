@@ -63,7 +63,9 @@ try {
         if ($binary.Name -cne 'L4D2Mods.Desktop.exe' -or $source.Length -lt 10MB) {
             throw 'Expected a published L4D2Mods.Desktop.exe (win-x64 single file).'
         }
-        $version = $binary.VersionInfo.ProductVersion.Split('+')[0]
+        $fullPath = $binary.FullName
+        $versionPath = if ($fullPath.Length -ge 248 -and -not $fullPath.StartsWith('\\', [StringComparison]::Ordinal) -and [IO.Path]::GetPathRoot($fullPath).Length -eq 3) { "\\?\$fullPath" } else { $fullPath }
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($versionPath).ProductVersion.Split('+')[0]
         $target = & "$PSScriptRoot/Get-DesktopTarget.ps1" -DesktopExe $binary.FullName
         $name = "L4D2ModManager-Update-v$version-$target.zip"
     }

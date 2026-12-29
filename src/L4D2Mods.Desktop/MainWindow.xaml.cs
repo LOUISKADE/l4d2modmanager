@@ -60,13 +60,6 @@ public partial class MainWindow : Window
             {
                 _vm.StartGameMonitor();
                 InitialLoadSucceeded = await _vm.LoadForStartupAsync(null);
-                if (InitialLoadSucceeded == true &&
-                    System.Reflection.Assembly.GetEntryAssembly() == typeof(MainWindow).Assembly &&
-                    (System.Windows.Application.Current as App)?.StartupState.PendingUpdateSignal is null)
-                {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background,
-                        new Action(() => _ = _vm.Updates.TrySyncEmbeddedLauncherAsync()));
-                }
             }
         };
         Closed += (_, _) =>
@@ -158,8 +151,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        var awaitingUpdateConfirm = (System.Windows.Application.Current as App)?.StartupState.PendingUpdateSignal is not null;
-        if (_updateExit || awaitingUpdateConfirm)
+        if (_updateExit)
         {
             base.OnClosing(e);
             return;
@@ -195,7 +187,9 @@ public partial class MainWindow : Window
         {
             _vm.CancelDraftConflictPreviewCommand.Execute(null);
         }
-        if (_vm.IsBusy && !_vm.IsDraftPreviewRunning && !_vm.IsAnyModalOpen)
+        var allowStartupTimeoutClose = InitialLoadSucceeded is null &&
+            (System.Windows.Application.Current as App)?.StartupState.IsPendingUpdateHelperAlive() == true;
+        if (_vm.IsBusy && !_vm.IsDraftPreviewRunning && !_vm.IsAnyModalOpen && !allowStartupTimeoutClose)
         {
             e.Cancel = true;
             _vm.ShowToast(Loc.Pick("正在处理文件，请等操作结束后再退出。", "Please wait for the current operation before closing."), "warning");

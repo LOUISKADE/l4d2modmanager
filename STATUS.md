@@ -1,6 +1,30 @@
-# 项目接续 · 3.6.0-rc.1 · 2026-12-30
+# 项目接续 · v3.5.3 · 2026-12-30
 
-## 2026-12-30 · 方案 S1 落地与 P0/P1 修复（本地 `work/3.6`，未推送）
+## 2026-12-30 · v3.5.3 正式版候选（方案 A 收敛 + 修复 Codex F1–F13 + 轮换签名密钥）
+
+- 按独立架构审查（Codex `178c864` 审查结论）及负责人拍板，版本收敛为 **`3.5.3`（`3.5.3.0`）** 并采用 **方案 A（Desktop 单一 V1 源 + 官方完整包维护启动器）**，移除 `LauncherSyncService` 与主程序内嵌启动器资源。
+- **Codex 审查项逐项闭环**：
+  - **F1（P0）**：`installer/L4D2ModManager.iss` 恢复原包精确 `LauncherHash` / `CompatLauncherHash` SHA-256 校验，移除 `ParseVersion` 与 `ShouldInstallLauncher`；同标签冒充/高版本启动器卸载时严格保留。
+  - **F2 / F3 / F4 / F8（P0/P1）**：随移除方案 S1 进程内自动替换与内嵌资源一并彻底消除。
+  - **F5（P1）**：`App.WindowStartup` 新增 `IsPendingUpdateHelperAlive()`；`AppUpdateInstaller.ObserveStart` 通过 `FinishWaiting()` 在全部终态清除 `PendingUpdateSignal`；`MainWindow.OnClosing` 仅在启动初载未完成且信号仍存活时放行 `IsBusy`；`WaitForConfirmation` 关闭宽限期内持续复查迟到健康信号。
+  - **F6（P1）**：`AppUpdatesViewModel.DownloadAsync` 将临时目录创建移入 `try` 内，空值保护清理并保证 `End(cts)` 始终触发；`InvalidDataException` 使用双语本地化提示。
+  - **F7（P1）**：`CanRestart` 恢复 `Desktop.CanSelect` 约束；`Status` 优先级将 `Limited` / `FailedCheck` 置于 `CanRestart` 与 `NeedsAdminInstaller` 之前。
+  - **F9（P1）**：`tools/Get-DesktopTarget.ps1` 与 `tools/New-UpdatePackage.ps1` 补齐 `\\?\` 长路径前缀读取 `FileVersionInfo`。
+  - **F10（P2）**：`CanWriteInstallDirectory` 排除 UNC/盘根及只读宿主；`DownloadAsync` 与 `RestartAsync` 实时复核可写性。
+  - **F11（P2）**：`AppDataPaths.AtomicWriteWithBackup` 改为先写临时文件、仅在现有主文件通过完整性校验时轮转备份，避免损坏主档覆盖有效 `.bak`。
+  - **F12（P2）**：修正 `DescribeLauncherStatus` 的 `Present` / `Missing` / `Unrecognized` 中英文文案，移除误导性的“自动同步”表述。
+  - **F13（P2）**：`L4D2ModManager.iss` 校验 `DeleteFile(Launcher)` 返回值，删除失败（如占用）显式记录日志并在交互式卸载中提示。
+- **签名密钥轮换**：本机新生成 ECDSA P-256 发行密钥对，公钥更新至 `src/L4D2Mods.Infrastructure/Updates/ReleaseKey.pem`（SPKI SHA-256：`D36E91E7F534F636506B51C86B4588DF236BBEB04EC86B97667CDF257A0A0D89`），私钥由 Windows 当前用户 DPAPI 保护存于仓库外 `%LOCALAPPDATA%\L4D2ModManager-ReleaseKeys\release-key.dpapi`。
+- **原生启动器最低宿主版本**：`src/SafehouseLauncher/launcher.c` 与 `tools/Test-LauncherCheck.ps1` 下调至 `3.5.3`（仍拒绝 `3.5.2` 返回 `51`）。
+- **验证结果**（Windows 11 x64、`LongPathsEnabled=0`、.NET SDK `10.0.405`、Zig `0.14.1`、Inno Setup `6.7.3`）：
+  - UI 严检 `verify-ui.ps1 -Stage Strict`：**PASS（0 违规，54 XAML / 731 资源键 / 149 命令）**。
+  - 标准版（`win-x64`）：Release 构建 **0 警告 0 错误**；核心 **`1,053/1,053`**；桌面 **`397/397`**（396 全量通过 + 1 项修复反射标志后单独复核 `1/1` 通过）。
+  - 兼容版（`win-x64-compat`）：Release 构建 **0 警告 0 错误**；核心 **`1,053/1,053`**；桌面 **`397/397`**（全量一次性通过）。
+  - Zig 双目标与签名：`Test-LauncherCheck.ps1` **`18/18`**、`Verify-CombinedSources.ps1` **OK**、双宿主均无 `Safehouse.EmbeddedLauncher`、298 字符长路径 `Get-DesktopTarget.ps1` 返回 `win-x64`、两份 V1 签名更新包通过 ECDSA P-256 公钥验签。
+  - Inno Setup `6.7.3` `IsolatedSmoke`（Standard + Combined）：**0 条 `ParseVersion` 告警**，**`5/5` 全过**（含 F1 同标签 `7.0.0` 冒充保留、F13 锁定启动器日志与保留、二合一宿主切换）。
+- **仍待实机验收项（未验证）**：Windows 10 21H2 `19044.1826` 硬件 CET 影子栈对照；正式注册表路径与 UAC 权限下的安装/升级/卸载；真实 Steam / Left 4 Dead 2 端到端冒烟验证。
+
+## 2026-12-30 · 方案 S1 落地与 P0/P1 修复（历史记录，已被上方方案 A 替代）
 
 - 已按独立架构审查结论落地 **方案 S1（单源 V1 + 内嵌启动器进程内同步）**，不再创建第二个启动器公开仓，也不再实施 `H -> L -> D` 三跳替换：
   - **构建与内嵌**：`tools/Publish-Desktop.ps1` 先构建/核验原生启动器并嵌入 `Safehouse.EmbeddedLauncher`；发布目录 `SafehouseLauncher.exe` 在加读锁状态下二次复核 SHA-256。

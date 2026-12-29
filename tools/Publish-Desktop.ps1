@@ -29,8 +29,7 @@ if (!$launcherSource) {
 $null = & "$PSScriptRoot/Get-LauncherVersion.ps1" -LauncherExe $launcherSource
 $launcherSourceHash = (Get-FileHash -LiteralPath $launcherSource -Algorithm SHA256).Hash
 $options = @('--artifacts-path', $work, '--disable-build-servers',
-    "-p:SafehouseCompatibility=$($Compatibility.IsPresent)", '-p:Configuration=Release',
-    "-p:SafehouseEmbeddedLauncher=$launcherSource")
+    "-p:SafehouseCompatibility=$($Compatibility.IsPresent)", '-p:Configuration=Release')
 $feed = @()
 if ($OfflineSource) {
     $feed = @('--source', (Resolve-Path -LiteralPath $OfflineSource).Path, '-p:NuGetAudit=false')

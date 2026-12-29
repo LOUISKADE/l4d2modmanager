@@ -26,8 +26,6 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
-    <EmbeddedResource Include="$(SafehouseEmbeddedLauncher)" LogicalName="Safehouse.EmbeddedLauncher"
-                      Condition="'$(SafehouseEmbeddedLauncher)' != '' and Exists('$(SafehouseEmbeddedLauncher)')" />
     <Content Include="Native\win-x64\steam_api64.dll" Condition="Exists('Native\win-x64\steam_api64.dll')">
       <Link>steam_api64.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

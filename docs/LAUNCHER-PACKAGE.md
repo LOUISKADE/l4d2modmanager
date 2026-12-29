@@ -1,21 +1,19 @@
-# 启动器与主程序同源随包 · 3.6（方案 S1）
+# 启动器与主程序单源发行约定 · v3.5.3（方案 A）
 
-## 架构结论（方案 S1）
+## 架构结论（方案 A）
 
-自 3.6 起，启动器不再单独建仓、不再维护第二套在线更新源，也不采用 `H -> L -> D` 三跳替换。在线更新收敛为单一 V1 发行源（`LOUISKADE/l4d2modmanager`）：
+经两轮独立架构审查（2026-12-30），`v3.5.3` 收敛为 **Desktop 单一 V1 在线更新源 + 官方完整包维护启动器**：
 
-1. 构建期（`tools/Publish-Desktop.ps1`）先构建/核验原生 `SafehouseLauncher.exe`（当前版本 `1.0.0`，协议 `Safehouse.Launcher.Protocol/1`），再通过 MSBuild 属性 `SafehouseEmbeddedLauncher` 将其作为托管内嵌资源 `Safehouse.EmbeddedLauncher` 编译进 `L4D2Mods.Desktop.exe`，同时在发布目录保留同字节 `SafehouseLauncher.exe` 并在加读锁状态下二次复核 SHA-256。
-2. 运行期（`LauncherSyncService`）仅在主程序正常启动、健康确认信号置位（非恢复模式）且首帧加载成功后，将内嵌启动器解出到 `%TEMP%` 校验。仅在本地缺失/不可识别（经安全策略允许）或内嵌稳定版严格递增，且目录可写、游戏与启动器均未运行时，通过 `File.Replace` 带备份原子替换并执行 `--check` 自检（移除 `SAFEHOUSE_READY_TOKEN`）。自检失败（含进程无法启动的长路径场景返回 `-1`）立即回滚并清理临时目录；若回滚遇冲突或篡改，保留备份并标为 `NeedsManualRepair`。
-3. 更新界面收敛为单源（`Components = [Desktop]`），仅在只读文本中展示同目录启动器与内嵌版本的同步状态。在只读安装目录下，更新入口在下载和重启前直接阻断并提示使用完整安装包（管理员权限）。`UpdatePreferences` 保留可空 `Launcher` 属性以兼容旧版 JSON。
+1. **单一在线更新源（`LOUISKADE/l4d2modmanager`）**：不再创建第二个启动器公开仓库，不再维护双源更新界面，也不启用进程内自动替换启动器（方案 S1 的 `LauncherSyncService` 与主程序内嵌资源已移除，彻底消除多实例并发覆盖、断电未确认跳过与双标签误删风险）。
+2. **启动器维护方式**：`SafehouseLauncher.exe`（当前版本 `1.0.0`，协议 `Safehouse.Launcher.Protocol/1`，最低宿主版本 `3.5.3`）仅由官方完整安装包和便携包安装与维修。软件更新面板只读展示同目录启动器状态（`Present` / `Missing` / `Unrecognized`），并明确提示在线更新仅更新主程序。
+3. **只读目录阻断**：在线更新在检查、下载与重启前实时复核目标目录及宿主文件可写性（排除 UNC 与盘根）；不可写时阻断下载/重启并引导使用官方完整安装包。
+4. **卸载精确归属**：`installer/L4D2ModManager.iss` 恢复原包精确 `LauncherHash`（二合一含 `CompatLauncherHash`）SHA-256 校验，仅删除与安装包逐字节一致的启动器；删除被占用失败时记录日志并在交互式卸载下提示用户手动清理。
 
 ## 版本和构建
 
-- 主程序沿用 `Directory.Build.props`。原生启动器只读 `src/SafehouseLauncher/version.txt`，当前值为 `1.0.0`。每段为无前导零的十进制数，范围 0–65535。内部构建可用 `-rc.N`，N 为正整数。正式签名脚本只接收稳定三段版本。
-- 启动器 ProductVersion 为完整版本，FileVersion 由核心三段追加 `.0` 派生。Comments 的 `Safehouse.Launcher.Protocol/1` 标识本代启动接口，普通和兼容目标共用一份原生 x64 启动器。
-- 只有实际升级启动器时提升 `src/SafehouseLauncher/version.txt`。先构建一份确认来源的 L，再分别传入普通版与兼容版 `Publish-Desktop.ps1`。脚本会自动将其嵌入主程序资源。
-- `installer/Verify-CombinedSources.ps1` 与 `tools/Get-LauncherVersion.ps1` 已兼容长路径（`\\?\` 前缀）读取 `FileVersionInfo`。
-
-在仓库根目录用 PowerShell 7.4+，指定 Zig 0.14.1。以下命令不签名、不上传、不安装。输出目录应是新路径。
+- 主程序沿用 `Directory.Build.props`（当前 `3.5.3` / `3.5.3.0`）。原生启动器只读 `src/SafehouseLauncher/version.txt`（当前 `1.0.0`），拒绝低于 `3.5.3` 的旧宿主。
+- `tools/Get-DesktopTarget.ps1`、`tools/Get-LauncherVersion.ps1`、`tools/New-UpdatePackage.ps1` 与 `installer/Verify-CombinedSources.ps1` 均兼容长路径（`\\?\` 前缀）读取 PE `FileVersionInfo`。
+- 两个主程序目标（`win-x64` 与 `win-x64-compat`）共用同一次 Zig `0.14.1` 构建的原生 `SafehouseLauncher.exe`。
 
 ~~~powershell
 $out = Join-Path $PWD "artifacts\candidate"
@@ -37,17 +35,10 @@ $launcher = Join-Path $out 'native\SafehouseLauncher.exe'
 | 归档与解压后单文件上限 | 各 512 MiB |
 | 暂存叶名 | `candidate.exe` |
 
-每包恰好包含 `L4D2Mods.Desktop.exe` 和 `update.sig`。签名算法与格式保持 V1 不变（ECDSA P-256、SHA-256、64 字节 IEEE P1363）。`SignedUpdate.ReadVersionInfo` 与 `SignedUpdate.VerifyLauncherImage` 统一处理 `LongPathsEnabled=0` 下的长路径（`>= 248` 字符自动加 `\\?\` 前缀）PE 元数据与协议核验。
-
-## 安装器与卸载器加固
-
-- `installer/L4D2ModManager.iss` 已移除硬编码启动器哈希，改为解析打包启动器四段版本（`LauncherVer0..3`），通过 `ShouldInstallLauncher` 在维修或二合一宿主切换时保留严格更新的正版 `SafehouseLauncher.exe`。
-- 卸载步骤 `CurUninstallStepChanged` 在删除 `SafehouseLauncher.exe` 前校验 `ProductLabel(Dir, '{#LauncherName}') = 'Safehouse Launcher'` 且非重解析点，避免误删外部同名文件，并确保在线同步升级后的新版正版启动器也能被正确移除。
-- `src/L4D2Mods.Uninstaller/Program.cs` 确认文案同步更新为 `SafehouseLauncher.exe（仅移除经核验的安全屋启动器）`。
+每包恰好包含 `L4D2Mods.Desktop.exe` 和 `update.sig`。签名算法保持 V1 不变（ECDSA P-256、SHA-256、64 字节 IEEE P1363），公钥嵌入 `src/L4D2Mods.Infrastructure/Updates/ReleaseKey.pem`。私钥由 Windows 当前用户 DPAPI 保护保存在仓库外（`%LOCALAPPDATA%\L4D2ModManager-ReleaseKeys\release-key.dpapi`），严禁提交或外泄。
 
 ## 仍待实机验收项
 
 - Windows 10 21H2 `19044.1826` 硬件 CET 影子栈实机/来宾对照。
-- 正式注册表路径下的真实安装、升级、二合一宿主切换与卸载。
+- 正式注册表路径与 UAC 权限下的真实安装、升级、二合一宿主切换与系统设置卸载。
 - 真实 Steam / Left 4 Dead 2 端到端冒烟验证。
-- 离线生产私钥签名流程（本轮未使用生产私钥，未创建公开启动器仓库，未推送）。

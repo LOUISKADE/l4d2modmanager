@@ -243,7 +243,7 @@ public sealed class SafeLaunchTests
     [InlineData("1.0.0", "1.0.0.0", "Safehouse.Launcher.Protocol/2", false)]
     [InlineData("1.0.0", "1.0.1.0", SignedUpdate.LauncherProtocol, false)]
     [InlineData("3.6.0", "3.6.0.0", "", false)]
-    [InlineData("3.6.0-rc.1", "3.6.0.0", "", false)]
+    [InlineData("3.5.3", "3.5.3.0", "", false)]
     public void Launcher_status_uses_independent_local_version_metadata(
         string productVersion, string fileVersion, string protocol, bool recognized)
     {
@@ -274,9 +274,14 @@ public sealed class SafeLaunchTests
             Assert.Equal(recognized ? productVersion : null, local.Version);
             var text = AppUpdateInstaller.DescribeLauncherStatus(local);
             Assert.Contains(recognized ? "v" + productVersion : SignedUpdate.LauncherFile, text);
-            Assert.Contains(Loc.Pick("自动同步", "synced automatically"), text);
+            Assert.Contains(recognized ? Loc.Pick("仅更新主程序", "replace only the manager") : Loc.Pick("不会覆盖", "will not overwrite"), text);
+            Assert.DoesNotContain(Loc.Pick("自动同步", "synced automatically"), text);
             Assert.DoesNotContain(Loc.Pick("旧版", "Older launcher"), text);
             Assert.DoesNotContain(Loc.Pick("最新", "up to date"), text);
+            var missing = AppUpdateInstaller.DescribeLauncherStatus((AppUpdateInstaller.LauncherPresence.Missing, null));
+            Assert.Contains(SignedUpdate.LauncherFile, missing);
+            Assert.Contains(Loc.Pick("不会补装启动器", "do not install the launcher"), missing);
+            Assert.DoesNotContain(Loc.Pick("自动同步", "synced automatically"), missing);
         }
         finally { dir.Delete(recursive: true); }
     }

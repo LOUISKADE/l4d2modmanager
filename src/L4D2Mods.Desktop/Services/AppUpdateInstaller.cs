@@ -46,31 +46,32 @@ public static class AppUpdateInstaller
         }
     }
 
-    internal static string DescribeLauncherStatus((LauncherPresence State, string? Version) launcher)
+    internal static string DescribeLauncherStatus((LauncherPresence State, string? Version) launcher) => launcher switch
     {
-        var local = launcher.State switch
-        {
-            LauncherPresence.Present => Loc.Pick(
-                $"本机启动器 v{launcher.Version}，与主程序独立编号。",
-                $"Local launcher v{launcher.Version} has its own version number."),
-            LauncherPresence.Missing => Loc.Pick(
-                $"未找到启动器（{SignedUpdate.LauncherFile}）。",
-                $"Launcher file {SignedUpdate.LauncherFile} not found."),
-            _ => Loc.Pick(
-                $"无法识别启动器（{SignedUpdate.LauncherFile}）的版本信息。",
-                $"Could not identify the launcher version in {SignedUpdate.LauncherFile}.")
-        };
-        return local + Loc.Pick(
-            "随主程序升级自动同步。安装或修复缺失的启动器请使用官方完整安装包或便携包。",
-            " Synced automatically with manager updates. To install or repair a missing launcher, use the full official installer or portable package.");
-    }
+        (LauncherPresence.Present, { } version) => Loc.Pick(
+            $"本机启动器 v{version}。在线更新仅更新主程序。安装或修复启动器请使用官方完整安装包或便携包。",
+            $"Local launcher v{version}. Online updates replace only the manager. To install or repair the launcher, use the full official installer or portable package."),
+        (LauncherPresence.Missing, _) => Loc.Pick(
+            $"未找到启动器（{SignedUpdate.LauncherFile}）。在线更新不会补装启动器。如需使用，请安装官方完整安装包或解压官方便携包。",
+            $"Launcher file {SignedUpdate.LauncherFile} not found. Online updates do not install the launcher. Use the full official installer or portable package if needed."),
+        _ => Loc.Pick(
+            $"无法识别同目录的 {SignedUpdate.LauncherFile} 版本，已保留原文件。在线更新不会覆盖该文件；请先核对来源或使用官方完整安装包修复。",
+            $"Could not identify {SignedUpdate.LauncherFile}; the existing file is preserved. Online updates will not overwrite it; verify its source or repair with the full official installer."),
+    };
 
     internal static bool CanWriteInstallDirectory(string? directory = null)
     {
         try
         {
             var dir = Path.GetFullPath(directory ?? AppContext.BaseDirectory);
+            if (dir.StartsWith(@"\\", StringComparison.Ordinal) ||
+                string.Equals(Path.GetPathRoot(dir), dir, StringComparison.OrdinalIgnoreCase))
+                return false;
             UpdateSwap.CheckDirectory(dir);
+            var host = Path.Combine(dir, SignedUpdate.ApplicationFile);
+            if (File.Exists(host) &&
+                (File.GetAttributes(host) & (FileAttributes.ReadOnly | FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return false;
             var probe = Path.Combine(dir, $".safehouse-write-probe-{Guid.NewGuid():N}.tmp");
             using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             file.WriteByte(0x31);
@@ -81,9 +82,6 @@ public static class AppUpdateInstaller
             return false;
         }
     }
-
-    internal static bool IsGameMayBeRunning() => GameMayBeRunning();
-    internal static bool IsOtherInstanceRunning(string target, int except) => OtherInstance(target, except);
 
     internal static async Task VerifyAsync(UpdateTarget target, string zipPath, string version, string? current,
         CancellationToken token)
@@ -306,7 +304,13 @@ public static class AppUpdateInstaller
                 if (wait.Elapsed < timeout) continue;
                 // Never force an unresponsive process to exit during an active write.
                 try { requestClose(); } catch (InvalidOperationException) { /* Check for exit below. */ }
-                if (!waitForExit(15_000)) throw new UpdateStillRunningException();
+                var closeDeadline = Stopwatch.StartNew();
+                while (!waitForExit(200))
+                {
+                    if (healthy()) return true;
+                    if (closeDeadline.Elapsed >= TimeSpan.FromSeconds(15))
+                        throw new UpdateStillRunningException();
+                }
                 break;
             }
             return false;
@@ -327,26 +331,42 @@ public static class AppUpdateInstaller
         var signalName = EventName(id, recovery ? "restored" : "health");
         app.StartupState.PendingUpdateSignal = signalName;
         var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, app.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        void FinishWaiting()
+        {
+            timer.Stop();
+            app.StartupState.PendingUpdateSignal = null;
+        }
+        bool windowInitialStatePending() =>
+            app.MainWindow is MainWindow { InitialLoadSucceeded: null } && app.StartupState.FirstFrameObserved;
         int tries = 0;
         timer.Tick += (_, _) =>
         {
-            if (++tries > 295) { timer.Stop(); return; }
+            if (++tries > 295) { FinishWaiting(); return; }
+            if (!recovery && windowInitialStatePending())
+            {
+                if (!app.StartupState.IsPendingUpdateHelperAlive()) FinishWaiting();
+                return;
+            }
             if (!app.StartupState.FirstFrameObserved ||
                 app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
                 System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
             if (!recovery && window.InitialLoadSucceeded is null) return;
-            timer.Stop();
             Process? helper = null;
             try
             {
                 var swap = new UpdateSwap(AppContext.BaseDirectory, id);
                 using var signal = EventWaitHandle.OpenExisting(signalName);
                 helper = Process.GetProcessById(helperId);
-                if (!string.Equals(ImagePath(helper), swap.Helper, StringComparison.OrdinalIgnoreCase)) return;
+                if (!string.Equals(ImagePath(helper), swap.Helper, StringComparison.OrdinalIgnoreCase))
+                {
+                    FinishWaiting();
+                    return;
+                }
                 // Take the process handle before releasing the helper, including on rollback.
                 _ = helper.Handle;
                 if (!recovery && (window.InitialLoadSucceeded != true || app.StartupFaulted))
                 {
+                    FinishWaiting();
                     app.Shutdown(28);
                     return;
                 }
@@ -360,18 +380,16 @@ public static class AppUpdateInstaller
                 cleanup.Start();
                 helper = null; // The worker owns the handle only after a successful start.
                 signal.Set();
-                app.StartupState.PendingUpdateSignal = null;
-                if (!recovery && window.DataContext is ViewModels.MainViewModel vm)
-                {
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background,
-                        new Action(() => _ = vm.Updates.TrySyncEmbeddedLauncherAsync()));
-                }
+                FinishWaiting();
                 if (recovery)
                     System.Windows.MessageBox.Show(window, Loc.Pick("本次更新未完成，已重新启动原版本。", "Update failed. The previous version has restarted."), "L4D2 MOD Manager");
             }
             catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or ArgumentException or
                 InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
-            { /* No valid handoff remains. Do not delete anything. */ }
+            {
+                FinishWaiting();
+                /* No valid handoff remains. Do not delete anything. */
+            }
             finally { helper?.Dispose(); }
         };
         timer.Start();
