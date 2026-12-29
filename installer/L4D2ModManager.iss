@@ -19,7 +19,27 @@
 #define LauncherHash GetSHA256OfFile(LauncherFile)
 
 #define HostLabel GetStringFileInfo(ExeFile, "FileDescription")
-#if HostLabel == "L4D2Mods.Desktop (Compatibility)"
+#ifdef CompatSourceDir
+  ; Optional combined build. Retain the two original signed-update identities.
+  #define CompatExe CompatSourceDir + "\" + MyAppExeName
+  #define CompatLauncher CompatSourceDir + "\" + LauncherName
+  #if HostLabel != "L4D2Mods.Desktop"
+    #error SourceDir must be the standard win-x64 publish directory
+  #endif
+  #if GetStringFileInfo(CompatExe, "FileDescription") != "L4D2Mods.Desktop (Compatibility)"
+    #error CompatSourceDir must be the compatibility publish directory
+  #endif
+  #if GetStringFileInfo(CompatExe, "ProductVersion") != GetStringFileInfo(ExeFile, "ProductVersion")
+    #error Both desktop hosts must be from the same version and revision
+  #endif
+  #define VerifyPairArgs "-NoProfile -NonInteractive -File .\Verify-CombinedSources.ps1 -StandardExe """ + ExeFile + """ -CompatibilityExe """ + CompatExe + """"
+  #if Exec("pwsh.exe", VerifyPairArgs, SourcePath, 1, 0) != 0
+    #error Combined source checks failed. Run installer\Verify-CombinedSources.ps1 to inspect the two hosts
+  #endif
+  #define CompatLauncherHash GetSHA256OfFile(CompatLauncher)
+  #define HostTarget "win-x64-combined"
+  #define HostTitle "（普通版和旧系统兼容版二选一）"
+#elif HostLabel == "L4D2Mods.Desktop (Compatibility)"
   #define HostTarget "win-x64-compat"
   #define HostTitle "（旧系统兼容版）"
 #elif HostLabel == "L4D2Mods.Desktop"
@@ -107,10 +127,19 @@ LaunchProgram=安装完成后立即启动 {#MyAppName}
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+#ifdef CompatSourceDir
+Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
+Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: UseCompatibilityHost
+#else
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; The uninstall event below removes only the exact launcher supplied by this build.
 Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination
+#endif
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: onlyifdoesntexist
 #ifdef IncludeSteamRuntime
@@ -130,6 +159,34 @@ Filename: "{app}\{#LauncherName}"; WorkingDir: "{app}"; Description: "{cm:Launch
 #endif
 
 [Code]
+#ifdef CompatSourceDir
+var
+  HostPage: TInputOptionWizardPage;
+
+procedure InitializeWizard;
+begin
+  HostPage := CreateInputOptionPage(wpSelectDir, '选择启动版本',
+    '默认推荐普通版。安装时只会写入你选中的版本。',
+    '两种版本共用配置。兼容版仅供已确认存在旧版 Windows 启动问题的电脑使用。' +
+    '它会关闭本程序的 CET 硬件栈保护，不改变 Windows 设置。', True, False);
+  HostPage.Add('普通版（推荐） · 保留 CET 硬件栈保护');
+  HostPage.Add('旧系统兼容版 · 关闭本程序的 CET 硬件栈保护');
+  HostPage.SelectedValueIndex := 0;
+end;
+
+function UseCompatibilityHost: Boolean;
+begin
+  Result := False;
+  if WizardSilent then begin
+#ifdef IsolatedSmoke
+    Result := ExpandConstant('{param:Host|standard}') = 'compat';
+#endif
+    exit;
+  end;
+  if HostPage <> nil then Result := HostPage.SelectedValueIndex = 1;
+end;
+#endif
+
 { Read file properties without executing an existing program. Missing metadata
   must not turn a foreign Uninstall.exe into a Safehouse upgrade target. }
 function ProductLabel(const Dir, Name: String): String;
@@ -175,7 +232,7 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Launcher: String;
+  Launcher, FileHash: String;
   Attr: LongWord;
 begin
   if CurUninstallStep <> usPostUninstall then exit;
@@ -183,7 +240,12 @@ begin
   Attr := LauncherAttributes(Launcher);
   if (Attr and $410) <> 0 then exit;
   try
-    if CompareText(GetSHA256OfFile(Launcher), '{#LauncherHash}') = 0 then
+    FileHash := GetSHA256OfFile(Launcher);
+    if (CompareText(FileHash, '{#LauncherHash}') = 0)
+#ifdef CompatSourceDir
+       or (CompareText(FileHash, '{#CompatLauncherHash}') = 0)
+#endif
+       then
       DeleteFile(Launcher);
   except
     Log('Could not verify the installed launcher. Preserving it.');
@@ -210,7 +272,18 @@ begin
 
   Result := '';
   Notice := '';
-#if HostTarget == "win-x64-compat"
+#ifdef CompatSourceDir
+  if WizardSilent and (ExpandConstant('{param:Host|standard}') <> 'standard') then begin
+    if not UseCompatibilityHost then begin
+      Result := '静默安装参数无效。请选择交互式安装，核对启动版本。';
+      exit;
+    end;
+  end;
+  if UseCompatibilityHost then
+    Notice := '你选择了旧系统兼容版。本程序将不启用 CET 硬件栈保护。建议优先更新 Windows 并使用普通版。'
+  else if LabelText = 'L4D2Mods.Desktop (Compatibility)' then
+    Notice := '此前安装了兼容版。本次将恢复普通版的 CET 硬件栈保护。如果旧系统尚未更新，程序可能无法启动。';
+#elif HostTarget == "win-x64-compat"
   Notice := '这是旧系统兼容版。仅在普通版启动失败且无法更新 Windows 时选用。此程序不启用 CET 硬件栈保护，不改变系统设置。';
 #else
   if LabelText = 'L4D2Mods.Desktop (Compatibility)' then
