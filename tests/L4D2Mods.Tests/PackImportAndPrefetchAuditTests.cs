@@ -244,6 +244,7 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
         Assert.NotNull(changed);
         Assert.False(result.Success);
         Assert.Equal(external, File.ReadAllBytes(changed));
+        Assert.DoesNotContain("启停清单恢复失败", result.Error ?? "");
         Assert.Equal(config, File.ReadAllBytes(_installation.AddonListPath));
         if (replaceTemp) Assert.False(File.Exists(target));
     }

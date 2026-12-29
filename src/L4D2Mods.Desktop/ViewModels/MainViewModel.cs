@@ -300,7 +300,19 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnIsGameRunningChanged(bool value)
     {
-        if (!value && _gameNotice == GameNotice.Running) DismissToast();
+        if (!value)
+        {
+            // A short-lived process may exit between the initial scan and path matching.
+            // It no longer protects the list and must not leave "waiting" active.
+            if (IsLaunchPending)
+            {
+                IsLaunchPending = false;
+                _preLaunchConsole = null;
+                ShowLocalizedToast("游戏已退出，未能确认启动目录。请检查 Steam 的安装位置。",
+                    "The game exited before its installation could be verified. Check the Steam folder.", "warning");
+            }
+            else if (_gameNotice == GameNotice.Running) DismissToast();
+        }
         NotifyWorkshopListReview();
         OnPropertyChanged(nameof(PendingSummaryText));
         // R-07：在 _conflictUiSyncGate 锁内检查 _allConflicts.Count 并重建混搭矩阵，彻底消除与后台重建之间的无锁竞态

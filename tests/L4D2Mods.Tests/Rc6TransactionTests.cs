@@ -165,7 +165,8 @@ public sealed class Rc6TransactionTests : IDisposable
         Assert.Equal(0, _recovery.RecoverAllSafe(_game, false).Attempted);
         Assert.Equal(foreign, File.ReadAllBytes(staged));
         Assert.Equal(edit.Bytes, File.ReadAllBytes(Target));
-        Assert.True(_applier.Revert(result.JournalPath!, Token, Target).Success);
+        var undo = _applier.Revert(result.JournalPath!, Token, Target);
+        Assert.True(undo.Success, undo.Error);
         Assert.Equal(foreign, File.ReadAllBytes(staged));
     }
 

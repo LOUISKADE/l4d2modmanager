@@ -214,6 +214,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 vm.IsGameRunning = true;
                 await AssertRefreshButtons(host, 0);
                 vm.IsGameRunning = false;
+                Assert.False(vm.IsLaunchPending);
+                Assert.NotEqual(Tone.Ok, vm.ToastTone);
                 await vm.ReviewWorkshopListAfterExitAsync(CancellationToken.None);
                 Assert.True(vm.HasWorkshopListNotice);
                 Assert.False(vm.HasExternalFileChanges);

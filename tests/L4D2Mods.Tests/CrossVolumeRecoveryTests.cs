@@ -124,7 +124,8 @@ public sealed class CrossVolumeRecoveryTests : IDisposable
         Assert.True(retry.Success, retry.Error);
         Assert.Equal(1, retry.FilesCopied);
         Assert.True(File.Exists(retry.JournalPath));
-        Assert.True(new AddonListApplier(_second).Revert(retry.JournalPath!, Token, game.AddonListPath).Success);
+        var undo = new AddonListApplier(_second).Revert(retry.JournalPath!, Token, game.AddonListPath);
+        Assert.True(undo.Success, undo.Error);
         Assert.Equal(before, File.ReadAllBytes(game.AddonListPath));
         Assert.True(File.Exists(Path.Combine(game.AddonsRoot, "old.vpk")));
     }
