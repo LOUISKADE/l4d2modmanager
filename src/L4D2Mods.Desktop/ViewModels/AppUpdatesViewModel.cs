@@ -121,6 +121,8 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     public string CheckTime => AppUpdateInstaller.Distribution + "   ·   " + (_prefs.Attempt is { } time
         ? Loc.Pick($"上次检查尝试　{time.ToLocalTime():yyyy-MM-dd HH:mm}", $"Last attempt   {time.ToLocalTime():yyyy-MM-dd HH:mm}")
         : Loc.Pick("尚未检查", "Not checked yet"));
+    public string LauncherStatus => AppUpdateInstaller.DescribeLauncherStatus(AppContext.BaseDirectory, AppVersionInfo.DisplayTag);
+    public bool HasLauncherStatus => LauncherStatus.Length != 0;
     private string Link => _release?.Page.AbsoluteUri ?? Latest;
     public string Notice => Loc.Pick($"发现新版本 {Version}", $"Update available  {Version}");
     public string CheckLabel => _phase is Phase.Offline or Phase.Limited or Phase.CheckFailed

@@ -198,22 +198,63 @@ begin
 end;
 #endif
 
-{ Read file properties without executing an existing program. Missing metadata
-  must not turn a foreign Uninstall.exe into a Safehouse upgrade target. }
-function ProductLabel(const Dir, Name: String): String;
+{ Read PE version resources directly via version.dll without executing the file
+  or depending on Shell.Application COM. Missing metadata must never turn a
+  foreign Uninstall.exe or launcher into a Safehouse upgrade target. }
+function GetFileVersionInfoSizeW(FileName: String; var Handle: DWORD): DWORD;
+  external 'GetFileVersionInfoSizeW@version.dll stdcall';
+function GetFileVersionInfoW(FileName: String; Handle, Len: DWORD; Data: AnsiString): Boolean;
+  external 'GetFileVersionInfoW@version.dll stdcall';
+function VerQueryValueW(Block: AnsiString; SubBlock: String; var BufferPtr: DWORD; var Len: Cardinal): Boolean;
+  external 'VerQueryValueW@version.dll stdcall';
+procedure CopyMemoryWord(var Dest: Word; Source: DWORD; Len: DWORD);
+  external 'RtlMoveMemory@kernel32.dll stdcall';
+procedure CopyMemoryStr(Dest: String; Source: DWORD; Len: DWORD);
+  external 'RtlMoveMemory@kernel32.dll stdcall';
+
+function ReadVersionString(const Data: AnsiString; const LangCp, Key: String): String;
 var
-  Shell, Folder, Item: Variant;
+  Ptr: DWORD;
+  Len: Cardinal;
+  Buf: String;
 begin
   Result := '';
-  try
-    Shell := CreateOleObject('Shell.Application');
-    Folder := Shell.NameSpace(Dir);
-    Item := Folder.ParseName(Name);
-    if Item.ExtendedProperty('System.Software.ProductName') = 'L4D2ModManager' then
-      Result := Item.ExtendedProperty('System.FileDescription');
-  except
-    Log('Could not verify existing product metadata for ' + Name);
+  if not VerQueryValueW(Data, '\StringFileInfo\' + LangCp + '\' + Key, Ptr, Len) then exit;
+  if (Ptr = 0) or (Len = 0) or (Len > 512) then exit;
+  SetLength(Buf, Len);
+  CopyMemoryStr(Buf, Ptr, Len * 2);
+  while (Length(Buf) > 0) and (Buf[Length(Buf)] = #0) do
+    Delete(Buf, Length(Buf), 1);
+  Result := Buf;
+end;
+
+function ProductLabel(const Dir, Name: String): String;
+var
+  FullPath, LangCp: String;
+  Handle, Size, TransPtr: DWORD;
+  TransLen: Cardinal;
+  Data: AnsiString;
+  LangId, CodePage: Word;
+begin
+  Result := '';
+  FullPath := AddBackslash(Dir) + Name;
+  Handle := 0;
+  Size := GetFileVersionInfoSizeW(FullPath, Handle);
+  if (Size = 0) or (Size > 1048576) then exit;
+  SetLength(Data, Size);
+  if not GetFileVersionInfoW(FullPath, 0, Size, Data) then exit;
+  LangCp := '040904b0';
+  TransPtr := 0;
+  TransLen := 0;
+  if VerQueryValueW(Data, '\VarFileInfo\Translation', TransPtr, TransLen) and (TransPtr <> 0) and (TransLen >= 4) then begin
+    LangId := 0;
+    CodePage := 0;
+    CopyMemoryWord(LangId, TransPtr, 2);
+    CopyMemoryWord(CodePage, TransPtr + 2, 2);
+    LangCp := Format('%.4x%.4x', [LangId, CodePage]);
   end;
+  if ReadVersionString(Data, LangCp, 'ProductName') = 'L4D2ModManager' then
+    Result := ReadVersionString(Data, LangCp, 'FileDescription');
 end;
 
 function LauncherAttributes(const Name: String): LongWord;

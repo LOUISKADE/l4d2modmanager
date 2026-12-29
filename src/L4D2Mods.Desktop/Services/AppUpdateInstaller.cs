@@ -20,6 +20,58 @@ public static class AppUpdateInstaller
         : File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"))
             ? Loc.Pick("安装版", "Installed") : Loc.Pick("独立程序", "Standalone");
 
+    internal const string LauncherFileName = "SafehouseLauncher.exe";
+
+    internal enum LauncherPresence { Current, Missing, Outdated, Unrecognized }
+
+    /// <summary>Read-only check of the adjacent native launcher. Single-EXE updates never replace it.</summary>
+    internal static (LauncherPresence State, string? LauncherVersion) InspectLauncher(string baseDirectory, string appVersionText)
+    {
+        try
+        {
+            var path = Path.Combine(baseDirectory, LauncherFileName);
+            if (!File.Exists(path)) return (LauncherPresence.Missing, null);
+            var info = FileVersionInfo.GetVersionInfo(path);
+            if (info.ProductName != "L4D2ModManager" || info.FileDescription != "Safehouse Launcher")
+                return (LauncherPresence.Unrecognized, null);
+            var launcherVer = (info.ProductVersion ?? string.Empty).Split('+')[0].TrimStart('v', 'V');
+            var appVer = appVersionText.Split('+')[0].TrimStart('v', 'V');
+            if (!TryParseCoreVersion(launcherVer, out var lCore) || !TryParseCoreVersion(appVer, out var aCore))
+                return (LauncherPresence.Unrecognized, info.ProductVersion);
+            return lCore < aCore ? (LauncherPresence.Outdated, launcherVer) : (LauncherPresence.Current, launcherVer);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return (LauncherPresence.Unrecognized, null);
+        }
+    }
+
+    private static bool TryParseCoreVersion(string raw, out Version version)
+    {
+        var core = raw.Split('-')[0];
+        return Version.TryParse(core, out version!) && version.Major >= 0 && version.Minor >= 0;
+    }
+
+    internal static string DescribeLauncherStatus(string baseDirectory, string appVersionText)
+    {
+        var (state, launcherVersion) = InspectLauncher(baseDirectory, appVersionText);
+        return state switch
+        {
+            LauncherPresence.Missing => Loc.Pick(
+                "未检测到启动器（SafehouseLauncher.exe）。一键更新仅替换主程序，如需启动诊断、安全模式与卸载器，请下载官方完整安装包或完整便携包。",
+                "Launcher (SafehouseLauncher.exe) not found. In-app updates only replace the main EXE; use the full installer or portable package for diagnostics, safe mode and the uninstaller."),
+            LauncherPresence.Outdated => Loc.Pick(
+                $"检测到旧版启动器（v{launcherVersion}）。一键更新仅替换主程序，如需同步更新启动器与卸载器，请下载官方完整包。",
+                $"Older launcher detected (v{launcherVersion}). In-app updates only replace the main EXE; use the full package to update the launcher and uninstaller."),
+            LauncherPresence.Unrecognized => Loc.Pick(
+                "同目录启动器（SafehouseLauncher.exe）版本信息无法识别。一键更新仅替换主程序，如需修复请使用官方完整包。",
+                "Adjacent SafehouseLauncher.exe could not be verified. In-app updates only replace the main EXE; use the full package to repair."),
+            _ => Loc.Pick(
+                "提示：内置一键更新仅替换主程序（L4D2Mods.Desktop.exe），更新启动器、卸载器或快捷方式需使用官方完整包。",
+                "Note: In-app updates only replace L4D2Mods.Desktop.exe. Updating the launcher, uninstaller or shortcuts requires the full package.")
+        };
+    }
+
     public static async Task VerifyAsync(string zipPath, string version, CancellationToken token)
     {
         try

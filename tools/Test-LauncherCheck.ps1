@@ -1,11 +1,12 @@
-#requires -Version 7.2
+﻿#requires -Version 7.2
 # Windows x64. Run only a trusted build of the native launcher, never a real Desktop host.
 # A fresh child of WorkRoot contains all fixtures, compiler scratch files, and results.json.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Launcher,
     [Parameter(Mandatory)][string]$WorkRoot,
-    [ValidateRange(5,120)][int]$TimeoutSeconds = 20
+    [ValidateRange(5,120)][int]$TimeoutSeconds = 20,
+    [string]$Zig = $env:SAFEHOUSE_ZIG
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -27,7 +28,7 @@ $temp = [IO.Directory]::CreateDirectory((Join-Path $run 'temp')).FullName
 $launcherHash = (Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash
 
 function Invoke-HiddenChild {
-    param([string]$File, [string[]]$Options, [string]$Directory, [string]$Extraction = $temp)
+    param([string]$File, [string[]]$Options, [string]$Directory, [string]$Extraction = $temp, [string]$ChildTemp = $temp)
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $File
     $start.WorkingDirectory = $Directory
@@ -38,9 +39,13 @@ function Invoke-HiddenChild {
     $start.RedirectStandardError = $true
     foreach ($option in $Options) { $start.ArgumentList.Add($option) }
     # Per-child scratch locations only. Never change the caller's environment or system settings.
-    $start.Environment['TEMP'] = $temp
-    $start.Environment['TMP'] = $temp
-    $start.Environment['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = $Extraction
+    $start.Environment['TEMP'] = $ChildTemp
+    $start.Environment['TMP'] = $ChildTemp
+    if ([string]::IsNullOrEmpty($Extraction)) {
+        [void]$start.Environment.Remove('DOTNET_BUNDLE_EXTRACT_BASE_DIR')
+    } else {
+        $start.Environment['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = $Extraction
+    }
     $process = [Diagnostics.Process]::new()
     try {
         $process.StartInfo = $start
@@ -115,13 +120,24 @@ function Test-CheckCase {
     elseif ($Name -ne 'missing') { [IO.File]::Copy($Stub, $desktop, $false) }
     $options = @('--check')
     if ($Name -eq 'unexpected-argument') { $options += '--unexpected' }
-    $extract = if ($Name -eq 'bad-extraction') { Join-Path $dir 'missing-base' } else { $temp }
+    $extract = if ($Name -eq 'bad-extraction') { Join-Path $dir 'missing-base' }
+        elseif ($Name -eq 'dot-net-blocked') { '' }
+        elseif ($Name -eq 'bundle-subdir-blocked') { Join-Path $dir 'bundle-base' }
+        else { $temp }
+    $childTemp = if ($Name -eq 'dot-net-blocked') { Join-Path $dir 'temp-root' } else { $temp }
+    if ($Name -eq 'dot-net-blocked') {
+        [void][IO.Directory]::CreateDirectory($childTemp)
+        [IO.File]::WriteAllText((Join-Path $childTemp '.net'), 'blocker')
+    } elseif ($Name -eq 'bundle-subdir-blocked') {
+        [void][IO.Directory]::CreateDirectory($extract)
+        [IO.File]::WriteAllText((Join-Path $extract 'L4D2Mods.Desktop'), 'blocker')
+    }
     $lock = $null
     try {
         if ($Name -eq 'locked') {
             $lock = [IO.File]::Open($desktop, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         }
-        $rc = Invoke-HiddenChild -File $exe -Directory $dir -Options $options -Extraction $extract
+        $rc = Invoke-HiddenChild -File $exe -Directory $dir -Options $options -Extraction $extract -ChildTemp $childTemp
     } finally { if ($lock) { $lock.Dispose() } }
     [pscustomobject]@{ Name=$Name; Expected=$Expected; Actual=$rc; Passed=($rc -eq $Expected) }
 }
@@ -142,7 +158,21 @@ $cases = @(
     Test-CheckCase 'runtime-exit' 54
     Test-CheckCase 'other-exit' 54
     Test-CheckCase 'bad-extraction' 58
+    Test-CheckCase 'dot-net-blocked' 52
+    Test-CheckCase 'bundle-subdir-blocked' 58
 )
+
+# Optionally compile and run the pure C policy tests directly against launcher_policy.h.
+if ($Zig -and (Test-Path -LiteralPath $Zig)) {
+    $policyTestSrc = Join-Path $PSScriptRoot '..\tests\SafehouseLauncher.Tests\policy_tests.c'
+    if (Test-Path -LiteralPath $policyTestSrc) {
+        $policyTestExe = Join-Path $run 'policy_tests.exe'
+        & $Zig cc -target x86_64-windows-gnu -Wall -Wextra -Werror -o $policyTestExe $policyTestSrc
+        if ($LASTEXITCODE -ne 0) { throw "Failed to compile launcher policy tests: $LASTEXITCODE" }
+        $policyRc = Invoke-HiddenChild -File $policyTestExe -Directory $run -Options @()
+        $cases += [pscustomobject]@{ Name='c-policy-unit-tests'; Expected=0; Actual=$policyRc; Passed=($policyRc -eq 0) }
+    }
+}
 $failed = @($cases | Where-Object { -not $_.Passed })
 $summary = [ordered]@{ LauncherSha256=$launcherHash; Mode='--check'; SyntheticDesktop=$true;
     Total=$cases.Count; Failed=$failed.Count; Results=$cases }

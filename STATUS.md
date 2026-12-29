@@ -1,6 +1,15 @@
 # 项目接续 · 3.6.0-rc.1 · 2026-12-29
 
-**换机从私有仓库 `work/3.6` 分支最新提交开始。** 先读 [换机接续与提交号对照](docs/HANDOFF-3.6.md)。本次已将 3.5.2 之后的本地修复、3.6 功能开发、验收结论和待处理问题同步到这个分支。下面的编号及“未推送”状态是原电脑开发阶段的历史记载，签名和公开发布仍未执行。
+**换机从私有仓库 `work/3.6` 分支最新提交开始。** 先读 [换机接续与提交号对照](docs/HANDOFF-3.6.md)。2026-12-29 本地接手完成启动兼容性独立复核与修复（尚未推送、签名或发布）：
+
+- 新增 `src/SafehouseLauncher/launcher_policy.h` 与 `tests/SafehouseLauncher.Tests/policy_tests.c`，统一启动器故障分类与按钮决策表。
+- 实测复现真实单文件解包失败（`0x800080A0`），修复 `probeTemp()` 对 `.net` / `L4D2Mods.Desktop` 子目录阻塞盲区，并对 `0x8000809F`/`0x800080A0` 优先提供备用缓存重试。
+- 新增 `Local\Safehouse.Managed.<token>` 托管启动阶段信号与退出码 `29`（首帧前未捕获 UI 异常，在被观察时不再弹阻塞框）；修复退出码 `28` 下自相矛盾的按钮；新增兼容切换步骤弹窗、脱敏诊断摘要复制与 Windows `UBR` 读取、`permonitorv2` manifest。
+- 更新面板保持单文件 ECDSA 签名协议不变，增加同目录 `SafehouseLauncher.exe` 只读状态提示。
+- `installer/L4D2ModManager.iss` 的 `ProductLabel()` 由 `Shell.Application` COM 替换为 Win32 `version.dll`。
+- 本地验证（Windows 11 x64 26H2、SDK 10.0.405、Zig 0.14.1、Inno Setup 6.7.3）：UI 严检 0 违规，Release 构建 0 警告 0 错误，核心 `1,018/1,018`、桌面 `360/360`，双目标启动器 QA `18/18`（含 C 策略单测），真实单文件 `3a/3b` 返回 `52/58`，`IsolatedSmoke` 三套安装演练全过。仍待真实 Win10 `19044.1826` 硬件影子栈环境对照、正式注册安装卸载与真实游戏复测。
+
+**以下为同步至私有仓库 `work/3.6` 时的历史记录：**
 
 当前分支 `work/3.6`。基线 `91d6d47` 保留在 `work/3.5.2-account-switch`。当前应用代码 `280ddbb317274e351e51d8cb5da685f8f2b4f719`，安装脚本和声明 `ddc8a0ab02d5bf8084e397952e34408f9d2415f7`。以 `git rev-parse HEAD` 核对接续记录。三个并行开发分支均已合入本机工作分支。无推送、签名或发布。
 

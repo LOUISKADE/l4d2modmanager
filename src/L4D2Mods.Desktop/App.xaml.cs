@@ -15,18 +15,22 @@ public partial class App : System.Windows.Application
     // Leave StartupUri unset until storage is usable. A resource-only host has no window.
     private readonly bool _launchMainWindow;
     private readonly DesktopLaunchMode _mode;
+    private bool _firstFrameObserved;
     internal App(bool launchMainWindow) : this(launchMainWindow, DesktopLaunchMode.Normal) { }
 
     private App(bool launchMainWindow, DesktopLaunchMode mode)
     {
         _launchMainWindow = launchMainWindow;
         _mode = mode;
+        if (launchMainWindow && mode is DesktopLaunchMode.Normal or DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
+            LaunchReadiness.NotifyManagedEntered();
         // Before InitializeComponent, resource loading, and the first WPF window.
         if (mode is DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
     }
 
     public const int MetricsSlot = 0;
+    internal const int ExitCodeUiBeforeFrame = 29;
     internal bool StartupFaulted { get; private set; }
     private const long MaxUnhandledLogBytes = 2L * 1024 * 1024;
     private static readonly object UnhandledLogLock = new();
@@ -106,24 +110,41 @@ public partial class App : System.Windows.Application
         {
             StartupFaulted = true;
             var logPath = TryWriteUnhandledExceptionLog(args.Exception);
-            var body = Loc.Pick(
-                $"程序遇到未预期错误：{args.Exception.Message}",
-                $"Unexpected UI error: {args.Exception.Message}");
-            if (!string.IsNullOrWhiteSpace(logPath))
+            var exitBeforeFrame = _launchMainWindow && !_firstFrameObserved;
+            var suppressDialog = exitBeforeFrame &&
+                (_mode == DesktopLaunchMode.UpdateBoot || LaunchReadiness.IsObserved());
+
+            if (!suppressDialog)
             {
-                body += Loc.Pick(
-                    $"\n\n完整堆栈日志已保存至：\n{logPath}",
-                    $"\n\nFull stack trace saved to:\n{logPath}");
+                var body = Loc.Pick(
+                    $"程序遇到未预期错误：{args.Exception.Message}",
+                    $"Unexpected UI error: {args.Exception.Message}");
+                if (!string.IsNullOrWhiteSpace(logPath))
+                {
+                    body += Loc.Pick(
+                        $"\n\n完整堆栈日志已保存至：\n{logPath}",
+                        $"\n\nFull stack trace saved to:\n{logPath}");
+                }
+
+                System.Windows.MessageBox.Show(
+                    body,
+                    Loc.Pick("L4D2 MOD 管理器", "L4D2 Mod Manager"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
             }
 
-            System.Windows.MessageBox.Show(
-                body,
-                Loc.Pick("L4D2 MOD 管理器", "L4D2 Mod Manager"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
             args.Handled = true;
+            if (exitBeforeFrame)
+            {
+                System.Environment.ExitCode = ExitCodeUiBeforeFrame;
+                Shutdown(ExitCodeUiBeforeFrame);
+            }
         };
     }
+
+    internal static bool ShouldSuppressErrorDialogBeforeFirstFrame(
+        bool launchMainWindow, bool firstFrameObserved, DesktopLaunchMode mode, bool readinessObserved) =>
+        launchMainWindow && !firstFrameObserved && (mode == DesktopLaunchMode.UpdateBoot || readinessObserved);
 
     // MainWindow is normally created by WPF via StartupUri. Only its first rendered
     // frame (or the dedicated safe shell's) can acknowledge an interactive launch.
@@ -134,6 +155,7 @@ public partial class App : System.Windows.Application
         void OnRendered(object? sender, EventArgs e)
         {
             window.ContentRendered -= OnRendered;
+            _firstFrameObserved = true;
             LaunchReadiness.Notify();
         }
     }

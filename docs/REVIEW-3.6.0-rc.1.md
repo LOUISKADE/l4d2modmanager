@@ -36,3 +36,23 @@
 - 在许可有效的离线测试机中，使用常规安装器完成 Windows 注册、原目录升级、快捷方式、交互切换、数据保留和正式卸载。实际执行卸载结果需另行核对，不能仅依据委托返回码。
 - 真实主界面、游戏运行及账号的最终冒烟，受限解包位置下用户主动换缓存的端到端验证。旧包直升仅替换主程序，欲安装启动器、卸载器和快捷方式须使用完整包。
 - 稳定版需确认版本号、来源和发行权限，重新构建和核验普通及兼容两套签名资产。当前 RC 不作为一般玩家的正式更新。
+
+## 启动兼容性独立复核与跟进修复 · 2026-12-29
+
+基于 `824e205` 在本地工作区（未推送、未签名）完成第二轮独立复核与修复，针对启动恢复链路中的四项外部审查意见与四项独立发现：
+
+- **提取纯 C 策略头文件 `src/SafehouseLauncher/launcher_policy.h`**：与 `launcher.c` 共享同一份故障分类与按钮决策表，新增直接针对该头文件的单元测试 `tests/SafehouseLauncher.Tests/policy_tests.c`（由 Zig `-Wall -Wextra -Werror` 编译运行）。
+- **解包探测盲区实测与修复（`0x800080A0`）**：先在隔离临时目录用真实单文件 `L4D2Mods.Desktop.exe` 复现 `<TEMP>\.net` 与 `<DOTNET_BUNDLE_EXTRACT_BASE_DIR>\L4D2Mods.Desktop` 被普通文件占用场景，实测 CoreHost 返回 `0x800080A0`（`BundleExtractionIOError`），基线启动器 `--check` 误报 `54` 且弹窗隐藏了备用缓存入口。修复后：`probeTemp()` 检查首层子目录占用/重解析点与可写性，策略层对 `0x8000809F` / `0x800080A0`（即使根目录探测通过）优先提供 `ACT_ALT_CACHE` 且不再误推 `--safe-mode`；`--check` 亦准确返回 `52` / `58`。
+- **双阶段启动信号与防死锁（`Local\Safehouse.Managed.<token>` & 退出码 `29`）**：`App` 构造函数最前发出 `Managed` 信号（不清除令牌），首帧后发出 `Ready` 并清除令牌。据此精确区分「进入托管代码前退出」与「进入托管代码后、首帧前退出」：普通版预托管 `0x80131506` 不再推荐必挂的 `--safe-mode` / `--software-rendering` / `--diagnose`，改为提供「查看兼容版切换步骤」与「复制诊断摘要」；兼容版已失败则不再推荐切换兼容版。首帧前未捕获 UI 异常在被启动器或 `UpdateBoot` 观察时不再弹阻塞 `MessageBox`，写日志后直接以 `29` 退出。
+- **退出码 `28` 误导按钮修复**：实测数据目录阻塞时启动器 `--check` 返回 `0`，因此移除了 `status == 28` 下的 `--software-rendering` 与 `--diagnose`，仅保留只读安全模式与复制诊断摘要，并标明受影响的数据模式（`L4D2MODS_DATA_DIR` / `portable_data` / `LocalAppData\L4D2ModManager`）。
+- **原生体验与更新边界**：启动器新增只读 Windows `UBR` 读取、`permonitorv2` DPI 感知、剪贴板脱敏摘要与安装版/便携版兼容切换步骤弹窗。软件更新面板保留现有单文件 ECDSA 签名协议，新增只读 `SafehouseLauncher.exe` 缺失/旧版/不可识别提示。
+- **安装器去 COM 化**：`installer/L4D2ModManager.iss` 将 `ProductLabel()` 从易受提权与壳环境影响的 `Shell.Application` COM 替换为直接调用 Win32 `version.dll`（`GetFileVersionInfoSizeW` / `GetFileVersionInfoW` / `VerQueryValueW`）。
+
+### 本轮验证（Windows 11 x64 26H2 · SDK 10.0.405 · Zig 0.14.1 · Inno Setup 6.7.3）
+
+- 严格界面检查：54 个 XAML、731 个资源键、149 个主视图命令，0 违规。
+- Release 构建：0 警告、0 错误。
+- 核心测试：`1,018/1,018` 通过；桌面测试：`360/360` 通过（新增 3 项）。
+- 双目标发布与启动器 QA：`win-x64` 与 `win-x64-compat` 各通过 `18/18`（含 `dot-net-blocked`、`bundle-subdir-blocked` 与纯 C 策略单元测试）；真实发布体 `--safe-mode` 验证 `Managed` + `Ready` 双信号通过；`3a` / `3b` 真实单文件 `--check` 返回 `52` / `58`。
+- `IsolatedSmoke` 隔离安装演练（标准、兼容、二合一三套）：新建默认普通版、未确认拒绝切换、双向确认切换、无关 `L4D2Mods.Desktop.exe` / `SafehouseLauncher.exe` / `Uninstall.exe` 拦截与保留全部通过。
+- **未覆盖边界**：仍未在真实 Windows 10 专业版 21H2 `19044.1826`（开启用户态硬件影子栈）上复现原始 `0x80131506` 崩溃及对照普通版/兼容版，亦未执行注册表级正式安装/卸载演练与 3.6 真实进游戏联机验收。

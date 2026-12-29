@@ -97,4 +97,65 @@ public sealed class SafeLaunchTests
             finally { window.Close(); }
         });
     }
+
+    [Fact]
+    public void Managed_entered_signal_preserves_ready_token_until_first_frame()
+    {
+        var token = Guid.NewGuid().ToString("N").ToUpperInvariant();
+        var previous = Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN");
+        using var managed = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ManagedPrefix + token);
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ReadyPrefix + token);
+        try
+        {
+            Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", token);
+            Assert.True(LaunchReadiness.IsObserved());
+
+            LaunchReadiness.NotifyManagedEntered();
+            Assert.True(managed.WaitOne(0));
+            Assert.False(ready.WaitOne(0));
+            Assert.Equal(token, Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN"));
+
+            LaunchReadiness.Notify();
+            Assert.True(ready.WaitOne(0));
+            Assert.Null(Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", previous);
+        }
+    }
+
+    [Fact]
+    public void Pre_first_frame_unhandled_error_suppresses_blocking_dialog_when_observed()
+    {
+        Assert.True(App.ShouldSuppressErrorDialogBeforeFirstFrame(
+            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: true));
+        Assert.True(App.ShouldSuppressErrorDialogBeforeFirstFrame(
+            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.UpdateBoot, readinessObserved: false));
+        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
+            launchMainWindow: true, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: false));
+        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
+            launchMainWindow: true, firstFrameObserved: true, DesktopLaunchMode.Normal, readinessObserved: true));
+        Assert.False(App.ShouldSuppressErrorDialogBeforeFirstFrame(
+            launchMainWindow: false, firstFrameObserved: false, DesktopLaunchMode.Normal, readinessObserved: true));
+    }
+
+    [Fact]
+    public void Launcher_inspection_reports_missing_and_unrecognized_entries_without_modifying_files()
+    {
+        var dir = Directory.CreateTempSubdirectory("safehouse-launcher-inspect-");
+        try
+        {
+            var (missingState, missingVer) = AppUpdateInstaller.InspectLauncher(dir.FullName, "3.6.0-rc.1");
+            Assert.Equal(AppUpdateInstaller.LauncherPresence.Missing, missingState);
+            Assert.Null(missingVer);
+            Assert.Contains("SafehouseLauncher.exe", AppUpdateInstaller.DescribeLauncherStatus(dir.FullName, "3.6.0-rc.1"));
+
+            File.WriteAllText(Path.Combine(dir.FullName, AppUpdateInstaller.LauncherFileName), "not a launcher");
+            var (badState, _) = AppUpdateInstaller.InspectLauncher(dir.FullName, "3.6.0-rc.1");
+            Assert.Equal(AppUpdateInstaller.LauncherPresence.Unrecognized, badState);
+            Assert.Single(dir.GetFiles());
+        }
+        finally { dir.Delete(recursive: true); }
+    }
 }

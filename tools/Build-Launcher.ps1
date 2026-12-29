@@ -23,7 +23,7 @@ $build = Join-Path ([IO.Path]::GetTempPath()) ('sh-launcher-'+[guid]::NewGuid().
 New-Item -ItemType Directory -Path $build | Out-Null
 Push-Location -LiteralPath $build
 try {
-    foreach($leaf in 'launcher.c','launcher.rc','launcher.manifest'){
+    foreach($leaf in 'launcher.c','launcher_policy.h','launcher.rc','launcher.manifest'){
         Copy-Item -LiteralPath (Join-Path $source $leaf) -Destination $build
     }
     Copy-Item -LiteralPath "$root\src\L4D2Mods.Desktop\Assets\app.ico" -Destination $build
@@ -31,7 +31,7 @@ try {
         Set-Content -LiteralPath version.h -Encoding ascii
     & $Zig rc /fo launcher.res launcher.rc
     if ($LASTEXITCODE) { throw "Native resources failed: $LASTEXITCODE" }
-    & $Zig cc -target x86_64-windows-gnu -Os -municode -Wall -Wextra -Werror '-Wl,--subsystem,windows' -o SafehouseLauncher.exe launcher.c launcher.res -luser32 -lversion -lshell32 -lole32 -lcomctl32
+    & $Zig cc -target x86_64-windows-gnu -Os -municode -Wall -Wextra -Werror '-Wl,--subsystem,windows' -o SafehouseLauncher.exe launcher.c launcher.res -luser32 -lversion -lshell32 -lole32 -lcomctl32 -ladvapi32
     if ($LASTEXITCODE) { throw "Native build failed: $LASTEXITCODE" }
     $exe = Get-Item -LiteralPath (Join-Path $build 'SafehouseLauncher.exe')
     if ($exe.VersionInfo.ProductName -cne 'L4D2ModManager' -or $exe.VersionInfo.FileDescription -cne 'Safehouse Launcher' -or $exe.VersionInfo.ProductVersion -cne $v) { throw 'Unexpected launcher metadata' }
@@ -49,7 +49,7 @@ try {
     Pop-Location
     # Only remove generated files in this unique scratch folder.
     if ((Resolve-Path -LiteralPath $build).ProviderPath -eq $build -and !((Get-Item -LiteralPath $build).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        foreach ($leaf in 'version.h','app.ico','launcher.manifest','launcher.rc','launcher.res','launcher.c','SafehouseLauncher.exe','SafehouseLauncher.pdb') {
+        foreach ($leaf in 'version.h','app.ico','launcher.manifest','launcher.rc','launcher.res','launcher.c','launcher_policy.h','SafehouseLauncher.exe','SafehouseLauncher.pdb') {
             $part = Join-Path $build $leaf
             if (Test-Path -LiteralPath $part -PathType Leaf) { Remove-Item -LiteralPath $part -Force }
         }
