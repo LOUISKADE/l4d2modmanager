@@ -178,7 +178,7 @@ public sealed partial class MainViewModel
     public bool ShowLibraryControls => !IsCompactWindow || !ShowLibraryInspector;
     public bool ShowNavSummary => HasTrustedSnapshot && !IsShortWindow;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
-    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview;
+    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview && _indexFault is null;
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
     public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
     public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;

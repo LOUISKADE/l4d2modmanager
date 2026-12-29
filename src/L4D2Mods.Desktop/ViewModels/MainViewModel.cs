@@ -507,12 +507,9 @@ public sealed partial class MainViewModel : ObservableObject
             var hasTrustedSnapshot = scanOutcome.HasTrustedSnapshot;
             var isIndexReadOnly = scanOutcome.IsIndexReadOnly;
             var knownInstallCount = scanOutcome.KnownInstallationCount;
-            var readOnlyReason = isIndexReadOnly
-                ? (hasTrustedSnapshot
-                    ? Loc.Pick($"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照",
-                        "Another process is updating the index. Showing a read-only snapshot of this library.")
-                    : Loc.Pick(OperationTargetGuard.ReadOnlyMissingIndexMessage, "This folder has no usable index yet. Wait for indexing to finish and refresh."))
-                : null;
+            var indexNotice = DescribeIndexFallback(scanOutcome.IndexUnavailableReason,
+                hasTrustedSnapshot, scanOutcome.WriteLockOwner);
+            var readOnlyReason = isIndexReadOnly ? indexNotice.Text : null;
 
             DatabasePathText = dbPath;
             IsReadOnlyMode = isIndexReadOnly;
@@ -529,7 +526,8 @@ public sealed partial class MainViewModel : ObservableObject
                 GameDataText = installation.GameDataRoot;
                 BuildIdText = installation.BuildId ?? Loc.Pick("未知（手工路径）", "Unknown (manual path)");
                 DatabasePathText = dbPath;
-                SetStatus(OperationTargetGuard.ReadOnlyMissingIndexMessage, "No usable index. Refresh and retry.");
+                _indexFault = scanOutcome.IndexUnavailableReason;
+                SetStatus(indexNotice.Chinese, indexNotice.English);
                 ShowStatusToast("warning");
 
                 swTotal.Stop();
@@ -562,6 +560,7 @@ public sealed partial class MainViewModel : ObservableObject
                 cancellationToken);
             _installation = installation;
             _baselineDocument = baseline;
+            _indexFault = isIndexReadOnly ? scanOutcome.IndexUnavailableReason : null;
             _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
             HasInstallation = true;
             HasTrustedSnapshot = true;
@@ -599,7 +598,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             // A3 按安装目录隔离加载工作区状态（仅单安装时自动归属旧版 v1 数据，多安装保留旧数据供用户显式导入）
-            var allowAutoAttributeLegacy = detection.Candidates.Count <= 1 && knownInstallCount <= 1;
+            var allowAutoAttributeLegacy = _indexFault is null && detection.Candidates.Count <= 1 && knownInstallCount <= 1;
             var restoredDraftCount = 0;
             WorkspaceLoadResult workspaceLoad;
             _suppressWorkspaceAutoSave = true;
@@ -726,8 +725,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             if (readOnlyReason is not null)
             {
-                SetStatus($"索引库只读模式：另一个进程正在写索引库（{scanOutcome.WriteLockOwner}），已按当前目录加载只读快照",
-                    "Another process is updating the index. Showing a read-only snapshot of this library.");
+                SetStatus(indexNotice.Chinese, indexNotice.English);
                 ShowStatusToast("warning");
             }
             else if (indexResult is not null)
@@ -758,7 +756,7 @@ public sealed partial class MainViewModel : ObservableObject
             // 后续外网工坊同步与 D 通道待预下载检测转入后台异步执行，避免弱网/无代理时卡住首屏转圈。
             EndBusy(ref lease);
 
-            if (triggerBackgroundWorkshopSync && AutoSyncWorkshop)
+            if (triggerBackgroundWorkshopSync && AutoSyncWorkshop && _indexFault is null)
             {
                 var missingMetaIds = _allMods
                     .Where(m => (m.IsWorkshop || m.IsLocalStagedProxy)
@@ -814,6 +812,7 @@ public sealed partial class MainViewModel : ObservableObject
         SetLegacyPatch(null);
         _lastConflictReport = null;
         _targetGuard.MarkNoTrustedSnapshot(nextInstallation, isIndexReadOnly, indexReadOnlyReason);
+        _indexFault = null;
         _previewCoordinator.ClearReport(nextInstallation?.InstallRoot);
         CancelActiveWhitelistRefresh();
         _conflictRebuildCoordinator.CancelActive();

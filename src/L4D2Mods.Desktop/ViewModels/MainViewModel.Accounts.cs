@@ -141,6 +141,7 @@ public sealed partial class MainViewModel
     // Called on the UI thread only. Background work uses the side-effect-free probe above.
     private string? AccountWriteBlocker()
     {
+        if (_indexFault is not null) return DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text;
         if (!IsAccountCurrent()) MarkAccountStale();
         return NeedsAccountReview ? AccountNotice : null;
     }

@@ -686,7 +686,9 @@ public sealed partial class MainViewModel
             Evidence = "SQLite v4",
             CustomBadgeText = IsReadOnlyMode ? Loc.Pick("只读降级", "Read-Only") : !HasTrustedSnapshot ? Loc.Pick("等待扫描", "Pending scan") : Loc.Pick("运行正常", "Active"),
             CustomBadgeTone = IsReadOnlyMode ? Tone.Pending : !HasTrustedSnapshot ? Tone.Neutral : Tone.Ok,
-            Note = IsReadOnlyMode
+            Note = _indexFault is not null
+                ? DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text
+                : IsReadOnlyMode
                 ? Loc.Pick(
                     "当前索引库处于只读降级模式，请检查上方数据目录写入权限。",
                     "Index database is in read-only fallback mode; check data directory write permissions above.")
