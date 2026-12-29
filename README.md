@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.2-rc.3「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.6.0-rc.1「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.2--rc.3-C8372D?style=flat-square" alt="v3.5.2-rc.3" />
+  <img src="https://img.shields.io/badge/Version-v3.6.0--rc.1-C8372D?style=flat-square" alt="v3.6.0-rc.1" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
@@ -21,9 +21,11 @@
 
 ---
 
-## 3.5.2-rc.3 私有开发候选版
+## 3.6.0-rc.1 私有开发候选版
 
-当前分支为 `work/3.5.2-account-switch`。切换 Steam 账号后先点「核对账号配置」，可沿用磁盘启停，或把个人设置载入草稿。游戏文件、实际加载顺序及覆盖补丁仍由同一安装共用。详见 [账号切换和 AG001 复核](docs/REVIEW-3.5.2-rc.3.md) 与 [项目接续](STATUS.md)。
+当前分支为 `work/3.6`。建议从 `SafehouseLauncher.exe` 启动。它可以在 .NET 主程序尚未打开窗口时给出诊断，并提供本次软件渲染和只读安全模式入口。安装版可从开始菜单打开诊断或安全模式。详见 [3.6 启动与恢复指南](docs/COMPATIBILITY-3.6.md) 和 [项目接续](STATUS.md)。
+
+切换 Steam 账号后先点「核对账号配置」，可沿用磁盘启停，或把个人设置载入草稿。游戏文件、实际加载顺序及覆盖补丁仍由同一安装共用。详见 [账号切换和 AG001 复核](docs/REVIEW-3.5.2-rc.3.md)。
 
 优先使用普通版。针对少数旧版 Windows 的早期启动故障，另有需明确选择的兼容构建。普通版保留默认的硬件栈保护，兼容版仅改变当前程序的 CET 标记。两种构建分别匹配更新包。详见 [Windows 启动与升级兼容性](docs/WINDOWS-COMPATIBILITY.md)。
 
@@ -45,7 +47,7 @@
 
 工坊缓存合并、合集归属、下载失败回执和旧稿覆盖确认已经加固。冲突搜索无匹配时显示完整报告的待处理数。单独的内存峰值只作风险提示。试用时请使用单独的游戏样本与数据目录。
 
-1. 把便携包解压到新目录，保留同级 `portable_data`，启动 `L4D2Mods.Desktop.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
+1. 把便携包完整解压到新目录，保留同级 `portable_data` 和全部程序文件，启动 `SafehouseLauncher.exe`。环境变量 `L4D2MODS_DATA_DIR` 优先于便携目录。首次扫描只读游戏目录，点击应用、安装、生成补丁等操作仍会写入所选游戏。
 2. 在“插件与诊断”核对游戏目录。工坊自动查询默认关闭，手动同步仍可用。默认导出的诊断摘要和 ZIP 不含原始日志、个人路径、账号和 MOD 名称。完整报告需要另行确认。
 3. 用 `Ctrl+1` 至 `Ctrl+5` 切换页面，`Ctrl+K` 查找 MOD 或命令。`Ctrl+F` 搜索当前页面，模组列表聚焦时按空格切换草稿。`F6` 可切换列表与详情，在窄屏上可跳转到冲突矩阵、导出选项。首页分别显示磁盘与草稿启用量，底部可检查本次变更。
 4. 导入前核对缺件、版本差异和受阻项。导入后查看文件、启停、顺序及规则回执。加载顺序与规则是后续步骤，撤销最近一次配置写入不会删除 MOD 或补丁。
@@ -193,16 +195,18 @@ dotnet test --project tests/L4D2Mods.Desktop.Tests -c Release --no-build
 
 ### 生成本地候选程序
 
-在新的输出目录执行。项目已指定 Windows x64 自包含模式。
+在新的输出目录执行。项目已指定 Windows x64 自包含模式。构建原生启动器需要 Zig 0.14.1，在当前终端指定 `SAFEHOUSE_ZIG` 或把 zig.exe 放入 PATH。普通解决方案构建和 .NET 单元测试不需要 Zig。
 
 ~~~powershell
-dotnet publish src/L4D2Mods.Desktop/L4D2Mods.Desktop.csproj -c Release --no-restore -p:DebugType=none -p:DebugSymbols=false -o artifacts/publish-clean
-pwsh -NoProfile -File src/L4D2Mods.Uninstaller/build-uninstaller.ps1 -OutputExe "$PWD/artifacts/publish-clean/Uninstall.exe"
-# 可选，使用带中文语言文件的 Inno Setup 6
-ISCC.exe installer/L4D2ModManager.iss
+$out = Join-Path $PWD "artifacts\candidate"
+pwsh -NoProfile -File tools/Publish-Desktop.ps1 -OutputDirectory $out
+pwsh -NoProfile -File tools/Publish-Desktop.ps1 -OutputDirectory $out -Compatibility
+pwsh -NoProfile -File tools/Test-LauncherCheck.ps1 -Launcher "$out\win-x64\SafehouseLauncher.exe" -WorkRoot "$out\qa"
+# 二合一。单独编译某一版时仅传其对应的 SourceDir，省略 CompatSourceDir。
+ISCC.exe "/DSourceDir=$out\win-x64" "/DCompatSourceDir=$out\win-x64-compat" installer/L4D2ModManager.iss
 ~~~
 
-安装包使用主程序版本号，只打包主程序、独立卸载器、许可和第三方声明。发布前请核对发布目录、安装器输入和实际归档内容。当前候选不含 Valve 的 `steam_api64.dll`。使用真实 Steamworks 账号操作需要已获授权的兼容运行库和已登录的客户端。可参考 [Steamworks SDK](https://partner.steamgames.com/)。源工程检测到本地原生 DLL 时可能随发布嵌入。分发前须另行核对授权。
+安装时写入所选主程序、原生启动器、独立卸载器、许可和第三方声明。编译二合一安装器时需能调用 PowerShell 7.4+。便携包还应包含空的 `portable_data` 目录，勿附带 PDB、测试结果、配置和签名密钥。当前候选不含 Valve 的 `steam_api64.dll`。使用真实 Steamworks 账号操作需要已获授权的兼容运行库和已登录的客户端。可参考 [Steamworks SDK](https://partner.steamgames.com/)。源工程检测到本地原生 DLL 时可能随发布嵌入。分发前须另行核对授权。
 
 ---
 
