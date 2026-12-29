@@ -265,6 +265,65 @@ public sealed class UninstallerSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Two_installations_cannot_purge_the_shared_local_data_of_other_accounts()
+    {
+        var first = Directory.CreateDirectory(Path.Combine(_root, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(_root, "second")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(_root, "local", "L4D2ModManager", "accounts")).FullName;
+        var marker = Path.Combine(data, "other-account.json");
+        File.WriteAllText(marker, "keep");
+        var app = Path.Combine(first, "L4D2Mods.Desktop.exe");
+        var other = Path.Combine(second, "L4D2Mods.Desktop.exe");
+        CreateDesktop(app);
+        File.Copy(app, other);
+        var exe = Path.Combine(first, "Uninstall.exe");
+        File.Copy(_builtUninstaller, exe);
+
+        Assert.Equal(5, Run(exe, "--silent", "--purge-data"));
+        Assert.True(File.Exists(app));
+        Assert.True(File.Exists(exe));
+        Assert.Equal(0, Run(exe, "--silent"));
+        Assert.False(File.Exists(app));
+        Assert.True(File.Exists(other));
+        Assert.Equal("keep", File.ReadAllText(marker));
+    }
+
+    [Fact]
+    public void Inno_registration_disables_portable_purge_even_if_the_data_folder_exists()
+    {
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        var guard = program.GetMethod("CanPurgePortableData", System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic)!;
+        var app = Directory.CreateDirectory(Path.Combine(_root, "sandbox")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(app, "portable_data")).FullName;
+        bool Allowed(string mode, bool registered) =>
+            (bool)guard.Invoke(null, [app, data, mode, registered])!;
+        Assert.True(Allowed("portable", false));
+        Assert.False(Allowed("portable", true));
+        Assert.False(Allowed("localappdata", false));
+        Assert.False(Allowed("env-override", false));
+    }
+
+    [Fact]
+    public void Portable_data_is_preserved_if_the_desktop_file_cannot_be_removed()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "locked")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(dir, "portable_data")).FullName;
+        var marker = Path.Combine(data, "keep.txt");
+        File.WriteAllText(marker, "keep");
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        CreateDesktop(app);
+        var exe = Path.Combine(dir, "Uninstall.exe");
+        File.Copy(_builtUninstaller, exe);
+        using var locked = File.Open(app, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Assert.NotEqual(0, Run(exe, "--silent", "--purge-data"));
+        Assert.True(File.Exists(app));
+        Assert.True(File.Exists(exe));
+        Assert.Equal("keep", File.ReadAllText(marker));
+    }
+
+    [Fact]
     public void Untrusted_unins000_without_matching_registry_registration_is_refused()
     {
         var dir = Path.Combine(_root, "fake-inno-folder");
@@ -363,6 +422,13 @@ public sealed class UninstallerSafetyTests : IDisposable
         var message = codeOnly.IndexOf("MessageBox.Show(msg,", deleted, StringComparison.Ordinal);
         var helper = codeOnly.IndexOf("ScheduleLiteralSelfCleanup(", deleted, StringComparison.Ordinal);
         Assert.True(deleted >= 0 && message > deleted && helper > message);
+        // Inno owns its files. Waiting here can lock the launcher, and a canceled
+        // handoff must not have deleted data or queued an independent cleanup.
+        var handoff = codeOnly.IndexOf("if (isVerifiedInnoSetup)", StringComparison.Ordinal);
+        Assert.True(handoff > 0 && handoff < deleted);
+        Assert.DoesNotContain("ScheduleLiteralSelfCleanup(", codeOnly[..deleted], StringComparison.Ordinal);
+        Assert.DoesNotContain("Directory.Delete(", codeOnly[..deleted], StringComparison.Ordinal);
+        Assert.DoesNotContain("WaitForExit(", codeOnly[handoff..deleted], StringComparison.Ordinal);
     }
 
     [Fact]

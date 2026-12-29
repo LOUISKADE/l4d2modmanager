@@ -60,8 +60,13 @@ PrivilegesRequiredOverridesAllowed=dialog
 #endif
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#ifdef IsolatedSmoke
+OutputDir=..\artifacts\smoke\v{#MyAppVersion}
+OutputBaseFilename=L4D2ModManager-Setup-v{#MyAppVersion}-{#HostTarget}-smoke
+#else
 OutputDir=..\artifacts\release\v{#MyAppVersion}
 OutputBaseFilename=L4D2ModManager-Setup-v{#MyAppVersion}-{#HostTarget}
+#endif
 SetupIconFile=..\src\L4D2Mods.Desktop\Assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppDisplayName}

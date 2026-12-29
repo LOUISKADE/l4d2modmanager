@@ -121,7 +121,7 @@ namespace L4D2Mods.Uninstaller
             // 解析当前实例实际使用的数据目录（与主程序 AppDataPaths 优先级完全对齐）
             string dataDirMode;
             string activeDataDir = ResolveInstanceDataDir(installDir, out dataDirMode);
-            bool hasActiveData = !string.IsNullOrEmpty(activeDataDir) && Directory.Exists(activeDataDir);
+            bool canPurge = CanPurgePortableData(installDir, activeDataDir, dataDirMode, hasInnoFiles);
 
             List<string> targetFiles = FindAllowlistedFiles(installDir);
             int unrelatedFileCount;
@@ -141,7 +141,8 @@ namespace L4D2Mods.Uninstaller
                     output.WriteLine("UNRELATED_DIRS_PRESERVED=" + unrelatedDirCount);
                     output.WriteLine("DATA_DIR_MODE=" + dataDirMode);
                     output.WriteLine("LOCAL_DATA_DIR=" + (activeDataDir ?? string.Empty));
-                    output.WriteLine("PURGE_DATA=" + purgeData);
+                    output.WriteLine("PURGE_DATA=" + (purgeData && canPurge));
+                    output.WriteLine("PURGE_ALLOWED=" + canPurge);
                     if (!string.IsNullOrEmpty(innoVerifyError))
                     {
                         output.WriteLine("INNO_REFUSE_REASON=" + innoVerifyError);
@@ -164,11 +165,17 @@ namespace L4D2Mods.Uninstaller
                 return 2;
             }
 
+            if (silent && purgeData && !canPurge)
+            {
+                ReportError(true, "仅可清理独立便携版的 portable_data。已保留程序和数据，请去掉 --purge-data 后重试。");
+                return 5;
+            }
+
             if (!silent)
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                using (var dlg = new ConfirmUninstallForm(installDir, isVerifiedInnoSetup, targetFiles, unrelatedFileCount, unrelatedDirCount, activeDataDir, dataDirMode, hasActiveData, purgeData))
+                using (var dlg = new ConfirmUninstallForm(installDir, isVerifiedInnoSetup, targetFiles, activeDataDir, dataDirMode, canPurge, purgeData))
                 {
                     if (dlg.ShowDialog() != DialogResult.OK)
                     {
@@ -188,28 +195,15 @@ namespace L4D2Mods.Uninstaller
             // Files and the portable directory can change while confirmation is open.
             if (!IsDesktopBinary(mainExePath)) return 2;
 
-            // 2. 可选清理当前实例实际使用的数据目录（默认保留，绝不触碰其他实例的数据或游戏目录）
-            if (purgeData && hasActiveData)
-            {
-                try
-                {
-                    if (!IsSafeDataDirForInstance(activeDataDir, installDir, dataDirMode))
-                    {
-                        ReportError(silent, "无法确认数据目录只属于本实例。已保留目录并中止清理，请取消清除数据选项。");
-                        return 5;
-                    }
-                    Directory.Delete(activeDataDir, true);
-                }
-                catch (Exception ex)
-                {
-                    ReportError(silent, "清理当前实例数据目录失败：" + ex.Message);
-                    return 5;
-                }
-            }
-
-            // 3A. 已核验的 Inno Setup 安装模式：委托给经 AppId/InstallLocation/UninstallString/PE 核验的 unins000.exe
+            // Inno owns its installed files, including this launcher. Exit promptly to release
+            // the executable. A successful handoff does not prove that removal completed.
             if (isVerifiedInnoSetup)
             {
+                if (!VerifyRegisteredInnoSetup(installDir, out verifiedInnoExe, out innoVerifyError))
+                {
+                    ReportError(silent, "卸载登记发生变化，已取消委托。" + innoVerifyError);
+                    return 8;
+                }
                 try
                 {
                     var psi = new ProcessStartInfo
@@ -219,17 +213,10 @@ namespace L4D2Mods.Uninstaller
                         UseShellExecute = false,
                         WorkingDirectory = Path.GetTempPath()
                     };
-                    int code = 0;
                     using (Process p = Process.Start(psi))
                     {
-                        if (p == null) return 6;
-                        if (silent) code = p.WaitForExit(60000) ? p.ExitCode : 6;
+                        return p == null ? 6 : 0;
                     }
-                    if (code == 0 && IsDirectChildOf(selfPath, installDir))
-                    {
-                        ScheduleLiteralSelfCleanup(selfPath, installDir, !IsProtectedDirectory(installDir));
-                    }
-                    return code;
                 }
                 catch (Exception ex)
                 {
@@ -238,19 +225,32 @@ namespace L4D2Mods.Uninstaller
                 }
             }
 
-            // 3B. 便携版 / 单文件模式：严格白名单逐文件删除，无 cmd.exe，绝不递归删除目录！
+            // Only the explicitly selected portable_data beside this standalone app may be purged.
             try
             {
+                if (File.Exists(innoExeCandidate) || File.Exists(innoDatCandidate)) return 8;
+                if (purgeData && !CanPurgePortableData(installDir, activeDataDir, dataDirMode, false))
+                {
+                    ReportError(silent, "便携数据目录发生变化，已中止卸载。");
+                    return 5;
+                }
                 if (!IsDesktopBinary(mainExePath)) return 2;
                 File.Delete(mainExePath);
+                if (purgeData)
+                {
+                    if (File.Exists(mainExePath) || !CanPurgePortableData(installDir, activeDataDir, dataDirMode,
+                        File.Exists(innoExeCandidate) || File.Exists(innoDatCandidate)))
+                    {
+                        ReportError(silent, "卸载期间目录发生变化，已保留便携数据。");
+                        return 5;
+                    }
+                    Directory.Delete(activeDataDir, true);
+                }
 
                 if (!silent)
                 {
                     string msg = "已完成 L4D2 安全屋 MOD 管理器的安全卸载。\r\n\r\n" +
-                                 "· 仅移除了管理器自身文件；\r\n" +
-                                 (unrelatedFileCount + unrelatedDirCount > 0
-                                     ? string.Format("· 同目录下的 {0} 个其他文件与 {1} 个文件夹已完整保留，未做任何修改；\r\n", unrelatedFileCount, unrelatedDirCount)
-                                     : "· 空程序目录将在关闭本提示后自动移除；\r\n") +
+                                 (purgeData ? "· 已移除程序和选定的 portable_data 目录。\r\n" : "· 已移除程序并保留数据。\r\n") +
                                  "· L4D2 游戏本体、创意工坊 MOD 与 addonlist.txt 均未触碰。";
                     MessageBox.Show(msg, "卸载完成 · L4D2 安全屋 MOD 管理器", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
@@ -635,29 +635,16 @@ namespace L4D2Mods.Uninstaller
             return Path.Combine(Path.GetFullPath(local), LocalDataFolderName);
         }
 
-        private static bool IsSafeDataDirForInstance(string dir, string installDir, string mode)
+        private static bool CanPurgePortableData(string installDir, string dir, string mode, bool hasInnoFiles)
         {
-            if (string.IsNullOrWhiteSpace(dir)) return false;
+            if (hasInnoFiles || mode != "portable" || string.IsNullOrWhiteSpace(dir)) return false;
             string normDir = NormalizeDir(dir);
-            if (IsProtectedDirectory(normDir)) return false;
-            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return false;
-
-            if (mode == "portable")
-            {
-                string expected = NormalizeDir(Path.Combine(installDir, PortableDataFolderName));
-                return string.Equals(normDir, expected, StringComparison.OrdinalIgnoreCase);
-            }
-
-            if (mode == "env-override")
-            {
-                // 自定义位置可能与其他应用或个人文件共用，不允许递归移除。
-                return false;
-            }
-
-            string currentMode;
-            string current = ResolveInstanceDataDir(installDir, out currentMode);
-            return currentMode == mode && current != null &&
-                string.Equals(normDir, NormalizeDir(current), StringComparison.OrdinalIgnoreCase);
+            string expected = NormalizeDir(Path.Combine(installDir, PortableDataFolderName));
+            if (!string.Equals(normDir, expected, StringComparison.OrdinalIgnoreCase)
+                || !Directory.Exists(dir) || IsProtectedDirectory(normDir)) return false;
+            for (var parent = new DirectoryInfo(normDir); parent != null; parent = parent.Parent)
+                if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            return true;
         }
 
         private static List<string> FindAllowlistedFiles(string installDir)
@@ -842,11 +829,9 @@ namespace L4D2Mods.Uninstaller
             string installDir,
             bool isInnoSetup,
             List<string> targetFiles,
-            int unrelatedFiles,
-            int unrelatedDirs,
             string activeDataDir,
             string dataDirMode,
-            bool hasActiveData,
+            bool canPurge,
             bool initialPurge)
         {
             Text = "安全卸载 · LEFT 4 DEAD 2 安全屋 MOD 管理器";
@@ -871,7 +856,7 @@ namespace L4D2Mods.Uninstaller
             var sb = new StringBuilder();
             sb.AppendLine("卸载模式：" + (isInnoSetup ? "已核验安装版（按系统登记委托 Inno Setup 逐文件卸载）" : "便携版（严格白名单逐文件卸载）"));
             sb.AppendLine("程序目录：" + installDir);
-            sb.AppendLine("当前实例数据目录（" + dataDirMode + "）：" + (activeDataDir ?? "-"));
+            sb.AppendLine("数据位置（" + dataDirMode + "）：" + (activeDataDir ?? "-"));
             sb.AppendLine();
             sb.AppendLine("仅移除以下管理器自身文件：");
             if (isInnoSetup)
@@ -884,9 +869,10 @@ namespace L4D2Mods.Uninstaller
                     sb.AppendLine("  · " + f);
             }
             sb.AppendLine();
-            sb.AppendLine("安全承诺（绝不误删无关文件）：");
-            sb.AppendLine(string.Format("  · 同目录内其余 {0} 个文件、{1} 个子文件夹将 100% 原样保留；", unrelatedFiles, unrelatedDirs));
-            sb.AppendLine("  · 默认保留你的方案、草稿与备份数据，仅当下方主动勾选时才清理当前实例数据目录；");
+            sb.AppendLine(canPurge
+                ? "默认保留便携数据。勾选清理将删除 portable_data 中所有账号的方案、草稿、备份和其他文件。"
+                : "卸载将保留各账号的方案、草稿和备份。");
+            if (isInnoSetup) sb.AppendLine("卸载由系统登记的卸载程序完成，请以其最终结果为准。");
             sb.AppendLine("  · 绝不触碰 L4D2 游戏本体、创意工坊 VPK 或 addonlist.txt。");
 
             var txtInfo = new TextBox
@@ -903,12 +889,12 @@ namespace L4D2Mods.Uninstaller
 
             _chkPurge = new CheckBox
             {
-                Text = dataDirMode == "env-override" ? "自定义数据目录将保留，请自行管理。"
-                    : hasActiveData
-                    ? "同时清理当前实例数据目录（" + activeDataDir + "）"
-                    : "同时清理当前实例数据目录（当前不存在）",
-                Checked = initialPurge && hasActiveData && dataDirMode != "env-override",
-                Enabled = hasActiveData && dataDirMode != "env-override",
+                Text = canPurge ? "同时删除此便携版 portable_data 下所有账号的数据和备份"
+                    : dataDirMode == "localappdata" ? "保留共享数据目录，其他安装和账号也可能使用它。"
+                    : dataDirMode == "env-override" ? "保留自定义数据目录，请自行管理。"
+                    : isInnoSetup ? "安装版卸载时保留数据目录。" : "无法确认独立便携数据目录，已禁用清理。",
+                Checked = initialPurge && canPurge,
+                Enabled = canPurge,
                 Location = new Point(22, 272),
                 Size = new Size(506, 24),
                 ForeColor = Color.FromArgb(251, 191, 36)
