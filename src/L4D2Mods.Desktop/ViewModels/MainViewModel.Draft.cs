@@ -188,12 +188,21 @@ public sealed partial class MainViewModel
             DiagnosticLogs.Add($"[whitelist] 已自动清理 {pruned} 项不再为非 VPK 容器的过期白名单记录。");
     }
 
-    private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot()
+    private bool HasMatchingPersonalChoice(ModItemViewModel mod) =>
+        _pendingAccountChoices is { } choices && choices.TryGetValue(mod.StableKey, out var choice)
+        && choice == mod.DraftEnabled && IsAccountSwitch(mod) && !IsSharedPatch(mod);
+
+    private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot() =>
+        BuildCurrentWorkspaceSnapshot(keepMatchingChoices: true);
+
+    private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot(bool keepMatchingChoices)
     {
         var drafts = new Dictionary<string, bool>(StringComparer.Ordinal);
+        // A personal edit may already match another user's shared disk state.
+        // Keep it for autosave and restart checks, never as an extra game write.
         foreach (var m in _allMods)
         {
-            if (m.IsModified)
+            if (m.IsModified || (keepMatchingChoices && HasMatchingPersonalChoice(m)))
             {
                 drafts[m.StableKey] = m.DraftEnabled;
             }
@@ -577,7 +586,7 @@ public sealed partial class MainViewModel
                 var resolved = merge.Decisions
                     .Where(x => x.Outcome is MergeOutcome.ApplyTarget or MergeOutcome.AlreadyMatches)
                     .Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var workspace = BuildCurrentWorkspaceSnapshot();
+                var workspace = BuildCurrentWorkspaceSnapshot(keepMatchingChoices: false);
                 var remaining = workspace.DraftOverrides.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
                 foreach (var mod in _allMods)
                 {

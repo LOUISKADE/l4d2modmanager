@@ -108,8 +108,12 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         });
     }
 
-    [Fact]
-    public void AccountDraft_personal_off_choice_beats_an_older_on_snapshot_even_when_the_other_user_already_disabled_it()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AccountDraft_personal_off_choice_beats_an_older_on_snapshot_even_when_the_other_user_already_disabled_it(
+        bool refreshAfterEdit, bool discard)
     {
         RunOnStaAndWait(async () =>
         {
@@ -139,14 +143,43 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 await vm.RefreshAllAsync();
                 Assert.True(vm.NeedsAccountReview);
                 Assert.All(vm.FilteredMods, mod => Assert.False(mod.DiskEnabled));
+                if (refreshAfterEdit)
+                {
+                    // The first user's pending off choice now matches the shared list.
+                    // Autosaving a separate edit must not forget that choice on refresh.
+                    vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled = true;
+                    Assert.Equal(1, vm.PendingChangeCount);
+                    var personal = PersonalDraft(env, first);
+                    var staged = personal.LoadForInstallation(env.RootDir).Snapshot!.DraftOverrides;
+                    Assert.False(staged["workshop:8100001"]);
+                    Assert.True(staged["workshop:8100002"]);
+                    if (discard)
+                    {
+                        vm.DiscardDraftCommand.Execute(null);
+                        Assert.Empty(personal.LoadForInstallation(env.RootDir).Snapshot!.DraftOverrides);
+                    }
+                    await vm.RefreshAllAsync();
+                    Assert.True(vm.NeedsAccountReview);
+                }
                 dialog.Respond = () => Task.FromResult(ConfirmResult.Primary);
                 await vm.ReviewAccountCommand.ExecuteAsync(null);
                 Assert.False(vm.NeedsAccountReview);
-                Assert.False(vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                Assert.Equal(discard, vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
                 Assert.True(vm.FilteredMods.Single(m => m.WorkshopId == "8100002").DraftEnabled);
-                Assert.Equal(1, vm.PendingChangeCount);
+                Assert.Equal(discard ? 2 : 1, vm.PendingChangeCount);
+                // The update guard checks the in-memory digest against the saved workspace.
+                await vm.PrepareUpdateAsync();
+                await vm.RefreshAllAsync();
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                Assert.Equal(discard, vm.FilteredMods.Single(m => m.WorkshopId == "8100001").DraftEnabled);
+                Assert.Equal(discard ? 2 : 1, vm.PendingChangeCount);
+                await vm.PrepareUpdateAsync();
                 Assert.Equal(disk, File.ReadAllBytes(env.Installation.AddonListPath));
                 Assert.Empty(env.Shell.Opened);
+                await vm.ApplyDraftCommand.ExecuteAsync(null);
+                Assert.False(vm.HasPendingChanges);
+                Assert.Empty(PersonalDraft(env, first).LoadForInstallation(env.RootDir).Snapshot!.DraftOverrides);
+                Assert.Equal(discard, PersonalLibrary(env, first).Read().Switches["workshop:8100001"]);
             }
             finally { vm.ShutdownOnExit(); }
         });

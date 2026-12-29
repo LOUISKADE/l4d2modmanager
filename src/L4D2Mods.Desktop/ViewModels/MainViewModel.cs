@@ -607,7 +607,9 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 workspaceLoad = _workspaceAutoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
                 var savedWorkspace = workspaceLoad.Snapshot ?? new WorkspaceStateSnapshot();
-                if (NeedsAccountReview) _pendingAccountChoices = savedWorkspace.DraftOverrides;
+                // A confirmed owner can still have unapplied choices that coincide
+                // with another user's earlier writes. Keep those across reloads.
+                if (_accountStore is not null) _pendingAccountChoices = savedWorkspace.DraftOverrides;
                 RestoreWorkspaceCollections(savedWorkspace);
 
                 if (savedWorkspace.DraftOverrides.Count > 0)

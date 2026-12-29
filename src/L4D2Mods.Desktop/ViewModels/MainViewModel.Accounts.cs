@@ -256,7 +256,7 @@ public sealed partial class MainViewModel
         {
             foreach (var mod in _allMods)
             {
-                if (mod.IsModified || mod.IsUnlisted || _pendingAccountChoices?.ContainsKey(mod.StableKey) == true) continue;
+                if (mod.IsModified || mod.IsUnlisted || HasMatchingPersonalChoice(mod)) continue;
                 // Never turn a shared managed package on from an account record.
                 if (IsSharedPatch(mod))
                 {
@@ -321,7 +321,7 @@ public sealed partial class MainViewModel
             return;
         }
         if (!RecordAccount(state, rememberDisk: saveOnly || !hasSaved && !stage)) return;
-        _pendingAccountChoices = null;
+        // Confirming ownership does not apply or discard the personal draft.
         ShowLocalizedToast(stage ? $"已暂存 {edits.Count} 项，核对后再应用。" : "已确认本账号配置，游戏文件未更改。",
             stage ? $"Staged {edits.Count} changes. Review before applying." : "Account settings confirmed. Game files were not changed.", "info");
     }
