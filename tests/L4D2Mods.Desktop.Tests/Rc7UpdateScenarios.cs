@@ -250,6 +250,70 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public async Task Rc7_limited_check_shows_local_retry_time_preserves_verified_download_and_recovers()
+    {
+        var previous = Loc.CurrentLanguage;
+        try
+        {
+            using var f = new UpdateFixture();
+            var vm = f.NewSession();
+            await vm.CheckCommand.ExecuteAsync(null);
+            await vm.DownloadCommand.ExecuteAsync(null);
+            Assert.True(vm.CanRestart);
+            var deadline = f.Now.AddMinutes(15);
+            var displayed = deadline.ToLocalTime().ToString("MM-dd HH:mm:ss");
+            f.Check = _ => throw new ReleaseRateLimitException(deadline);
+            await vm.CheckCommand.ExecuteAsync(null);
+
+            Loc.CurrentLanguage = "zh-CN";
+            Assert.Contains(displayed, vm.Status);
+            Assert.Contains("官方发布页", vm.Status);
+            Assert.Contains("已保留", vm.Desktop.Status);
+            Assert.False(vm.CanRestart);
+            vm.OpenPageCommand.Execute(null);
+            Assert.EndsWith("/releases/latest", Assert.Single(f.Shell.Opened));
+            Loc.CurrentLanguage = "en-US";
+            Assert.Contains(displayed, vm.Status);
+            Assert.Contains("official release page", vm.Status);
+            Assert.Contains("v9.5.1", vm.Desktop.Status);
+
+            f.Now = deadline;
+            await vm.TickAsync();
+            Assert.DoesNotContain(displayed, vm.Status);
+            Assert.Contains("retry now", vm.Status);
+            Assert.False(vm.CanRestart);
+            f.Check = null;
+            await vm.CheckCommand.ExecuteAsync(null);
+            Assert.True(vm.CanRestart);
+            Assert.Equal(1, f.Downloads);
+            Assert.DoesNotContain("rate limit", vm.Status);
+        }
+        finally { Loc.CurrentLanguage = previous; }
+    }
+
+    [Fact]
+    public async Task Rc7_limited_download_preserves_release_and_a_later_retry_requires_verification()
+    {
+        using var f = new UpdateFixture();
+        var vm = f.NewSession();
+        await vm.CheckCommand.ExecuteAsync(null);
+        var deadline = f.Now.AddMinutes(1);
+        f.Transfer = (_, _) => throw new ReleaseRateLimitException(deadline);
+        await vm.DownloadCommand.ExecuteAsync(null);
+        Assert.Contains(deadline.ToLocalTime().ToString("MM-dd HH:mm:ss"), vm.Status);
+        Assert.True(vm.HasRelease);
+        Assert.True(vm.CanDownload);
+        Assert.False(vm.CanRestart);
+        Assert.Equal(0, f.Verifications);
+        f.Now = deadline;
+        f.Transfer = null;
+        await vm.DownloadCommand.ExecuteAsync(null);
+        Assert.True(vm.CanRestart);
+        Assert.Equal(1, f.Verifications);
+        Assert.Equal(2, f.Downloads);
+    }
+
+    [Fact]
     public async Task Rc7_rate_limit_offline_no_release_and_page_only_never_install()
     {
         using var f = new UpdateFixture();
@@ -257,6 +321,10 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         f.Check = _ => throw new HttpRequestException("rate limited", null, HttpStatusCode.TooManyRequests);
         await vm.TickAsync();
         Assert.Contains("GitHub", vm.Status);
+        Assert.DoesNotContain(":", vm.Status);
+        Assert.Contains(Loc.Pick("官方发布页", "official release page"), vm.Status);
+        Assert.False(vm.Desktop.IsVerified);
+        Assert.Contains(Loc.Pick("未能确认", "Could not confirm"), vm.Desktop.Status);
         await vm.TickAsync();
         Assert.Equal(1, f.Checks);
         f.Check = _ => throw new TimeoutException();

@@ -62,7 +62,8 @@ public sealed partial class AppUpdatesViewModel
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            _detail = () => Loc.Pick("下载已限速，请稍后重试。", "Download rate limited. Try later.");
+            var retryAt = (ex as ReleaseRateLimitException)?.RetryAt;
+            _detail = () => RateLimitStatus(retryAt);
             _phase = Phase.Failed;
         }
         catch (Exception ex) when (ex is HttpRequestException or TimeoutException or IOException or UnauthorizedAccessException)

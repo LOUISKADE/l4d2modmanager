@@ -12,6 +12,8 @@ public sealed class CapabilityRowViewModel
     public required string Evidence { get; init; }
     public required string Note { get; init; }
 
+    public override string ToString() => $"{Name} · {BadgeText}";
+
     public string? CustomBadgeText { get; init; }
     public Tone? CustomBadgeTone { get; init; }
     public string? ActionLabel { get; init; }

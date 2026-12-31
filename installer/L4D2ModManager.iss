@@ -354,8 +354,29 @@ begin
 end;
 #endif
 
+{ Inno cannot restore previously overwritten binaries after a late sharing
+  violation. Probe delete access after applications close, before the first
+  component is replaced. OPEN_EXISTING never creates or truncates the target. }
+function OpenForReplacement(Path: String; Access, Share, Security, Disposition,
+  Flags, TemplateFile: DWORD): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseProbe(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function CanReplace(const Path: String; Attr: LongWord): Boolean;
+var
+  Probe: THandle;
+begin
+  Result := False;
+  if (Attr and 1) <> 0 then exit;
+  { DELETE, share read/write/delete, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT. }
+  Probe := OpenForReplacement(Path, $10000, 7, 0, 3, $200000, 0);
+  if Probe = $FFFFFFFF then exit;
+  Result := CloseProbe(Probe);
+end;
+
 function InspectDestination(const Dir: String; Component: Integer;
-  var LabelText, Stamp, Downgrades: String): Boolean;
+  var LabelText, Stamp, Downgrades: String; CheckAccess: Boolean): Boolean;
 var
   Name, TargetVersion, TargetProduct, Path, Product: String;
   Attr: LongWord;
@@ -397,6 +418,7 @@ begin
     2: if LabelText <> 'Safehouse Launcher' then exit;
   end;
   if not GetPackedVersion(Path, Installed) or not StrToVersion(TargetVersion, Incoming) then exit;
+  if CheckAccess and not CanReplace(Path, Attr) then exit;
   Stamp := LabelText + '|' + VersionToStr(Installed) + '|' + Product;
   if IsDowngrade(Installed, Incoming, Product, TargetProduct) then begin
     if Product = '' then Product := VersionToStr(Installed);
@@ -405,14 +427,53 @@ begin
   Result := True;
 end;
 
+function TargetStillValid(const Dir: String; Component: Integer): Boolean;
+var
+  LabelText, Stamp, Notice: String;
+begin
+  Result := InspectDestination(Dir, Component, LabelText, Stamp, Notice, True)
+    and (Stamp = ApprovedTargets[Component]);
+end;
+
+{ BeforeInstall exceptions alone do not stop a suppressed Inno installation.
+  Recheck the entire set at the last cancellable step before the first write. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Dir: String;
+  I: Integer;
+begin
+  if CurStep <> ssInstall then exit;
+  Dir := ExpandConstant('{app}');
+  for I := 0 to 2 do
+    if not PlainDirectoryChain(Dir) or not TargetStillValid(Dir, I) then begin
+      Log('Installation canceled before replacing a changed, read-only or busy component.');
+      if not WizardSilent then
+        MsgBox('安装目标已变化、为只读或正被占用。请退出相关程序并核对文件后重试。', mbError, MB_OK);
+      Abort;
+    end;
+end;
+
 procedure VerifyDestination(Component: Integer);
+var
+  Dir: String;
+begin
+  Dir := ExpandConstant('{app}');
+  if not PlainDirectoryChain(Dir) or not TargetStillValid(Dir, Component) then
+    RaiseException('安装目标已变化，请核对目录、文件归属和版本后重试。');
+end;
+
+function InitializeUninstall: Boolean;
 var
   Dir, LabelText, Stamp, Notice: String;
 begin
+  { Desktop-only updates can change the version. Check the product identity
+    before Inno deletes files by name, but allow newer and missing images. }
   Dir := ExpandConstant('{app}');
-  if not PlainDirectoryChain(Dir) or not InspectDestination(Dir, Component, LabelText, Stamp, Notice)
-    or (Stamp <> ApprovedTargets[Component]) then
-    RaiseException('安装目标已变化，请核对目录、文件归属和版本后重试。');
+  Result := PlainDirectoryChain(Dir)
+    and InspectDestination(Dir, 0, LabelText, Stamp, Notice, False)
+    and InspectDestination(Dir, 1, LabelText, Stamp, Notice, False);
+  if not Result and not UninstallSilent then
+    MsgBox('无法核对主程序或卸载程序的归属，请先移走同名外部文件或修复安装后重试。', mbError, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -458,9 +519,9 @@ begin
   Result := '目标目录有重定向、同名占位或归属和版本无法确认的文件。已保留原件，请核对后重试。';
   if not PlainDirectoryChain(Dir) then exit;
   Downgrades := '';
-  if not InspectDestination(Dir, 0, LabelText, ApprovedTargets[0], Downgrades) then exit;
-  if not InspectDestination(Dir, 1, OtherLabel, ApprovedTargets[1], Downgrades) then exit;
-  if not InspectDestination(Dir, 2, OtherLabel, ApprovedTargets[2], Downgrades) then exit;
+  if not InspectDestination(Dir, 0, LabelText, ApprovedTargets[0], Downgrades, False) then exit;
+  if not InspectDestination(Dir, 1, OtherLabel, ApprovedTargets[1], Downgrades, False) then exit;
+  if not InspectDestination(Dir, 2, OtherLabel, ApprovedTargets[2], Downgrades, False) then exit;
   if Downgrades <> '' then begin
     Result := '已安装的组件版本较新，已取消降级。请使用新版安装包。' + Downgrades;
     if WizardSilent then exit;

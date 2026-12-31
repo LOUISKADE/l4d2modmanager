@@ -26,7 +26,7 @@ public sealed class UpdateComponent : ObservableObject
     internal bool BlocksInstall => Rejected || _invalidFeed;
     internal bool IsLauncher => Target == UpdateTarget.Launcher;
     internal bool FailedCheck => State is FeedState.Offline or FeedState.Limited or FeedState.Invalid;
-    internal string Page => Release?.Page.AbsoluteUri ?? Target.LatestPage;
+    internal string Page => FailedCheck ? Target.LatestPage : Release?.Page.AbsoluteUri ?? Target.LatestPage;
     internal bool NeedsDownload => CanSelect && !IsVerified;
     internal bool Skipped => Release is { } item && _owner.Reminder(this).Skipped == item.Version;
 
@@ -50,6 +50,8 @@ public sealed class UpdateComponent : ObservableObject
     public string CopyId => IsLauncher ? "UpdateCopyLauncher" : "UpdateCopy";
     public string SelectionId => IsLauncher ? "UpdateSelectLauncher" : "UpdateSelectDesktop";
     public string SkipId => IsLauncher ? "UpdateSkipLauncher" : "UpdateSkip";
+    public override string ToString() => Summary;
+
     public string Summary
     {
         get
@@ -66,7 +68,10 @@ public sealed class UpdateComponent : ObservableObject
     public string Status => State switch
     {
         FeedState.Offline => Loc.Pick("未能检查，请稍后重试。", "Could not check. Try again later."),
-        FeedState.Limited => Loc.Pick("GitHub 请求已限速，检查暂停。", "GitHub rate limit reached. Check paused."),
+        FeedState.Limited when IsVerified && Release is { } saved => Loc.Pick(
+            $"已保留上次验证的 v{saved.Version} 更新包。重新检查通过后才可安装。",
+            $"The verified v{saved.Version} download is saved. Check again before installing."),
+        FeedState.Limited => Loc.Pick("本次未能确认最新版本。", "Could not confirm the latest version."),
         FeedState.Invalid => Loc.Pick("无法核实正式版信息，请重新检查。", "Could not verify this release. Check again."),
         FeedState.Repair => _owner.LauncherStatus,
         _ when Rejected => Loc.Pick("文件校验失败，请重新下载。", "File verification failed. Download again."),

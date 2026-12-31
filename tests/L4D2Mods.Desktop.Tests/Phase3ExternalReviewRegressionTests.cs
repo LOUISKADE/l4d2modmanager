@@ -1482,4 +1482,55 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             await undo.ExecuteAsync(null);
             Assert.Equal(expected, File.ReadAllBytes(PatchFile(env)));
         });
+
+    [Fact]
+    public void Diagnostics_screen_reader_labels_follow_language_changes()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var language = vm.CurrentLanguage;
+            var window = NewHiddenWindow(vm);
+            try
+            {
+                await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+                window.Show();
+                await SelectPage(window, "Diagnostics");
+                var panel = window.SettingsWorkspace;
+                foreach (var locale in new[] { "zh-CN", "en-US", "zh-CN" })
+                {
+                    await Language(vm, locale);
+                    panel.UpdateLayout();
+                    var sliders = Visuals<Slider>(panel).ToArray();
+                    var font = Assert.Single(sliders, s => s.Minimum == 85 && s.Maximum == 140);
+                    Assert.Equal((string)panel.FindResource("Str.Diag.FontSizeTitle"), new SliderAutomationPeer(font).GetName());
+                    Assert.All(sliders, s => Assert.False(string.IsNullOrWhiteSpace(new SliderAutomationPeer(s).GetName())));
+                    var box = Assert.Single(Visuals<TextBox>(panel), t =>
+                        t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "CustomLaunchArguments");
+                    Assert.Equal((string)panel.FindResource("Str.Hint.CustomArgs"), new TextBoxAutomationPeer(box).GetName());
+                    var themes = Visuals<Button>(panel).Where(b => b.DataContext is ThemePresetItemViewModel).ToArray();
+                    Assert.NotEmpty(themes);
+                    foreach (var button in themes)
+                    {
+                        var preset = (ThemePresetItemViewModel)button.DataContext;
+                        Assert.Equal(preset.DisplayName, new ButtonAutomationPeer(button).GetName());
+                        Assert.Equal(preset.Description, button.ToolTip);
+                        if (locale == "en-US") EnglishOnly(preset.Description);
+                        else Assert.Equal(preset.Preset.Description, button.ToolTip);
+                    }
+                    var rows = Visuals<ItemsControl>(panel).SelectMany(list => list.Items.Cast<object>())
+                        .Where(item => item is ThemePresetItemViewModel or CapabilityRowViewModel or UpdateComponent).ToList();
+                    Assert.Contains(rows, row => row is UpdateComponent);
+                    Assert.Contains(rows, row => row is CapabilityRowViewModel);
+                    Assert.All(rows, row => Assert.DoesNotContain("L4D2Mods.Desktop.ViewModels.", row.ToString()));
+                }
+            }
+            finally
+            {
+                await Language(vm, language);
+                window.Close();
+            }
+        });
+    }
 }

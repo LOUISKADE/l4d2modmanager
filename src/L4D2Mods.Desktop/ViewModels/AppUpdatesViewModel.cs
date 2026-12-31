@@ -64,6 +64,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private UpdatePreferences _prefs;
     private readonly Func<(AppUpdateInstaller.LauncherPresence State, string? Version)> _inspectLauncher;
     private DownloadProgress? _progress;
+    private DateTimeOffset? _checkRetryAt;
     private CancellationTokenSource? _active;
     private (Guid Id, DateTimeOffset? Previous)? _inflightCheck;
     private bool _background, _closed, _saveFailed, _unreadable, _localOptOut;
@@ -188,8 +189,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         Phase.Failed => _detail?.Invoke() ?? Loc.Pick("下载失败，未安装。请重试。", "Download failed. Retry to continue."),
         Phase.Canceled => Loc.Pick("已取消，未安装任何更新。", "Canceled. Nothing was installed."),
         Phase.Checked when Blocked => Loc.Pick("更新包未通过核验，已暂停安装。", "Verification failed. Installation paused."),
-        Phase.Checked when Desktop.State == FeedState.Limited =>
-            Loc.Pick("GitHub 已限速，请稍后重试。", "GitHub rate limit reached. Try again later."),
+        Phase.Checked when Desktop.State == FeedState.Limited => RateLimitStatus(_checkRetryAt),
         Phase.Checked when Desktop.FailedCheck =>
             Loc.Pick("检查未完成，可稍后重试。", "Could not check for updates. Try again later."),
         Phase.Checked when NeedsAdminInstaller => Loc.Pick(
@@ -206,6 +206,19 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             Loc.Pick("发现新的正式版，下载前需要你确认。", "A newer stable release is available. Download requires your approval."),
         _ => Loc.Pick("只检查正式版，下载前需要你确认。", "Stable releases only. Downloads require your approval."),
     };
+
+    private string RateLimitStatus(DateTimeOffset? retryAt)
+    {
+        if (retryAt is not { } deadline)
+            return Loc.Pick("GitHub 已限速。请稍后重试，或打开官方发布页。",
+                "GitHub rate limit reached. Retry later or open the official release page.");
+        if (deadline <= Now)
+            return Loc.Pick("限速等待已结束，可以重试。", "The rate-limit wait has ended. You can retry now.");
+
+        var local = deadline.ToLocalTime();
+        return Loc.Pick($"GitHub 已限速。可在本地时间 {local:MM-dd HH:mm:ss} 后重试，或打开官方发布页。",
+            $"GitHub rate limit reached. Retry after {local:MM-dd HH:mm:ss} local time or open the official release page.");
+    }
 
     internal void SelectionChanged()
     {
@@ -327,20 +340,20 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     [RelayCommand]
     private Task CheckAsync() => CheckCoreAsync(background: false);
 
-    private static async Task<(FeedState State, ReleaseInfo? Release)> CheckOneAsync(
+    private static async Task<(FeedState State, ReleaseInfo? Release, DateTimeOffset? RetryAt)> CheckOneAsync(
         UpdateComponent item, string current, CancellationToken token)
     {
         try
         {
             var found = await item.Operations.Check(current, token);
-            return (found is null ? FeedState.Current : FeedState.Available, found);
+            return (found is null ? FeedState.Current : FeedState.Available, found, null);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
-        { return (FeedState.Limited, null); }
+        { return (FeedState.Limited, null, (ex as ReleaseRateLimitException)?.RetryAt); }
         catch (Exception ex) when (ex is HttpRequestException or TimeoutException or OperationCanceledException)
-        { return (FeedState.Offline, null); }
-        catch { return (FeedState.Invalid, null); }
+        { return (FeedState.Offline, null, null); }
+        catch { return (FeedState.Invalid, null, null); }
     }
 
     private async Task CheckCoreAsync(bool background)
@@ -374,6 +387,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             }
             if (!background) ClearNotice();
             _launcher = _inspectLauncher();
+            _checkRetryAt = desktop.RetryAt;
             Desktop.SetResult(desktop.State, desktop.Release);
             if (desktop.State == FeedState.Available && desktop.Release?.PackageUrl is not null)
                 _installWritable = _canInstallInPlace();

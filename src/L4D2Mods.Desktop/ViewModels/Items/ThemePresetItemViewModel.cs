@@ -20,12 +20,14 @@ public sealed partial class ThemePresetItemViewModel : ObservableObject
     public string DisplayName => Loc.IsEnglish && !string.IsNullOrWhiteSpace(Preset.EnglishTitle)
         ? Preset.EnglishTitle
         : Preset.DisplayName;
+    // WPF item peers fall back to the item's text for a templated row.
+    public override string ToString() => DisplayName;
     public string EnglishTag => Preset.EnglishTag;
     public string StyleCue => Loc.IsEnglish && !string.IsNullOrWhiteSpace(Preset.StyleCueEn)
         ? Preset.StyleCueEn
         : Preset.StyleCue;
     public string PolarityLabel => Loc.Pick(Preset.PolarityLabel, Preset.IsDark ? "Dark" : "Light");
-    public string Description => Preset.Description;
+    public string Description => Loc.IsEnglish ? $"{StyleCue} · {PolarityLabel}" : Preset.Description;
 
     public void RefreshLocalizedLabels()
     {
@@ -33,6 +35,7 @@ public sealed partial class ThemePresetItemViewModel : ObservableObject
         OnPropertyChanged(nameof(EnglishTag));
         OnPropertyChanged(nameof(StyleCue));
         OnPropertyChanged(nameof(PolarityLabel));
+        OnPropertyChanged(nameof(Description));
     }
     public SolidColorBrush SwatchBase => Preset.SwatchBase;
     public SolidColorBrush SwatchSurface => Preset.SwatchSurface;

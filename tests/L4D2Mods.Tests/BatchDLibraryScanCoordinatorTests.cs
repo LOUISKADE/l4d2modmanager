@@ -420,4 +420,78 @@ public sealed class BatchDLibraryScanCoordinatorTests : IDisposable
         Assert.Equal("existing", File.ReadAllText(path));
         Assert.Empty(Directory.GetFiles(_installA.AddonsRoot, "*.tmp"));
     }
+
+    [Fact]
+    public async Task Full_fifo_does_not_reopen_sqlite_hits_for_each_analysis_pass()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reader = new CountingSnapshotReader();
+        var request = new LibraryScanRequest
+        {
+            Installation = _installA, DatabasePath = _dbPath,
+            BaseVpkReaderFactory = () => reader, VerifyDigests = false,
+            MaxCachedEntriesBudget = 6, // Four pairs of entries, room for three.
+        };
+        var rows = new StringBuilder("\"AddonList\"\n{\n");
+        for (var n = 0; n < 4; n++)
+        {
+            VpkPatchWriter.WriteVpk1(Path.Combine(_installA.AddonsRoot, $"{n}.vpk"), new Dictionary<string, byte[]>
+            {
+                ["materials/shared.vmt"] = [(byte)n],
+                [$"sound/{n}.wav"] = [1],
+            });
+            rows.AppendLine($"\"{n}.vpk\" \"1\"");
+        }
+        File.WriteAllText(_installA.AddonListPath, rows.AppendLine("}").ToString());
+        var scan = new LibraryScanCoordinator();
+        var cold = await scan.ScanAsync(request, ct);
+        Assert.Equal(4, cold.IndexResult!.Added);
+        var calls = reader.OpenCalls;
+        var warm = await scan.ScanAsync(request, ct);
+        Assert.Equal(4, warm.IndexResult!.Reused);
+        Assert.Equal(0, reader.OpenCalls - calls);
+        Assert.Equal(0, warm.VpkMetrics.PhysicalOpens);
+        Assert.True(warm.VpkMetrics.Evictions > 0);
+        Assert.True(warm.VpkMetrics.PeakCachedEntries <= request.MaxCachedEntriesBudget);
+        Assert.Equal(1, warm.ConflictReport!.DifferingCount);
+        Assert.Equal(8, warm.ConflictReport.TotalEntries);
+
+        var changed = Path.Combine(_installA.AddonsRoot, "0.vpk");
+        VpkPatchWriter.WriteVpk1(changed, new Dictionary<string, byte[]> { ["sound/new.wav"] = [1, 2] });
+        var delta = await scan.ScanAsync(request, ct);
+        Assert.Equal(1, delta.IndexResult!.Updated);
+        Assert.Equal(7, delta.ConflictReport!.TotalEntries);
+        var after = await scan.ScanAsync(request, ct);
+        Assert.Equal(0, after.VpkMetrics.PhysicalOpens);
+        Assert.Equal(7, after.ConflictReport!.TotalEntries);
+        var verify = await scan.ScanAsync(request with { VerifyDigests = true }, ct);
+        Assert.Equal(4, verify.IndexResult!.DigestVerified);
+        Assert.Equal(7, verify.ConflictReport!.TotalEntries);
+    }
+
+    [Fact]
+    public async Task Analysis_reuse_checks_cancellation_and_drops_a_changed_primary_before_reusing_details()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(_installA.AddonsRoot, "one.vpk");
+        VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]> { ["sound/before.wav"] = [1] });
+        var original = await new LibraryScanCoordinator().ScanAsync(new LibraryScanRequest
+        {
+            Installation = _installA, DatabasePath = _dbPath,
+        }, ct);
+        var mod = Assert.Single(original.Mods);
+        var entries = new ValvePakVpkReader().ListEntryDetails(path, ct);
+        var counter = new CountingSnapshotReader();
+        var reader = new LibraryScanCoordinator.AnalysisReader(counter, original.Mods,
+            new Dictionary<string, IReadOnlyList<VpkEntryRef>> { [mod.StableKey] = entries });
+
+        Assert.Same(entries, reader.ListEntryDetails(path, ct));
+        Assert.Throws<OperationCanceledException>(() =>
+            reader.ListEntryDetails(path, new CancellationToken(canceled: true)));
+        Assert.Equal(0, counter.OpenCalls);
+
+        VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]> { ["sound/after.wav"] = [2, 3, 4, 5] });
+        Assert.Equal("sound/after.wav", Assert.Single(reader.ListEntryDetails(path, ct)).Path);
+        Assert.Equal(1, counter.OpenCalls);
+    }
 }

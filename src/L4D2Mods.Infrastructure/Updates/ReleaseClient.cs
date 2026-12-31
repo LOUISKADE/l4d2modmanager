@@ -12,6 +12,13 @@ public sealed record ReleaseInfo(string Version, string Notes, DateTimeOffset Pu
 
 public sealed record DownloadProgress(long Received, long Total, double BytesPerSecond);
 
+/// <summary>The client will not contact the limited host again before RetryAt.</summary>
+public sealed class ReleaseRateLimitException(DateTimeOffset retryAt)
+    : HttpRequestException("GitHub 请求已限速，请稍后重试。", null, HttpStatusCode.TooManyRequests)
+{
+    public DateTimeOffset RetryAt { get; } = retryAt;
+}
+
 /// <summary>Anonymous access to the public stable release only. The installer verifies the signed package.</summary>
 public sealed partial class ReleaseClient
 {
@@ -204,7 +211,7 @@ public sealed partial class ReleaseClient
         {
             token.ThrowIfCancellationRequested();
             if (_state.RetryAt.TryGetValue(uri.Host, out var until) && _clock.GetUtcNow() < until)
-                throw Limited();
+                throw new ReleaseRateLimitException(until);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("L4D2ModManager-Updater/1.0");
             request.Headers.Accept.ParseAdd(check ? "application/vnd.github+json" : "application/octet-stream");
@@ -213,10 +220,10 @@ public sealed partial class ReleaseClient
             headers.CancelAfter(_idleTimeout);
             var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token)
                 .ConfigureAwait(false);
-            if (ObserveLimit(uri.Host, response))
+            if (ObserveLimit(uri.Host, response) is { } retryAt)
             {
                 response.Dispose();
-                throw Limited();
+                throw new ReleaseRateLimitException(retryAt);
             }
             if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found
                 or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
@@ -234,12 +241,12 @@ public sealed partial class ReleaseClient
         throw new InvalidDataException("更新重定向次数过多。");
     }
 
-    private bool ObserveLimit(string host, HttpResponseMessage response)
+    private DateTimeOffset? ObserveLimit(string host, HttpResponseMessage response)
     {
         var headers = response.Headers;
         var exhausted = headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.Contains("0");
         var retry = headers.RetryAfter;
-        if (!exhausted && retry is null && response.StatusCode != HttpStatusCode.TooManyRequests) return false;
+        if (!exhausted && retry is null && response.StatusCode != HttpStatusCode.TooManyRequests) return null;
 
         var now = _clock.GetUtcNow();
         // Honour normal reset windows, even just over an hour, but bound malformed dates.
@@ -254,13 +261,11 @@ public sealed partial class ReleaseClient
         }
         if (until <= now) until = now.AddMinutes(1);
         if (until > ceiling) until = ceiling;
-        _state.RetryAt.AddOrUpdate(host, until, (_, previous) => previous > until ? previous : until);
+        var deadline = _state.RetryAt.AddOrUpdate(host, until, (_, previous) => previous > until ? previous : until);
         // The final available request may have been successful, including a 304.
-        return response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable;
+        return response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable
+            ? deadline : null;
     }
-
-    private static HttpRequestException Limited() =>
-        new("GitHub 请求已限速，请稍后重试。", null, HttpStatusCode.TooManyRequests);
 
     private static void RequireOk(HttpResponseMessage response)
     {

@@ -195,7 +195,8 @@
                                             <TextBlock Text="{DynamicResource Str.Diag.FontSizeSliderLabel}"
                                                        Style="{StaticResource Style.Text.Caption}" />
                                         </DockPanel>
-                                        <Slider Minimum="85"
+                                        <Slider AutomationProperties.Name="{DynamicResource Str.Diag.FontSizeTitle}"
+                                                Minimum="85"
                                                 Maximum="140"
                                                 IsSnapToTickEnabled="True"
                                                 TickFrequency="5"
@@ -249,6 +250,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="{x:Type vm:ThemePresetItemViewModel}">
                                             <Button Width="{Binding DataContext.ThemeCardWidth, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    AutomationProperties.Name="{Binding DisplayName}"
                                                     Command="{Binding DataContext.SelectThemeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding Id}"
                                                     ToolTip="{Binding Description}">
@@ -568,7 +570,8 @@
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgOpacityLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
-                                                    <Slider Minimum="0.10" Maximum="1.00" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
+                                                    <Slider AutomationProperties.Name="{DynamicResource Str.Diag.BgOpacityLabel}"
+                                                            Minimum="0.10" Maximum="1.00" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
                                                             Value="{Binding BackgroundOpacity, Mode=TwoWay}" />
                                                 </StackPanel>
 
@@ -578,7 +581,8 @@
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundScrimOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgScrimLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
-                                                    <Slider Minimum="0.00" Maximum="0.85" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
+                                                    <Slider AutomationProperties.Name="{DynamicResource Str.Diag.BgScrimLabel}"
+                                                            Minimum="0.00" Maximum="0.85" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.10"
                                                             Value="{Binding BackgroundScrimOpacity, Mode=TwoWay}" />
                                                 </StackPanel>
 
@@ -588,7 +592,8 @@
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundPanelOpacityText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgPanelLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
-                                                    <Slider Minimum="0.65" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
+                                                    <Slider AutomationProperties.Name="{DynamicResource Str.Diag.BgPanelLabel}"
+                                                            Minimum="0.65" Maximum="1.00" TickFrequency="0.05" SmallChange="0.02" LargeChange="0.05"
                                                             Value="{Binding BackgroundPanelOpacity, Mode=TwoWay}" />
                                                 </StackPanel>
 
@@ -598,7 +603,8 @@
                                                         <TextBlock DockPanel.Dock="Right" Text="{Binding BackgroundBlurText}" Style="{StaticResource Style.Text.Mono}" FontSize="{DynamicResource FontSize.Caption}" />
                                                         <TextBlock Text="{DynamicResource Str.Diag.BgBlurLabel}" Style="{StaticResource Style.Text.Caption}" />
                                                     </DockPanel>
-                                                    <Slider Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="2" SmallChange="2" LargeChange="4"
+                                                    <Slider AutomationProperties.Name="{DynamicResource Str.Diag.BgBlurLabel}"
+                                                            Minimum="0" Maximum="24" IsSnapToTickEnabled="True" TickFrequency="2" SmallChange="2" LargeChange="4"
                                                             Value="{Binding BackgroundBlurRadius, Mode=TwoWay}" />
                                                 </StackPanel>
                                             </Grid>
@@ -1112,6 +1118,7 @@
                                                       Margin="0,0,0,6" />
                                         </WrapPanel>
                                         <TextBox Style="{StaticResource Style.TextBox}"
+                                                 AutomationProperties.Name="{DynamicResource Str.Hint.CustomArgs}"
                                                  Text="{Binding CustomLaunchArguments, UpdateSourceTrigger=PropertyChanged}"
                                                  ToolTip="{DynamicResource Str.Hint.CustomArgs}"
                                                  Margin="0,0,0,6" />

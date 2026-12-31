@@ -233,11 +233,13 @@ public sealed class Rc7ReleaseClientTests : IDisposable
             return response;
         });
         if (status == 200) Assert.NotNull(await desktop.CheckStableAsync("3.5.0", Token));
-        else await Assert.ThrowsAsync<HttpRequestException>(() => desktop.CheckStableAsync("3.5.0", Token));
+        else await Assert.ThrowsAsync<ReleaseRateLimitException>(() => desktop.CheckStableAsync("3.5.0", Token));
+        var expected = _clock.Now.AddMinutes(70);
         _clock.Now = _clock.Now.AddMinutes(61);
         var launcher = SameTransport(UpdateTarget.Launcher);
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => launcher.CheckStableAsync("1.0.0", Token));
+        var error = await Assert.ThrowsAsync<ReleaseRateLimitException>(() => launcher.CheckStableAsync("1.0.0", Token));
         Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal(expected.ToUnixTimeSeconds(), error.RetryAt.ToUnixTimeSeconds());
         Assert.Single(_calls);
         Assert.True(File.Exists(await desktop.DownloadAsync(Candidate, _root.FullName, null, Token)));
         _clock.Now = _clock.Now.AddMinutes(10);
@@ -256,7 +258,8 @@ public sealed class Rc7ReleaseClientTests : IDisposable
             error.Headers.Add("X-RateLimit-Reset", "253402300799");
             return error;
         });
-        await Assert.ThrowsAsync<HttpRequestException>(() => client.CheckAsync("3.5.0", Token));
+        var limited = await Assert.ThrowsAsync<ReleaseRateLimitException>(() => client.CheckAsync("3.5.0", Token));
+        Assert.Equal(_clock.Now.AddHours(2), limited.RetryAt);
         _clock.Now = _clock.Now.AddHours(2);
         Assert.NotNull(await client.CheckAsync("3.5.0", Token));
         Assert.Equal(2, _calls.Count);
@@ -280,7 +283,11 @@ public sealed class Rc7ReleaseClientTests : IDisposable
         var desktop = Client(request => request.RequestUri!.AbsoluteUri == LauncherApi ? LauncherFeed() :
             new HttpResponseMessage(HttpStatusCode.TooManyRequests));
         for (int i = 0; i < 2; i++)
-            await Assert.ThrowsAsync<HttpRequestException>(() => desktop.DownloadAsync(Candidate, _root.FullName, null, Token));
+        {
+            var busy = await Assert.ThrowsAsync<ReleaseRateLimitException>(() =>
+                desktop.DownloadAsync(Candidate, _root.FullName, null, Token));
+            Assert.Equal(_clock.Now.AddMinutes(1), busy.RetryAt);
+        }
         Assert.NotNull(await SameTransport(UpdateTarget.Launcher).CheckStableAsync("1.0.0", Token));
         Assert.Equal(2, _calls.Count);
     }
@@ -327,7 +334,7 @@ public sealed class Rc7ReleaseClientTests : IDisposable
         _clock.Now = _clock.Now.AddMinutes(2);
         Assert.Equal(first, await desktop.CheckStableAsync("3.5.0", Token));
         var launcher = SameTransport(UpdateTarget.Launcher);
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => launcher.CheckStableAsync("1.0.0", Token));
+        var error = await Assert.ThrowsAsync<ReleaseRateLimitException>(() => launcher.CheckStableAsync("1.0.0", Token));
         Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
         Assert.Equal(2, _calls.Count);
     }
@@ -463,8 +470,9 @@ public sealed class Rc7ReleaseClientTests : IDisposable
             : Feed());
         for (int i = 0; i < 2; i++)
         {
-            var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.CheckAsync("3.5.0", Token));
+            var error = await Assert.ThrowsAsync<ReleaseRateLimitException>(() => client.CheckAsync("3.5.0", Token));
             Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+            Assert.Equal(_clock.Now.AddMinutes(2), error.RetryAt);
         }
         Assert.Single(_calls);
         _clock.Now = _clock.Now.AddMinutes(3);

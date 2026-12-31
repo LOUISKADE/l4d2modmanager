@@ -262,23 +262,6 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             if (doc.Exists && doc.Problem is null && doc.Entries.Count == 0 && !indexReadOnly)
                 queriedMods = queriedMods.Select(m => m with { Enabled = null }).ToArray();
 
-            // 将 SQLite 中与当前 stat_fingerprint 完全一致的 VPK 目录条目预灌进 scanSession，
-            // 使后续效果标注、联机分类与冲突分析在热扫描时实现 0 次物理 VPK 打开。
-            if (persistedEntryCache.Count > 0 && !request.VerifyDigests)
-            {
-                foreach (var mod in queriedMods)
-                {
-                    if (string.IsNullOrWhiteSpace(mod.PrimaryPath) || mod.Problem is not null) continue;
-                    if (persistedEntryCache.TryGetValue(mod.StableKey, out var cached)
-                        && string.Equals(cached.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal)
-                        && mod.Members.FirstOrDefault(m => m.Role is "vpk" or "dir") is { } primary)
-                    {
-                        scanSession.SeedCachedDetails(mod.PrimaryPath, cached.Entries, cached.AddonInfoRaw,
-                            (primary.Bytes, primary.LastWriteUtc.UtcTicks));
-                    }
-                }
-            }
-
             swIndex.Stop();
 
             if (!trustedSnapshot)
@@ -334,14 +317,23 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
                 try
                 {
+                    // Seed on demand. Seeding the whole library before visiting the first
+                    // mod turns a single FIFO eviction into a miss for every package.
+                    var persisted = persistedEntryCache.TryGetValue(mod.StableKey, out var cached)
+                        && string.Equals(cached.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal) ? cached : null;
+                    if (persisted is not null && !request.VerifyDigests &&
+                        mod.Members.FirstOrDefault(m => m.Role is "vpk" or "dir") is { } primary)
+                    {
+                        scanSession.SeedCachedDetails(mod.PrimaryPath, persisted.Entries, persisted.AddonInfoRaw,
+                            (primary.Bytes, primary.LastWriteUtc.UtcTicks));
+                    }
+
                     var entryDetails = scanSession.ListEntryDetails(mod.PrimaryPath, out var addonInfoRaw, cancellationToken);
                     entriesByKey[mod.StableKey] = entryDetails;
                     effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entryDetails.Select(e => e.Path), addonInfoRaw);
                     analyzedMods++;
 
-                    if (!indexReadOnly
-                        && (!persistedEntryCache.TryGetValue(mod.StableKey, out var existingCache)
-                            || !string.Equals(existingCache.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal))
+                    if (!indexReadOnly && persisted is null
                         && scanSession.TryGetNewlyCapturedDetails(mod.PrimaryPath, out var capturedEntries, out var capturedInfo))
                     {
                         cacheUpdates.Add(new CachedVpkEntryData
@@ -387,8 +379,14 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             swEffects.Stop();
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Once the FIFO has wrapped, share the directory lists already needed by
+            // the memory and bundle reports. Do not keep an unstable snapshot.
+            IVpkReader analysisReader = scanSession;
+            if (scanSession.GetMetrics() is { Evictions: > 0, UnstableReadsSkipped: 0 })
+                analysisReader = new AnalysisReader(scanSession, queriedMods, entriesByKey);
+
             var swLobby = Stopwatch.StartNew();
-            var scopes = new LobbyClassifier(scanSession).Classify(
+            var scopes = new LobbyClassifier(analysisReader).Classify(
                 installation,
                 includeDisabled: true,
                 titleByKey: titleMap,
@@ -419,6 +417,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 TitleByKey = titleMap,
                 EffectsByKey = effects,
                 ScopeReport = scopes,
+                AnalysisReader = analysisReader,
                 MemoryBudget = memoryBudget,
                 BundleStatus = bundleStatus,
                 DiscoverMs = swDiscover.Elapsed.TotalMilliseconds,
@@ -471,7 +470,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         {
             (conflicts, pathsByMod) = await Task.Run(() =>
             {
-                var rep = new ConflictAnalyzer(preConflict.Scanner, scanSession).Analyze(
+                var rep = new ConflictAnalyzer(preConflict.Scanner, preConflict.AnalysisReader).Analyze(
                     installation,
                     enabledOverrides: null,
                     titleByKey: preConflict.TitleByKey,
@@ -590,9 +589,49 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         return results;
     }
 
+    // Scoped to the remaining two passes of this scan. The path index holds references,
+    // not copies of the entries. A changed file falls back to the live reader.
+    internal sealed class AnalysisReader : IVpkReader
+    {
+        private readonly IVpkReader _live;
+        private readonly Dictionary<string, (CachedMember File, IReadOnlyList<VpkEntryRef> Entries)> _byPath =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        internal AnalysisReader(IVpkReader live, IReadOnlyList<CachedMod> mods,
+            IReadOnlyDictionary<string, IReadOnlyList<VpkEntryRef>> entriesByKey)
+        {
+            _live = live;
+            foreach (var mod in mods)
+            {
+                if (mod.PrimaryPath is { } path && entriesByKey.TryGetValue(mod.StableKey, out var entries)
+                    && mod.Members.FirstOrDefault(m => m.Role is "vpk" or "dir") is { } file)
+                    _byPath[path] = (file, entries);
+            }
+        }
+
+        public IReadOnlyList<VpkEntryRef> ListEntryDetails(string path, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_byPath.TryGetValue(path, out var item))
+            {
+                if (ValvePakVpkReader.TryCaptureFileStat(path) == (item.File.Bytes, item.File.LastWriteUtc.UtcTicks))
+                    return item.Entries;
+                _byPath.Remove(path);
+            }
+            return _live.ListEntryDetails(path, cancellationToken);
+        }
+
+        public VpkSummary Read(string path, CancellationToken cancellationToken = default) =>
+            _live.Read(path, cancellationToken);
+
+        public IReadOnlyList<string> ListEntries(string path, CancellationToken cancellationToken = default) =>
+            ListEntryDetails(path, cancellationToken).Select(e => e.Path).ToArray();
+    }
+
     private sealed class PreConflictState
     {
         public required ModScanner Scanner { get; init; }
+        public IVpkReader? AnalysisReader { get; init; }
         public required AddonListDocument Baseline { get; init; }
         public required ModDiscoveryResult Discovery { get; init; }
         public required IReadOnlyList<string> DiscoveryDiagnostics { get; init; }
