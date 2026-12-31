@@ -83,13 +83,22 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 await vm.LoadAndIndexAsync(env.RootDir);
                 vm.EditProfileInPickerCommand.Execute(original);
                 Assert.Equal(2, vm.PickedModCount);
-                vm.ClearAllPickedForProfileCommand.Execute(null);
+                // Individual checkboxes change only visible mods. Clear also drops unavailable selections.
+                foreach (var item in vm.ProfilePickerMods.ToArray()) item.IsPickedForProfile = false;
+                Assert.Equal(0, vm.PickedModCount);
                 vm.SavePickedAsProfileCommand.Execute(null);
                 var saved = Assert.Single(store.LoadAll());
                 Assert.Equal(4, saved.TotalCount);
                 Assert.Equal(1, saved.EnabledCount);
                 Assert.True(saved.States["missing-enabled.vpk"]);
                 Assert.False(saved.States["missing-disabled.vpk"]);
+
+                vm.EditProfileInPickerCommand.Execute(saved);
+                vm.ClearAllPickedForProfileCommand.Execute(null);
+                vm.SavePickedAsProfileCommand.Execute(null);
+                var cleared = Assert.Single(store.LoadAll());
+                Assert.Equal(2, cleared.TotalCount);
+                Assert.Equal(0, cleared.EnabledCount);
             }
             finally { vm.ShutdownOnExit(); }
         });
