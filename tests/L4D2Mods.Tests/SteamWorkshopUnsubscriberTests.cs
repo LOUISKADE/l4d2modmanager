@@ -1,6 +1,8 @@
 using System.Text;
 using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Mods;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Scanning;
 using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Optimization;
@@ -98,6 +100,124 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         public uint GetItemState(ulong workshopId) => ThrowOnState ? throw new IOException("state unavailable") : StateAfterUnsub;
         public void PumpCallbacks() { }
         public void Shutdown() => ShutdownCalls++;
+    }
+
+    private Task<WorkshopUnsubscribeResult> UnsubscribeAsync(FakeUgcClient fake) =>
+        new SteamWorkshopUnsubscriber(fake, workRoot: _root, postVdfDelay: TimeSpan.Zero)
+            .UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount,
+                requireGameStopped: false, ct: TestContext.Current.CancellationToken);
+
+    [Theory]
+    [InlineData("555001_001.vpk", false, true)]
+    [InlineData("555001_001.vpk", true, false)]
+    [InlineData("555002.vpk", true, true)]
+    public async Task Only_the_scanned_workshop_target_is_cleaned_even_on_retry(
+        string siblingName, bool primaryEnabled, bool siblingEnabled)
+    {
+        var sibling = Path.Combine(_installation.WorkshopAddonsRoot, siblingName);
+        VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["a.txt"] = "target"u8.ToArray() });
+        VpkPatchWriter.WriteVpk1(sibling, new Dictionary<string, byte[]> { ["b.txt"] = "other"u8.ToArray() });
+        var expected = File.ReadAllBytes(sibling);
+        File.WriteAllText(_installation.AddonListPath,
+            $"\"AddonList\"\n{{\n\"workshop\\555001.vpk\" \"{(primaryEnabled ? 1 : 0)}\"\n" +
+            $"\"workshop\\{siblingName}\" \"{(siblingEnabled ? 1 : 0)}\"\n}}\n");
+        var scanner = new ModScanner();
+        var ct = TestContext.Current.CancellationToken;
+        var mods = scanner.Scan(_installation, ct).Mods;
+        var other = Assert.Single(mods, m => m.WorkshopId != "555001");
+        Assert.Equal(ModPackageShape.SingleFile, other.Shape);
+        if (siblingName.Contains('_'))
+        {
+            Assert.Null(other.WorkshopId);
+            Assert.StartsWith("local:", other.StableKey);
+        }
+
+        var fake = new FakeUgcClient { OnUnsubSuccess = () => File.WriteAllText(_vdfPath, "\"subscriptions\" { }") };
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            var result = await UnsubscribeAsync(fake);
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(attempt, fake.CloudCalls);
+            Assert.Equal(attempt == 1, result.LocalFilesDeleted);
+            Assert.False(File.Exists(_vpkPath));
+            Assert.False(File.Exists(_jpgPath));
+            Assert.Equal(expected, File.ReadAllBytes(sibling));
+            var remaining = Assert.Single(scanner.Scan(_installation, ct).Mods);
+            Assert.Equal(other.StableKey, remaining.StableKey);
+            Assert.Equal(siblingEnabled, remaining.Enabled);
+            Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find(@"workshop\555001.vpk")!.Enabled);
+        }
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("valid")]
+    [InlineData("gone-after-cloud")]
+    public async Task Only_confirmed_split_members_can_be_removed(string indexState)
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        var index = Path.Combine(root, "555001_dir.vpk");
+        var zero = Path.Combine(root, "555001_000.vpk");
+        var one = Path.Combine(root, "555001_001.vpk");
+        var extra = Path.Combine(root, "555001_002.vpk");
+        SplitVpkFixture.Write(index);
+        if (indexState == "missing") File.Delete(index);
+        if (indexState == "invalid") File.WriteAllText(index, "invalid index");
+        VpkPatchWriter.WriteVpk1(one, new Dictionary<string, byte[]> { ["b.txt"] = "independent"u8.ToArray() });
+        var independent = File.ReadAllBytes(one);
+        File.WriteAllText(extra, "unreferenced");
+        var fake = new FakeUgcClient
+        {
+            OnUnsubSuccess = () =>
+            {
+                File.WriteAllText(_vdfPath, "\"subscriptions\" { }");
+                if (indexState == "gone-after-cloud") File.Delete(index);
+            },
+        };
+
+        var result = await UnsubscribeAsync(fake);
+        Assert.True(result.Success, result.Error);
+        Assert.False(File.Exists(_vpkPath));
+        Assert.Equal(indexState != "valid", File.Exists(zero));
+        Assert.Equal(independent, File.ReadAllBytes(one));
+        Assert.Equal("unreferenced", File.ReadAllText(extra));
+        Assert.Contains("保留", result.LocalCleanupStatus);
+    }
+
+    [Fact]
+    public async Task Changed_volume_defers_cleanup_then_retry_preserves_the_new_standalone_package()
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        var index = Path.Combine(root, "555001_dir.vpk");
+        var volume = Path.Combine(root, "555001_001.vpk");
+        SplitVpkFixture.Write(index);
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+        var replace = true;
+        var fake = new FakeUgcClient
+        {
+            OnUnsubSuccess = () =>
+            {
+                File.WriteAllText(_vdfPath, "\"subscriptions\" { }");
+                if (replace)
+                    VpkPatchWriter.WriteVpk1(volume, new Dictionary<string, byte[]> { ["c.txt"] = "new"u8.ToArray() });
+                replace = false;
+            },
+        };
+
+        var failed = await UnsubscribeAsync(fake);
+        Assert.True(failed.CloudConfirmed);
+        Assert.True(failed.DeferredLocalCleanup);
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.True(File.Exists(_vpkPath));
+        Assert.True(File.Exists(index));
+        var replacement = File.ReadAllBytes(volume);
+        var retry = await UnsubscribeAsync(fake);
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(2, fake.CloudCalls);
+        Assert.False(File.Exists(_vpkPath));
+        Assert.False(File.Exists(index));
+        Assert.Equal(replacement, File.ReadAllBytes(volume));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
@@ -159,6 +160,67 @@ public sealed class StartupRecoveryTests : IDisposable
         Assert.True(exec2.Success, exec2.Message);
         Assert.False(exec2.ChangedTargetFiles);
         Assert.False(exec2.RequiresRefresh);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Losing_the_original_file_flag_must_not_turn_restore_into_delete(bool missing)
+    {
+        var original = File.ReadAllBytes(_installA.AddonListPath);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(_installA.AddonListPath),
+            new Dictionary<string, bool> { ["a.vpk"] = true });
+        var applied = new AddonListApplier(_workDir).Apply(_installA, edit, false, TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        var path = applied.JournalPath!;
+        var record = AddonListApplier.ReadJournal(path)! with { Stage = ApplyStage.ConfigWritten };
+        var node = JsonSerializer.SerializeToNode(record)!.AsObject();
+        if (missing) node.Remove(nameof(ApplyJournal.BeforeExists));
+        else node[nameof(ApplyJournal.BeforeExists)] = false;
+        File.WriteAllText(path, node.ToJsonString());
+        var service = new OperationRecoveryService(_workDir, _manifestPath);
+        var broken = Assert.Single(service.InspectReadOnly(_installA).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.IncompleteOrCorrupted, broken.Status);
+        Assert.False(service.Recover(_installA, broken, requireGameStopped: false).Success);
+        Assert.Equal(edit.Bytes, File.ReadAllBytes(_installA.AddonListPath));
+
+        File.WriteAllText(path, JsonSerializer.Serialize(record));
+        var fresh = Assert.Single(service.InspectReadOnly(_installA).ActionableItems);
+        Assert.True(service.Recover(_installA, fresh, requireGameStopped: false).Success);
+        Assert.Equal(original, File.ReadAllBytes(_installA.AddonListPath));
+    }
+
+    [Theory]
+    [InlineData("log")]
+    [InlineData("stage")]
+    public void Broken_config_record_cannot_authorize_a_previously_reviewed_rollback(string field)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_workDir, "journal"));
+        var path = Path.Combine(dir.FullName, "interrupted.json");
+        var written = File.ReadAllBytes(_installA.AddonListPath);
+        var record = new ApplyJournal
+        {
+            OperationId = "interrupted", StartedUtc = DateTimeOffset.UtcNow, TargetPath = _installA.AddonListPath,
+            Stage = ApplyStage.ConfigWritten, BeforeExists = false,
+            AfterSha256 = new AddonListReader().Read(_installA.AddonListPath).Sha256,
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(record));
+        var service = new OperationRecoveryService(_workDir, _manifestPath);
+        var reviewed = Assert.Single(service.InspectReadOnly(_installA).ActionableItems);
+        Assert.True(reviewed.CanAutoRecover);
+
+        var broken = field == "log" ? record with { Log = null! } : record with { Stage = "unknown" };
+        File.WriteAllText(path, JsonSerializer.Serialize(broken));
+        Assert.False(service.Recover(_installA, reviewed, requireGameStopped: false).Success);
+        Assert.False(Assert.Single(service.InspectReadOnly(_installA).ActionableItems).CanAutoRecover);
+        Assert.Equal(written, File.ReadAllBytes(_installA.AddonListPath));
+        Assert.Equal(JsonSerializer.Serialize(broken), File.ReadAllText(path));
+
+        File.WriteAllText(path, JsonSerializer.Serialize(record));
+        var fresh = Assert.Single(service.InspectReadOnly(_installA).ActionableItems);
+        Assert.True(service.Recover(_installA, fresh, requireGameStopped: false).Success);
+        Assert.False(File.Exists(_installA.AddonListPath));
+        Assert.False(service.InspectReadOnly(_installA).HasActionableItems);
     }
 
     [Fact]

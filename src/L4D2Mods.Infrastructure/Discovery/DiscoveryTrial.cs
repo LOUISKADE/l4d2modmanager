@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using L4D2Mods.Core.Environment;
+using L4D2Mods.Infrastructure.Prefetch;
 using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Watching;
 
@@ -11,10 +12,10 @@ namespace L4D2Mods.Infrastructure.Discovery;
 /// </summary>
 public static class DiscoveryVerdict
 {
-    /// <summary>订阅列表变了，新文件也落盘了 —— D 成立。</summary>
+    /// <summary>订阅总数增加且同时观察到新的可读工坊包。</summary>
     public const string Confirmed = "d-confirmed";
 
-    /// <summary>订阅列表变了，但观察期内没有新文件 —— 订阅被记录，正文没下。</summary>
+    /// <summary>订阅列表变化，但没有同时观察到数量增加与可读的新工坊包。</summary>
     public const string ListOnly = "d-list-only";
 
     /// <summary>有新文件，但订阅列表没记录变化 —— 可能是已有条目的更新，或日志没来得及写。</summary>
@@ -180,7 +181,10 @@ public sealed class DiscoveryTrial
         var changedEvents = newEvents.Where(e => e.Kind == "changed").ToList();
         var endCount = newEvents.LastOrDefault(e => e.ItemCount.HasValue)?.ItemCount ?? startCount;
 
-        var verdict = Decide(logPath is not null && File.Exists(logPath), changedEvents.Count, summary.CreatedPaths.Count);
+        var newPackage = endCount > startCount && changedEvents.Count > 0 &&
+            summary.NewStableWorkshopPackages.Any(path => IsReadablePackage(installation, path));
+        var verdict = Decide(logPath is not null && File.Exists(logPath), changedEvents.Count,
+            summary.CreatedPaths.Count, newPackage);
         var note = Explain(verdict, changedEvents, summary, startCount, endCount);
 
         return new DiscoveryTrialResult
@@ -205,7 +209,22 @@ public sealed class DiscoveryTrial
         };
     }
 
-    private static string Decide(bool logAvailable, int changeCount, int newFileCount)
+    private static bool IsReadablePackage(GameInstallation installation, string relative)
+    {
+        var stem = Path.GetFileNameWithoutExtension(relative);
+        var id = stem.EndsWith("_dir", StringComparison.OrdinalIgnoreCase) ? stem[..^4] : stem;
+        if (id.Length == 0 || !id.All(char.IsAsciiDigit)) return false;
+        try
+        {
+            var state = new PrefetchInspector().Inspect(installation, id);
+            return state.Status == "present" && string.Equals(state.PrimaryPath,
+                Path.Combine(installation.AddonsRoot, relative.Replace('/', Path.DirectorySeparatorChar)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string Decide(bool logAvailable, int changeCount, int newFileCount, bool newPackage)
     {
         if (!logAvailable)
         {
@@ -213,7 +232,7 @@ public sealed class DiscoveryTrial
             return newFileCount > 0 ? DiscoveryVerdict.FileOnly : DiscoveryVerdict.Inconclusive;
         }
 
-        if (changeCount > 0 && newFileCount > 0)
+        if (newPackage)
         {
             return DiscoveryVerdict.Confirmed;
         }
@@ -242,11 +261,11 @@ public sealed class DiscoveryTrial
         {
             DiscoveryVerdict.Confirmed =>
                 $"订阅列表变化 {changes.Count} 次（{startCount} → {changes[^1].ItemCount} 项），" +
-                $"并有 {summary.CreatedPaths.Count} 个新文件落盘。D 成立：游戏关闭时 Steam 会记录订阅变化并下载正文。",
+                "同期发现新的可读工坊 VPK。日志只有总数，无法确认具体订阅与文件的对应关系。",
 
             DiscoveryVerdict.ListOnly =>
-                $"订阅列表变化 {changes.Count} 次，但观察期内没有新文件。" +
-                "说明订阅被 Steam 记录，正文没下 —— 可能是排队、限速或需要启动客户端界面。延长观察或检查 Steam 下载队列。",
+                $"订阅列表变化 {changes.Count} 次，未能同时确认订阅数增加和新的可读工坊 VPK。" +
+                "无法判断具体条目的下载进度。延长观察或检查 Steam 下载队列。",
 
             DiscoveryVerdict.FileOnly =>
                 $"出现 {summary.CreatedPaths.Count} 个新文件，但日志里没有订阅列表变化。" +

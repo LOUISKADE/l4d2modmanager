@@ -470,6 +470,26 @@ public sealed class ModPackInstaller
         }
     }
 
+    /// <summary>复用导入计划的落地方式。预览与提交都按实际缺失的分卷估算，不重复计算文件摘要。</summary>
+    public DiskSpaceEstimate EstimateImportPlanSpace(ImportPlan plan, GameInstallation installation)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(installation);
+        if (plan.Manifest is null) return _diskSpaceEstimator.Evaluate([]);
+
+        var definitions = plan.Manifest.Items.ToDictionary(item => item.Key, StringComparer.Ordinal);
+        var targets = new List<(ModPackMember, string)>();
+        foreach (var item in plan.Items)
+        {
+            if (item.Action != ImportAction.ImportFile) continue;
+            var definition = definitions[item.Key];
+            foreach (var member in definition.Members)
+                targets.Add((member, ModPackImporter.Destination(installation, definition, member, plan.InstallWorkshopAsLocalProxy)));
+        }
+
+        return EstimateInstallDiskSpace(installation, targets, plan.HasEffectiveChanges || plan.ReuseCount > 0);
+    }
+
     private DiskSpaceEstimate EstimateInstallDiskSpace(
         GameInstallation installation,
         IReadOnlyList<(ModPackMember Member, string TargetPath)> targets,

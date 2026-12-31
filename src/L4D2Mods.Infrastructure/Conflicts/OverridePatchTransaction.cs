@@ -25,6 +25,10 @@ public sealed record FileStateDigest
     public string? Sha256 { get; init; }
     public long Length { get; init; }
 
+    internal bool IsValid => Exists
+        ? Length >= 0 && Sha256 is { Length: 64 } && Sha256.All(char.IsAsciiHexDigit)
+        : Length == 0 && Sha256 is null;
+
     public bool Matches(FileStateDigest other)
     {
         if (Exists != other.Exists)

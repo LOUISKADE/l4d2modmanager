@@ -105,6 +105,34 @@ public sealed class ViewModelSeamsAndMixMatrixTests
     // ==================== 2. Mix Matrix + Tiered Override + Real G1 RemoveRules ====================
 
     [Fact]
+    public async Task Same_content_toggle_reveals_both_providers_without_adding_actionable_conflicts()
+    {
+        using var env = IsolatedTestEnv.CreateThreeWayAk47();
+        const string path = "materials/x.vmt";
+        var shared = new Dictionary<string, byte[]> { [path] = "UnlitGeneric { }"u8.ToArray() };
+        VpkPatchWriter.WriteVpk1(env.ModAVpkPath, shared);
+        VpkPatchWriter.WriteVpk1(env.ModBVpkPath, shared);
+        var vm = env.ViewModel;
+        await vm.LoadAndIndexAsync(env.Installation.InstallRoot);
+        Assert.Empty(vm.FilteredConflictSubjects);
+        foreach (var show in new[] { true, false, true })
+        {
+            vm.ShowSameContentConflicts = show;
+            Assert.Equal(0, vm.ConflictPathCount);
+            if (!show)
+            {
+                Assert.Empty(vm.FilteredConflictSubjects);
+                continue;
+            }
+            var subject = Assert.Single(vm.FilteredConflictSubjects);
+            var row = Assert.Single(subject.Rows);
+            Assert.True(row.Conflict.SameContent);
+            Assert.Equal(path, row.Conflict.EntryPath);
+            Assert.Equal(new[] { env.ModAKey, env.ModBKey }.Order(), subject.Columns.Select(c => c.StableKey).Order());
+        }
+    }
+
+    [Fact]
     public async Task MixMatrix_3way_ak47_builds_placeholders_blocks_logic_collapses_benign_and_executes_tiered_patch_and_g1_undo()
     {
         using var env = IsolatedTestEnv.CreateThreeWayAk47();

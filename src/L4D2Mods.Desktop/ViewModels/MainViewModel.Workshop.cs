@@ -509,12 +509,16 @@ public sealed partial class MainViewModel
             return;
         }
 
+        // Freeze this batch's decisions before metadata lookup or the first download can yield.
+        var allowLatest = AllowLatestWorkshopVersion;
+        var asLocalProxy = ImportWorkshopAsLocalProxy;
+        var manifest = LoadedManifest;
         await RunPrefetchBatchAsync(installation, fromPack: true, async (batch, ct) =>
         {
             PrefetchProgressText = Loc.Pick($"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…", $"Looking up download links for {missingIds.Count} missing mods…");
             var sync = await _fetchWorkshopMetadata(missingIds, ct);
             if (!EnsureWorkshopCurrent(accountGeneration)) return;
-            var manifestByWid = LoadedManifest?.Items
+            var manifestByWid = manifest?.Items
                 .Where(m => !string.IsNullOrWhiteSpace(m.WorkshopId))
                 .GroupBy(m => m.WorkshopId!, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
@@ -550,8 +554,8 @@ public sealed partial class MainViewModel
                     expectedSha256: expectedSha,
                     expectedBytes: expectedBytes,
                     overwriteExisting: false,
-                    allowVersionMismatch: AllowLatestWorkshopVersion,
-                    installAsLocalProxy: ImportWorkshopAsLocalProxy,
+                    allowVersionMismatch: allowLatest,
+                    installAsLocalProxy: asLocalProxy,
                     isAccountCurrent: () => IsWorkshopCurrent(accountGeneration));
                 batch.Record(res, meta.Title);
                 if (!EnsureWorkshopCurrent(accountGeneration)) return;
@@ -655,6 +659,7 @@ public sealed partial class MainViewModel
         }
         finally
         {
+            if (fromPack) AllowLatestWorkshopVersion = false;
             _prefetchCts = null;
             PrefetchPercent = 0;
             PrefetchProgressText = string.Empty;
@@ -748,6 +753,9 @@ public sealed partial class MainViewModel
             {
                 var status = Loc.Pick(res.Success ? $"已退订并清理「{mod.DisplayName}」" : $"已退订「{mod.DisplayName}」，本地待核对",
                     res.Success ? $"Unsubscribed and cleaned “{mod.DisplayName}”" : $"Unsubscribed from “{mod.DisplayName}”. Local files need review.");
+                if (res.Success && res.PreservedFileCount > 0)
+                    status += Loc.Pick($"，另保留 {res.PreservedFileCount} 个独立或归属不明的文件",
+                        $". Kept {res.PreservedFileCount} separate or unverified files.");
                 Activity.Record(ActivityKind.Unsubscribe, status, $"Workshop #{mod.WorkshopId} · {res.LocalCleanupStatus}");
                 EndBusy(ref lease);
                 if (!await ReloadAfterSwitchWriteAsync(installation, changed: res.Success, unsubscribedId: mod.WorkshopId) ||

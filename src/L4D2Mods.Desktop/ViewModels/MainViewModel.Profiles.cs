@@ -24,8 +24,8 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _profilePickerFilter = "All"; // All | Picked | Maps
     [ObservableProperty] private int _pickedModCount;
     [ObservableProperty] private string _pickedTotalSizeText = "0 MB";
-    private string? _editingProfileName;
-    public string ProfileEditorTitle => _editingProfileName is { } name
+    private ModProfile? _editingProfile;
+    public string ProfileEditorTitle => _editingProfile?.Name is { } name
         ? Loc.Pick($"编辑方案「{name}」", $"Edit loadout · {name}")
         : Loc.Pick("新建配装方案", "Create loadout");
 
@@ -485,11 +485,10 @@ public sealed partial class MainViewModel
     {
         if (IsBusy) return;
         RememberSharePicker();
-        _editingProfileId = null;
+        _editingProfile = null;
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
         NewProfileRole = "coop";
-        _editingProfileName = null;
         OnPropertyChanged(nameof(ProfileEditorTitle));
         _suppressFilterRefresh = true;
         try
@@ -559,7 +558,7 @@ public sealed partial class MainViewModel
     private void CloseProfileEditor()
     {
         IsProfileEditorOpen = false;
-        _editingProfileId = null;
+        _editingProfile = null;
     }
 
     [RelayCommand]
@@ -586,6 +585,9 @@ public sealed partial class MainViewModel
     private void ClearAllPickedForProfile()
     {
         if (IsBusy) return;
+        // Clear is explicit. Drop even unavailable selections from this edit, never from the saved profile.
+        if (_editingProfile is { } original)
+            _editingProfile = original with { States = new Dictionary<string, bool>() };
         foreach (var m in _allMods) m.SetPickedSilent(false);
         RecalculatePickedCount();
     }
@@ -595,11 +597,10 @@ public sealed partial class MainViewModel
     {
         if (IsBusy || profile is null) return;
         RememberSharePicker();
-        _editingProfileId = profile.Id;
+        _editingProfile = profile;
         NewProfileName = profile.Name;
         NewProfileDescription = profile.Description ?? string.Empty;
         NewProfileRole = profile.Role;
-        _editingProfileName = profile.Name;
         OnPropertyChanged(nameof(ProfileEditorTitle));
         _suppressFilterRefresh = true;
         try
@@ -681,20 +682,25 @@ public sealed partial class MainViewModel
             if (!string.IsNullOrWhiteSpace(m.AddonListKey) && !m.IsSafehousePlugin)
             {
                 var storageKey = ProfileStateResolver.CanonicalizeStorageKey(m.AddonListKey);
-                if (states.TryGetValue(storageKey, out var existing))
-                {
-                    states[storageKey] = existing || m.IsPickedForProfile;
-                }
-                else
-                {
-                    states[storageKey] = m.IsPickedForProfile;
-                }
+                states[storageKey] = m.IsPickedForProfile || states.GetValueOrDefault(storageKey);
+            }
+        }
+
+        // 编辑器只展示当前库。暂时缺失的 MOD 保留原选择，但同一工坊项的代理和原包以本次选择为准。
+        if (_editingProfile is { } original)
+        {
+            var present = states.Keys.Select(AddonListDocument.Normalize).ToHashSet(StringComparer.Ordinal);
+            foreach (var (key, enabled) in original.States)
+            {
+                var canonical = AddonListDocument.Normalize(ProfileStateResolver.CanonicalizeStorageKey(key));
+                if (!present.Contains(canonical)) states[key] = enabled;
             }
         }
 
         var profile = new ModProfile
         {
-            Id = _editingProfileId ?? Guid.NewGuid().ToString("N")[..12],
+            Id = _editingProfile?.Id ?? Guid.NewGuid().ToString("N")[..12],
+            CreatedUtc = _editingProfile?.CreatedUtc ?? DateTimeOffset.UtcNow,
             Name = name,
             Description = string.IsNullOrWhiteSpace(NewProfileDescription) ? null : NewProfileDescription.Trim(),
             Role = NewProfileRole,
@@ -716,7 +722,7 @@ public sealed partial class MainViewModel
 
         LoadProfiles();
         Activity.Record(ActivityKind.Profile, $"保存方案「{profile.Name}」", $"启用 {profile.EnabledCount} 项 MOD");
-        _editingProfileId = null;
+        _editingProfile = null;
         NewProfileName = string.Empty;
         NewProfileDescription = string.Empty;
         IsProfileEditorOpen = false;
@@ -731,8 +737,8 @@ public sealed partial class MainViewModel
         if (!CanChangeWorkspace()) return false;
         var missing = ProfileStateResolver.CountMissingEnabled(_allMods.Select(m => m.AddonListKey), profile.States);
         if (missing == 0) return true;
-        ShowToast(Loc.Pick($"方案「{profile.Name}」缺少 {missing} 项 MOD。请先补齐或编辑方案，已保留当前配置。",
-            $"{profile.Name} needs {missing} missing mods. Install them or edit the loadout. Current settings are unchanged."), "warning");
+        ShowToast(Loc.Pick($"方案「{profile.Name}」缺少 {missing} 项 MOD。请先补齐，或编辑方案并清空后重新选择。已保留当前配置。",
+            $"{profile.Name} needs {missing} missing mods. Install them or clear and reselect mods in the editor. Your settings are unchanged."), "warning");
         return false;
     }
 

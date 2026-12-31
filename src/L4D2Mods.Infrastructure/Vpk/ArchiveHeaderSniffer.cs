@@ -355,15 +355,20 @@ public static class ArchiveHeaderSniffer
         return !string.IsNullOrEmpty(formatTag);
     }
 
+    internal static bool HasValidVpkMagic(Stream stream)
+    {
+        Span<byte> header = stackalloc byte[4];
+        return stream.ReadAtLeast(header, 4, throwOnEndOfStream: false) == 4
+               && header[0] == 0x34 && header[1] == 0x12 && header[2] == 0xAA && header[3] == 0x55;
+    }
+
     /// <summary>判断某文件是否为标准 Source VPK 魔数（用于硬链接/合包前快速防呆）。</summary>
     public static bool HasValidVpkMagic(string filePath)
     {
         try
         {
-            Span<byte> header = stackalloc byte[4];
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return fs.Read(header) == 4
-                   && header[0] == 0x34 && header[1] == 0x12 && header[2] == 0xAA && header[3] == 0x55;
+            return HasValidVpkMagic(fs);
         }
         catch
         {

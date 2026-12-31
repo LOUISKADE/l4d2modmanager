@@ -59,9 +59,10 @@ public sealed partial class MainViewModel
 
         foreach (var item in FilteredConflicts)
         {
-            // 当用户显式勾选「含同地图分 P 重叠」时允许把同地图分 P 冲突展开审阅；否则按无害折叠
-            var foldAsBenign = item.IsBenign && !(ShowCampaignPartOverlaps && item.IsCampaignPartOverlap);
-            if (foldAsBenign)
+            // 显式勾选的重叠项需展示提供方，其余无害缓存和链式钩子继续折叠。
+            var reviewOverlap = (ShowCampaignPartOverlaps && item.IsCampaignPartOverlap)
+                || (ShowSameContentConflicts && item.SameContent && !item.EntryPaths.All(ConflictItemViewModel.IsBenignPath));
+            if (item.IsBenign && !reviewOverlap)
             {
                 benignCount++;
                 continue;

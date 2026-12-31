@@ -124,6 +124,7 @@
                                         Command="{Binding PickAllVisibleForProfileCommand}" />
                                 <Button Style="{StaticResource Style.Button.Ghost}"
                                         Content="{DynamicResource Str.Modal.Clear}"
+                                        ToolTip="{DynamicResource Str.Modal.ClearHint}"
                                         Margin="6,0,0,0"
                                         Command="{Binding ClearAllPickedForProfileCommand}" />
                             </StackPanel>

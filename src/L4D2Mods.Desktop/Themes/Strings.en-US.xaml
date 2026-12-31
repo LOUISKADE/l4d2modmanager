@@ -316,6 +316,7 @@
     <sys:String x:Key="Str.Modal.Solo" xml:space="preserve">Solo</sys:String>
     <sys:String x:Key="Str.Modal.Close" xml:space="preserve">Close</sys:String>
     <sys:String x:Key="Str.Modal.Coop" xml:space="preserve">Co-op</sys:String>
+    <sys:String x:Key="Str.Modal.ClearHint" xml:space="preserve">Clear all selections, including missing mods. Changes take effect when you save.</sys:String>
     <sys:String x:Key="Str.Modal.Clear" xml:space="preserve">Clear</sys:String>
     <sys:String x:Key="Str.Modal.Cancel" xml:space="preserve">Cancel</sys:String>
     <sys:String x:Key="Str.Modal.All" xml:space="preserve">All mods</sys:String>
@@ -347,7 +348,7 @@
     <sys:String x:Key="Str.Modal.SearchHint" xml:space="preserve">Search by name, replaced item, or Workshop ID</sys:String>
     <sys:String x:Key="Str.Modal.NotesHint" xml:space="preserve">Campaigns and cosmetics without gameplay scripts</sys:String>
     <sys:String x:Key="Str.Modal.NameHint" xml:space="preserve">Weekend campaign / Solo cosmetics</sys:String>
-    <sys:String x:Key="Str.Action.UpdateLatest">Allow the latest Workshop version if its size changed</sys:String>
+    <sys:String x:Key="Str.Action.UpdateLatest">Allow the latest Workshop version for this download even if the size or SHA-256 differs</sys:String>
     <sys:String x:Key="Str.Action.Parse">Preview</sys:String>
     <sys:String x:Key="Str.Action.Proxy">Install local copies in addons\_share_*.vpk without subscribing</sys:String>
     <sys:String x:Key="Str.Action.Clear">Clear</sys:String>
@@ -365,7 +366,7 @@
     <sys:String x:Key="Str.Action.NoMatch">No matching pages, actions, or mods</sys:String>
     <sys:String x:Key="Str.Action.Search">Find a mod, Workshop ID, page or action…</sys:String>
     <sys:String x:Key="Str.Action.Drop">Drop to inspect</sys:String>
-    <sys:String x:Key="Str.Action.ImportHint">A backup is created before changing the configuration. Included load order and override rules are processed separately.</sys:String>
+    <sys:String x:Key="Str.Action.ImportHint">A backup is created before changing the configuration. Included load order and override rules are processed separately. Review the results after importing.</sys:String>
     <sys:String x:Key="Str.Action.Needed">Missing</sys:String>
     <sys:String x:Key="Str.Action.NoWrite">Preview only. Nothing is installed automatically.</sys:String>
     <sys:String x:Key="Str.Action.Enter">Enter Run</sys:String>

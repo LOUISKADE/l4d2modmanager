@@ -8,9 +8,10 @@ internal sealed class UpdateStillRunningException() : IOException("The program m
 
 internal enum UpdateRecovery { None, NotApplied, Inspect, Restored, Restart }
 
-// This is the entire write set of an update. No folder enumeration or recursive removal.
+// This is the entire write set of an update. Discovery is read-only and never authorizes a write.
 internal sealed class UpdateSwap
 {
+    private const string Prefix = ".safehouse-update-";
     private UpdateRecovery _recovery;
     internal string DirectoryPath { get; }
     internal string Target { get; }
@@ -25,8 +26,40 @@ internal sealed class UpdateSwap
             string.Equals(Path.GetPathRoot(root), root, StringComparison.OrdinalIgnoreCase))
             throw new IOException("A local application folder is required.");
         CheckDirectory(root);
-        DirectoryPath = Path.Combine(root, ".safehouse-update-" + session.ToString("N"));
+        DirectoryPath = Path.Combine(root, Prefix + session.ToString("N"));
         Target = Path.Combine(root, SignedUpdate.ApplicationFile);
+    }
+
+    // File.Replace creates previous.exe as part of the swap, including on older clients.
+    // It can outlive the helper on a crash or cleanup failure. Never run or restore it here.
+    internal static string? FindUnconfirmed(string installation)
+    {
+        try
+        {
+            CheckDirectory(installation);
+            var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var dir in Directory.EnumerateDirectories(installation, Prefix + "*", options))
+            {
+                var name = Path.GetFileName(dir);
+                if (!name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !Guid.TryParseExact(name.AsSpan(Prefix.Length), "N", out var id)) continue;
+                var swap = new UpdateSwap(installation, id);
+                if (swap.HasRecoveryCopy()) return swap.DirectoryPath;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The application can still run from a non-enumerable folder.
+        }
+        return null;
+    }
+
+    private bool HasRecoveryCopy()
+    {
+        if (!Directory.Exists(DirectoryPath)) return false;
+        CheckDirectory(DirectoryPath);
+        var file = new FileInfo(Backup);
+        return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
     }
 
     internal static void CheckDirectory(string path)
@@ -66,6 +99,7 @@ internal sealed class UpdateSwap
 
     internal UpdateRecovery GetRecovery(string original, Func<bool> canStart)
     {
+        if (_recovery == UpdateRecovery.None && HasRecoveryCopy()) return UpdateRecovery.Inspect;
         // Matching the old bytes alone does not prove that we restored them.
         if (_recovery != UpdateRecovery.Restored) return _recovery;
         bool allowed = canStart();

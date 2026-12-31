@@ -316,6 +316,7 @@
     <sys:String x:Key="Str.Modal.Solo" xml:space="preserve">个人游玩</sys:String>
     <sys:String x:Key="Str.Modal.Close" xml:space="preserve">关闭</sys:String>
     <sys:String x:Key="Str.Modal.Coop" xml:space="preserve">好友开黑</sys:String>
+    <sys:String x:Key="Str.Modal.ClearHint" xml:space="preserve">清空本次选择，包括暂时缺失的 MOD。保存后生效。</sys:String>
     <sys:String x:Key="Str.Modal.Clear" xml:space="preserve">清空</sys:String>
     <sys:String x:Key="Str.Modal.Cancel" xml:space="preserve">取消</sys:String>
     <sys:String x:Key="Str.Modal.All" xml:space="preserve">全部 MOD</sys:String>
@@ -347,7 +348,7 @@
     <sys:String x:Key="Str.Modal.SearchHint" xml:space="preserve">按名称、替换对象或工坊 ID 搜索…</sys:String>
     <sys:String x:Key="Str.Modal.NotesHint" xml:space="preserve">例如：带战役地图和个人外观，不含玩法脚本</sys:String>
     <sys:String x:Key="Str.Modal.NameHint" xml:space="preserve">例如：周末战役开黑 / 单人纯净外观</sys:String>
-    <sys:String x:Key="Str.Action.UpdateLatest">工坊有更新时仍拉取最新版（忽略旧体积差异）</sys:String>
+    <sys:String x:Key="Str.Action.UpdateLatest">本次允许下载工坊最新版，即使大小或 SHA-256 摘要与清单不同</sys:String>
     <sys:String x:Key="Str.Action.Parse">解析预览</sys:String>
     <sys:String x:Key="Str.Action.Proxy">免订阅本地即玩（写至 addons\_share_*.vpk，不订阅也能直接生效）</sys:String>
     <sys:String x:Key="Str.Action.Clear">清空</sys:String>

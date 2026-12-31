@@ -82,7 +82,6 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _prefetchCts;
     private CancellationTokenSource? _monitorCts;
     private string? _manualRootOverride;
-    private string? _editingProfileId;
 
     public event Action? CrashPopupRequested;
 
@@ -246,7 +245,6 @@ public sealed partial class MainViewModel : ObservableObject
         LoadLaunchPreferences();
         LoadProfiles();
         LoadCapabilities();
-        LatestCrashReport = _crashAnalyzer.LoadLatest();
     }
 
     private void DispatchToUi(Action action)
@@ -597,6 +595,10 @@ public sealed partial class MainViewModel : ObservableObject
             _installation = installation;
             _baselineDocument = baseline;
             _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
+            if (switchedDirectory && !switchedAccount &&
+                _crashAnalyzer.LoadLatest() is { InstallationRoot: { } root } saved &&
+                string.Equals(root, GameInstallation.NormalizeInstallRoot(installation.InstallRoot), StringComparison.OrdinalIgnoreCase))
+                LatestCrashReport = saved;
             HasInstallation = true;
             HasTrustedSnapshot = true;
             IsReadOnlyMode = isIndexReadOnly || _indexFault is not null;
@@ -719,6 +721,12 @@ public sealed partial class MainViewModel : ObservableObject
                 DiagnosticLogs.Add(portableWarning);
                 ShowToast(DataRootWarningText ?? portableWarning, "warning");
             }
+            else if (workspaceLoad.IsUnsupportedVersion)
+            {
+                DiagnosticLogs.Add($"[workspace] {workspaceLoad.ErrorMessage}");
+                ShowLocalizedToast("工作区由新版管理器保存。当前版本无法读写草稿，请升级后再打开。原文件和备份均已保留。",
+                    "A newer manager saved this workspace. Update to read or save drafts. Your files and backups are unchanged.", "error");
+            }
             else if (workspaceLoad.IsAllCorrupted)
             {
                 DiagnosticLogs.Add($"[workspace] {workspaceLoad.ErrorMessage}");
@@ -763,7 +771,7 @@ public sealed partial class MainViewModel : ObservableObject
                 SetStatus(indexNotice.Chinese, indexNotice.English);
                 ShowStatusToast("warning");
             }
-            else if (baseline.Problem is { } listToastProblem && !workspaceLoad.IsAllCorrupted)
+            else if (baseline.Problem is { } listToastProblem && !workspaceLoad.IsAllCorrupted && !workspaceLoad.IsUnsupportedVersion)
             {
                 ShowLocalizedToast(
                     $"addonlist.txt 存在读取异常（{listToastProblem}）。请点击顶部「检查并修复清单」查看处理方式。",

@@ -30,6 +30,50 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public void Workshop_cleanup_keeps_a_numeric_sibling_enabled_after_desktop_rescan()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            var client = new LocalStagingClient();
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(dialogService: new PatchDialog(),
+                steamClient: client, readSessionAccount: _ => WorkshopTestAccount(101), defaultOverrides: true);
+            WriteWorkshopSubscriptions(env.RootDir, "101", "8100001");
+            client.SubscriptionsPath = Path.Combine(env.RootDir, "userdata", "101", "ugc", "550_subscriptions.vdf");
+            var vm = env.ViewModel;
+            var game = env.Installation;
+            var sibling = Path.Combine(game.WorkshopAddonsRoot, "8100001_001.vpk");
+            File.Move(env.ModBVpkPath, sibling);
+            var original = File.ReadAllBytes(sibling);
+            File.WriteAllText(game.AddonListPath, """
+                "AddonList"
+                {
+                    "workshop\8100001.vpk" "0"
+                    "workshop\8100001_001.vpk" "1"
+                }
+                """);
+            try
+            {
+                await vm.LoadAndIndexAsync(env.RootDir);
+                await vm.ReviewAccountCommand.ExecuteAsync(null);
+                var target = Assert.Single(vm.FilteredMods, m => m.StableKey == "workshop:8100001");
+                var other = Assert.Single(vm.FilteredMods, m => m.WorkshopId is null);
+                Assert.True(other.DraftEnabled);
+                Assert.False(other.CanUnsubscribeDirectly);
+                Assert.Contains(Path.GetFileName(sibling), other.SubtitleText);
+                await vm.UnsubscribeWorkshopModCommand.ExecuteAsync(target);
+                Assert.Equal(1, client.Requests);
+                Assert.False(File.Exists(env.ModAVpkPath), vm.ToastMessage);
+                Assert.Equal(original, File.ReadAllBytes(sibling));
+                Assert.True(new AddonListReader().Read(game.AddonListPath).Find(@"workshop\8100001_001.vpk")!.Enabled);
+                var remaining = Assert.Single(vm.FilteredMods);
+                Assert.Equal(other.StableKey, remaining.StableKey);
+                Assert.True(remaining.DraftEnabled);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
+    [Fact]
     public void FLocalStaging_retained_proxy_exposes_a_real_restore_button_before_and_after_redownload()
     {
         RunOnStaAndWait(async () =>

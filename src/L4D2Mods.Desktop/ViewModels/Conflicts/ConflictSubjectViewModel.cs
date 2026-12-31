@@ -71,6 +71,8 @@ public sealed class ConflictCategoryRowViewModel
         get
         {
             if (IsIgnored) return Loc.Pick("已忽略", "Ignored");
+            if (Conflict.SameContent && !IsOverridden)
+                return Loc.Pick("内容相同，无需指定", "Identical content · No choice needed");
             if (IsBlockedLogic) return string.IsNullOrWhiteSpace(BlockReasonText)
                 ? Loc.Pick("逻辑/脚本文件禁止混盖，请保留其一", "Logic/script files cannot be mixed — keep one mod")
                 : (Loc.IsEnglish ? "Logic/script files cannot be mixed — keep one mod." : BlockReasonText!);
@@ -81,7 +83,7 @@ public sealed class ConflictCategoryRowViewModel
         }
     }
 
-    public Tone RowTone => IsIgnored
+    public Tone RowTone => IsIgnored || (Conflict.SameContent && !IsOverridden)
         ? Tone.Neutral
         : IsBlockedLogic
             ? Tone.Danger

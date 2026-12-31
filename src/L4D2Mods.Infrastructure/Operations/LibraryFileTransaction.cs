@@ -447,11 +447,16 @@ internal sealed partial class LibraryFileTransaction : IDisposable
     private bool CheckOne(LibraryChange change, LibraryStep step)
     {
         var target = Resolve(change.Key);
-        var old = LibraryStamp.Read(SidePath(change.Key, "old"));
+        var backup = SidePath(change.Key, "old");
+        var old = LibraryStamp.Read(backup);
         var staged = LibraryStamp.Read(SidePath(change.Key, "new"));
         if (old is not null && old != change.Before || staged is not null && staged != change.After)
             throw new IOException($"备份或暂存文件被修改：{change.Key}");
-        if (step == LibraryStep.Committed) return false;
+        if (step == LibraryStep.Committed)
+        {
+            if (old is not null) CheckWorkshopBackup(change.Key, backup);
+            return false;
+        }
 
         // Placement consumes the staged file or moves the removed original to "old".
         // An untouched destination is outside our rollback, even if another writer changed it.
@@ -548,6 +553,19 @@ internal sealed partial class LibraryFileTransaction : IDisposable
         Cleanup(journal);
     }
 
+    // Old cleanup journals could include a standalone VPK solely because its name ended in _NNN.
+    // A matching file stamp proves which bytes were moved, not that they belong to the subscription.
+    private void CheckWorkshopBackup(string key, string backup)
+    {
+        if (_kind != LibraryOperation.WorkshopCleanup) return;
+        var stem = Path.GetFileNameWithoutExtension(key);
+        if (!stem.Contains('_') || !char.IsAsciiDigit(stem[^1])) return;
+
+        using var stream = File.OpenRead(backup);
+        if (Vpk.ArchiveHeaderSniffer.HasValidVpkMagic(stream))
+            throw new IOException($"退订备份可能是独立 VPK，已保留。请手动核对 {key} 与同目录的 {Path.GetFileName(backup)}。");
+    }
+
     private void Cleanup(LibraryJournal journal)
     {
         VerifyJournalOwnership();
@@ -564,6 +582,7 @@ internal sealed partial class LibraryFileTransaction : IDisposable
             {
                 if (journal.Step != LibraryStep.Committed || LibraryStamp.Read(backup) != change.Before)
                     throw new IOException($"保留未验证的备份：{change.Key}");
+                CheckWorkshopBackup(change.Key, backup);
                 File.Delete(backup);
             }
         }

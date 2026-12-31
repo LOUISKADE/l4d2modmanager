@@ -146,7 +146,22 @@ public partial class App : System.Windows.Application
 
     internal void ObserveFirstFrame(Window window)
     {
-        if (_launchMainWindow) StartupState.ObserveFirstFrame(window);
+        if (!_launchMainWindow) return;
+        StartupState.ObserveFirstFrame(window);
+        if (_mode is DesktopLaunchMode.Normal or DesktopLaunchMode.Software)
+            window.ContentRendered += CheckPreviousUpdate;
+
+        static void CheckPreviousUpdate(object? sender, EventArgs e)
+        {
+            if (sender is not Window owner) return;
+            owner.ContentRendered -= CheckPreviousUpdate;
+            if (UpdateSwap.FindUnconfirmed(AppContext.BaseDirectory) is not { } folder) return;
+            var message = Loc.Pick(
+                "发现上次更新留下的程序备份。更新或清理可能中断，请核对当前版本，保留以下目录。请勿直接运行备份。",
+                "An update or its cleanup may have been interrupted. Check the installed version and keep this folder. Do not run the backup.");
+            System.Windows.MessageBox.Show(owner, $"{message}\n{folder}", "L4D2 MOD Manager",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     internal sealed class WindowStartup(DesktopLaunchMode mode)

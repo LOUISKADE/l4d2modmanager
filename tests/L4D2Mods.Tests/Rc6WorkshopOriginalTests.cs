@@ -30,6 +30,45 @@ public sealed class Rc6WorkshopOriginalTests : IDisposable
     private static void WritePackage(string path, string text) => VpkPatchWriter.WriteVpk1(path,
         new Dictionary<string, byte[]> { ["sound/a.wav"] = System.Text.Encoding.UTF8.GetBytes(text) });
 
+    [Fact]
+    public void Copy_sync_detects_same_size_and_timestamp_and_retries_after_corrupt_download()
+    {
+        var service = new LocalStagingService(_root.FullName) { TryLink = (_, _) => false };
+        Assert.True(service.EnableAndSync(_game, false).Success);
+        Assert.Equal(0, service.InspectStatus(_game).OutOfSyncCount);
+        var old = File.ReadAllBytes(Proxy);
+        var stamp = File.GetLastWriteTimeUtc(Proxy);
+        File.Delete(Original);
+        WritePackage(Original, "revision");
+        var update = File.ReadAllBytes(Original);
+        Assert.Equal(old.Length, update.Length);
+        Assert.NotEqual(old, update);
+
+        var damaged = update.ToArray();
+        damaged[^1] ^= 1;
+        File.WriteAllBytes(Original, damaged);
+        File.SetLastWriteTimeUtc(Original, stamp);
+        Assert.Equal("913", Assert.Single(service.InspectStatus(_game).OutOfSyncWorkshopIds));
+        Assert.False(service.EnableAndSync(_game, false).Success);
+        Assert.Equal(old, File.ReadAllBytes(Proxy));
+
+        File.WriteAllBytes(Original, update);
+        File.SetLastWriteTimeUtc(Original, stamp);
+        Assert.Equal(1, service.InspectStatus(_game).OutOfSyncCount);
+        var retry = service.EnableAndSync(_game, false);
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(1, retry.UpdatedCount);
+        Assert.Equal(update, File.ReadAllBytes(Proxy));
+        Assert.Equal(0, service.InspectStatus(_game).OutOfSyncCount);
+        Assert.Equal(0, service.EnableAndSync(_game, false).UpdatedCount);
+
+        File.WriteAllBytes(Proxy, old);
+        File.SetLastWriteTimeUtc(Proxy, stamp);
+        Assert.Equal(1, service.InspectStatus(_game).OutOfSyncCount);
+        Assert.False(service.EnableAndSync(_game, false).Success);
+        Assert.Equal(old, File.ReadAllBytes(Proxy));
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("empty")]

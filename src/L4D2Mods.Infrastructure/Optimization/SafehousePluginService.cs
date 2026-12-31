@@ -49,6 +49,8 @@ public sealed class SafehousePluginService
     public const string VmtFixPatchFileName = "_01_l4d2mods_vmt_fix.vpk";
     public const string VpkBundlePrefix = "_02_l4d2mods_bundle_";
 
+    private const string ListenCommands = "sv_consistency 0";
+    private const string AutoexecCommands = "cl_downloadfilter none\n" + ListenCommands;
     private const string CoopMarkerStart = "// >>> L4D2ModManager:CoopFastJoin START <<<";
     private const string CoopMarkerEnd = "// >>> L4D2ModManager:CoopFastJoin END <<<";
 
@@ -464,18 +466,16 @@ public sealed class SafehousePluginService
         var listen = Path.Combine(installation.GameDataRoot, "cfg", "listenserver.cfg");
         try
         {
-            RequireLocalCfg(autoexec);
-            RequireLocalCfg(listen);
+            var hasAuto = HasMarkerBlock(autoexec, AutoexecCommands);
+            var hasListen = HasMarkerBlock(listen, ListenCommands);
+            if (hasAuto && hasListen) return CoopFastJoinState.Installed;
+            if (hasAuto || hasListen) return CoopFastJoinState.PartiallyInstalled;
+            return CoopFastJoinState.NotInstalled;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or DecoderFallbackException)
         {
             return CoopFastJoinState.Unavailable;
         }
-        var hasAuto = HasMarkerBlock(autoexec);
-        var hasListen = HasMarkerBlock(listen);
-        if (hasAuto && hasListen) return CoopFastJoinState.Installed;
-        if (hasAuto || hasListen) return CoopFastJoinState.PartiallyInstalled;
-        return CoopFastJoinState.NotInstalled;
     }
 
     public bool IsCoopFastJoinInstalled(GameInstallation installation) =>
@@ -503,11 +503,12 @@ public sealed class SafehousePluginService
         var listen = Path.Combine(cfgDir, "listenserver.cfg");
         return install
             ? ApplyTwoCfgFilesAtomically(installation, cfgDir, requireGameStopped,
-                (autoexec, raw => ComputeUpsertedCfgBytes(raw, ["cl_downloadfilter none", "sv_consistency 0"])),
-                (listen, raw => ComputeUpsertedCfgBytes(raw, ["sv_consistency 0"])),
+                (autoexec, raw => ComputeUpsertedCfgBytes(raw, AutoexecCommands)),
+                (listen, raw => ComputeUpsertedCfgBytes(raw, ListenCommands)),
                 "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0，listenserver.cfg 写入 sv_consistency 0）。")
             : ApplyTwoCfgFilesAtomically(installation, cfgDir, requireGameStopped,
-                (autoexec, ComputeRemovedCfgBytes), (listen, ComputeRemovedCfgBytes),
+                (autoexec, raw => ComputeRemovedCfgBytes(raw, AutoexecCommands)),
+                (listen, raw => ComputeRemovedCfgBytes(raw, ListenCommands)),
                 "已一键拔除联机秒进防卡顿配置块，你的原有 cfg 编码、换行与内容完整保留。");
     }
 
@@ -737,40 +738,32 @@ public sealed class SafehousePluginService
     private static string Sha256Hex(byte[] bytes) =>
         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private static bool HasMarkerBlock(string path)
+    private static bool HasMarkerBlock(string path, string commands)
     {
+        RequireLocalCfg(path);
         if (!File.Exists(path)) return false;
-        try
-        {
-            var raw = File.ReadAllBytes(path);
-            var (text, _) = DecodePreservingBom(raw);
-            return text.Contains(CoopMarkerStart, StringComparison.Ordinal)
-                   && text.Contains(CoopMarkerEnd, StringComparison.Ordinal);
-        }
-        catch
-        {
-            return false;
-        }
+        var (text, _) = DecodePreservingBom(File.ReadAllBytes(path));
+        return StripMarkerBlock(text, commands) != text;
     }
 
     private const string InsertedNewline = " [added-newline]";
 
-    private static byte[] ComputeUpsertedCfgBytes(byte[]? raw, IReadOnlyList<string> lines)
+    private static byte[] ComputeUpsertedCfgBytes(byte[]? raw, string commands)
     {
         var (existing, encoding) = DecodePreservingBom(raw);
-        var cleaned = StripMarkerBlock(existing);
+        var cleaned = StripMarkerBlock(existing, commands);
         var nl = cleaned.Contains("\r\n", StringComparison.Ordinal) || cleaned.Length == 0 ? "\r\n" : "\n";
         var needsSeparator = cleaned.Length > 0 && !cleaned.EndsWith('\n');
         var start = CoopMarkerStart + (needsSeparator ? InsertedNewline : "");
-        var block = string.Join(nl, new[] { start }.Concat(lines).Append(CoopMarkerEnd));
+        var block = start + nl + commands.Replace("\n", nl, StringComparison.Ordinal) + nl + CoopMarkerEnd;
         return EncodePreservingBom(cleaned + (needsSeparator ? nl : "") + block + nl, encoding);
     }
 
-    private static byte[]? ComputeRemovedCfgBytes(byte[]? raw)
+    private static byte[]? ComputeRemovedCfgBytes(byte[]? raw, string commands)
     {
         if (raw is null) return null;
         var (existing, encoding) = DecodePreservingBom(raw);
-        var cleaned = StripMarkerBlock(existing);
+        var cleaned = StripMarkerBlock(existing, commands);
         return existing == cleaned ? null : EncodePreservingBom(cleaned, encoding);
     }
 
@@ -802,7 +795,7 @@ public sealed class SafehousePluginService
         return combined;
     }
 
-    private static string StripMarkerBlock(string text)
+    private static string StripMarkerBlock(string text, string commands)
     {
         var start = text.IndexOf(CoopMarkerStart, StringComparison.Ordinal);
         var end = text.IndexOf(CoopMarkerEnd, StringComparison.Ordinal);
@@ -815,8 +808,7 @@ public sealed class SafehousePluginService
         var block = text[start..end].Replace("\r\n", "\n", StringComparison.Ordinal);
         var added = block.StartsWith(CoopMarkerStart + InsertedNewline + "\n", StringComparison.Ordinal);
         var marker = CoopMarkerStart + (added ? InsertedNewline : "");
-        if (block != marker + "\nsv_consistency 0\n"
-            && block != marker + "\ncl_downloadfilter none\nsv_consistency 0\n")
+        if (block != marker + "\n" + commands + "\n")
             throw new InvalidDataException("联机配置块已由外部编辑，已保留原文。");
 
         end += CoopMarkerEnd.Length;

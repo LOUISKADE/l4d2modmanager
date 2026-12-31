@@ -48,7 +48,11 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _loadedPackInspectionFailed;
 
     public string LoadedPackFileName => Path.GetFileName(LoadedPackPath) ?? string.Empty;
-    partial void OnLoadedPackPathChanged(string? value) => OnPropertyChanged(nameof(LoadedPackFileName));
+    partial void OnLoadedPackPathChanged(string? value)
+    {
+        if (value is null) AllowLatestWorkshopVersion = false;
+        OnPropertyChanged(nameof(LoadedPackFileName));
+    }
     public string DownloadMissingLabel => Loc.Pick($"云端下载缺失的 {MissingWorkshopCountInLoadedPack} 个工坊 MOD",
         $"Download {MissingWorkshopCountInLoadedPack} missing mods");
     public bool ShowImportActions => CanCommitImport || HasMissingWorkshopInLoadedPack ||
@@ -200,6 +204,8 @@ public sealed partial class MainViewModel
 
         var installation = guard.Installation;
         var accountGeneration = WorkshopAccountGeneration;
+        // A file can be replaced at the same path. Every new preview starts in strict mode.
+        AllowLatestWorkshopVersion = false;
         CanCommitImport = false;
         LastImportReceipt = null;
         _verifiedLoadedPackSha256 = null;

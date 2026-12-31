@@ -188,6 +188,34 @@ public sealed class SafehousePluginTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
+    [Theory]
+    [InlineData("autoexec.cfg", "cl_downloadfilter none", "cl_downloadfilter all")]
+    [InlineData("listenserver.cfg", "sv_consistency 0", "sv_consistency 1")]
+    [InlineData("autoexec.cfg", "cl_downloadfilter none\n", "")]
+    [InlineData("listenserver.cfg", "sv_consistency 0", "cl_downloadfilter none\nsv_consistency 0")]
+    public void Coop_status_checks_the_managed_commands_for_each_file_and_recovers_after_repair(
+        string name, string before, string after)
+    {
+        var service = new SafehousePluginService(_root);
+        var path = Path.Combine(_installation.GameDataRoot, "cfg", name);
+        const string original = "user_setting 1";
+        File.WriteAllText(path, original);
+        Assert.True(service.InstallCoopFastJoin(_installation, false).Success);
+        Assert.True(service.IsCoopFastJoinInstalled(_installation));
+        var installed = File.ReadAllText(path);
+        Assert.Contains(before, installed);
+        var changed = installed.Replace(before, after, StringComparison.Ordinal);
+        File.WriteAllText(path, changed);
+        Assert.Equal(CoopFastJoinState.Unavailable, service.GetCoopFastJoinState(_installation));
+        Assert.False(service.InstallCoopFastJoin(_installation, false).Success);
+        Assert.False(service.RemoveCoopFastJoin(_installation, false).Success);
+        Assert.Equal(changed, File.ReadAllText(path));
+        File.WriteAllText(path, installed);
+        Assert.True(service.IsCoopFastJoinInstalled(_installation));
+        Assert.True(service.RemoveCoopFastJoin(_installation, false).Success);
+        Assert.Equal(original, File.ReadAllText(path));
+    }
+
     [Fact]
     public void Coop_keeps_user_edits_inside_marker_block_and_leaves_both_files_intact()
     {

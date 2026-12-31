@@ -124,12 +124,14 @@ public sealed partial class ConflictOverrideService
             || journal.SchemaVersion != 1
             || string.IsNullOrWhiteSpace(journal.OperationId)
             || string.IsNullOrWhiteSpace(journal.NormalizedInstallRoot)
-            || journal.PatchBefore is null
-            || journal.PatchAfter is null
-            || journal.ManifestBefore is null
-            || journal.ManifestAfter is null
-            || journal.ConfigBefore is null
-            || journal.ConfigAfter is null)
+            || journal.Log is null || !Enum.IsDefined(journal.Kind)
+            || journal.Stage is not (OverridePatchStage.Prepared or OverridePatchStage.Staged
+                or OverridePatchStage.ConfigWritten or OverridePatchStage.PatchApplied
+                or OverridePatchStage.ManifestWritten or OverridePatchStage.Completed
+                or OverridePatchStage.RolledBack or OverridePatchStage.Failed)
+            || journal.PatchBefore?.IsValid != true || journal.PatchAfter?.IsValid != true
+            || journal.ManifestBefore?.IsValid != true || journal.ManifestAfter?.IsValid != true
+            || journal.ConfigBefore?.IsValid != true || journal.ConfigAfter?.IsValid != true)
         {
             return new OverrideJournalInspection
             {

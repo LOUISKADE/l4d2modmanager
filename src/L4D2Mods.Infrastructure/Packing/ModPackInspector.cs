@@ -470,7 +470,7 @@ public sealed class ModPackInspector
         Optimization.SafehousePluginService.IsManagedPluginFileName(name) ||
         Optimization.LocalStagingService.IsStagedProxyFileName(name);
 
-    private static void ValidateStructure(ModPackManifest manifest, List<ManifestIssue> issues)
+    internal static void ValidateStructure(ModPackManifest manifest, List<ManifestIssue> issues)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var duplicates = new List<string>();

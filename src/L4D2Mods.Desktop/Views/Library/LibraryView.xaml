@@ -62,7 +62,7 @@
                 <Setter Property="Margin" Value="20,16,20,14" />
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
-                        <Setter Property="Margin" Value="16,8,16,6" />
+                        <Setter Property="Margin" Value="16,4,16,4" />
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
@@ -139,7 +139,7 @@
             <ctrl:PendingSyncBanner Margin="0,0,0,6" />
         </Grid>
 
-        <Grid Grid.Row="2" Margin="0,0,0,6" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Row="2" Visibility="{Binding ShowLibraryControls, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -237,7 +237,7 @@
 
                 <!-- Secondary Filter Dropdown Popup -->
                 <Grid Margin="0,0,6,6">
-                <ToggleButton x:Name="FilterPopupToggle"
+                <ToggleButton x:Name="FilterPopupToggle" PreviewKeyDown="OnFilterKeyDown"
                               Style="{StaticResource Style.ToggleButton.FilterTrigger}"
                               AutomationProperties.Name="{DynamicResource Str.A11y.Filters}"
                               ToolTip="{Binding ExtraFilterSummary}" AutomationProperties.HelpText="{Binding ExtraFilterSummary}">
@@ -261,8 +261,9 @@
                        VerticalOffset="4"
                        StaysOpen="False"
                        AllowsTransparency="True"
-                       PopupAnimation="Fade">
-                    <ContentControl Style="{StaticResource Style.Elevation2}" Margin="6">
+                       Opened="OnFilterPopupOpened" PopupAnimation="Fade">
+                    <ContentControl Style="{StaticResource Style.Elevation2}" Margin="6"
+                                    KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="OnFilterKeyDown">
                         <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Width="284" Margin="14,12">
                             <TextBlock Style="{StaticResource Style.Text.SectionLabel}"

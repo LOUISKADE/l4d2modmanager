@@ -104,6 +104,57 @@ public sealed class ConflictOverrideTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_installation.AddonsRoot, ConflictOverrideService.PatchFileName)));
     }
 
+    [Fact]
+    public void Material_preview_and_written_patch_use_only_real_references_including_quoted_paths()
+    {
+        var path = Path.Combine(_installation.WorkshopAddonsRoot, "111.vpk");
+        const string main = "materials/main.vmt";
+        const string material = """
+            Patch
+            {
+                // "$basetexture" "unused"
+                // include "materials/unused.vmt"
+                "include" "materials/base layer.vmt"
+                replace
+                {
+                    "$BASEtexture" "sky/blue sky"
+                    $detail control // $bumpmap unused
+                    "$comment" "quoted $detail unused"
+                }
+            }
+            """;
+        const string include = """
+            UnlitGeneric
+            {
+                $bumpmap "sky\normal texture.vtf"
+                include "main"
+            }
+            """;
+        VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]>
+        {
+            [main] = Encoding.UTF8.GetBytes(material),
+            ["materials/base layer.vmt"] = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(include)).ToArray(),
+            ["materials/sky/blue sky.vtf"] = [1],
+            ["materials/sky/blue.vtf"] = [2],
+            ["materials/sky/normal texture.vtf"] = [3],
+            ["materials/unused.vtf"] = [4],
+            ["materials/unused.vmt"] = [5],
+            ["materials/control.vtf"] = [6],
+        });
+
+        var service = new ConflictOverrideService(Path.Combine(_root, "override_manifest.json"));
+        var preview = service.BuildPreview(main, "workshop:111", path, "Selected", ["Other"]);
+        Assert.True(preview.Allowed);
+        string[] expected = [main, "materials/base layer.vmt", "materials/sky/blue sky.vtf",
+            "materials/sky/normal texture.vtf", "materials/control.vtf"];
+        Assert.Equal(expected.Order(), preview.FilesToBundle.Order());
+        var result = service.ApplyOverride(_installation, preview, requireGameStopped: false);
+        Assert.True(result.Success, result.Error);
+        var built = ReadAllVpkEntries(Path.Combine(_installation.AddonsRoot, ConflictOverrideService.PatchFileName));
+        Assert.Equal(expected.Append("addoninfo.txt").Order(), built.Keys.Order());
+        Assert.True(service.ClearAllOverrides(_installation, requireGameStopped: false).Success);
+    }
+
     private static Dictionary<string, byte[]> ReadAllVpkEntries(string vpkPath)
     {
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);

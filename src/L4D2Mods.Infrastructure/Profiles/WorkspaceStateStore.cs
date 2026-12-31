@@ -96,6 +96,8 @@ public sealed record WorkspaceLoadResult
     public bool IsRecovered => BackupStatus is BackupLoadStatus.RecoveredFromBak or BackupLoadStatus.RecoveredFromRollingBackup;
 
     public bool IsAllCorrupted => BackupStatus == BackupLoadStatus.AllCorrupted;
+
+    public bool IsUnsupportedVersion => BackupStatus == BackupLoadStatus.UnsupportedVersion;
 }
 
 public enum WorkspaceSaveStatus
@@ -419,11 +421,11 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         var normalizedRoot = NormalizeInstallRoot(installRoot);
         var load = LoadDocumentWithStatus();
 
-        if (load.IsAllCorrupted)
+        if (load.IsAllCorrupted || load.Status == BackupLoadStatus.UnsupportedVersion)
         {
             return new WorkspaceLoadResult
             {
-                BackupStatus = BackupLoadStatus.AllCorrupted,
+                BackupStatus = load.Status,
                 SourcePath = load.SourcePath,
                 ErrorMessage = load.ErrorMessage,
                 NormalizedInstallRoot = normalizedRoot,
@@ -541,6 +543,9 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         try
         {
             var load = LoadDocumentWithStatus();
+            if (load.Status == BackupLoadStatus.UnsupportedVersion)
+                return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.CorruptedDiskBlocked, ErrorMessage = load.ErrorMessage };
+
             WorkspaceDocument doc;
             var upgradingFromV1 = false;
 
@@ -678,7 +683,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
 
             if (upgradingFromV1)
             {
-                EnsureLegacyV1BackupExists();
+                EnsureLegacyV1BackupExists(load.SourcePath!);
             }
 
             var updatedInstallations = new Dictionary<string, WorkspaceStateSnapshot>(doc.Installations, StringComparer.Ordinal)
@@ -740,6 +745,9 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         try
         {
             var load = LoadDocumentWithStatus();
+            if (load.Status == BackupLoadStatus.UnsupportedVersion)
+                return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.CorruptedDiskBlocked, ErrorMessage = load.ErrorMessage };
+
             if (load.IsAllCorrupted)
             {
                 return new WorkspaceSaveResult
@@ -806,7 +814,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
 
             if (doc.SchemaVersion < CurrentSchemaVersion)
             {
-                EnsureLegacyV1BackupExists();
+                EnsureLegacyV1BackupExists(load.SourcePath!);
             }
 
             var nextRevision = (existing?.Revision ?? 0) + 1;
@@ -866,6 +874,9 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         try
         {
             var load = LoadDocumentWithStatus();
+            if (load.Status == BackupLoadStatus.UnsupportedVersion)
+                return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.CorruptedDiskBlocked, ErrorMessage = load.ErrorMessage };
+
             if (load.IsAllCorrupted)
             {
                 return new WorkspaceSaveResult
@@ -883,7 +894,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             var doc = load.Value;
             if (doc.SchemaVersion < CurrentSchemaVersion)
             {
-                EnsureLegacyV1BackupExists();
+                EnsureLegacyV1BackupExists(load.SourcePath!);
             }
 
             var nextDoc = new WorkspaceDocument
@@ -973,7 +984,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             UpdatedUtc = DateTimeOffset.UtcNow,
         };
         var json = JsonSerializer.Serialize(updated, JsonOptions);
-        AppDataPaths.AtomicWriteWithBackup(_filePath, json, maxRollingBackups: 5);
+        AppDataPaths.AtomicWriteWithBackup(_filePath, json, validateExisting: IsReadableDocument);
     }
 
     // ── 内部文档序列化、解析、锁与备份 ───────────────────────────────────────
@@ -994,9 +1005,26 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             IsValidDocument);
     }
 
+    private static bool IsReadableDocument(string json) => ParseDocument(json) is { } doc && IsValidDocument(doc);
+
     private static bool IsValidDocument(WorkspaceDocument doc) =>
         doc.SchemaVersion is >= 1 and <= CurrentSchemaVersion
         && doc.Installations is not null;
+
+    private static void CheckSupportedVersion(int version)
+    {
+        if (version > CurrentSchemaVersion)
+            throw new UnsupportedDataVersionException($"工作区格式版本 {version} 需要新版管理器，已保留原文件和备份。");
+    }
+
+    private static bool IsValidStoredSnapshot(WorkspaceStateSnapshot snapshot)
+    {
+        CheckSupportedVersion(snapshot.SchemaVersion);
+        // 旧版省略的字段会沿用默认空集合。显式 null 是损坏，不能在规范化时当作清空。
+        return snapshot.SchemaVersion >= 1 && snapshot.DraftOverrides is not null
+            && snapshot.IgnoredConflictKeys is not null && snapshot.WhitelistedNonVpkKeys is not null
+            && snapshot.ManualCampaignFamilyGroups is not null;
+    }
 
     private static WorkspaceDocument? ParseDocument(string json)
     {
@@ -1018,7 +1046,8 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             }
         }
 
-        if (schemaVersion < 1 || schemaVersion > CurrentSchemaVersion)
+        CheckSupportedVersion(schemaVersion);
+        if (schemaVersion < 1)
         {
             return null;
         }
@@ -1031,15 +1060,17 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             }
 
             var rawDoc = JsonSerializer.Deserialize<WorkspaceDocument>(json, JsonOptions);
-            if (rawDoc is null || rawDoc.Installations is null)
+            if (rawDoc is null || rawDoc.SchemaVersion < 1 || rawDoc.Installations is null)
             {
                 return null;
             }
 
+            CheckSupportedVersion(rawDoc.SchemaVersion);
             var normalizedMap = new Dictionary<string, WorkspaceStateSnapshot>(StringComparer.Ordinal);
             foreach (var (rawKey, rawSnap) in rawDoc.Installations)
             {
-                if (string.IsNullOrWhiteSpace(rawKey) || rawSnap is null || rawSnap.Revision < 0)
+                if (string.IsNullOrWhiteSpace(rawKey) || rawSnap is null || !IsValidStoredSnapshot(rawSnap)
+                    || rawSnap.Revision < 0)
                 {
                     return null;
                 }
@@ -1065,6 +1096,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
             WorkspaceStateSnapshot? legacy = null;
             if (rawDoc.LegacyUnassigned is not null)
             {
+                if (!IsValidStoredSnapshot(rawDoc.LegacyUnassigned)) return null;
                 legacy = NormalizeSnapshot(rawDoc.LegacyUnassigned, null, 1) with
                 {
                     Revision = Math.Max(0, rawDoc.LegacyUnassigned.Revision),
@@ -1091,7 +1123,7 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
         }
 
         var parsedV1 = JsonSerializer.Deserialize<WorkspaceStateSnapshot>(json, JsonOptions);
-        if (parsedV1 is null || parsedV1.SchemaVersion < 1)
+        if (parsedV1 is null || !IsValidStoredSnapshot(parsedV1))
         {
             return null;
         }
@@ -1114,16 +1146,16 @@ public sealed class WorkspaceStateStore : IWorkspaceStateStore
     private void WriteDocumentAtomic(WorkspaceDocument doc)
     {
         var json = JsonSerializer.Serialize(doc, JsonOptions);
-        AppDataPaths.AtomicWriteWithBackup(_filePath, json, maxRollingBackups: 5);
+        AppDataPaths.AtomicWriteWithBackup(_filePath, json, validateExisting: IsReadableDocument);
     }
 
-    private void EnsureLegacyV1BackupExists()
+    private void EnsureLegacyV1BackupExists(string sourcePath)
     {
         try
         {
-            if (File.Exists(_filePath) && !File.Exists(LegacyPreMigrationBackupPath))
+            if (!File.Exists(LegacyPreMigrationBackupPath))
             {
-                File.Copy(_filePath, LegacyPreMigrationBackupPath, overwrite: false);
+                File.Copy(sourcePath, LegacyPreMigrationBackupPath, overwrite: false);
             }
         }
         catch

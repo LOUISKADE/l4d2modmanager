@@ -78,6 +78,7 @@ public sealed record ImportPlan
 
     /// <summary>Only the exact configuration used to calculate the preview may be updated.</summary>
     internal AddonListDocument? ConfigSnapshot { get; init; }
+    internal bool InstallWorkshopAsLocalProxy { get; init; }
     public string? ConfigSha256 => ConfigSnapshot?.Sha256;
 
     /// <summary>是否存在实际待落地的变更（需复制文件或需修改配置）。</summary>
@@ -426,6 +427,7 @@ public sealed class ModPackImporter
             Manifest = manifest,
             Items = items,
             PlannedConfigChanges = plannedConfigChanges,
+            InstallWorkshopAsLocalProxy = installWorkshopAsLocalProxy,
             ConfigSnapshot = added.Exists && added.Problem is null ? added : null,
             Diagnostics = diagnostics,
             Issues = issues,
@@ -499,7 +501,7 @@ public sealed class ModPackImporter
         long bytes) => new()
     {
         Key = item.Key,
-        Title = item.Title,
+        Title = string.IsNullOrWhiteSpace(item.Title) ? item.Key : item.Title,
         Action = action,
         Reason = reason,
         LocalPath = localPath,

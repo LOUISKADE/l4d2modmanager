@@ -63,7 +63,18 @@ public sealed class StartupTrialTests : IDisposable
         File.WriteAllText(_installation.AddonListPath, content, new UTF8Encoding(false));
 
     [Fact]
-    public void Unchanged_files_verdict_is_reused()
+    public void Baseline_requires_the_same_installation_and_an_empty_set_cannot_prove_reuse()
+    {
+        var trial = new StartupTrial();
+        var token = TestContext.Current.CancellationToken;
+        var empty = trial.Capture(_installation, _root, cancellationToken: token);
+        Assert.Equal(ReuseVerdict.Inconclusive, trial.Compare(_installation, _root, empty, cancellationToken: token).Verdict);
+        Assert.Throws<InvalidDataException>(() => trial.Compare(_installation, _root,
+            empty with { InstallRoot = Path.Combine(_root, "other") }, cancellationToken: token));
+    }
+
+    [Fact]
+    public void Unchanged_files_do_not_prove_reuse()
     {
         Seed("1.vpk", 100);
         Seed("2.vpk", 200);
@@ -73,14 +84,14 @@ public sealed class StartupTrialTests : IDisposable
         var baseline = trial.Capture(_installation, _root, cancellationToken: TestContext.Current.CancellationToken);
         var result = trial.Compare(_installation, _root, baseline, cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(ReuseVerdict.Reused, result.Verdict);
+        Assert.Equal(ReuseVerdict.Unchanged, result.Verdict);
         Assert.Empty(result.AddedFiles);
         Assert.Empty(result.SizeChangedFiles);
         Assert.Empty(result.TimeOnlyChangedFiles);
         Assert.Equal(2, result.FilesBefore);
         Assert.Equal(2, result.FilesAfter);
         Assert.Equal(baseline.AddonListSha256, result.AddonListAfter);
-        Assert.Contains("R 成立", result.VerdictNote);
+        Assert.Contains("无法确认", result.VerdictNote);
     }
 
     [Fact]
@@ -129,7 +140,7 @@ public sealed class StartupTrialTests : IDisposable
         Assert.Contains("移除 1", result.VerdictNote);
         Assert.DoesNotContain("R 成立", result.VerdictNote);
         var refreshed = trial.Capture(_installation, _root, cancellationToken: token);
-        Assert.Equal(ReuseVerdict.Reused, trial.Compare(_installation, _root, refreshed, cancellationToken: token).Verdict);
+        Assert.Equal(ReuseVerdict.Inconclusive, trial.Compare(_installation, _root, refreshed, cancellationToken: token).Verdict);
     }
 
     [Fact]

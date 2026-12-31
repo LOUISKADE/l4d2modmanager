@@ -166,7 +166,7 @@ public sealed class LocalStagingService
 
             activeRecords.Add(rec);
             var sourcePath = Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk");
-            if (File.Exists(sourcePath) && IsSourceNewerOrDetached(sourcePath, stagedPath, rec))
+            if (File.Exists(sourcePath) && (NeedsSync(sourcePath, stagedPath, rec) || !IsOwned(stagedPath, rec)))
             {
                 outOfSync.Add(rec.WorkshopId);
             }
@@ -364,9 +364,7 @@ public sealed class LocalStagingService
                 existingManifest.TryGetValue(wid, out var tracked);
                 if (alreadyExists && (tracked is null || !IsOwned(stagedVpk, tracked)))
                     throw new IOException($"无法确认 {stagedFileName} 属于本次代理，请先移走该文件再重试。");
-                var needsRefresh = !alreadyExists
-                    || !existingManifest.TryGetValue(wid, out var prevRec)
-                    || IsSourceNewerOrDetached(sourceVpk, stagedVpk, prevRec);
+                var needsRefresh = !alreadyExists || NeedsSync(sourceVpk, stagedVpk, tracked!);
 
                 var linkKind = tracked?.LinkKind ?? "Copy";
                 var identity = tracked?.FileIdentity;
@@ -374,7 +372,7 @@ public sealed class LocalStagingService
                 if (needsRefresh)
                 {
                     var expected = LibraryStamp.Read(stagedVpk);
-                    if (alreadyExists != (expected is not null) || (alreadyExists && !IsOwned(stagedVpk, tracked!)))
+                    if (alreadyExists != (expected is not null) || (alreadyExists && !IsOwned(stagedVpk, tracked!, expected)))
                         throw new IOException($"本地代理已改变，保留 {stagedFileName}。");
                     var stamp = transaction.Stage(stagedVpk, temp => linkKind = CreateLink(sourceVpk, temp, installation, recordCount), expected);
                     // A detached proxy can be the last good copy. Verify the actual staged
@@ -763,28 +761,18 @@ public sealed class LocalStagingService
         return "Copy";
     }
 
-    private static bool IsSourceNewerOrDetached(string sourcePath, string stagedPath, StagedWorkshopRecord record)
+    private static bool NeedsSync(string sourcePath, string stagedPath, StagedWorkshopRecord record)
     {
         try
         {
-            var srcInfo = new FileInfo(sourcePath);
-            var stgInfo = new FileInfo(stagedPath);
-            if (!srcInfo.Exists || !stgInfo.Exists) return true;
-            if (srcInfo.Length != stgInfo.Length) return true;
+            if (string.Equals(record.LinkKind, "HardLink", StringComparison.OrdinalIgnoreCase))
+                return IdentityOf(sourcePath) is not { } id || id != IdentityOf(stagedPath);
 
-            if (string.Equals(record.LinkKind, "HardLink", StringComparison.OrdinalIgnoreCase)
-                && OperatingSystem.IsWindows())
-            {
-                if (IdentityOf(sourcePath) is { } idA && IdentityOf(stagedPath) is { } idB)
-                {
-                    // 若 Steam 更新替换了工坊 VPK，两个文件将指向不同 NTFS FileIndex，立刻可感知更新！
-                    return idA != idB;
-                }
-            }
-
-            return Math.Abs((srcInfo.LastWriteTimeUtc - stgInfo.LastWriteTimeUtc).TotalSeconds) > 2;
+            // 两个独立副本即使长度和时间戳完全相同也可能内容不同。已记录的摘要来自上次验证通过的副本。
+            return record.CopyDigest is null || new FileInfo(sourcePath).Length != record.SourceBytes
+                || LibraryStamp.Read(sourcePath)?.Digest != record.CopyDigest;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return true;
         }

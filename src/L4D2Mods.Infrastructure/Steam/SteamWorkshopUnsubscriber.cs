@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.Globalization;
 using L4D2Mods.Core.Environment;
+using L4D2Mods.Core.Mods;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Prefetch;
+using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Vpk;
 using Steamworks;
 
 namespace L4D2Mods.Infrastructure.Steam;
@@ -294,6 +297,7 @@ public sealed record WorkshopUnsubscribeResult
     public required bool AddonListDisabled { get; init; }
     public required bool LocalFilesDeleted { get; init; }
     public required bool DeferredLocalCleanup { get; init; }
+    public int PreservedFileCount { get; init; }
     public string CloudStatus { get; init; } = string.Empty;
     public string AddonListStatus { get; init; } = string.Empty;
     public string LocalCleanupStatus { get; init; } = string.Empty;
@@ -574,17 +578,22 @@ public sealed class SteamWorkshopUnsubscriber
                 if (doc.Find($@"workshop\{name}") is { Enabled: true } entry) changes[entry.Key] = false;
             var edit = new AddonListEditor().Compute(doc, changes);
             using var transaction = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.WorkshopCleanup, requireGameStopped);
-            foreach (var pair in current.Files) transaction.Remove(pair.Key, pair.Value);
+            var targets = ConfirmedCleanupTargets(installation, canonicalWorkshopId, current, ct);
+            foreach (var path in targets) transaction.Remove(path, current.Files[path]);
             transaction.Commit(edit, ct, beforeManifest: VerifySubscriptions);
 
             var note = transaction.CleanupWarning;
+            var retained = current.Files.Count - targets.Count;
+            var status = targets.Count == 0 ? "没有可清理的残留文件" : $"已清理 {targets.Count} 个文件";
+            if (retained > 0) status += $"，另保留 {retained} 个独立或归属不明的文件";
             return new WorkshopUnsubscribeResult
             {
                 Success = note is null, CloudConfirmed = true, ItemStateCleared = true, VdfConfirmedClean = true,
-                AddonListDisabled = true, LocalFilesDeleted = current.Files.Count > 0 && note is null,
+                AddonListDisabled = true, LocalFilesDeleted = targets.Count > 0 && note is null,
+                PreservedFileCount = retained,
                 DeferredLocalCleanup = note is not null, CloudStatus = $"Steam 已确认退订 #{canonicalWorkshopId}",
                 AddonListStatus = changes.Count > 0 ? "已停用" : "无需修改",
-                LocalCleanupStatus = note ?? (current.Files.Count == 0 ? "没有残留文件" : $"已清理 {current.Files.Count} 个文件"),
+                LocalCleanupStatus = note ?? status,
                 Message = note ?? "已确认退订并核对本地配置与文件。", Error = note,
             };
         }
@@ -606,6 +615,39 @@ public sealed class SteamWorkshopUnsubscriber
     }
 
     private sealed record LocalState(LibraryStamp? Config, Dictionary<string, LibraryStamp> Files, string? Error, AddonListDocument? Document = null);
+
+    // 等 Steam 处理完再判定归属。文件名只能划定观察范围，不能单凭 _NNN 后缀删除。
+    private static List<string> ConfirmedCleanupTargets(GameInstallation game, string id, LocalState state, CancellationToken token)
+    {
+        var targets = new List<string>();
+        var candidates = new List<FileInfo>();
+        foreach (var path in state.Files.Keys)
+        {
+            if (path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)) targets.Add(path);
+            else candidates.Add(new FileInfo(path));
+        }
+
+        foreach (var group in ModScanner.GroupFiles(candidates, ModSource.Workshop, game))
+        {
+            if (!group.HasIndex || ModScanner.ResolveWorkshopId(group) != id) continue;
+            targets.Add(group.Primary.FullName);
+            if (group.IndexFile is null || group.Volumes.Count == 0) continue;
+
+            // 只认当前索引实际引用的卷。即使索引仍在引用，独立包头或独立配置条目也优先保留。
+            using var index = group.IndexFile.OpenRead();
+            var summary = new ValvePakVpkReader().Read(group.IndexFile.FullName, token);
+            if (!summary.Succeeded) continue;
+            var referenced = summary.ReferencedArchiveIndices.ToHashSet();
+            foreach (var (seq, file) in group.Volumes)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!referenced.Contains(seq) || state.Document!.Find($@"workshop\{file.Name}") is not null) continue;
+                using var volume = file.OpenRead();
+                if (!ArchiveHeaderSniffer.HasValidVpkMagic(volume)) targets.Add(file.FullName);
+            }
+        }
+        return targets;
+    }
 
     private static LocalState CaptureLocalState(GameInstallation game, string id, CancellationToken token)
     {

@@ -42,6 +42,15 @@ public sealed record ModGroup
     /// </summary>
     public string StatFingerprint => ComputeStatFingerprint(this);
 
+    // ValvePak 只读目录时不会核查正文分卷，扫描与预取诊断必须给出同一结论。
+    internal string? MissingVolumeProblem(VpkSummary summary)
+    {
+        if (summary.ReferencedArchiveIndices.Count == 0) return null;
+        var missing = summary.ReferencedArchiveIndices.Except(Volumes.Select(v => v.Seq));
+        var names = string.Join("、", missing.Select(seq => $"{BaseName}_{seq:D3}.vpk"));
+        return names.Length == 0 ? null : $"缺少分卷文件：{names}（目录仍引用这些分卷，包无法完整加载）。";
+    }
+
     public static string ComputeStatFingerprint(ModGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);
@@ -287,23 +296,10 @@ public sealed class ModScanner
                     problem = sniff.ProblemText;
                     diagnostics?.Add($"{primary.Name}: {problem}");
                 }
-                else
+                else if (group.MissingVolumeProblem(vpkSummary) is { } missing)
                 {
-                    // 目录文件本身可能完好，但它引用的正文分卷缺失时游戏会缺模型/贴图甚至报错。
-                    // ValvePak 只读目录时不会替我们验证分卷，必须在扫描阶段把它标成坏包。
-                    var presentVolumes = group.Volumes.Select(v => v.Seq).ToHashSet();
-                    var missingVolumes = vpkSummary.ReferencedArchiveIndices
-                        .Where(seq => !presentVolumes.Contains(seq))
-                        .ToList();
-                    if (missingVolumes.Count > 0)
-                    {
-                        var stem = group.IndexFile is not null
-                            ? group.BaseName
-                            : Path.GetFileNameWithoutExtension(group.Primary.Name);
-                        var names = string.Join("、", missingVolumes.Select(seq => $"{stem}_{seq:D3}.vpk"));
-                        problem = $"缺少分卷文件：{names}（目录仍引用这些分卷，包无法完整加载）。";
-                        diagnostics?.Add($"{primary.Name}: {problem}");
-                    }
+                    problem = missing;
+                    diagnostics?.Add($"{primary.Name}: {problem}");
                 }
             }
             catch (OperationCanceledException)
@@ -361,7 +357,7 @@ public sealed class ModScanner
         }
     }
 
-    private static IEnumerable<ModGroup> GroupFiles(
+    internal static IEnumerable<ModGroup> GroupFiles(
         IReadOnlyList<FileInfo> files,
         ModSource source,
         GameInstallation installation)
@@ -381,8 +377,8 @@ public sealed class ModScanner
             foreach (var part in family)
             {
                 if (part.Sequence is not int sequence) continue;
-                // 没有索引时逐个检查魔数，避免孤卷吞掉同系列的独立包。
-                if (index is null && HasVpkMagic(part.File))
+                // 即使同名索引存在，带独立 VPK 头的数字后缀文件也不能被扫描或分享为其正文。
+                if (Vpk.ArchiveHeaderSniffer.HasValidVpkMagic(part.File.FullName))
                     yield return CreateSingle(part.File);
                 else
                     volumes.Add((sequence, part.File));
@@ -429,21 +425,6 @@ public sealed class ModScanner
         return IsWorkshopNumber(group.Source, group.BaseName) ? group.BaseName : null;
     }
 
-    private static bool HasVpkMagic(FileInfo file)
-    {
-        try
-        {
-            Span<byte> header = stackalloc byte[4];
-            using var stream = file.OpenRead();
-            return stream.Read(header) == 4
-                   && header[0] == 0x34 && header[1] == 0x12 && header[2] == 0xAA && header[3] == 0x55;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static ModMember ToMember(FileInfo file, string addonsRoot, string role)
     {
         string relative;
@@ -466,7 +447,7 @@ public sealed class ModScanner
         };
     }
 
-    private static string? FindPreview(FileInfo vpkFile)
+    internal static string? FindPreview(FileInfo vpkFile)
     {
         foreach (var ext in PreviewExtensions)
         {

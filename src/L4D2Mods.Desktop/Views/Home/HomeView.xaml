@@ -739,19 +739,27 @@
                                     CommandParameter="{Binding}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="90" />
+                                        <ColumnDefinition Width="Auto" MinWidth="90" />
                                         <ColumnDefinition Width="26" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
                                     <TextBlock Grid.Column="0"
-                                               Text="{Binding TimestampUtc, Converter={StaticResource ActivityTimestamp}}"
+                                               Margin="0,0,8,0"
                                                Style="{StaticResource Style.Text.Mono}"
                                                FontSize="{DynamicResource FontSize.Caption}"
                                                Typography.NumeralAlignment="Tabular"
                                                Foreground="{DynamicResource Brush.Text.Tertiary}"
-                                               VerticalAlignment="Center" />
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Text>
+                                            <MultiBinding Converter="{StaticResource ActivityTimestamp}">
+                                                <Binding Path="TimestampUtc" />
+                                                <Binding Path="LocalDate" RelativeSource="{RelativeSource AncestorType=home:HomeView}" />
+                                                <Binding Path="DataContext.IsEnglishUi" RelativeSource="{RelativeSource AncestorType=home:HomeView}" />
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                    </TextBlock>
 
                                     <controls:Icon Grid.Column="1"
                                                    Size="14"

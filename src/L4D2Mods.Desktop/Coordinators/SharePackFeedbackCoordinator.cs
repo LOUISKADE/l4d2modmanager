@@ -35,108 +35,8 @@ public static class SharePackFeedbackCoordinator
         IDiskSpaceProbe? diskSpaceProbe = null,
         long? safetyMarginBytes = null)
     {
-        ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(installation);
-
-        var estimator = new DiskSpaceEstimator(
-            diskSpaceProbe,
-            safetyMarginBytes ?? DiskSpaceEstimator.DefaultSafetyMarginBytes);
-
-        if (plan.Manifest is null)
-        {
-            return estimator.Evaluate(Array.Empty<DiskSpaceDemand>());
-        }
-
-        var demands = new List<DiskSpaceDemand>();
-        var manifestByKey = plan.Manifest.Items.ToDictionary(m => m.Key, StringComparer.Ordinal);
-        long maxSingleStagingBytes = 0;
-        string? stagingSamplePath = null;
-        var targetCount = 0;
-
-        foreach (var item in plan.Items)
-        {
-            if (item.Action != ImportAction.ImportFile)
-            {
-                continue;
-            }
-
-            if (!manifestByKey.TryGetValue(item.Key, out var def))
-            {
-                continue;
-            }
-
-            var root = item.ConfigKey is { } key
-                ? Path.GetDirectoryName(Path.Combine(installation.AddonsRoot, key))!
-                : def.Source.Equals("workshop", StringComparison.OrdinalIgnoreCase)
-                    ? installation.WorkshopAddonsRoot
-                    : installation.AddonsRoot;
-
-            foreach (var member in def.Members)
-            {
-                var target = Path.GetFullPath(Path.Combine(root, member.Name));
-                targetCount++;
-                var bytes = Math.Max(0L, member.Bytes);
-                demands.Add(new DiskSpaceDemand
-                {
-                    Path = target,
-                    Role = DiskSpaceRole.Target,
-                    Bytes = bytes,
-                    Label = member.Name,
-                });
-
-                if (bytes > maxSingleStagingBytes)
-                {
-                    maxSingleStagingBytes = bytes;
-                    stagingSamplePath = target;
-                }
-            }
-        }
-
-        if (stagingSamplePath is not null)
-        {
-            demands.Add(new DiskSpaceDemand
-            {
-                Path = stagingSamplePath,
-                Role = DiskSpaceRole.Staging,
-                Bytes = Math.Min(maxSingleStagingBytes, 64L * 1024),
-                Label = "解包临时文件元数据开销",
-            });
-        }
-
-        var mayModifyConfig = plan.HasEffectiveChanges || plan.PlannedConfigChanges > 0 || targetCount > 0;
-        if (mayModifyConfig)
-        {
-            long addonListBytes = 4096;
-            try
-            {
-                if (File.Exists(installation.AddonListPath))
-                {
-                    addonListBytes = Math.Max(4096, new FileInfo(installation.AddonListPath).Length);
-                }
-            }
-            catch
-            {
-                // 保持默认 4 KiB 估算基线
-            }
-
-            var configGrowth = Math.Max(1024L, (long)targetCount * 96);
-            demands.Add(new DiskSpaceDemand
-            {
-                Path = installation.AddonListPath,
-                Role = DiskSpaceRole.Staging,
-                Bytes = SaturatingAdd(addonListBytes, configGrowth),
-                Label = "addonlist.txt 原子暂存文件",
-            });
-            demands.Add(new DiskSpaceDemand
-            {
-                Path = workDirectory,
-                Role = DiskSpaceRole.Backup,
-                Bytes = SaturatingAdd(addonListBytes, 16L * 1024),
-                Label = "addonlist.txt 快照与操作日志备份",
-            });
-        }
-
-        return estimator.Evaluate(demands);
+        return new ModPackInstaller(workDirectory, diskSpaceProbe, safetyMarginBytes)
+            .EstimateImportPlanSpace(plan, installation);
     }
 
     public static ImportPreviewFeedback BuildImportPreviewFeedback(
@@ -308,12 +208,5 @@ public static class SharePackFeedbackCoordinator
             : "warning";
 
         return new ActionFeedback(string.Join(" · ", parts), severity);
-    }
-
-    private static long SaturatingAdd(long a, long b)
-    {
-        if (a <= 0) return Math.Max(0, b);
-        if (b <= 0) return a;
-        return a > long.MaxValue - b ? long.MaxValue : a + b;
     }
 }

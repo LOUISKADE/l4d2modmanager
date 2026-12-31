@@ -211,6 +211,46 @@ public sealed class IncrementalIndexerTests : IDisposable
         Assert.Equal(2, summary.Total);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Preview_files_refresh_on_reuse_without_changing_the_package(bool verifyDigests)
+    {
+        var vpk = Path.Combine(AddonsRoot, "sample.vpk");
+        var png = Path.ChangeExtension(vpk, ".png");
+        var jpg = Path.ChangeExtension(vpk, ".jpg");
+        WriteVpk(vpk, "Sample");
+        WriteAddonList(("sample.vpk", "1"));
+        using var store = new IndexStore(_dbPath);
+        store.Initialize();
+        Run(store);
+        var id = store.EnsureInstallation(_installation);
+        var original = Assert.Single(store.Query(id));
+        Assert.Null(original.PreviewPath);
+
+        void Check(string? expected)
+        {
+            var result = new IncrementalIndexer(store).Index(_installation, verifyDigests, TestContext.Current.CancellationToken);
+            Assert.Equal(0, result.Inspected);
+            Assert.Equal(1, result.Reused);
+            Assert.Equal(verifyDigests ? 1 : 0, result.DigestVerified);
+            var row = Assert.Single(store.Query(id));
+            Assert.Equal(expected, row.PreviewPath);
+            Assert.Equal(original.DirectoryDigest, row.DirectoryDigest);
+            Assert.True(row.Enabled);
+        }
+
+        File.WriteAllBytes(png, [1]);
+        Check(png);
+        File.Delete(_installation.AddonListPath);
+        File.WriteAllBytes(jpg, [2]);
+        Check(jpg);
+        File.Delete(jpg);
+        Check(png);
+        File.Delete(png);
+        Check(null);
+    }
+
     [Fact]
     public void Fingerprint_ignores_content_but_tracks_size_and_mtime()
     {

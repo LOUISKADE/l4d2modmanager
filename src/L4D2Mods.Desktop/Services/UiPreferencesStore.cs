@@ -82,7 +82,8 @@ public sealed class UiPreferencesStore
         try
         {
             var json = JsonSerializer.Serialize(normalized, JsonOptions);
-            AppDataPaths.AtomicWriteWithBackup(ResolvedFilePath, json, maxRollingBackups: 3);
+            AppDataPaths.AtomicWriteWithBackup(ResolvedFilePath, json, maxRollingBackups: 3,
+                validateExisting: text => DeserializeTolerant(text) is not null);
             return true;
         }
         catch

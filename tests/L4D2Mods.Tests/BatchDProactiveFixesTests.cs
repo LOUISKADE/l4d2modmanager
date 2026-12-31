@@ -91,10 +91,8 @@ public sealed class BatchDProactiveFixesTests : IDisposable
     {
         var vpkBytes = MakeValidVpkBytes("models/test/split.mdl");
         var dirPath = Path.Combine(_installation.WorkshopAddonsRoot, "123456_dir.vpk");
-        var volPath = Path.Combine(_installation.WorkshopAddonsRoot, "123456_000.vpk");
         var strayPath = Path.Combine(_installation.WorkshopAddonsRoot, "stray_non_numeric.vpk");
-        File.WriteAllBytes(dirPath, vpkBytes);
-        File.WriteAllBytes(volPath, Encoding.UTF8.GetBytes("VOL000-DATA"));
+        SplitVpkFixture.Write(dirPath);
         File.WriteAllBytes(strayPath, vpkBytes);
 
         File.WriteAllText(
@@ -115,7 +113,7 @@ public sealed class BatchDProactiveFixesTests : IDisposable
 
         var splitItem = Assert.Single(inspectedPack.Manifest!.Items, i => i.Key == "workshop:123456");
         Assert.Equal("123456", splitItem.WorkshopId);
-        Assert.Equal(2, splitItem.Members.Count);
+        Assert.Equal(new[] { "123456_dir.vpk", "123456_000.vpk", "123456_001.vpk" }, splitItem.Members.Select(m => m.Name));
 
         var strayItem = Assert.Single(inspectedPack.Manifest.Items, i => i.Members.Any(m => m.Name == "stray_non_numeric.vpk"));
         Assert.Null(strayItem.WorkshopId);
@@ -399,9 +397,10 @@ public sealed class BatchDProactiveFixesTests : IDisposable
         var dirJpg = Path.Combine(_installation.WorkshopAddonsRoot, "555001_dir.jpg");
         var siblingVpk = Path.Combine(_installation.WorkshopAddonsRoot, "5550019.vpk");
 
-        File.WriteAllBytes(dirVpk, Encoding.UTF8.GetBytes("DIR"));
-        File.WriteAllBytes(vol0, Encoding.UTF8.GetBytes("VOL0"));
-        File.WriteAllBytes(vol1, Encoding.UTF8.GetBytes("VOL1"));
+        SplitVpkFixture.Write(dirVpk);
+        Assert.Equal([0, 1], new ValvePakVpkReader().Read(dirVpk, ct).ReferencedArchiveIndices);
+        Assert.True(File.Exists(vol0));
+        Assert.True(File.Exists(vol1));
         File.WriteAllBytes(dirJpg, Encoding.UTF8.GetBytes("JPG"));
         File.WriteAllBytes(siblingVpk, Encoding.UTF8.GetBytes("SIBLING"));
 

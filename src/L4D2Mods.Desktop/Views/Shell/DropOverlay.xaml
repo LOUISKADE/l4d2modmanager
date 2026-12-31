@@ -8,7 +8,7 @@
              UseLayoutRounding="True">
     <Grid Background="{DynamicResource Brush.Surface.Scrim}">
         <Border Width="440"
-                Height="208"
+                MinHeight="208"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
                 Background="{DynamicResource Brush.Surface.Overlay}"
@@ -30,11 +30,13 @@
                                Style="{StaticResource Style.Text.TitleS}"
                                HorizontalAlignment="Center" />
                     <TextBlock x:Name="FileDetailText"
-                               Text="{DynamicResource Str.Action.NoWrite}"
                                Style="{StaticResource Style.Text.Muted}"
                                HorizontalAlignment="Center"
                                TextTrimming="CharacterEllipsis"
                                Margin="0,6,0,0" />
+                    <TextBlock Text="{DynamicResource Str.Action.NoWrite}"
+                               Style="{StaticResource Style.Text.Muted}"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,0" />
                 </StackPanel>
             </Grid>
         </Border>

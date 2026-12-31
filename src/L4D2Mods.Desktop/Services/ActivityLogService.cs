@@ -143,13 +143,18 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
         FlushNow();
     }
 
+    private static List<ActivityEntry>? ParseEntries(string json)
+    {
+        var entries = JsonSerializer.Deserialize<List<ActivityEntry>>(json, JsonOptions);
+        return entries is not null && entries.All(e => e is not null && !string.IsNullOrWhiteSpace(e.Title))
+            ? entries : null;
+    }
+
     private void LoadFromDiskSilent()
     {
         try
         {
-            var result = AppDataPaths.LoadJsonWithBackupFallback(
-                ResolvedFilePath,
-                json => JsonSerializer.Deserialize<List<ActivityEntry>>(json, JsonOptions));
+            var result = AppDataPaths.LoadJsonWithBackupFallback(ResolvedFilePath, ParseEntries);
 
             if (result.Value is null || result.Value.Count == 0)
             {
@@ -157,7 +162,6 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
             }
 
             var ordered = result.Value
-                .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.Title))
                 .OrderByDescending(e => e.TimestampUtc)
                 .Take(MaxEntries);
 
@@ -209,7 +213,8 @@ public sealed class ActivityLogService : IActivityLog, IDisposable
         try
         {
             var json = JsonSerializer.Serialize(snapshot, JsonOptions);
-            AppDataPaths.AtomicWriteWithBackup(ResolvedFilePath, json, maxRollingBackups: 3);
+            AppDataPaths.AtomicWriteWithBackup(ResolvedFilePath, json, maxRollingBackups: 3,
+                validateExisting: text => ParseEntries(text) is not null);
         }
         catch
         {

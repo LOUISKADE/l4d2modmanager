@@ -328,8 +328,13 @@ public sealed partial class MainViewModel
     partial void OnLatestScanTelemetryChanged(ScanPerformanceTelemetry? value) =>
         OnPropertyChanged(nameof(LatestScanPerformanceSummary));
 
-    partial void OnIsCrashDialogOpenChanged(bool value) =>
+    partial void OnIsCrashDialogOpenChanged(bool value)
+    {
+        IsCrashRawLogExpanded = false;
         OnPropertyChanged(nameof(IsAnyModalOpen));
+    }
+
+    partial void OnLatestCrashReportChanging(CrashDiagnosisReport? value) => IsCrashRawLogExpanded = false;
 
     partial void OnIsCrashRawLogExpandedChanged(bool value) =>
         OnPropertyChanged(nameof(CrashRawLogToggleText));

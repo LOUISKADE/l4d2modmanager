@@ -15,7 +15,8 @@ public readonly record struct KnownMod(
     long Epoch,
     string? Problem = null,
     bool StaleTitle = false,
-    ModSource Source = ModSource.Unknown);
+    ModSource Source = ModSource.Unknown,
+    string? PreviewPath = null);
 
 /// <summary>
 /// F05 增量索引的编排：枚举磁盘 → 与库里的指纹比对 → 只解析变化的包 → 一次事务写回。
@@ -123,6 +124,7 @@ public sealed class IncrementalIndexer
         var knownFlags = new bool[groups.Count];
         var statUnchangedFlags = new bool[groups.Count];
         var oldRecords = new KnownMod[groups.Count];
+        var previewPaths = new string?[groups.Count];
         var inspectIndices = new List<int>();
 
         for (var i = 0; i < groups.Count; i++)
@@ -144,6 +146,11 @@ public sealed class IncrementalIndexer
             if (!statUnchangedFlags[i] || verifyDigests)
             {
                 inspectIndices.Add(i);
+            }
+            else
+            {
+                // 预览图可以独立增删。复用 VPK 时也要查找图片，避免在写库事务中访问文件系统。
+                previewPaths[i] = ModScanner.FindPreview(group.Primary);
             }
         }
 
@@ -255,7 +262,11 @@ public sealed class IncrementalIndexer
 
                     if (verified is null)
                     {
-                        // 真的没变。只可能是玩家在游戏里改了开关 —— 前提是本轮 addonlist 可信。
+                        var preview = verifyDigests ? inspectedEntries[i]!.PreviewImagePath : previewPaths[i];
+                        if (preview != old.PreviewPath)
+                            _store.UpdatePreviewPath(installId, group.Key, old.Epoch, preview, tx);
+
+                        // 本轮 addonlist 不可信时仍保留上次启停状态。
                         if (enabledTrustworthy)
                         {
                             var listedState = addonList.Find(group.RelativeKey)?.Enabled;

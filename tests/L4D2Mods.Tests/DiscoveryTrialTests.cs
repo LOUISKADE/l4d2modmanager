@@ -2,6 +2,7 @@ using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Discovery;
 using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
 using Xunit;
 
 namespace L4D2Mods.Tests;
@@ -75,7 +76,8 @@ public sealed class DiscoveryTrialTests : IDisposable
 
         await Task.Delay(1500, cancellationToken: TestContext.Current.CancellationToken);
         AppendChange(91);
-        await File.WriteAllBytesAsync(Path.Combine(_installation.WorkshopAddonsRoot, "400000001.vpk"), new byte[256], cancellationToken: TestContext.Current.CancellationToken);
+        VpkPatchWriter.WriteVpk1(Path.Combine(_installation.WorkshopAddonsRoot, "400000001.vpk"),
+            new Dictionary<string, byte[]> { ["materials/test.vmt"] = "test"u8.ToArray() });
 
         var result = await run;
 
@@ -84,7 +86,7 @@ public sealed class DiscoveryTrialTests : IDisposable
         Assert.Equal(90, result.StartItemCount);
         Assert.Equal(91, result.EndItemCount);
         Assert.Contains(result.NewFiles, f => f.Contains("400000001.vpk"));
-        Assert.Contains("D 成立", result.VerdictNote);
+        Assert.Contains("可读工坊 VPK", result.VerdictNote);
         Assert.True(File.Exists(jsonl));
     }
 
@@ -105,6 +107,23 @@ public sealed class DiscoveryTrialTests : IDisposable
         Assert.Equal(new FileInfo(_logPath).Length, result.LogOffsetEnd);
         Assert.Equal(TimeSpan.Zero, result.StartedUtc.Offset);
         Assert.Equal(TimeSpan.Zero, result.EndedUtc.Offset);
+    }
+
+    [Theory]
+    [InlineData(89, "notes.txt")]
+    [InlineData(91, "notes.txt")]
+    [InlineData(91, "workshop/400000003.vpk")]
+    public async Task Unrelated_or_invalid_new_files_cannot_confirm_a_download(int count, string relative)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var run = new DiscoveryTrial().RunAsync(_installation, _root, Path.Combine(_root, "trial.jsonl"),
+            duration: TimeSpan.FromSeconds(4), pollInterval: TimeSpan.FromMilliseconds(250), externalToken: token);
+        await Task.Delay(400, token);
+        AppendChange(count);
+        File.WriteAllText(Path.Combine(_installation.AddonsRoot, relative), "not a package");
+        var result = await run;
+        Assert.Equal(DiscoveryVerdict.ListOnly, result.Verdict);
+        Assert.Contains(relative, result.NewFiles);
     }
 
     [Fact]
@@ -128,7 +147,7 @@ public sealed class DiscoveryTrialTests : IDisposable
         Assert.Equal(DiscoveryVerdict.ListOnly, result.Verdict);
         Assert.Equal(1, result.SubscriptionChangeCount);
         Assert.Empty(result.NewFiles);
-        Assert.Contains("正文没下", result.VerdictNote);
+        Assert.Contains("无法判断", result.VerdictNote);
     }
 
     [Fact]

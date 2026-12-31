@@ -221,7 +221,7 @@ public sealed partial class ModItemViewModel : ObservableObject
         ? Loc.Pick("白名单", "Whitelisted")
         : Loc.Pick("非 VPK", "Non-VPK");
 
-    public bool CanUnsubscribeDirectly => IsWorkshop && !IsWhitelistedNonVpk && !IsTextOnly;
+    public bool CanUnsubscribeDirectly => IsWorkshop && !string.IsNullOrWhiteSpace(WorkshopId) && !IsWhitelistedNonVpk && !IsTextOnly;
 
     public bool IsWorkshop => Mod.Source == ModSource.Workshop;
 
@@ -307,7 +307,7 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public string EntryCountText => Mod.EntryCount > 0 ? Loc.Pick($"{Mod.EntryCount} 项资源", $"{Mod.EntryCount} assets") : "-";
 
-    public string SubtitleText => (IsWorkshop || (IsLocalStagedProxy && !string.IsNullOrWhiteSpace(Mod.WorkshopId)))
+    public string SubtitleText => (IsWorkshop || IsLocalStagedProxy) && !string.IsNullOrWhiteSpace(WorkshopId)
         ? $"#{Mod.WorkshopId}  ·  {SizeText}  ·  {EntryCountText}"
         : $"{Path.GetFileName(Mod.PrimaryPath ?? Mod.StableKey)}  ·  {SizeText}  ·  {EntryCountText}";
 

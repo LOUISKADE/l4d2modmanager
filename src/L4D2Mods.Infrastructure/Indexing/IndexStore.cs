@@ -398,7 +398,7 @@ public sealed class IndexStore : IDisposable
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
 
-    /// <summary>只取 stable_key → (指纹, 启停, 目录摘要, 代数)，用于增量比对的快路径。</summary>
+    /// <summary>只取增量比对需要的指纹、状态和预览路径。</summary>
     public IReadOnlyDictionary<string, KnownMod> LoadFingerprints(long installationId)
     {
         var result = new Dictionary<string, KnownMod>(StringComparer.Ordinal);
@@ -409,7 +409,7 @@ public sealed class IndexStore : IDisposable
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem, display_name, source
+            SELECT stable_key, stat_fingerprint, enabled, directory_digest, epoch, problem, display_name, source, preview_path
             FROM mods WHERE installation_id = $id;
             """;
         cmd.Parameters.AddWithValue("$id", installationId);
@@ -425,10 +425,26 @@ public sealed class IndexStore : IDisposable
                 reader.GetInt64(4),
                 reader.IsDBNull(5) ? null : reader.GetString(5),
                 Vpk.ValvePakVpkReader.CleanAddonTitle(name) != name,
-                ReadModSource(reader.GetString(7)));
+                ReadModSource(reader.GetString(7)),
+                reader.IsDBNull(8) ? null : reader.GetString(8));
         }
 
         return result;
+    }
+
+    internal void UpdatePreviewPath(long installationId, string stableKey, long epoch, string? preview, SqliteTransaction transaction)
+    {
+        using var cmd = RequireWritableConnection().CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            UPDATE mods SET preview_path = $preview
+            WHERE installation_id = $inst AND stable_key = $key AND epoch = $epoch;
+            """;
+        cmd.Parameters.AddWithValue("$preview", (object?)preview ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$inst", installationId);
+        cmd.Parameters.AddWithValue("$key", stableKey);
+        cmd.Parameters.AddWithValue("$epoch", epoch);
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>

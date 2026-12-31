@@ -31,13 +31,17 @@ public sealed class GameProbe
     /// 探测全部候选安装。可传入手工路径（优先于自动发现不覆盖，而是并列为候选）。
     /// 当 <paramref name="probeWriteCapability"/> 为 false 时严格只读，不在 addons 目录创建探针文件。
     /// </summary>
-    public GameDetectionResult Detect(string? manualGameRoot, bool probeWriteCapability, CancellationToken cancellationToken = default)
+    public GameDetectionResult Detect(string? manualGameRoot, bool probeWriteCapability, CancellationToken cancellationToken = default) =>
+        Detect(manualGameRoot, probeWriteCapability, cancellationToken, _locator.FindSteamRoot(),
+            SteamSessionAccount.Read, () => GameProcessDetector.Probe(GameProcessName).RunState);
+
+    internal GameDetectionResult Detect(string? manualGameRoot, bool probeWriteCapability, CancellationToken cancellationToken,
+        string? steamRoot, Func<string?, AccountScope> readSession, Func<GameRunState> probeGame)
     {
         var diagnostics = new List<string>();
         var candidates = new List<GameInstallation>();
 
         var explicitTarget = manualGameRoot is not null;
-        var steamRoot = _locator.FindSteamRoot();
 
         if (steamRoot is not null)
         {
@@ -100,9 +104,9 @@ public sealed class GameProbe
             diagnostics.Add($"发现 {candidates.Count} 个候选安装，需要用户确认使用哪一个。");
         }
 
-        var runState = GameProcessDetector.Probe(GameProcessName).RunState;
+        var runState = probeGame();
 
-        var account = ResolveAccount(steamRoot, preferred?.LastOwner, diagnostics, SteamSessionAccount.Read);
+        var account = ResolveAccount(steamRoot, preferred?.LastOwner, diagnostics, readSession);
 
         return new GameDetectionResult
         {
@@ -149,7 +153,7 @@ public sealed class GameProbe
         };
     }
 
-    private static GameInstallation? ResolveManualRoot(string path, bool probeWriteCapability, out string problem)
+    internal static GameInstallation? ResolveManualRoot(string path, bool probeWriteCapability, out string problem)
     {
         problem = string.Empty;
         string installRoot;

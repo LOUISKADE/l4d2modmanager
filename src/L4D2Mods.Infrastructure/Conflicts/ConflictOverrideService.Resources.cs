@@ -1,23 +1,21 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Vpk;
+using ValveKeyValue;
 using ValvePak;
 
 namespace L4D2Mods.Infrastructure.Conflicts;
 
 public sealed partial class ConflictOverrideService
 {
-    // 支持 Valve VMT 合法的有引号与无引号两种写法（实测 1,500+ 工坊 VMT 使用无引号 $basetexture / $bumpmap）
-    private static readonly Regex VmtTextureRefRegex = new(
-        @"(?:^|\s)""?\$(?:basetexture|basetexture2|bumpmap|bumpmap2|detail|selfillummask|envmapmask|phongexponenttexture|lightwarptexture|iris|corneatexture|envmap)""?\s+""?([^""\s\}]+)""?",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
-
-    private static readonly Regex VmtIncludeRefRegex = new(
-        @"(?:^|\s)""?include""?\s+""?([^""\s\}]+)""?",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly HashSet<string> TextureParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2", "$detail", "$selfillummask",
+        "$envmapmask", "$phongexponenttexture", "$lightwarptexture", "$iris", "$corneatexture", "$envmap",
+    };
 
     private static List<string> ExtractNormalizedConflictPaths(OverridePreview preview)
     {
@@ -251,49 +249,15 @@ public sealed partial class ConflictOverrideService
                 var bytes = PatchReads.ReadMaterial(pkg, entry, vmtPath);
                 if (bytes.Length == 0) continue;
 
-                var text = DecodeTextWithBom(bytes);
-                foreach (Match m in VmtTextureRefRegex.Matches(text))
+                foreach (var (path, include) in ReadMaterialReferences(bytes))
                 {
-                    var rel = m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                    if (string.IsNullOrEmpty(rel)) continue;
-                    if (!rel.StartsWith("materials/", StringComparison.Ordinal))
+                    if (!allEntries.ContainsKey(path)) continue;
+                    if (include)
                     {
-                        rel = "materials/" + rel;
+                        if (depth >= 4 || !visitedVmts.Add(path)) continue;
+                        vmtQueue.Enqueue((path, depth + 1));
                     }
-
-                    if (!rel.EndsWith(".vtf", StringComparison.Ordinal))
-                    {
-                        rel += ".vtf";
-                    }
-
-                    if (allEntries.ContainsKey(rel))
-                    {
-                        result.Add(rel);
-                    }
-                }
-
-                if (depth < 4)
-                {
-                    foreach (Match inc in VmtIncludeRefRegex.Matches(text))
-                    {
-                        var relInc = inc.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('/').ToLowerInvariant();
-                        if (string.IsNullOrEmpty(relInc)) continue;
-                        if (!relInc.StartsWith("materials/", StringComparison.Ordinal))
-                        {
-                            relInc = "materials/" + relInc;
-                        }
-
-                        if (!relInc.EndsWith(".vmt", StringComparison.Ordinal))
-                        {
-                            relInc += ".vmt";
-                        }
-
-                        if (allEntries.ContainsKey(relInc) && visitedVmts.Add(relInc))
-                        {
-                            result.Add(relInc);
-                            vmtQueue.Enqueue((relInc, depth + 1));
-                        }
-                    }
+                    result.Add(path);
                 }
             }
         }
@@ -301,20 +265,48 @@ public sealed partial class ConflictOverrideService
         return result.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static string DecodeTextWithBom(byte[] bytes)
+    private static IEnumerable<(string Path, bool Include)> ReadMaterialReferences(byte[] bytes)
     {
-        if (bytes.Length >= 2)
+        // 保留 Windows 路径中的反斜杠。只解析内存中的键值，禁止按 #include 加载外部文件。
+        if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble))
+            bytes = Encoding.Convert(Encoding.Unicode, Encoding.UTF8, bytes, 2, bytes.Length - 2);
+        else if (bytes.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble))
+            bytes = Encoding.Convert(Encoding.BigEndianUnicode, Encoding.UTF8, bytes, 2, bytes.Length - 2);
+
+        var offset = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? 3 : 0;
+        using var stream = new MemoryStream(bytes, offset, bytes.Length - offset, writable: false);
+        var pending = new Stack<KVObject>();
+        try
         {
-            if (bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
-            if (bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            var kv = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
+            pending.Push(kv.Deserialize(stream, new KVSerializerOptions { HasEscapeSequences = false }).Root);
+        }
+        catch (KeyValueException)
+        {
+            // 非标准材质保留原文件，不依据无法解析的文本猜测应覆盖的其他资源。
+            yield break;
         }
 
-        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        while (pending.TryPop(out var node))
         {
-            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+            foreach (var (key, value) in node.Children)
+            {
+                if (value.ValueType == KVValueType.Collection)
+                {
+                    pending.Push(value);
+                    continue;
+                }
+                if (value.ValueType != KVValueType.String) continue;
+                var include = string.Equals(key, "include", StringComparison.OrdinalIgnoreCase);
+                if (!include && !TextureParameters.Contains(key)) continue;
+                var path = NormalizeEntryPath(value.ToString(CultureInfo.InvariantCulture).Trim());
+                if (path.Length == 0) continue;
+                if (!path.StartsWith("materials/", StringComparison.Ordinal)) path = "materials/" + path;
+                var suffix = include ? ".vmt" : ".vtf";
+                if (!path.EndsWith(suffix, StringComparison.Ordinal)) path += suffix;
+                yield return (path, include);
+            }
         }
-
-        return Encoding.UTF8.GetString(bytes);
     }
 
     // 先匹配复合扩展名，避免把 weapon.dx90.vtx 误识别成另一个模型 weapon.dx90。

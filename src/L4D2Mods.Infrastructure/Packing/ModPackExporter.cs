@@ -244,27 +244,27 @@ public sealed class ModPackExporter
             installation, name, mode, selectedStableKeys, titleByKey, overrideRules, loadOrder);
         log.AddRange(buildLog);
 
-        if (manifest.Items.Count == 0)
+        ExportResult Reject(string message) => new()
         {
-            return new ExportResult
-            {
-                Success = false,
-                OutputPath = outputPath,
-                WithFiles = withFiles,
-                Error = "没有可导出的条目。",
-                Log = log,
-            };
-        }
+            Success = false, OutputPath = outputPath, WithFiles = withFiles,
+            Error = message, Log = log,
+        };
+
+        if (manifest.Items.Count == 0) return Reject("没有可导出的条目。");
+
+        // Apply the receiver's rules after selection and alias mapping, before hashing or replacing anything.
+        var issues = new List<ManifestIssue>();
+        ModPackInspector.ValidateStructure(manifest, issues);
+        if (issues.FirstOrDefault(issue => issue.Severity == "error") is { } error)
+            return Reject(error.Code == "load-order-limit"
+                ? $"加载顺序最多包含 {ShareCodeCodec.MaxLoadOrderCount} 项。请减少勾选项，或取消携带冲突混搭规则与加载顺序。"
+                : error.Message);
 
         var fullOutput = Path.GetFullPath(outputPath);
         if (fullOutput.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)
             || string.Equals(fullOutput, Path.GetFullPath(installation.AddonListPath), StringComparison.OrdinalIgnoreCase))
         {
-            return new ExportResult
-            {
-                Success = false, OutputPath = outputPath, WithFiles = withFiles,
-                Error = "不能用分享包覆盖游戏配置或 VPK 文件，请选择其他导出路径。", Log = log,
-            };
+            return Reject("不能用分享包覆盖游戏配置或 VPK 文件，请选择其他导出路径。");
         }
 
         var directory = Path.GetDirectoryName(fullOutput);
@@ -274,6 +274,7 @@ public sealed class ModPackExporter
             // 纯清单：先校验目标/暂存卷空间，再写临时文件并原子替换
             var text = JsonSerializer.Serialize(manifest, JsonOptions);
             var textBytes = Encoding.UTF8.GetByteCount(text);
+            if (textBytes > ModPackInspector.MaxManifestBytes) return Reject("清单过大，请减少勾选项后重试。");
             var manifestSpace = _diskSpaceEstimator.Evaluate(new[]
             {
                 new DiskSpaceDemand { Path = outputPath, Role = DiskSpaceRole.Target, Bytes = textBytes, Label = "纯清单文件" },
@@ -384,6 +385,7 @@ public sealed class ModPackExporter
         manifest = manifest with { Items = updatedItems };
         var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
         var manifestJsonBytes = Encoding.UTF8.GetByteCount(manifestJson);
+        if (manifestJsonBytes > ModPackInspector.MaxManifestBytes) return Reject("清单过大，请减少勾选项后重试。");
         var uniquePayloadBytes = byHash.Values.Sum(v => v.Bytes);
         var zipOverheadBytes = ComputeZipStagingOverhead(uniquePayloadBytes, byHash.Count, manifestJsonBytes);
 
@@ -484,10 +486,18 @@ public sealed class ModPackExporter
     {
         if (group.IndexFile is not null)
         {
+            // The preview and both export formats must exclude unrelated files sharing the same stem.
+            var summary = new Vpk.ValvePakVpkReader().Read(group.IndexFile.FullName);
+            if (!summary.Succeeded)
+                throw new InvalidDataException($"无法核对分卷索引 {group.IndexFile.Name}，请先检查该 MOD。");
+            if (group.MissingVolumeProblem(summary) is { } missing)
+                throw new InvalidDataException(missing);
+
+            var referenced = summary.ReferencedArchiveIndices.ToHashSet();
             yield return (group.IndexFile, "directory");
-            foreach (var (_, file) in group.Volumes)
+            foreach (var (seq, file) in group.Volumes)
             {
-                yield return (file, "archive");
+                if (referenced.Contains(seq)) yield return (file, "archive");
             }
 
             yield break;

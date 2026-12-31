@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using L4D2Mods.Desktop.Services;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -24,8 +25,8 @@ public sealed record PaletteEntry
 
     public string KindLabel => Kind switch
     {
-        PaletteItemKind.Page => "页面",
-        PaletteItemKind.Action => "操作",
+        PaletteItemKind.Page => Loc.Pick("页面", "Page"),
+        PaletteItemKind.Action => Loc.Pick("操作", "Action"),
         _ => "MOD",
     };
 
@@ -61,6 +62,15 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
 
         _allEntries.Clear();
         _allEntries.AddRange(entries);
+        if (IsOpen)
+        {
+            // A language switch refreshes the entries while the user is still typing.
+            var selected = SelectedEntry?.Id;
+            ApplyFilter();
+            SelectedEntry = FilteredEntries.FirstOrDefault(entry => entry.Id == selected) ?? SelectedEntry;
+            return;
+        }
+
         if (string.IsNullOrEmpty(Query))
         {
             ApplyFilter();

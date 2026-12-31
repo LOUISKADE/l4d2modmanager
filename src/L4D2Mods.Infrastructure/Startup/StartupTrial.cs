@@ -35,8 +35,9 @@ public sealed record StartupBaseline
 /// <summary>R 实验的判定档位。</summary>
 public static class ReuseVerdict
 {
-    /// <summary>文件没变、日志无下载：游戏直接用了已有文件。</summary>
+    /// <summary>保留旧报告中的标识，文件时间与大小不能单独证明游戏复用了文件。</summary>
     public const string Reused = "r-reused";
+    public const string Unchanged = "r-unchanged";
 
     /// <summary>内容大小变了：确实换过版本。</summary>
     public const string ContentChanged = "r-content-changed";
@@ -153,6 +154,10 @@ public sealed class StartupTrial
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(baseline);
+        if (string.IsNullOrWhiteSpace(baseline.InstallRoot) ||
+            !string.Equals(GameInstallation.NormalizeInstallRoot(baseline.InstallRoot),
+                GameInstallation.NormalizeInstallRoot(installation.InstallRoot), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("基线来自其他安装目录，请为当前目录重新拍摄基线。");
         var diagnostics = new List<string>();
         var now = Capture(installation, steamRoot, cancellationToken);
 
@@ -210,7 +215,7 @@ public sealed class StartupTrial
             diagnostics.Add($"游戏 build 变了：{baseline.BuildId} → {now.BuildId}（期间 Steam 更新了本体）。");
         }
 
-        var verdict = Decide(added, removed, sizeChanged, timeOnly, downloadLines);
+        var verdict = Decide(added, removed, sizeChanged, timeOnly, downloadLines, before.Count);
         var note = Explain(verdict, added, removed, sizeChanged, timeOnly, downloadLines, newEvents);
 
         return new StartupComparisonResult
@@ -241,7 +246,8 @@ public sealed class StartupTrial
         IReadOnlyList<string> removed,
         IReadOnlyList<string> sizeChanged,
         IReadOnlyList<string> timeOnly,
-        IReadOnlyList<string> downloadLines)
+        IReadOnlyList<string> downloadLines,
+        int baselineCount)
     {
         if (downloadLines.Count > 0)
         {
@@ -258,7 +264,7 @@ public sealed class StartupTrial
             return ReuseVerdict.Rewritten;
         }
 
-        return ReuseVerdict.Reused;
+        return baselineCount == 0 ? ReuseVerdict.Inconclusive : ReuseVerdict.Unchanged;
     }
 
     private static string Explain(
@@ -272,9 +278,10 @@ public sealed class StartupTrial
     {
         return verdict switch
         {
-            ReuseVerdict.Reused =>
-                $"启动前后未发现 VPK 文件变化，workshop_log 新增 {newEvents.Count} 条订阅事件。" +
-                "说明这次启动直接用了已有的 VPK，没有重下同版正文 —— R 成立。",
+            ReuseVerdict.Inconclusive => "没有可比较的 VPK，无法判断是否复用。",
+            ReuseVerdict.Unchanged =>
+                $"前后两次检查的 VPK 大小和修改时间相同，workshop_log 新增 {newEvents.Count} 条订阅事件。" +
+                "仅凭这些记录无法确认游戏是否启动、加载或重新下载了文件。",
 
             ReuseVerdict.ContentChanged =>
                 $"VPK 文件有变化，新增 {added.Count}、移除 {removed.Count}、大小变化 {sizeChanged.Count}。" +

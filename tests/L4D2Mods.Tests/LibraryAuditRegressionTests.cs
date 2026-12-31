@@ -70,6 +70,56 @@ public sealed class LibraryAuditRegressionTests : IDisposable
     private PluginOperationResult Install() => _plugin.InstallVmtFixMod(_game, [_source], false);
     private PluginOperationResult Remove() => _plugin.RemoveVmtFixMod(_game, false);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Interrupted_legacy_workshop_cleanup_keeps_standalone_backups_but_cleans_real_volumes(bool standalone)
+    {
+        var dir = _game.WorkshopAddonsRoot;
+        var member = Path.Combine(dir, "55000001_001.vpk");
+        if (standalone)
+        {
+            File.Copy(_source, member);
+            File.WriteAllText(Config, "\"AddonList\"\n{\n\t\"workshop\\55000001_001.vpk\" \"1\"\n}\n");
+        }
+        else SplitVpkFixture.Write(Path.Combine(dir, "55000001_dir.vpk"));
+
+        var config = File.ReadAllBytes(Config);
+        var bytes = File.ReadAllBytes(member);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config), new Dictionary<string, bool>());
+        using (var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.WorkshopCleanup, false))
+        {
+            // 3.5.5 could include this sibling in the removal set based on its name alone.
+            tx.Remove(member, LibraryStamp.Read(member)!);
+            Assert.Throws<IOException>(() => tx.Commit(edit, Token, checkpoint: step =>
+            {
+                if (step == LibraryStep.Committed) throw new IOException("Interrupted before cleanup");
+            }));
+        }
+
+        var backup = Assert.Single(Directory.GetFiles(dir, "*-old.tmp"));
+        Assert.Equal(bytes, File.ReadAllBytes(backup));
+        var item = OnlyItem();
+        if (standalone)
+        {
+            Assert.False(item.CanAutoRecover);
+            Assert.Contains("55000001_001.vpk", item.Detail);
+            Assert.Contains(Path.GetFileName(backup), item.Detail);
+            Assert.False(_recovery.Recover(_game, item with { Status = RecoveryItemStatus.CleanupOnly }, false).Success);
+            Assert.Equal(bytes, File.ReadAllBytes(backup));
+            Assert.False(File.Exists(member));
+            File.Move(backup, member); // The user verified and restored the file manually.
+            item = OnlyItem();
+        }
+
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, item.Status);
+        Assert.True(_recovery.Recover(_game, item, false).Success);
+        Assert.Empty(_recovery.InspectReadOnly(_game).ActionableItems);
+        Assert.False(File.Exists(backup));
+        if (standalone) Assert.Equal(bytes, File.ReadAllBytes(member));
+        Assert.Equal(config, File.ReadAllBytes(Config));
+    }
+
     private string LeaveCommittedRecord(bool lockJournal)
     {
         File.WriteAllText(Output, "before");

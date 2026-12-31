@@ -1,8 +1,9 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using L4D2Mods.Infrastructure.Indexing;
+using L4D2Mods.Infrastructure.Persistence;
 
 namespace L4D2Mods.Infrastructure.Profiles;
 
@@ -51,28 +52,22 @@ public sealed class ProfileStore
         _filePath = filePath ?? DefaultFilePath;
     }
 
-    public static string DefaultFilePath =>
-        L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("profiles.json");
+    public static string DefaultFilePath => AppDataPaths.FilePath("profiles.json");
 
-    public L4D2Mods.Infrastructure.Persistence.BackupLoadResult<IReadOnlyList<ModProfile>> LoadAllWithStatus()
+    public BackupLoadResult<IReadOnlyList<ModProfile>> LoadAllWithStatus() =>
+        AppDataPaths.LoadJsonWithBackupFallback<IReadOnlyList<ModProfile>>(_filePath, ParseProfiles);
+
+    private static List<ModProfile>? ParseProfiles(string json)
     {
-        return L4D2Mods.Infrastructure.Persistence.AppDataPaths.LoadJsonWithBackupFallback<IReadOnlyList<ModProfile>>(
-            _filePath,
-            json =>
-            {
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
-                var list = JsonSerializer.Deserialize<List<ModProfile>>(json, JsonOptions);
-                if (list is null) return null;
-                var ids = new HashSet<string>(StringComparer.Ordinal);
-                if (list.Any(p => p is null || string.IsNullOrWhiteSpace(p.Id) || !ids.Add(p.Id)
-                    || string.IsNullOrWhiteSpace(p.Name) || p.States is null || p.States.Keys.Any(string.IsNullOrWhiteSpace)))
-                {
-                    return null;
-                }
+        var list = JsonSerializer.Deserialize<List<ModProfile>>(json, JsonOptions);
+        return list is not null && AreValidProfiles(list) ? list : null;
+    }
 
-                return list;
-            });
+    private static bool AreValidProfiles(List<ModProfile> profiles)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        return profiles.All(p => p is not null && !string.IsNullOrWhiteSpace(p.Id) && ids.Add(p.Id)
+            && !string.IsNullOrWhiteSpace(p.Name) && p.States is not null && !p.States.Keys.Any(string.IsNullOrWhiteSpace));
     }
 
     public IReadOnlyList<ModProfile> LoadAll()
@@ -136,16 +131,17 @@ public sealed class ProfileStore
     private void SaveAllCore(IEnumerable<ModProfile> profiles)
     {
         var list = profiles.ToList();
+        if (!AreValidProfiles(list)) throw new InvalidDataException("方案数据无效，已保留原文件。");
         var json = JsonSerializer.Serialize(list, JsonOptions);
-        L4D2Mods.Infrastructure.Persistence.AppDataPaths.AtomicWriteWithBackup(_filePath, json, maxRollingBackups: 5);
+        AppDataPaths.AtomicWriteWithBackup(_filePath, json, validateExisting: text => ParseProfiles(text) is not null);
     }
 
-    private L4D2Mods.Infrastructure.Indexing.WriteLock AcquireLock(string operation)
+    private WriteLock AcquireLock(string operation)
     {
         var sw = Stopwatch.StartNew();
         while (true)
         {
-            var writeLock = L4D2Mods.Infrastructure.Indexing.WriteLock.TryAcquire(_filePath, operation);
+            var writeLock = WriteLock.TryAcquire(_filePath, operation);
             if (writeLock.IsHeld)
             {
                 return writeLock;

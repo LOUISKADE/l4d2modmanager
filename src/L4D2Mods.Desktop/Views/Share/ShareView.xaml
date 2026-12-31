@@ -434,6 +434,7 @@
                             <!-- Pack Name Input -->
                             <TextBlock Text="{DynamicResource Str.Share.PackNameLabel}" Style="{StaticResource Style.Text.Muted}" Margin="0,0,0,5" />
                             <TextBox Style="{StaticResource Style.TextBox}"
+                                     AutomationProperties.Name="{DynamicResource Str.Share.PackNameLabel}"
                                      Text="{Binding ExportPackName, UpdateSourceTrigger=PropertyChanged}"
                                      Margin="0,0,0,14" />
 
@@ -441,6 +442,7 @@
                             <TextBlock Text="{DynamicResource Str.Share.PackFormatLabel}" Style="{StaticResource Style.Text.Muted}" Margin="0,0,0,6" />
 
                             <RadioButton GroupName="ExpMode"
+                                         AutomationProperties.Name="{DynamicResource Str.Share.FullPackTitle}"
                                          IsChecked="{Binding ExportWithFiles, Mode=TwoWay}"
                                          Cursor="Hand"
                                          Margin="0,0,0,8">
@@ -491,6 +493,7 @@
                             </RadioButton>
 
                             <RadioButton GroupName="ExpMode"
+                                         AutomationProperties.Name="{DynamicResource Str.Share.ManifestTitle}"
                                          IsChecked="{Binding ExportManifestOnly, Mode=TwoWay}"
                                          Cursor="Hand"
                                          Margin="0,0,0,18">
@@ -943,6 +946,7 @@
                                 </CheckBox>
                                 <CheckBox Style="{StaticResource Style.CheckBox.Box}"
                                           AutomationProperties.Name="{DynamicResource Str.Action.UpdateLatest}"
+                                          IsEnabled="{Binding IsNotBusy}"
                                           Visibility="{Binding HasMissingWorkshopInLoadedPack, Converter={StaticResource BoolToVis}}"
                                           IsChecked="{Binding AllowLatestWorkshopVersion, Mode=TwoWay}">
                                     <TextBlock Text="{DynamicResource Str.Action.UpdateLatest}" TextWrapping="Wrap" />

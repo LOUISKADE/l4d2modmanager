@@ -417,6 +417,7 @@ public sealed partial class MainViewModel
     private void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(CurrentLanguage));
+        if (Palette.IsOpen) OpenCommandPalette();
         _updates?.Refresh();
         RefreshWorkshopLabels();
         OnPropertyChanged(nameof(StatusLine));

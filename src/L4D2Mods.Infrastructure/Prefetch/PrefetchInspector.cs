@@ -3,6 +3,7 @@ using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Mods;
 using L4D2Mods.Core.Vpk;
 using L4D2Mods.Infrastructure.Configuration;
+using L4D2Mods.Infrastructure.Scanning;
 using L4D2Mods.Infrastructure.Vpk;
 
 namespace L4D2Mods.Infrastructure.Prefetch;
@@ -68,7 +69,7 @@ public sealed class PrefetchInspector
         var notes = new List<string>();
         var normalized = workshopId.Trim();
 
-        if (normalized.Length == 0 || !normalized.All(char.IsDigit))
+        if (normalized.Length == 0 || !normalized.All(char.IsAsciiDigit))
         {
             return new LocalItemState
             {
@@ -89,18 +90,22 @@ public sealed class PrefetchInspector
             };
         }
 
-        // 记录该 ID 的所有精确物理成员：<id>.vpk / <id>_dir.vpk / <id>_NNN.vpk（严禁前缀通配符误匹配兄弟 ID，如 "123" 误匹配 "123456.vpk"）
-        var members = Directory.EnumerateFiles(workshopRoot, $"{normalized}*.vpk", new EnumerationOptions
+        // 文件名只用于筛选候选项，数字后缀可能是独立单包。
+        var candidates = Directory.EnumerateFiles(workshopRoot, $"{normalized}*.vpk", new EnumerationOptions
         {
             RecurseSubdirectories = false,
             IgnoreInaccessible = true,
         })
             .Select(p => new FileInfo(p))
             .Where(f => IsExactWorkshopVpkFileName(f.Name, normalized))
-            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToArray();
+        var group = ModScanner.GroupFiles(candidates, ModSource.Workshop, installation)
+            .Where(g => ModScanner.ResolveWorkshopId(g) == normalized)
+            .OrderByDescending(g => g.IndexFile is not null)
+            .ThenByDescending(g => g.SingleFile is not null)
+            .FirstOrDefault();
 
-        if (members.Count == 0)
+        if (group is null)
         {
             return new LocalItemState
             {
@@ -110,17 +115,13 @@ public sealed class PrefetchInspector
             };
         }
 
-        var dirFile = members.FirstOrDefault(f => f.Name.Equals($"{normalized}_dir.vpk", StringComparison.OrdinalIgnoreCase));
-        var singleFile = members.FirstOrDefault(f => f.Name.Equals($"{normalized}.vpk", StringComparison.OrdinalIgnoreCase));
-        var primary = dirFile ?? singleFile ?? members[0];
+        var primary = group.Primary;
+        var members = group.Volumes.Select(v => v.File).ToList();
+        if (group.HasIndex) members.Add(primary);
+        var shape = group.IndexFile is not null ? "SplitVolume" :
+            group.SingleFile is not null ? "SingleFile" : "SplitVolumeNoIndex";
 
-        var shape = dirFile is not null
-            ? "SplitVolume"
-            : singleFile is not null
-                ? "SingleFile"
-                : "SplitVolumeNoIndex";
-
-        if (dirFile is null && singleFile is null)
+        if (!group.HasIndex)
         {
             notes.Add("只找到分卷文件，缺少 _dir.vpk 索引，包不可加载。");
         }
@@ -130,9 +131,10 @@ public sealed class PrefetchInspector
         var listed = addonList.Find(relativeKey);
 
         VpkSummary? summary = null;
+        string? problem = null;
         string status = "present";
 
-        if (dirFile is null && singleFile is null)
+        if (!group.HasIndex)
         {
             status = "corrupt";
         }
@@ -142,7 +144,14 @@ public sealed class PrefetchInspector
             if (!summary.Succeeded)
             {
                 status = "corrupt";
-                notes.Add($"VPK 读取失败: {summary.Error}");
+                problem = summary.Error;
+                notes.Add($"VPK 读取失败: {problem}");
+            }
+            else if (group.MissingVolumeProblem(summary) is { } missing)
+            {
+                status = "corrupt";
+                problem = missing;
+                notes.Add(missing);
             }
         }
 
@@ -175,7 +184,7 @@ public sealed class PrefetchInspector
             LastWriteUtc = primary.LastWriteTimeUtc,
             Sha256 = sha,
             VpkEntryCount = summary?.EntryCount,
-            VpkError = summary?.Error,
+            VpkError = problem,
             Enabled = listed?.Enabled,
             AddonListKey = listed?.Key,
             Members = members.Select(m => m.Name).ToArray(),
@@ -184,7 +193,7 @@ public sealed class PrefetchInspector
     }
 
     /// <summary>
-    /// 严格判定文件名是否属于指定工坊 ID 的物理 VPK 成员：仅接受 &lt;id&gt;.vpk、&lt;id&gt;_dir.vpk 或 &lt;id&gt;_NNN.vpk（3 位十进制分卷）。
+    /// 仅检查指定工坊 ID 的候选文件名，不足以证明文件归属。接受 &lt;id&gt;.vpk、&lt;id&gt;_dir.vpk 或 &lt;id&gt;_NNN.vpk（3 位十进制分卷）。
     /// </summary>
     public static bool IsExactWorkshopVpkFileName(string fileName, string canonicalWorkshopId)
     {

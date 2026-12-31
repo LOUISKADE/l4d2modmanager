@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 namespace L4D2Mods.Desktop.Views.Library;
 
 public partial class LibraryView : System.Windows.Controls.UserControl
@@ -5,6 +7,20 @@ public partial class LibraryView : System.Windows.Controls.UserControl
     public LibraryView()
     {
         InitializeComponent();
+    }
+
+    private void OnFilterPopupOpened(object sender, EventArgs e)
+    {
+        if (FilterPopupToggle.IsKeyboardFocusWithin && sender is System.Windows.Controls.Primitives.Popup popup)
+            popup.Child.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+    }
+
+    private void OnFilterKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || FilterPopupToggle.IsChecked != true) return;
+        FilterPopupToggle.IsChecked = false;
+        FilterPopupToggle.Focus();
+        e.Handled = true;
     }
 
     private void OnInspectedModChanged(object sender, System.Windows.DependencyPropertyChangedEventArgs args)

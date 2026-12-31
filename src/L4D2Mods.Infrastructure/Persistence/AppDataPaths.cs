@@ -9,7 +9,11 @@ public enum BackupLoadStatus
     RecoveredFromBak = 2,
     RecoveredFromRollingBackup = 3,
     AllCorrupted = 4,
+    UnsupportedVersion = 5,
 }
+
+// 新版数据并非损坏副本。降级时不应自动套用旧快照，也不能用旧格式保存。
+internal sealed class UnsupportedDataVersionException(string message) : IOException(message);
 
 public sealed record BackupLoadResult<T>
 {
@@ -36,11 +40,8 @@ public static partial class AppDataPaths
         Func<string, bool>? validateExisting = null)
     {
         var fullTarget = Path.GetFullPath(targetPath);
-        var dir = Path.GetDirectoryName(fullTarget);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
+        var dir = Path.GetDirectoryName(fullTarget)!;
+        Directory.CreateDirectory(dir);
 
         // 先写临时文件；若临时文件写入失败，不动原文件也不触碰有效备份
         var temp = fullTarget + $".{Guid.NewGuid():N}.tmp";
@@ -54,36 +55,14 @@ public static partial class AppDataPaths
                 file.Flush(flushToDisk: true);
             }
 
-            // 仅在现有主文件通过完整性校验时才轮转备份，防止损坏主文件覆盖最后一份有效 .bak
-            if (File.Exists(fullTarget) && IsExistingBackupValid(fullTarget, validateExisting))
+            if (File.Exists(fullTarget))
             {
-                try
+                // 校验和复制期间保持只读共享，避免把校验后被换入的内容写进备份。
+                using var current = File.OpenRead(fullTarget);
+                using var reader = new StreamReader(current, Encoding.UTF8);
+                if (IsExistingBackupValid(fullTarget, reader.ReadToEnd(), validateExisting))
                 {
-                    var bakPath = fullTarget + ".bak";
-                    File.Copy(fullTarget, bakPath, overwrite: true);
-
-                    if (maxRollingBackups > 0 && !string.IsNullOrEmpty(dir))
-                    {
-                        var backupDir = Path.Combine(dir, "backups");
-                        Directory.CreateDirectory(backupDir);
-                        var baseName = Path.GetFileName(fullTarget);
-                        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
-                        var rolled = Path.Combine(backupDir, $"{baseName}.{stamp}.bak");
-                        File.Copy(fullTarget, rolled, overwrite: true);
-
-                        var existing = Directory.GetFiles(backupDir, $"{baseName}.*.bak")
-                            .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
-                            .Skip(maxRollingBackups)
-                            .ToList();
-                        foreach (var old in existing)
-                        {
-                            try { File.Delete(old); } catch { }
-                        }
-                    }
-                }
-                catch
-                {
-                    // 备份失败不阻塞主写入
+                    RotateBackups(fullTarget, dir, maxRollingBackups);
                 }
             }
 
@@ -91,27 +70,54 @@ public static partial class AppDataPaths
         }
         catch
         {
-            if (File.Exists(temp))
-            {
-                try { File.Delete(temp); } catch { }
-            }
-
+            try { File.Delete(temp); } catch { }
             throw;
         }
     }
 
-    private static bool IsExistingBackupValid(string path, Func<string, bool>? validateExisting)
+    private static void RotateBackups(string fullTarget, string dir, int maxRollingBackups)
     {
         try
         {
-            var text = File.ReadAllText(path, Encoding.UTF8);
+            var bakPath = fullTarget + ".bak";
+            File.Copy(fullTarget, bakPath, overwrite: true);
+
+            if (maxRollingBackups > 0)
+            {
+                var backupDir = Path.Combine(dir, "backups");
+                Directory.CreateDirectory(backupDir);
+                var baseName = Path.GetFileName(fullTarget);
+                var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", System.Globalization.CultureInfo.InvariantCulture);
+                var rolled = Path.Combine(backupDir, $"{baseName}.{stamp}.bak");
+                File.Copy(fullTarget, rolled, overwrite: true);
+
+                var existing = Directory.GetFiles(backupDir, $"{baseName}.*.bak")
+                    .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
+                    .Skip(maxRollingBackups)
+                    .ToList();
+                foreach (var old in existing)
+                {
+                    try { File.Delete(old); } catch { }
+                }
+            }
+        }
+        catch
+        {
+            // 备份失败不阻塞主写入
+        }
+    }
+
+    private static bool IsExistingBackupValid(string path, string text, Func<string, bool>? validateExisting)
+    {
+        try
+        {
             if (validateExisting is not null) return validateExisting(text);
             if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return true;
             if (string.IsNullOrWhiteSpace(text)) return false;
             using var _ = System.Text.Json.JsonDocument.Parse(text);
             return true;
         }
-        catch
+        catch (System.Text.Json.JsonException)
         {
             return false;
         }
@@ -185,6 +191,15 @@ public static partial class AppDataPaths
                     Value = parsed,
                     Status = status,
                     SourcePath = candidatePath,
+                };
+            }
+            catch (UnsupportedDataVersionException ex) when (status == BackupLoadStatus.Primary)
+            {
+                return new BackupLoadResult<T>
+                {
+                    Status = BackupLoadStatus.UnsupportedVersion,
+                    SourcePath = candidatePath,
+                    ErrorMessage = ex.Message,
                 };
             }
             catch (Exception ex)

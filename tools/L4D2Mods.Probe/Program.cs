@@ -43,6 +43,11 @@ internal static class Program
 
         var command = args[0].ToLowerInvariant();
         var options = ParseOptions(args.Skip(1).ToArray());
+        if (options.All("commit").Count != 0 || options.All("no-game-check").Count != 0)
+        {
+            Console.Error.WriteLine("--commit 和 --no-game-check 是无值开关。要禁用时请省略对应开关。");
+            return 2;
+        }
         if (options.Has("game-root") && string.IsNullOrWhiteSpace(options.Last("game-root")))
         {
             Console.Error.WriteLine("--game-root 后必须指定有效的游戏目录。");
@@ -132,18 +137,18 @@ internal static class Program
               probe rtrial --phase before --state <基线JSON> [--game-root <路径>]
               probe rtrial --phase after  --state <基线JSON> [--json]
                   R 实验执行器：启动前拍一次基线（文件 stat / addonlist / 日志偏移），
-                  玩完退后再对照，判定 r-reused / r-content-changed / r-rewritten /
+                  退出游戏后再对照，判定 r-unchanged / r-inconclusive / r-content-changed / r-rewritten /
                   r-steam-download。L4D2 工坊不走 Steam 标准管线，判据以文件层为主。
 
               probe plan --game-root <路径> --plan <方案JSON> [--baseline <基线JSON>] [--json]
                   方案 dry-run：与磁盘现状做三方合并，算出会改什么、有哪些冲突。
                   **绝不写盘**，只输出计划与新内容摘要。
 
-              probe apply --game-root <路径> --plan <方案JSON> [--commit]
+              probe apply --game-root <路径> --plan <方案JSON> [--baseline <基线JSON>] [--commit]
                           [--work-dir <快照与journal目录>] [--no-game-check]
               probe apply --revert <journal文件>
                   真写路径：快照 → 暂存 → 校验 → 原子替换 → 读回。**默认只预览**，
-                  必须显式 --commit 才写盘。游戏运行中默认拒绝。
+                  必须显式 --commit 才写盘。与 plan 使用相同的 --baseline，有冲突时整批停止。游戏运行中默认拒绝。
 
               probe conflicts --game-root <路径> [--limit <条数>] [--json]
                   F06：找出多个**启用**包覆盖同一资源路径的冲突。
@@ -1258,6 +1263,17 @@ internal static class Program
 
         return 0;
     }
+
+    private static GameInstallation? ResolvePlanInstallation(OptionBag options)
+    {
+        // 显式指定目标时只解析该目录，无需枚举其他安装或读取 Steam 账户。
+        if (options.Last("game-root") is not { } root) return ResolveInstallation(options, out _);
+        var installation = GameProbe.ResolveManualRoot(root, probeWriteCapability: false, out var problem);
+        if (installation is { IsUsable: true }) return installation;
+        Console.Error.WriteLine($"--game-root 指定的游戏目录不可用。{problem}");
+        return null;
+    }
+
     private static int RunApply(OptionBag options)
     {
         var revertPath = options.Last("revert");
@@ -1282,67 +1298,20 @@ internal static class Program
             return revert.Success ? 0 : 1;
         }
 
-        var installation = ResolveInstallation(options, out _);
-        if (installation is null)
-        {
-            return 3;
-        }
-
-        var planPath = options.Last("plan");
-        if (string.IsNullOrWhiteSpace(planPath) || !File.Exists(planPath))
-        {
-            Console.Error.WriteLine("需要 --plan <方案 JSON>。");
-            return 2;
-        }
-
-        PlanFile? plan;
-        try
-        {
-            plan = JsonSerializer.Deserialize<PlanFile>(File.ReadAllText(planPath), JsonOptions);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"方案无法解析：{ex.GetType().Name}: {ex.Message}");
-            return 2;
-        }
-
-        if (plan is null || plan.Items.Count == 0)
-        {
-            Console.Error.WriteLine("方案里没有条目。");
-            return 2;
-        }
-
-        var desired = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var item in plan.Items)
-        {
-            if (!string.IsNullOrWhiteSpace(item.Key))
-            {
-                desired[item.Key] = item.Enabled;
-            }
-        }
-
-        var current = new AddonListReader().Read(installation.AddonListPath);
-        var merge = new AddonListMerger().Compute(null, current, desired);
-        var edit = new AddonListEditor().Compute(current, merge.Effective);
-
         if (!options.Has("commit"))
         {
-            Console.WriteLine("=== 预览（未写盘） ===");
-            Console.WriteLine($"方案       : {plan.Name ?? "(未命名)"}，{desired.Count} 项");
-            Console.WriteLine($"将改动     : {merge.ChangeCount} 项，冲突 {merge.ConflictCount}");
-            Console.WriteLine($"原文件     : {current.RawBytes.Length} 字节, sha256={Trunc(current.Sha256)}");
-            Console.WriteLine(edit.Changed
-                ? $"新内容     : {edit.Bytes.Length} 字节, sha256={Trunc(edit.NewSha256)}"
-                : "新内容     : 无变化，不需要写");
+            if (!options.Has("json")) Console.WriteLine("=== 预览（未写盘） ===");
+            return RunPlan(options);
+        }
 
-            foreach (var d in merge.Decisions.Where(x => x.Outcome != MergeOutcome.AlreadyMatches))
-            {
-                Console.WriteLine($"  {d.Describe()}");
-            }
-
-            Console.WriteLine();
-            Console.WriteLine("要真正写入，加 --commit。");
-            return 0;
+        var installation = ResolvePlanInstallation(options);
+        if (installation is null) return 3;
+        if (PreparePlan(options, installation) is not { } prepared) return 2;
+        var merge = prepared.Merge;
+        if (merge.HasConflicts)
+        {
+            Console.Error.WriteLine($"方案与当前清单有 {merge.ConflictCount} 项冲突，未写入任何改动。请用 plan 核对基线和方案。");
+            return 2;
         }
 
         // 真写：先拿写锁（防另一个管理器实例同时改）
@@ -1353,7 +1322,7 @@ internal static class Program
             return 5;
         }
 
-        var result = applier.Apply(installation, edit, requireGameStopped: !options.Has("no-game-check"));
+        var result = applier.Apply(installation, prepared.Edit, requireGameStopped: !options.Has("no-game-check"));
 
         Console.WriteLine("=== 写入结果 ===");
         Console.WriteLine($"结果       : {(result.Success ? "成功" : "失败")}");
@@ -1384,93 +1353,31 @@ internal static class Program
 
         return result.Success ? 0 : 1;
     }
+
     private static int RunPlan(OptionBag options)
     {
-        var installation = ResolveInstallation(options, out _);
+        var installation = ResolvePlanInstallation(options);
         if (installation is null)
         {
             return 3;
         }
 
-        var planPath = options.Last("plan");
-        if (string.IsNullOrWhiteSpace(planPath) || !File.Exists(planPath))
-        {
-            Console.Error.WriteLine("需要 --plan <方案 JSON>。格式：{ \"name\": \"...\", \"items\": [ { \"key\": \"workshop\\\\123.vpk\", \"enabled\": true } ] }");
-            return 2;
-        }
-
-        PlanFile? plan;
-        try
-        {
-            plan = JsonSerializer.Deserialize<PlanFile>(File.ReadAllText(planPath), JsonOptions);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"方案文件无法解析：{ex.GetType().Name}: {ex.Message}");
-            return 2;
-        }
-
-        if (plan is null || plan.Items.Count == 0)
-        {
-            Console.Error.WriteLine("方案里没有条目。");
-            return 2;
-        }
-
-        var desired = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var item in plan.Items)
-        {
-            if (!string.IsNullOrWhiteSpace(item.Key))
-            {
-                desired[item.Key] = item.Enabled;
-            }
-        }
-
-        var current = new AddonListReader().Read(installation.AddonListPath);
-
-        AddonListDocument? baseline = null;
-        var baselinePath = options.Last("baseline");
-        if (!string.IsNullOrWhiteSpace(baselinePath) && File.Exists(baselinePath))
-        {
-            var baselinePlan = JsonSerializer.Deserialize<PlanFile>(File.ReadAllText(baselinePath), JsonOptions);
-            if (baselinePlan is not null)
-            {
-                var sb = new System.Text.StringBuilder("\"AddonList\"\n{\n");
-                foreach (var item in baselinePlan.Items)
-                {
-                    sb.Append($"\t\"{item.Key}\"\t\t\"{(item.Enabled ? 1 : 0)}\"\n");
-                }
-
-                sb.Append("}\n");
-
-                var temp = Path.Combine(Path.GetTempPath(), $"baseline-{Guid.NewGuid():N}.txt");
-                File.WriteAllText(temp, sb.ToString(), new System.Text.UTF8Encoding(false));
-                try
-                {
-                    baseline = new AddonListReader().Read(temp);
-                }
-                finally
-                {
-                    File.Delete(temp);
-                }
-            }
-        }
-
-        var merge = new AddonListMerger().Compute(baseline, current, desired);
-        var edit = new AddonListEditor().Compute(current, merge.Effective);
+        if (PreparePlan(options, installation) is not { } prepared) return 2;
+        var (name, count, current, merge, edit) = prepared;
 
         if (options.Has("json"))
         {
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 schema = "probe.plan.v1",
-                planName = plan.Name,
+                planName = name,
                 addonListPath = current.Path,
                 currentSha256 = current.Sha256,
                 currentEntries = current.Entries.Count,
                 baselineMissing = merge.BaselineMissing,
                 changeCount = merge.ChangeCount,
                 conflictCount = merge.ConflictCount,
-                willWrite = edit.Changed,
+                willWrite = edit.Changed && !merge.HasConflicts && edit.Warnings.Count == 0,
                 newSha256 = edit.NewSha256,
                 newBytes = edit.Bytes.Length,
                 decisions = merge.Decisions.Select(d => new
@@ -1494,7 +1401,7 @@ internal static class Program
             return 0;
         }
 
-        Console.WriteLine($"方案           : {plan.Name ?? "(未命名)"}，{desired.Count} 项");
+        Console.WriteLine($"方案           : {name ?? "(未命名)"}，{count} 项");
         Console.WriteLine($"配置文件       : {current.Path}");
         Console.WriteLine($"当前状态       : {current.Entries.Count} 条, sha256={Trunc(current.Sha256)}");
         Console.WriteLine($"基线           : {(merge.BaselineMissing ? "无（按纯差异）" : "有")}");
@@ -1522,7 +1429,11 @@ internal static class Program
         }
 
         Console.WriteLine();
-        if (edit.Changed)
+        if (merge.HasConflicts || edit.Warnings.Count != 0)
+        {
+            Console.WriteLine("结果           : 存在冲突或警告，未写盘。请核对后再提交。");
+        }
+        else if (edit.Changed)
         {
             Console.WriteLine($"结果           : 会产生新内容 {edit.Bytes.Length} 字节，sha256={Trunc(edit.NewSha256)}");
             Console.WriteLine("               本命令是 dry-run，**没有写盘**。");
@@ -1535,6 +1446,52 @@ internal static class Program
         return 0;
     }
 
+    private sealed record PreparedPlan(string? Name, int Count, AddonListDocument Current, MergePlan Merge, AddonEditResult Edit);
+
+    private static PreparedPlan? PreparePlan(OptionBag options, GameInstallation installation)
+    {
+        try
+        {
+            var plan = ReadPlan(options.SinglePath("plan"));
+            var desired = plan.Items.ToDictionary(item => item.Key, item => item.Enabled, StringComparer.Ordinal);
+            AddonListDocument? baseline = null;
+            if (options.Has("baseline"))
+            {
+                var path = options.SinglePath("baseline");
+                var source = ReadPlan(path);
+                // 用明确编码在内存中生成快照，不写临时清单，也不依赖当前系统代码页。
+                var text = new System.Text.StringBuilder("\uFEFF\"AddonList\"\n{\n");
+                foreach (var item in source.Items)
+                    text.Append($"\"{item.Key}\" \"{(item.Enabled ? 1 : 0)}\"\n");
+                baseline = AddonListReader.Parse(path, System.Text.Encoding.UTF8.GetBytes(text.Append("}\n").ToString()));
+                if (baseline.Problem is not null) throw new InvalidDataException(baseline.Problem);
+            }
+
+            var current = new AddonListReader().Read(installation.AddonListPath);
+            var merge = new AddonListMerger().Compute(baseline, current, desired);
+            var edit = new AddonListEditor().Compute(current, merge.Effective);
+            return new PreparedPlan(plan.Name, desired.Count, current, merge, edit);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            Console.Error.WriteLine($"无法读取方案或基线：{ex.Message}");
+            return null;
+        }
+    }
+
+    private static PlanFile ReadPlan(string path)
+    {
+        var plan = JsonSerializer.Deserialize<PlanFile>(File.ReadAllText(path), JsonOptions);
+        if (plan?.Items is not { Count: > 0 }) throw new InvalidDataException($"{path} 中没有有效条目。");
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in plan.Items)
+        {
+            if (item is null || !AddonListDocument.IsValidKey(item.Key) || !keys.Add(AddonListDocument.Normalize(item.Key)))
+                throw new InvalidDataException($"{path} 中的 MOD 键无效或重复。");
+        }
+        return plan;
+    }
+
     private sealed class PlanFile
     {
         public string? Name { get; set; }
@@ -1544,8 +1501,9 @@ internal static class Program
     private sealed class PlanItem
     {
         public string Key { get; set; } = string.Empty;
-        public bool Enabled { get; set; } = true;
+        public required bool Enabled { get; set; }
     }
+
     private static int RunRtrial(OptionBag options)
     {
         var installation = ResolveInstallation(options, out var detection);
@@ -1862,6 +1820,13 @@ internal static class Program
             }
 
             var key = arg[2..];
+            var separator = key.IndexOf('=');
+            if (separator >= 0)
+            {
+                bag.Add(key[..separator], key[(separator + 1)..]);
+                continue;
+            }
+
             if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 bag.Add(key, args[i + 1]);
@@ -1893,6 +1858,10 @@ internal static class Program
         }
 
         public bool Has(string key) => _values.ContainsKey(key);
+
+        public string SinglePath(string key) =>
+            _values.TryGetValue(key, out var list) && list is [string path] && !string.IsNullOrWhiteSpace(path)
+                ? path : throw new InvalidDataException($"请为 --{key} 指定一个文件路径。");
 
         public string? Last(string key) =>
             _values.TryGetValue(key, out var list) && list.Count > 0 ? list[^1] : null;

@@ -35,6 +35,45 @@ public sealed partial class Phase3ExternalReviewRegressionTests
         }],
     };
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("different")]
+    [InlineData("broken")]
+    public void Only_the_current_library_restores_a_usable_report_and_raw_details_never_carry_over(string state)
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods();
+            var vm = env.ViewModel;
+            var dir = Directory.CreateDirectory(Path.Combine(env.RootDir, "appdata", "work", "crash-reports"));
+            var analyzer = new CrashAnalyzer(dir.FullName);
+            var saved = SampleDiagnosticReport() with
+            {
+                InstallationRoot = state == "different" ? "elsewhere" : GameInstallation.NormalizeInstallRoot(env.RootDir)
+            };
+            var record = state == "broken" ? saved with { SuspectMods = null! } : saved;
+            File.WriteAllText(analyzer.LatestReportPath, System.Text.Json.JsonSerializer.Serialize(record));
+            try
+            {
+                Assert.Equal(state != "broken", analyzer.LoadLatest() is not null);
+                await vm.LoadAndIndexAsync(env.RootDir);
+                Assert.Equal(state == "same", vm.HasLatestCrashReport);
+                if (state != "same") return;
+                Assert.Equal(saved.ReportId, vm.LatestCrashReport!.ReportId);
+                vm.IsCrashRawLogExpanded = true;
+                vm.OpenCrashDialogCommand.Execute(null);
+                Assert.False(vm.IsCrashRawLogExpanded);
+                vm.IsCrashRawLogExpanded = true;
+                vm.LatestCrashReport = saved with { ReportId = "second", KeyErrorLines = ["private B"] };
+                Assert.False(vm.IsCrashRawLogExpanded);
+                vm.IsCrashRawLogExpanded = true;
+                vm.CloseCrashDialogCommand.Execute(null);
+                Assert.False(vm.IsCrashRawLogExpanded);
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
     [Fact]
     public void Diagnostics352_sampled_console_discloses_partial_counts_in_both_languages_without_changing_log_data()
     {

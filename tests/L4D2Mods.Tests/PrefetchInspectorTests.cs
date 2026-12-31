@@ -110,6 +110,38 @@ public sealed class PrefetchInspectorTests : IDisposable
     }
 
     [Fact]
+    public void Missing_referenced_volume_is_corrupt_until_the_volume_returns()
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        var volume = Path.Combine(root, "555001_000.vpk");
+        SplitVpkFixture.Write(Path.Combine(root, "555001_dir.vpk"));
+        var inspector = new PrefetchInspector();
+        Assert.Equal("present", inspector.Inspect(_installation, "555001").Status);
+
+        File.Move(volume, volume + ".saved");
+        File.WriteAllBytes(Path.Combine(root, "555001_002.vpk"), new byte[128]);
+        var broken = inspector.Inspect(_installation, "555001");
+        Assert.Equal("corrupt", broken.Status);
+        Assert.Contains("555001_000.vpk", broken.VpkError);
+        Assert.Contains(broken.VpkError, broken.Notes);
+        File.Move(volume + ".saved", volume);
+        Assert.Equal("present", inspector.Inspect(_installation, "555001").Status);
+    }
+
+    [Fact]
+    public void Standalone_numeric_sibling_without_index_is_not_a_workshop_volume()
+    {
+        var root = _installation.WorkshopAddonsRoot;
+        WriteVpk(Path.Combine(root, "555001_001.vpk"), ("b.txt", "independent"));
+        var inspector = new PrefetchInspector();
+        Assert.Equal("missing", inspector.Inspect(_installation, "555001").Status);
+        WriteVpk(Path.Combine(root, "555001.vpk"), ("a.txt", "primary"));
+        var state = inspector.Inspect(_installation, "555001");
+        Assert.Equal("present", state.Status);
+        Assert.Equal("555001.vpk", Assert.Single(state.Members));
+    }
+
+    [Fact]
     public void Volumes_without_dir_index_are_corrupt()
     {
         File.WriteAllBytes(Path.Combine(_installation.WorkshopAddonsRoot, "666000222_000.vpk"), new byte[64]);

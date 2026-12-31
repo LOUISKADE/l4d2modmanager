@@ -321,6 +321,10 @@ public sealed class AddonWatcher : IAsyncDisposable
             AddonListChangeCount = addonListChangeCount,
             OutputPath = _outputPath ?? string.Empty,
             Sequence = _sequence,
+            NewStableWorkshopPackages = _states.Values
+                .Where(s => s.Stable && !s.Deleted && _createdPaths.Contains(s.RelativePath) &&
+                    IsWorkshopRelativePath(s.RelativePath) && IsVpkPath(s.RelativePath))
+                .Select(s => s.RelativePath).ToArray(),
             CreatedPaths = _createdPaths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
         };
     }
@@ -1292,6 +1296,7 @@ public sealed record WatchSummary
     public required string OutputPath { get; init; }
     public required int Sequence { get; init; }
     public IReadOnlyList<string> CreatedPaths { get; init; } = Array.Empty<string>();
+    internal IReadOnlyList<string> NewStableWorkshopPackages { get; init; } = [];
 }
 
 /// <summary>JSONL 时间线中的一行。</summary>

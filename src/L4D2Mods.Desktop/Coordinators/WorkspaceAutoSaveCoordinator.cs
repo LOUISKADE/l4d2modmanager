@@ -63,11 +63,11 @@ public sealed class WorkspaceAutoSaveCoordinator
         LatestConflictDiskSnapshot = null;
         LatestConflictDiskBaseline = null;
         ConflictingDraftKeys = Array.Empty<string>();
-        IsCorruptedDiskLock = load.IsAllCorrupted;
+        IsCorruptedDiskLock = load.IsAllCorrupted || load.IsUnsupportedVersion;
         LastErrorMessage = load.ErrorMessage;
         HasUnassignedLegacyState = load.HasUnassignedLegacyState;
         UnassignedLegacySnapshot = load.LegacySnapshot;
-        Status = load.IsAllCorrupted
+        Status = IsCorruptedDiskLock
             ? WorkspacePersistenceStatus.CorruptedDiskBlocked
             : WorkspacePersistenceStatus.Clean;
 
@@ -348,7 +348,7 @@ public sealed class WorkspaceAutoSaveCoordinator
         WorkspacePersistenceStatus.Saved => "草稿已自动保存",
         WorkspacePersistenceStatus.PendingSave => "草稿待保存",
         WorkspacePersistenceStatus.ConcurrencyConflict => "工作区冲突（已保留本地草稿，请重新加载）",
-        WorkspacePersistenceStatus.CorruptedDiskBlocked => "工作区文件损坏未覆盖（仅本次运行有效）",
+        WorkspacePersistenceStatus.CorruptedDiskBlocked => "工作区无法读取，未覆盖（仅本次运行有效）",
         WorkspacePersistenceStatus.Failed => "草稿保存失败（仅本次运行有效）",
         _ => string.Empty,
     };
@@ -393,7 +393,7 @@ public sealed class WorkspaceAutoSaveCoordinator
                 $"{actionDescription}，但检测到其他窗口已修改工作区，已保留本地草稿未覆盖磁盘，请重新加载（仅本次运行有效）。",
                 "warning"),
             WorkspacePersistenceStatus.CorruptedDiskBlocked => (
-                $"{actionDescription}，但工作区文件及备份均损坏，已保留原文件未覆盖（仅本次运行有效）：{LastErrorMessage}",
+                $"{actionDescription}，但工作区无法读取，已保留原文件未覆盖（仅本次运行有效）：{LastErrorMessage}",
                 "error"),
             WorkspacePersistenceStatus.Failed => (
                 $"{actionDescription}，但草稿保存失败（仅本次运行有效）：{LastErrorMessage}",

@@ -7,12 +7,13 @@ namespace L4D2Mods.Desktop.Tests;
 public sealed class Rc7UpdateSwapTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("safehouse-swap-");
+    private readonly Guid _session = Guid.NewGuid();
     private readonly UpdateSwap _swap;
     private readonly string _before, _after;
 
     public Rc7UpdateSwapTests()
     {
-        _swap = new UpdateSwap(_root.FullName, Guid.NewGuid());
+        _swap = new UpdateSwap(_root.FullName, _session);
         Directory.CreateDirectory(_swap.DirectoryPath);
         File.WriteAllText(_swap.Target, "original program");
         File.WriteAllText(_swap.Candidate, "next version");
@@ -296,6 +297,31 @@ public sealed class Rc7UpdateSwapTests : IDisposable
         Assert.IsType<IOException>(causes[1]);
         Assert.Equal("external", File.ReadAllText(_swap.Backup));
         Assert.Equal(_after, UpdateSwap.Digest(_swap.Target));
+    }
+
+    [Fact]
+    public void A_new_session_object_can_flag_an_interrupted_swap_but_cannot_launch_the_backup()
+    {
+        Assert.Throws<UpdateStillRunningException>(() =>
+            _swap.Apply(_before, _after, () => true, () => throw new UpdateStillRunningException()));
+        Assert.Equal(_swap.DirectoryPath, UpdateSwap.FindUnconfirmed(_root.FullName));
+        var reopened = new UpdateSwap(_root.FullName, _session);
+        Assert.Equal(UpdateRecovery.Inspect, reopened.GetRecovery(_before, () => throw new InvalidOperationException()));
+        Assert.False(reopened.CanResumeOriginal(_before, () => true));
+        Assert.Equal(_before, UpdateSwap.Digest(reopened.Backup));
+        Assert.Equal(_after, UpdateSwap.Digest(reopened.Target));
+    }
+
+    [Fact]
+    public void Startup_ignores_unrelated_backups_and_finished_updates()
+    {
+        var unrelated = Directory.CreateDirectory(Path.Combine(_root.FullName, ".safehouse-update-personal"));
+        var file = Path.Combine(unrelated.FullName, "previous.exe");
+        File.WriteAllText(file, "unrelated");
+        Assert.Null(UpdateSwap.FindUnconfirmed(_root.FullName));
+        Assert.False(_swap.Apply(_before, _after, () => true, () => false));
+        Assert.Null(UpdateSwap.FindUnconfirmed(_root.FullName));
+        Assert.Equal("unrelated", File.ReadAllText(file));
     }
 
     [Fact]

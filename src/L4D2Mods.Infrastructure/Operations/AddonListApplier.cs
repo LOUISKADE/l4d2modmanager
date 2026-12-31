@@ -37,7 +37,7 @@ public sealed record ApplyJournal
     public string? NormalizedInstallRoot { get; init; }
     public required string TargetPath { get; init; }
     public required string Stage { get; init; }
-    public bool BeforeExists { get; init; }
+    [JsonRequired] public bool BeforeExists { get; init; }
     public string? BeforeSha256 { get; init; }
     public string? AfterSha256 { get; init; }
     // UTC ticks keep the precision of the game volume, independent of the snapshot volume.
@@ -610,7 +610,7 @@ public sealed class AddonListApplier
         ApplyJournal? journal;
         try
         {
-            journal = JsonSerializer.Deserialize<ApplyJournal>(File.ReadAllText(journalPath), JsonOptions);
+            journal = ParseJournal(File.ReadAllText(journalPath));
         }
         catch (Exception ex)
         {
@@ -1159,6 +1159,22 @@ public sealed class AddonListApplier
     private static string Short(string? sha) =>
         string.IsNullOrEmpty(sha) ? "-" : sha.Length <= 12 ? sha : sha[..12];
 
+    // Both inspection and the locked write path must reject a record we cannot finish.
+    private static ApplyJournal? ParseJournal(string json)
+    {
+        var record = JsonSerializer.Deserialize<ApplyJournal>(json, JsonOptions);
+        if (record?.Log is null || string.IsNullOrWhiteSpace(record.OperationId) ||
+            string.IsNullOrWhiteSpace(record.TargetPath)) return null;
+        // A false flag selects deletion on rollback. It must not contradict the original file's evidence.
+        if (!record.BeforeExists && (record.BeforeSha256 is not null || record.BeforeFileIdentity is not null ||
+            record.BeforeLastWriteUtcTicks is not null || record.SnapshotPath is not null ||
+            record.ReplaceBackupPath is not null)) return null;
+        return record.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken or ApplyStage.Staged
+            or ApplyStage.StagedVerified or ApplyStage.ConfigWritten or ApplyStage.Verified
+            or ApplyStage.RolledBack or ApplyStage.Failed or ApplyStage.NotApplied or ApplyStage.Displaced
+            ? record : null;
+    }
+
     public static ApplyJournal? ReadJournal(string path)
     {
         try
@@ -1170,7 +1186,7 @@ public sealed class AddonListApplier
 
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            return JsonSerializer.Deserialize<ApplyJournal>(reader.ReadToEnd(), JsonOptions);
+            return ParseJournal(reader.ReadToEnd());
         }
         catch
         {

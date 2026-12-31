@@ -74,6 +74,45 @@ public sealed class OverrideRecoveryTests : IDisposable
         ConflictOverrideService.CaptureFileState(_manifestPath),
         ConflictOverrideService.CaptureFileState(_installation.AddonListPath));
 
+    [Theory]
+    [InlineData("log")]
+    [InlineData("stage")]
+    [InlineData("kind")]
+    [InlineData("digest")]
+    public void Malformed_parent_never_mutates_patch_or_releases_child_for_separate_rollback(string field)
+    {
+        var original = CaptureTriple();
+        var svc = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = svc.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "Mod A", ["Other"]);
+        Assert.Throws<SimulatedCrashException>(() =>
+            svc.ApplyOverrideInternal(_installation, preview, requireGameStopped: false, checkpoint =>
+            {
+                if (checkpoint == CommitCheckpoint.AfterPatchReplaced) throw new SimulatedCrashException("stop");
+            }));
+        var path = FindLatestOverrideJournalPath();
+        var valid = File.ReadAllText(path);
+        var interrupted = CaptureTriple();
+        var record = ConflictOverrideService.ReadOverrideJournal(path)!;
+        var broken = field switch
+        {
+            "log" => record with { Log = null! },
+            "stage" => record with { Stage = "unknown" },
+            "kind" => record with { Kind = (OverrideOperationKind)99 },
+            _ => record with { PatchAfter = record.PatchAfter with { Sha256 = "bad" } },
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(broken));
+        var recovery = new OperationRecoveryService(_workDir, _manifestPath);
+        Assert.False(Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems).CanAutoRecover);
+        Assert.False(svc.RecoverJournal(_installation, path, requireGameStopped: false).Success);
+        Assert.Equal(interrupted, CaptureTriple());
+        Assert.Equal(JsonSerializer.Serialize(broken), File.ReadAllText(path));
+
+        File.WriteAllText(path, valid);
+        Assert.True(svc.RecoverJournal(_installation, path, requireGameStopped: false).Success);
+        Assert.Equal(original, CaptureTriple());
+        Assert.False(recovery.InspectReadOnly(_installation).HasActionableItems);
+    }
+
     private string FindLatestOverrideJournalPath()
     {
         var dir = Path.Combine(_workDir, ConflictOverrideService.OverrideJournalFolderName);

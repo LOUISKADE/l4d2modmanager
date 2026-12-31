@@ -190,7 +190,13 @@ public sealed class CrashAnalyzer
         try
         {
             var saved = JsonSerializer.Deserialize<CrashDiagnosisReport>(File.ReadAllText(LatestReportPath, Encoding.UTF8), JsonOptions);
-            return saved is null ? null : ConsistentDiagnosis(saved);
+            // Required JSON members can still be explicitly null. Validate before binding or export.
+            if (saved?.SuspectMods is null || saved.KeyErrorLines is null || saved.ConsoleLogTail is null ||
+                saved.EnabledModNames is null || saved.SuspectMods.Any(mod =>
+                    mod?.MatchedPaths is null || mod.ResourceWarnings is null ||
+                    string.IsNullOrWhiteSpace(mod.StableKey) || mod.DisplayName is null || mod.Reason is null))
+                return null;
+            return ConsistentDiagnosis(saved);
         }
         catch
         {
