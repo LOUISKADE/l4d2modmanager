@@ -106,7 +106,7 @@ public sealed class DiscoveryTrial
         CancellationToken externalToken = default)
     {
         var diagnostics = new List<string>();
-        var startedUtc = DateTimeOffset.Now;
+        var startedUtc = DateTimeOffset.UtcNow;
 
         var logPath = string.IsNullOrWhiteSpace(steamRoot)
             ? null
@@ -117,9 +117,10 @@ public sealed class DiscoveryTrial
 
         if (logPath is not null && File.Exists(logPath))
         {
-            var initial = _logReader.Scan(logPath, appId, cancellationToken: externalToken);
-            startCount = initial.LastKnownItemCount;
-            logOffset = new FileInfo(logPath).Length;
+            // 基线条数和偏移来自同一次读取，避免跳过读取结束后追加的内容或半行。
+            var initial = _logReader.ReadFromOffset(logPath, 0, appId, externalToken);
+            startCount = initial.Events.LastOrDefault(e => e.ItemCount.HasValue)?.ItemCount;
+            logOffset = initial.NewOffset;
             diagnostics.Add($"L1 起点：偏移 {logOffset} 字节，Steam 记录的订阅条目数 {startCount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "(未知)"}");
         }
         else
@@ -149,9 +150,10 @@ public sealed class DiscoveryTrial
             {
                 await Task.Delay(pollInterval, cts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
-                break;
+                // 到达观察时限时，同文件监听器一起补齐最后一个轮询间隔。
+                if (externalToken.IsCancellationRequested) break;
             }
 
             if (logPath is null)
@@ -173,7 +175,7 @@ public sealed class DiscoveryTrial
         }
 
         var summary = await watchTask.ConfigureAwait(false);
-        var endedUtc = DateTimeOffset.Now;
+        var endedUtc = DateTimeOffset.UtcNow;
 
         var changedEvents = newEvents.Where(e => e.Kind == "changed").ToList();
         var endCount = newEvents.LastOrDefault(e => e.ItemCount.HasValue)?.ItemCount ?? startCount;

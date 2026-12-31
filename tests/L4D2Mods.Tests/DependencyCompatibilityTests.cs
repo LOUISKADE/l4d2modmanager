@@ -228,4 +228,18 @@ public sealed class DependencyCompatibilityTests : IDisposable
         public uint GetItemState(ulong workshopId) => throw new InvalidOperationException();
         public void Shutdown() { }
     }
+
+    [Fact]
+    public async Task Entry_cache_write_uses_the_same_index_factory_as_discovery()
+    {
+        var redirected = Path.Combine(_root.FullName, "redirected.db");
+        var scanner = new LibraryScanCoordinator { OpenIndex = _ => new IndexStore(redirected) };
+        var scan = await scanner.ScanAsync(Request, TestContext.Current.CancellationToken);
+        Assert.Equal(redirected, scan.DatabasePath);
+        Assert.False(File.Exists(Catalog));
+        using var store = new IndexStore(redirected);
+        store.Initialize();
+        Assert.NotNull(scan.MatchedInstallationId);
+        Assert.Contains("workshop:451", store.LoadVpkEntryCache(scan.MatchedInstallationId.Value).Keys);
+    }
 }

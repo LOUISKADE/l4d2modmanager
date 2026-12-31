@@ -13,6 +13,23 @@ namespace L4D2Mods.Desktop.Tests;
 public sealed class SafeLaunchTests
 {
     [Fact]
+    public void An_orphaned_event_does_not_keep_startup_waiting_for_a_dead_helper()
+    {
+        var name = @"Local\Safehouse.Update.Test." + Guid.NewGuid().ToString("N");
+        using var stale = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        var startup = new App.WindowStartup(DesktopLaunchMode.UpdateBoot) { PendingUpdateSignal = name };
+        Assert.False(startup.IsPendingUpdateHelperAlive());
+        Assert.Null(startup.PendingUpdateSignal);
+        startup.BeginUpdateWait(name, int.MaxValue);
+        Assert.False(startup.IsPendingUpdateHelperAlive());
+        startup.BeginUpdateWait(name, Environment.ProcessId);
+        Assert.True(startup.IsPendingUpdateHelperAlive());
+        stale.Set();
+        Assert.False(startup.IsPendingUpdateHelperAlive());
+        Assert.Null(startup.PendingUpdateSignal);
+    }
+
+    [Fact]
     public void Graphics_modes_are_explicit_and_cannot_downgrade_safe_mode()
     {
         Assert.Equal(DesktopLaunchMode.Normal, DesktopLaunch.Parse([]));
@@ -163,6 +180,7 @@ public sealed class SafeLaunchTests
                 // An interrupted handoff leaves no helper event.
                 Assert.Equal((true, (int?)null), DispatchUiError(startup));
                 using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
+                startup.BeginUpdateWait(signalName, Environment.ProcessId);
                 Assert.Equal((false, (int?)1), DispatchUiError(startup));
                 signal.Set();
                 Assert.Equal((true, (int?)null), DispatchUiError(startup));
@@ -212,6 +230,26 @@ public sealed class SafeLaunchTests
                 Assert.Equal((true, (int?)29), DispatchUiError(startup));
                 using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ReadyPrefix + token);
                 Assert.Equal((false, (int?)29), DispatchUiError(startup));
+            }
+            finally { Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", previous); }
+        });
+    }
+
+    [Fact]
+    public void Platform_safe_mode_fault_before_first_frame_is_reported_without_writing_settings()
+    {
+        StaTestRunner.Run(() =>
+        {
+            var before = Directory.GetFiles(StaTestRunner.IsolatedDataRoot, "*", SearchOption.AllDirectories).Order().ToArray();
+            var token = Guid.NewGuid().ToString("N");
+            var previous = Environment.GetEnvironmentVariable("SAFEHOUSE_READY_TOKEN");
+            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, LaunchReadiness.ReadyPrefix + token);
+            try
+            {
+                Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", token);
+                Assert.Equal((false, (int?)29), DispatchUiError(new App.WindowStartup(DesktopLaunchMode.Safe)));
+                Assert.False(ready.WaitOne(0));
+                Assert.Equal(before, Directory.GetFiles(StaTestRunner.IsolatedDataRoot, "*", SearchOption.AllDirectories).Order().ToArray());
             }
             finally { Environment.SetEnvironmentVariable("SAFEHOUSE_READY_TOKEN", previous); }
         });

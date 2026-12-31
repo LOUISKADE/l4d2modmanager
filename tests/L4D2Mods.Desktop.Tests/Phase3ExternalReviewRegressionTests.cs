@@ -430,7 +430,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
 
         public static DesktopTestEnv CreateTwoWorkshopMods(ILibraryScanCoordinator? scanner = null,
             ISteamUgcClient? steamClient = null, IDialogService? dialogService = null, bool secondInstallation = false,
-            Func<string?, AccountScope>? readSessionAccount = null)
+            Func<string?, AccountScope>? readSessionAccount = null,
+            bool defaultOverrides = false, GameRunState gameState = GameRunState.NotRunning)
         {
             var root = Path.Combine(Path.GetTempPath(), $"l4d2mods-r2-dt-{Guid.NewGuid():N}");
             var gameData = Path.Combine(root, "left4dead2");
@@ -454,7 +455,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 ["materials/weapons/skin_b.vtf"] = Encoding.UTF8.GetBytes("SKIN-B"),
             });
 
-            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner, steamClient, dialogService, secondInstallation, readSessionAccount);
+            return BuildEnv(root, gameData, dataDir, modA, modB, "8100001", "8100002", scanner, steamClient, dialogService, secondInstallation, readSessionAccount, defaultOverrides, gameState);
         }
 
         public static DesktopTestEnv CreateConflictingSharedDependencyMods()
@@ -497,7 +498,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             string widB,
             ILibraryScanCoordinator? scanner = null, ISteamUgcClient? steamClient = null, IDialogService? dialogService = null,
             bool secondInstallation = false,
-            Func<string?, AccountScope>? readSessionAccount = null)
+            Func<string?, AccountScope>? readSessionAccount = null,
+            bool defaultOverrides = false, GameRunState gameState = GameRunState.NotRunning)
         {
             var installation = new GameInstallation
             {
@@ -515,7 +517,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 new UTF8Encoding(false));
 
             var workDir = Path.Combine(dataDir, "work");
-            var overrideService = new ConflictOverrideService(
+            var overrideService = defaultOverrides ? null : new ConflictOverrideService(
                 manifestPath: Path.Combine(workDir, "override_patch_manifest.json"),
                 workDirectory: workDir);
             var shell = new RecordingShellService();
@@ -527,7 +529,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 detectGame: _ => new GameDetectionResult
                 {
                     SteamRoot = root,
-                    GameRunState = GameRunState.NotRunning,
+                    GameRunState = gameState,
                     Account = new AccountScope { SteamId64 = "76561198000000088", Confidence = AccountConfidence.High, Evidence = "r2-test" },
                     Candidates = secondInstallation ? [installation, new GameInstallation
                     {
@@ -622,11 +624,15 @@ public sealed partial class Phase3ExternalReviewRegressionTests
 
     private sealed class NoOpWatchController : IAddonWatchController
     {
-        public string? ActiveNormalizedInstallRoot => null;
+        public string? ActiveNormalizedInstallRoot { get; private set; }
         public bool IsWatching => false;
         public event Action<AddonWatchBatch>? BatchReady;
         public void Publish(AddonWatchBatch batch) => BatchReady?.Invoke(batch);
-        public Task SwitchInstallationAsync(GameInstallation? installation, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SwitchInstallationAsync(GameInstallation? installation, CancellationToken cancellationToken = default)
+        {
+            ActiveNormalizedInstallRoot = installation is null ? null : GameInstallation.NormalizeInstallRoot(installation.InstallRoot);
+            return Task.CompletedTask;
+        }
         public Task StopAsync() => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

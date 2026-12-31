@@ -171,7 +171,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
             var swDiscover = Stopwatch.StartNew();
             var discovery = scanner.DiscoverDetailed(installation, discoveryDiagnostics);
-            var doc = new AddonListReader().Read(installation.AddonListPath);
+            var doc = new AddonListReader().Read(installation.AddonListPath, PhysicalKeys(discovery));
             swDiscover.Stop();
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -200,11 +200,10 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 {
                     // A1：只读模式严格按当前安装根目录精确查找，绝不回退 existing[0].Id，且零写入
                     matchedInstallId = store.TryFindInstallationId(installation);
-                    queriedMods = matchedInstallId.HasValue
-                        ? store.Query(matchedInstallId.Value, limit: -1)
-                        : Array.Empty<CachedMod>();
-                    if (matchedInstallId.HasValue)
+                    queriedMods = [];
+                    if (matchedInstallId.HasValue && !request.VerifyDigests)
                     {
+                        queriedMods = store.Query(matchedInstallId.Value, limit: -1);
                         persistedEntryCache = store.LoadVpkEntryCache(matchedInstallId.Value);
                     }
 
@@ -253,6 +252,11 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 trustedSnapshot = true;
             }
 
+            // A reader cannot refresh SQLite. Match against the current discovery and
+            // re-inspect only new or changed packages, outside the database lifetime.
+            if (indexReadOnly && matchedInstallId.HasValue)
+                queriedMods = ReadFromDisk(scanner, discovery, installation, doc, cancellationToken, queriedMods);
+
             // Keep the last known state in the database if a formerly populated list becomes
             // empty. The UI must still distinguish unlisted files from explicitly enabled rows.
             if (doc.Exists && doc.Problem is null && doc.Entries.Count == 0 && !indexReadOnly)
@@ -260,15 +264,17 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
             // 将 SQLite 中与当前 stat_fingerprint 完全一致的 VPK 目录条目预灌进 scanSession，
             // 使后续效果标注、联机分类与冲突分析在热扫描时实现 0 次物理 VPK 打开。
-            if (persistedEntryCache.Count > 0 && (indexReadOnly || !request.VerifyDigests))
+            if (persistedEntryCache.Count > 0 && !request.VerifyDigests)
             {
                 foreach (var mod in queriedMods)
                 {
                     if (string.IsNullOrWhiteSpace(mod.PrimaryPath) || mod.Problem is not null) continue;
                     if (persistedEntryCache.TryGetValue(mod.StableKey, out var cached)
-                        && string.Equals(cached.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal))
+                        && string.Equals(cached.StatFingerprint, mod.StatFingerprint, StringComparison.Ordinal)
+                        && mod.Members.FirstOrDefault(m => m.Role is "vpk" or "dir") is { } primary)
                     {
-                        scanSession.SeedCachedDetails(mod.PrimaryPath, cached.Entries, cached.AddonInfoRaw);
+                        scanSession.SeedCachedDetails(mod.PrimaryPath, cached.Entries, cached.AddonInfoRaw,
+                            (primary.Bytes, primary.LastWriteUtc.UtcTicks));
                     }
                 }
             }
@@ -314,6 +320,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
             var entriesByKey = new Dictionary<string, IReadOnlyList<VpkEntryRef>>(StringComparer.Ordinal);
             var analyzedMods = 0;
             var skippedMods = 0;
+            var analysisFailures = 0;
             var cacheUpdates = new List<CachedVpkEntryData>();
             foreach (var mod in queriedMods)
             {
@@ -327,9 +334,8 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
 
                 try
                 {
-                    var entryDetails = scanSession.ListEntryDetails(mod.PrimaryPath, cancellationToken);
+                    var entryDetails = scanSession.ListEntryDetails(mod.PrimaryPath, out var addonInfoRaw, cancellationToken);
                     entriesByKey[mod.StableKey] = entryDetails;
-                    var addonInfoRaw = scanSession.TryGetCachedAddonInfo(mod.PrimaryPath);
                     effects[mod.StableKey] = ModEffectAnalyzer.Analyze(entryDetails.Select(e => e.Path), addonInfoRaw);
                     analyzedMods++;
 
@@ -352,18 +358,20 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 {
                     throw;
                 }
-                catch
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    // 单个坏包不影响整库扫描
+                    if (++analysisFailures <= 3)
+                        discoveryDiagnostics.Add($"VPK 资源分析失败（{ex.GetType().Name}）：{mod.StableKey}");
                     skippedMods++;
                 }
             }
+            if (analysisFailures > 3) discoveryDiagnostics.Add($"另有 {analysisFailures - 3} 项 VPK 资源分析失败。");
 
             if (!indexReadOnly && matchedInstallId.HasValue && cacheUpdates.Count > 0)
             {
                 try
                 {
-                    using var writeStore = new IndexStore(dbPathToUse);
+                    using var writeStore = OpenIndex(dbPathToUse);
                     if (!writeStore.IsReadOnly)
                     {
                         writeStore.Initialize();
@@ -530,14 +538,39 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
         };
     }
 
-    private static IReadOnlyList<CachedMod> ReadFromDisk(ModScanner scanner, ModDiscoveryResult discovery,
-        GameInstallation game, AddonListDocument list, CancellationToken token)
+    // Reuse discovery rather than re-enumerating addons for encoding detection. A split
+    // package is one UI row, but every physical member can be present in addonlist.txt.
+    internal static IEnumerable<string> PhysicalKeys(ModDiscoveryResult discovery)
     {
+        if (discovery.LocalRootExists && !discovery.LocalEnumerationComplete ||
+            discovery.WorkshopRootExists && !discovery.WorkshopEnumerationComplete)
+            throw new IOException("无法用不完整的 MOD 目录核对清单编码。");
+        foreach (var group in discovery.Groups)
+        {
+            if (group.HasIndex) yield return group.RelativeKey;
+            foreach (var (_, file) in group.Volumes)
+                yield return group.Source == ModSource.Workshop ? "workshop/" + file.Name : file.Name;
+        }
+    }
+
+    private static IReadOnlyList<CachedMod> ReadFromDisk(ModScanner scanner, ModDiscoveryResult discovery,
+        GameInstallation game, AddonListDocument list, CancellationToken token, IReadOnlyList<CachedMod>? cached = null)
+    {
+        var previous = cached is { Count: > 0 } ? cached.ToDictionary(m => m.StableKey, StringComparer.Ordinal) : null;
         var observed = DateTimeOffset.UtcNow;
         var results = new List<CachedMod>(discovery.Groups.Count);
         foreach (var group in discovery.Groups)
         {
             token.ThrowIfCancellationRequested();
+            var fingerprint = group.StatFingerprint;
+            if (previous is not null && previous.TryGetValue(group.Key, out var item)
+                && item.StatFingerprint == fingerprint && !item.IsBroken
+                && string.Equals(item.PrimaryPath, group.Primary.FullName, StringComparison.OrdinalIgnoreCase))
+            {
+                var enabled = list.Exists && list.Problem is null ? list.Find(group.RelativeKey)?.Enabled : null;
+                results.Add(enabled == item.Enabled ? item : item with { Enabled = enabled });
+                continue;
+            }
             var mod = scanner.Inspect(group, game, list, null, token);
             results.Add(new CachedMod
             {
@@ -546,7 +579,7 @@ public sealed class LibraryScanCoordinator : ILibraryScanCoordinator
                 Enabled = list.Exists && list.Problem is null ? mod.Enabled : null,
                 PreviewPath = mod.PreviewImagePath, Problem = mod.Problem, TotalBytes = mod.TotalBytes,
                 EntryCount = mod.Vpk?.EntryCount ?? 0, HasMissions = mod.Vpk?.HasMissions == true,
-                PrimaryPath = mod.Members.FirstOrDefault()?.AbsolutePath, StatFingerprint = group.StatFingerprint,
+                PrimaryPath = mod.Members.FirstOrDefault()?.AbsolutePath, StatFingerprint = fingerprint,
                 DirectoryDigest = mod.Vpk?.DirectoryDigest, IndexedUtc = observed,
                 Members = mod.Members.Select(m => new CachedMember
                 {

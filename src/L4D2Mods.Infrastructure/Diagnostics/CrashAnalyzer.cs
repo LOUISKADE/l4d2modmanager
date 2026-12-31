@@ -798,7 +798,7 @@ public sealed class CrashAnalyzer
         try
         {
             var sinceIso = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.000Z", CultureInfo.InvariantCulture);
-            var psi = new ProcessStartInfo("wevtutil.exe")
+            var psi = new ProcessStartInfo(Path.Combine(System.Environment.SystemDirectory, "wevtutil.exe"))
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

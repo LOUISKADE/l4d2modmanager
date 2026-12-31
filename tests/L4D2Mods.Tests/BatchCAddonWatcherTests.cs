@@ -255,6 +255,9 @@ public sealed class BatchCAddonWatcherTests : IDisposable
             TimeSpan.FromSeconds(5),
             ct);
         Assert.Contains("workshop/777001.vpk", deleteBatch.DeletedPaths, StringComparer.OrdinalIgnoreCase);
+        Directory.Delete(_installA.WorkshopAddonsRoot);
+        await Task.Delay(450, ct);
+        Assert.Single(batches, b => b.HasSourceWarning);
 
         cts.Cancel();
         await runTask;
@@ -486,6 +489,105 @@ public sealed class BatchCAddonWatcherTests : IDisposable
     }
 
     [Fact]
+    public async Task Desktop_cancellation_does_not_process_unobserved_changes_on_shutdown()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var watcher = new AddonWatcher(_installA, pollInterval: TimeSpan.FromMinutes(1))
+        {
+            OnBatchReady = (_, _) => throw new InvalidOperationException("Unexpected batch"),
+        };
+        var running = watcher.RunAsync(stop.Token);
+        await watcher.ReadyTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        File.WriteAllText(Path.Combine(_installA.AddonsRoot, "after.vpk"), "after");
+        File.Delete(_installA.AddonListPath);
+        await stop.CancelAsync();
+        var summary = await running.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(0, summary.AddonListChangeCount);
+        Assert.Empty(summary.CreatedPaths);
+    }
+
+    [Fact]
+    public async Task Late_addons_root_and_watcher_error_both_reattach_and_observe_directory_replaced_by_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var timeout = TimeSpan.FromSeconds(5);
+        Directory.Delete(_installA.AddonsRoot, recursive: true);
+        var batches = new ConcurrentQueue<AddonWatchBatch>();
+        var attached = 0;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var watcher = new AddonWatcher(_installA, pollInterval: TimeSpan.FromMilliseconds(40),
+            reconcileInterval: TimeSpan.FromMinutes(1), stableRoundsRequired: 1)
+        {
+            Live = line =>
+            {
+                if (line.StartsWith($"[watch] 监听 {_installA.AddonsRoot}", StringComparison.OrdinalIgnoreCase))
+                    Interlocked.Increment(ref attached);
+            },
+            OnBatchReady = (batch, _) => { batches.Enqueue(batch); return Task.CompletedTask; },
+        };
+        var run = watcher.RunAsync(stop.Token);
+        try
+        {
+            await watcher.ReadyTask.WaitAsync(timeout, ct);
+            var path = Path.Combine(_installA.AddonsRoot, "same.vpk");
+            Directory.CreateDirectory(path);
+            await WaitUntilAsync(() => Volatile.Read(ref attached) != 0 ? "attached" : null, timeout, ct);
+            var beforeError = Volatile.Read(ref attached);
+            watcher.NotifyWatcherErrorForTest();
+            await WaitUntilAsync(() => batches.FirstOrDefault(b => b.HasOverflowRescan), timeout, ct);
+            Assert.True(Volatile.Read(ref attached) > beforeError);
+
+            Directory.Delete(path);
+            File.WriteAllText(path, "mod");
+            await WaitUntilAsync(() => batches.FirstOrDefault(b => b.ChangedPaths.Contains("same.vpk")), timeout, ct);
+            var beforeMove = Volatile.Read(ref attached);
+            MoveWorkshop(_installA.AddonsRoot, Path.Combine(_root, "moved"));
+            Directory.CreateDirectory(_installA.AddonsRoot);
+            await WaitUntilAsync(() => Volatile.Read(ref attached) > beforeMove ? "recreated" : null, timeout, ct);
+            File.WriteAllText(Path.Combine(_installA.AddonsRoot, "again.vpk"), "mod");
+            await WaitUntilAsync(() => batches.FirstOrDefault(b => b.ChangedPaths.Contains("again.vpk")), timeout, ct);
+        }
+        finally { await stop.CancelAsync(); await run; }
+    }
+
+    [Fact]
+    public async Task Persistent_invalid_addonlist_warns_once_without_acknowledging_then_valid_change_is_delivered()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var batches = new ConcurrentQueue<AddonWatchBatch>();
+        var reader = new AddonListReader();
+        var baseline = reader.Read(_installA.AddonListPath).Sha256;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await using var watcher = new AddonWatcher(_installA, pollInterval: TimeSpan.FromMilliseconds(40),
+            reconcileInterval: TimeSpan.FromMilliseconds(100))
+        {
+            OnBatchReady = (batch, _) => { batches.Enqueue(batch); return Task.CompletedTask; },
+        };
+        var run = watcher.RunAsync(stop.Token);
+        try
+        {
+            await watcher.ReadyTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"bad.vpk\" \"2\"\n}\n");
+            var warning = await WaitUntilAsync(() => batches.FirstOrDefault(b => b.HasSourceWarning), TimeSpan.FromSeconds(5), ct);
+            Assert.Contains("addonlist.txt", warning.WarningMessage);
+            Assert.False(warning.HasAddonListChange);
+            Assert.Equal(baseline, warning.AddonListSha256);
+            await Task.Delay(300, ct);
+            Assert.Single(batches);
+            File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"ok.vpk\" \"1\"\n}\n");
+            // Keep a cooperating writer open. Observation must still notice the
+            // completed edit, while a transaction would need a stable read.
+            using var editor = new FileStream(_installA.AddonListPath, FileMode.Open, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete);
+            var valid = await WaitUntilAsync(() => batches.FirstOrDefault(b => b.HasAddonListChange), TimeSpan.FromSeconds(5), ct);
+            editor.Dispose();
+            Assert.Equal(reader.Read(_installA.AddonListPath).Sha256, valid.AddonListSha256);
+        }
+        finally { await stop.CancelAsync(); await run; }
+    }
+
+    [Fact]
     public async Task AddonWatcher_handles_concurrent_directory_churn_without_collection_race()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -573,5 +675,27 @@ public sealed class BatchCAddonWatcherTests : IDisposable
         // 所有 OS 监听句柄均已释放，目录可立即删除
         Directory.Delete(_installA.InstallRoot, recursive: true);
         Assert.False(Directory.Exists(_installA.InstallRoot));
+    }
+
+    [Fact]
+    public async Task A_failed_output_open_faults_readiness_instead_of_leaving_callers_waiting()
+    {
+        var blocker = Path.Combine(_root, "occupied");
+        File.WriteAllText(blocker, "occupied");
+        await using var watcher = new AddonWatcher(_installA, Path.Combine(blocker, "out.jsonl"));
+        await Assert.ThrowsAnyAsync<IOException>(() => watcher.RunAsync(TestContext.Current.CancellationToken));
+        Assert.True(watcher.ReadyTask.IsFaulted);
+        await Assert.ThrowsAnyAsync<IOException>(() => watcher.ReadyTask);
+    }
+
+    [Fact]
+    public void Manager_temporary_names_are_filtered_but_ordinary_tmp_files_are_preserved()
+    {
+        const string id = "2ee6cebbbf15494a8353cffa54c60f81";
+        Assert.True(AddonWatcher.IsManagerTempPath($"workshop/.123.{id}.dl.tmp"));
+        Assert.True(AddonWatcher.IsManagerTempPath($"test.vpk.{id}.tmp"));
+        Assert.True(AddonWatcher.IsManagerTempPath($"test.vpk.restore-{id}.tmp"));
+        Assert.False(AddonWatcher.IsManagerTempPath("a.vpk.download.tmp"));
+        Assert.False(AddonWatcher.IsManagerTempPath($"readme.{id}.tmp"));
     }
 }

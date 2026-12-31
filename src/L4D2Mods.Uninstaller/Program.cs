@@ -32,10 +32,6 @@ namespace L4D2Mods.Uninstaller
         };
 
         private const string HelperPrefix = "l4d2mods-selfclean-";
-        private const int MOVEFILE_DELAY_UNTIL_REBOOT = 0x4;
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
 
         [STAThread]
         private static int Main(string[] args)
@@ -161,10 +157,20 @@ namespace L4D2Mods.Uninstaller
             }
 
             string mainExePath = Path.Combine(installDir, MainExeName);
-            if (!IsDesktopBinary(mainExePath))
+            if (!CanRemoveDesktop(mainExePath, isVerifiedInnoSetup))
             {
-                ReportError(silent, "未找到可确认的安全屋主程序。文件和设置均已保留。");
+                ReportError(silent, "无法确认主程序归属，已保留原件和设置。请核对同名文件，必要时使用完整安装包修复。");
                 return 2;
+            }
+
+            string desktopDigest = null;
+            if (!isVerifiedInnoSetup)
+            {
+                using (var desktop = File.OpenRead(mainExePath))
+                {
+                    if (!IsDesktopBinary(mainExePath)) return 2;
+                    desktopDigest = FileDigest(desktop);
+                }
             }
 
             if (silent && purgeData && !canPurge)
@@ -198,7 +204,11 @@ namespace L4D2Mods.Uninstaller
             }
 
             // Files and the portable directory can change while confirmation is open.
-            if (!IsDesktopBinary(mainExePath)) return 2;
+            if (!CanRemoveDesktop(mainExePath, isVerifiedInnoSetup))
+            {
+                ReportError(silent, "确认后主程序发生变化，已中止卸载。请核对文件后重试。");
+                return 2;
+            }
 
             // Inno owns its installed files, including this launcher. Exit promptly to release
             // the executable. A successful handoff does not prove that removal completed.
@@ -211,17 +221,14 @@ namespace L4D2Mods.Uninstaller
                 }
                 try
                 {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = verifiedInnoExe,
-                        Arguments = silent ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" : "/SILENT /NORESTART",
-                        UseShellExecute = false,
-                        WorkingDirectory = Path.GetTempPath()
-                    };
-                    using (Process p = Process.Start(psi))
-                    {
+                    using (Process p = Process.Start(InnoStartInfo(verifiedInnoExe, silent)))
                         return p == null ? 6 : 0;
-                    }
+                }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    if (ex.NativeErrorCode == 1223) return 1223; // UAC canceled. No portable fallback.
+                    ReportError(silent, "启动 Inno Setup 卸载程序失败：" + ex.Message);
+                    return 6;
                 }
                 catch (Exception ex)
                 {
@@ -233,39 +240,22 @@ namespace L4D2Mods.Uninstaller
             // Only the explicitly selected portable_data beside this standalone app may be purged.
             try
             {
-                if (HasInnoEvidence(installDir, ReadInnoRegistration())) return 8;
+                if (HasInnoEvidence(installDir, ReadInnoRegistration()))
+                {
+                    ReportError(silent, "确认后检测到新的安装记录，已中止便携卸载。请重新检查安装目录。");
+                    return 8;
+                }
+                if (!IsPlainDirectory(new DirectoryInfo(Path.GetTempPath())))
+                {
+                    ReportError(silent, "临时目录不存在或为重定向目录，已暂停便携卸载并保留原件。");
+                    return 7;
+                }
                 if (purgeData && !CanPurgePortableData(installDir, activeDataDir, dataDirMode, false))
                 {
                     ReportError(silent, "便携数据目录发生变化，已中止卸载。");
                     return 5;
                 }
-                // Keep the confirmed image locked through removal. A replacement between
-                // preview and commitment must never be deleted by its filename alone.
-                using (var launcher = launcherDigest == null ? null : OpenMatchingFile(launcherPath, launcherDigest))
-                {
-                    if (launcherDigest != null && launcher == null)
-                    {
-                        ReportError(silent, "启动器已被替换或占用，已中止卸载。请核对文件后重试。");
-                        return 7;
-                    }
-                    if (!IsDesktopBinary(mainExePath)) return 2;
-                    File.Delete(mainExePath);
-                    if (launcher != null && !MarkForDeletion(launcher))
-                    {
-                        ReportError(silent, "主程序已移除，启动器未能删除。已保留数据。");
-                        return 7;
-                    }
-                }
-                if (purgeData)
-                {
-                    if (File.Exists(mainExePath) || !CanPurgePortableData(installDir, activeDataDir, dataDirMode,
-                        HasInnoEvidence(installDir, ReadInnoRegistration())))
-                    {
-                        ReportError(silent, "卸载期间目录发生变化，已保留便携数据。");
-                        return 5;
-                    }
-                    Directory.Delete(activeDataDir, true);
-                }
+                RemovePortableFiles(installDir, desktopDigest, launcherDigest, purgeData);
 
                 if (!silent)
                 {
@@ -286,9 +276,50 @@ namespace L4D2Mods.Uninstaller
             }
         }
 
-        // A partial record may block removal, never authorize delegation. Registry read
-        // failures propagate to the caller instead of being treated as a portable install.
-        private static IEnumerable<KeyValuePair<string, string>> ReadInnoRegistration()
+        // Keep the verified programs available for retry if a portable data file
+        // is busy. Neither executable can be replaced while the purge runs.
+        private static void RemovePortableFiles(string installDir, string desktopDigest, string launcherDigest, bool purgeData)
+        {
+            using (var desktop = OpenMatchingFile(Path.Combine(installDir, MainExeName), desktopDigest))
+            using (var launcher = launcherDigest == null ? null : OpenMatchingFile(Path.Combine(installDir, LauncherExeName), launcherDigest))
+            {
+                if (desktop == null || (launcherDigest != null && launcher == null))
+                    throw new IOException("主程序或启动器已被替换或占用，已保留程序和数据。");
+
+                if ((File.GetAttributes(Path.Combine(installDir, MainExeName)) & FileAttributes.ReadOnly) != 0 ||
+                    (launcher != null && (File.GetAttributes(Path.Combine(installDir, LauncherExeName)) & FileAttributes.ReadOnly) != 0))
+                    throw new IOException("主程序或启动器为只读，请解除只读后重试。");
+
+                if (purgeData)
+                {
+                    var data = new DirectoryInfo(Path.Combine(installDir, PortableDataFolderName));
+                    if (!IsPlainDirectory(data)) throw new IOException("便携数据目录已变化，请重新核对。");
+                    data.Delete(true);
+                }
+
+                if (launcher != null && !MarkForDeletion(launcher))
+                    throw new IOException("启动器无法移除，请关闭占用程序后重试。");
+                if (!MarkForDeletion(desktop))
+                    throw new IOException("主程序无法移除，请关闭占用程序后重试。");
+            }
+        }
+
+        private static ProcessStartInfo InnoStartInfo(string verifiedExe, bool silent)
+        {
+            // Only the exact executable just reverified against registration. Let Windows
+            // honor its manifest without elevating this launcher or forwarding arbitrary flags.
+            return new ProcessStartInfo
+            {
+                FileName = verifiedExe,
+                Arguments = silent ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" : "/SILENT /NORESTART",
+                UseShellExecute = true,
+                WorkingDirectory = Environment.SystemDirectory
+            };
+        }
+
+        // A partial record may block removal, never authorize delegation. Use the same
+        // views for detection and verification; unreadable registration fails closed.
+        private static IEnumerable<RegistryKey> OpenInnoKeys()
         {
             foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
             foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
@@ -296,11 +327,16 @@ namespace L4D2Mods.Uninstaller
                 using (var root = RegistryKey.OpenBaseKey(hive, view))
                 using (var key = root.OpenSubKey(InnoUninstallRegSubKey, false))
                 {
-                    if (key == null) continue;
-                    foreach (string name in new[] { "InstallLocation", "Inno Setup: App Path", "UninstallString", "QuietUninstallString" })
-                        yield return new KeyValuePair<string, string>(name, key.GetValue(name) as string);
+                    if (key != null) yield return key;
                 }
             }
+        }
+
+        private static IEnumerable<KeyValuePair<string, string>> ReadInnoRegistration()
+        {
+            foreach (var key in OpenInnoKeys())
+                foreach (string name in new[] { "InstallLocation", "Inno Setup: App Path", "UninstallString", "QuietUninstallString" })
+                    yield return new KeyValuePair<string, string>(name, key.GetValue(name) as string);
         }
 
         private static bool HasInnoEvidence(string installDir, IEnumerable<KeyValuePair<string, string>> registration)
@@ -333,68 +369,63 @@ namespace L4D2Mods.Uninstaller
             string expectedExe = Path.GetFullPath(Path.Combine(expectedDir, InnoUninsExeName));
             string expectedDat = Path.GetFullPath(Path.Combine(expectedDir, InnoUninsDatName));
 
-            if (!File.Exists(expectedExe) || !File.Exists(expectedDat))
+            if (!IsPlainFile(expectedExe) || !IsPlainFile(expectedDat))
             {
                 error = "缺少完整的 unins000.exe 或 unins000.dat";
                 return false;
             }
 
-            RegistryKey[] roots = new[] { Registry.CurrentUser, Registry.LocalMachine };
             bool foundAppId = false;
             string mismatchDetail = null;
 
-            foreach (RegistryKey root in roots)
+            foreach (var key in OpenInnoKeys())
             {
                 try
                 {
-                    using (RegistryKey key = root.OpenSubKey(InnoUninstallRegSubKey, false))
+                    foundAppId = true;
+
+                    string regInstallLoc = key.GetValue("InstallLocation") as string;
+                    string regUninstall = key.GetValue("UninstallString") as string;
+                    string regDisplayName = key.GetValue("DisplayName") as string;
+
+                    if (string.IsNullOrWhiteSpace(regInstallLoc))
                     {
-                        if (key == null) continue;
-                        foundAppId = true;
-
-                        string regInstallLoc = key.GetValue("InstallLocation") as string;
-                        string regUninstall = key.GetValue("UninstallString") as string;
-                        string regDisplayName = key.GetValue("DisplayName") as string;
-
-                        if (string.IsNullOrWhiteSpace(regInstallLoc))
-                        {
-                            mismatchDetail = "注册表缺少 InstallLocation";
-                            continue;
-                        }
-
-                        string normRegDir = NormalizeDir(regInstallLoc);
-                        if (!string.Equals(normRegDir, expectedDir, StringComparison.OrdinalIgnoreCase))
-                        {
-                            mismatchDetail = string.Format("注册表 InstallLocation（{0}）与当前目录（{1}）不一致", normRegDir, expectedDir);
-                            continue;
-                        }
-
-                        string parsedUninsExe = ExtractExecutablePath(regUninstall);
-                        if (string.IsNullOrWhiteSpace(parsedUninsExe)
-                            || !string.Equals(Path.GetFullPath(parsedUninsExe), expectedExe, StringComparison.OrdinalIgnoreCase))
-                        {
-                            mismatchDetail = "注册表 UninstallString 未指向本目录的 unins000.exe";
-                            continue;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(regDisplayName)
-                            || (regDisplayName.IndexOf("L4D2", StringComparison.OrdinalIgnoreCase) < 0
-                                && regDisplayName.IndexOf("LEFT 4 DEAD 2", StringComparison.OrdinalIgnoreCase) < 0))
-                        {
-                            mismatchDetail = "注册表 DisplayName 与 L4D2 MOD 管理器不符";
-                            continue;
-                        }
-
-                        // 校验 PE 文件身份信息，拒绝伪造脚本/无关可执行文件
-                        if (!IsValidInnoUninstallerBinary(expectedExe))
-                        {
-                            mismatchDetail = "unins000.exe 文件版本信息不符合 Inno Setup 卸载器特征";
-                            continue;
-                        }
-
-                        verifiedExe = expectedExe;
-                        return true;
+                        mismatchDetail = "注册表缺少 InstallLocation";
+                        continue;
                     }
+
+                    string normRegDir = NormalizeDir(regInstallLoc);
+                    if (!string.Equals(normRegDir, expectedDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        mismatchDetail = string.Format("注册表 InstallLocation（{0}）与当前目录（{1}）不一致", normRegDir, expectedDir);
+                        continue;
+                    }
+
+                    string parsedUninsExe = ExtractExecutablePath(regUninstall);
+                    if (string.IsNullOrWhiteSpace(parsedUninsExe)
+                        || !string.Equals(Path.GetFullPath(parsedUninsExe), expectedExe, StringComparison.OrdinalIgnoreCase))
+                    {
+                        mismatchDetail = "注册表 UninstallString 未指向本目录的 unins000.exe";
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(regDisplayName)
+                        || (regDisplayName.IndexOf("L4D2", StringComparison.OrdinalIgnoreCase) < 0
+                            && regDisplayName.IndexOf("LEFT 4 DEAD 2", StringComparison.OrdinalIgnoreCase) < 0))
+                    {
+                        mismatchDetail = "注册表 DisplayName 与 L4D2 MOD 管理器不符";
+                        continue;
+                    }
+
+                    // 校验 PE 文件身份信息，拒绝伪造脚本/无关可执行文件
+                    if (!IsValidInnoUninstallerBinary(expectedExe))
+                    {
+                        mismatchDetail = "unins000.exe 文件版本信息不符合 Inno Setup 卸载器特征";
+                        continue;
+                    }
+
+                    verifiedExe = expectedExe;
+                    return true;
                 }
                 catch (Exception ex)
                 {
@@ -406,6 +437,18 @@ namespace L4D2Mods.Uninstaller
                 ? (mismatchDetail ?? "卸载登记校验不匹配")
                 : "系统中未找到本应用 AppId 的正式安装登记";
             return false;
+        }
+
+        private static bool CanRemoveDesktop(string path, bool verifiedInno)
+        {
+            // Only a verified registered uninstall may proceed with a missing desktop.
+            // An occupied, foreign or redirected name must never be removed as a repair.
+            if (verifiedInno)
+            {
+                try { File.GetAttributes(path); }
+                catch (FileNotFoundException) { return true; }
+            }
+            return IsDesktopBinary(path);
         }
 
         private static bool IsDesktopBinary(string path)
@@ -420,8 +463,13 @@ namespace L4D2Mods.Uninstaller
         private static bool IsPlainFile(string path)
         {
             var file = new FileInfo(path);
-            if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-            for (var dir = file.Directory; dir != null; dir = dir.Parent)
+            return file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0 && IsPlainDirectory(file.Directory);
+        }
+
+        private static bool IsPlainDirectory(DirectoryInfo directory)
+        {
+            if (directory == null || !directory.Exists) return false;
+            for (var dir = directory; dir != null; dir = dir.Parent)
                 if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
             return true;
         }
@@ -496,17 +544,21 @@ namespace L4D2Mods.Uninstaller
             if (!string.Equals(Path.GetFileName(selfPath), UninstallerExeName, StringComparison.OrdinalIgnoreCase))
                 return;
             string tempDir = Path.GetTempPath();
+            if (!IsPlainDirectory(new DirectoryInfo(tempDir))) throw new IOException("临时目录已变化，未启动清理程序。");
             string token = Guid.NewGuid().ToString("N");
             string helperExe = Path.Combine(tempDir, HelperPrefix + token + ".exe");
             string specFile = Path.Combine(tempDir, HelperPrefix + token + ".spec");
 
             File.Copy(selfPath, helperExe, false);
+            long started;
+            using (Process self = Process.GetCurrentProcess()) started = self.StartTime.ToUniversalTime().Ticks;
             string specContent = string.Join("\n", new[]
             {
                 "PID=" + CurrentProcessId(),
                 "SELF=" + Path.GetFullPath(selfPath),
                 "DIR=" + Path.GetFullPath(installDir),
-                "RMDIR=" + (tryRemoveEmptyDir ? "1" : "0")
+                "RMDIR=" + (tryRemoveEmptyDir ? "1" : "0"),
+                "STARTED=" + started
             });
             using (var stream = new FileStream(specFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
@@ -589,9 +641,16 @@ namespace L4D2Mods.Uninstaller
         // Verify and remove the same open file, not whatever happens to be at the path later.
         private static bool DeleteMatchingUninstaller(string helper, string target)
         {
-            using (var source = File.OpenRead(helper))
-            using (var file = OpenMatchingFile(target, FileDigest(source)))
-                return file != null && MarkForDeletion(file);
+            string expected;
+            using (var source = File.OpenRead(helper)) expected = FileDigest(source);
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                if (attempt != 0) Thread.Sleep(125);
+                using (var file = OpenMatchingFile(target, expected))
+                    if (file != null && MarkForDeletion(file)) return true;
+                if (!IsPlainFile(target)) return false;
+            }
+            return false;
         }
 
         private static int RunSelfCleanHelper(string specPath)
@@ -605,7 +664,10 @@ namespace L4D2Mods.Uninstaller
                 if (new FileInfo(specPath).Length > 8192) return 1;
                 string[] lines = File.ReadAllLines(specPath, Encoding.UTF8);
                 int pid;
-                if (lines.Length != 4 || !lines[0].StartsWith("PID=", StringComparison.Ordinal) ||
+                long started;
+                if (lines.Length != 5 || !lines[4].StartsWith("STARTED=", StringComparison.Ordinal) ||
+                    !long.TryParse(lines[4].Substring(8), out started) || started <= 0 ||
+                    !lines[0].StartsWith("PID=", StringComparison.Ordinal) ||
                     !int.TryParse(lines[0].Substring(4), out pid) || pid <= 0 ||
                     !lines[1].StartsWith("SELF=", StringComparison.Ordinal) ||
                     !lines[2].StartsWith("DIR=", StringComparison.Ordinal) ||
@@ -619,7 +681,8 @@ namespace L4D2Mods.Uninstaller
                 try
                 {
                     using (var parent = Process.GetProcessById(pid))
-                        if (!parent.WaitForExit(15000)) return 1;
+                        if (parent.StartTime.ToUniversalTime().Ticks != started || !parent.WaitForExit(15000))
+                            return 1;
                 }
                 catch (ArgumentException) { /* Parent already exited. */ }
 
@@ -635,7 +698,6 @@ namespace L4D2Mods.Uninstaller
                 {
                     try { File.Delete(specPath); } catch { }
                     TryScheduleSelfDelete(helperPath);
-                    try { MoveFileEx(helperPath, null, MOVEFILE_DELAY_UNTIL_REBOOT); } catch { }
                 }
             }
         }
@@ -706,13 +768,16 @@ namespace L4D2Mods.Uninstaller
             }
 
             string portableDir = Path.Combine(Path.GetFullPath(installDir), PortableDataFolderName);
-            // Access denied or a non-directory collision must never redirect a purge
-            // to the shared LocalAppData folder. Only true absence enables fallback.
+            // A file with the portable folder name must be preserved. Never fall back
+            // to the shared data directory or allow a purge in this case.
             try
             {
                 var attributes = File.GetAttributes(portableDir);
                 if ((attributes & FileAttributes.Directory) == 0)
-                    throw new IOException("portable_data 不是目录。");
+                {
+                    mode = "portable-conflict";
+                    return portableDir;
+                }
                 mode = "portable";
                 return portableDir;
             }
@@ -814,8 +879,18 @@ namespace L4D2Mods.Uninstaller
                 foreach (T p in matched)
                 {
                     if (exited(p)) continue;
-                    if (!string.Equals(imagePath(p), expected, StringComparison.OrdinalIgnoreCase)) return unknown;
-                    if (!closeAndWait(p)) return "管理器仍在运行，可能正在保存配置。请正常退出程序后再卸载。";
+                    try
+                    {
+                        string image = imagePath(p);
+                        if (string.IsNullOrWhiteSpace(image) || !Path.IsPathRooted(image) || Path.GetPathRoot(image).Length < 3 ||
+                            !string.Equals(Path.GetFullPath(image), expected, StringComparison.OrdinalIgnoreCase)) return unknown;
+                        if (!closeAndWait(p) && !exited(p))
+                            return "管理器仍在运行，可能正在保存配置。请正常退出程序后再卸载。";
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        if (!exited(p)) return unknown;
+                    }
                 }
                 return null;
             }
@@ -989,6 +1064,7 @@ namespace L4D2Mods.Uninstaller
             _chkPurge = new CheckBox
             {
                 Text = canPurge ? "同时删除此便携版 portable_data 下所有账号的数据和备份"
+                    : dataDirMode == "portable-conflict" ? "同名文件 portable_data 将被保留，无法清理便携目录。"
                     : dataDirMode == "localappdata" ? "保留共享数据目录，其他安装和账号也可能使用它。"
                     : dataDirMode == "env-override" ? "保留自定义数据目录，请自行管理。"
                     : isInnoSetup ? "安装版卸载时保留数据目录。" : "无法确认独立便携数据目录，已禁用清理。",

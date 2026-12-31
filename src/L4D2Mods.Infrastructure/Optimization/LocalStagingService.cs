@@ -10,6 +10,7 @@ using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Vpk;
 using Microsoft.Win32.SafeHandles;
 using ValvePak;
 
@@ -36,6 +37,7 @@ public sealed record LocalStagingStatus
 {
     public required bool IsActive { get; init; }
     public required int StagedCount { get; init; }
+    public int RetainedRecordCount { get; init; }
     public required int HardLinkCount { get; init; }
     public required int CopyCount { get; init; }
     public required int OutOfSyncCount { get; init; }
@@ -44,12 +46,16 @@ public sealed record LocalStagingStatus
     public required string Summary { get; init; }
 }
 
+/// <summary>Review is valid only for this installation's original manifest, config, and missing set.</summary>
+public sealed record MissingOriginalReview(string Installation, string Manifest, string Config, string WorkshopIds);
+
 public sealed record LocalStagingOperationResult
 {
     public required bool Success { get; init; }
     public int StagedCount { get; init; }
     public int UpdatedCount { get; init; }
     public int RestoredCount { get; init; }
+    public MissingOriginalReview? MissingOriginals { get; init; }
     public int HardLinkCount { get; init; }
     public int CopyCount { get; init; }
     public string? Message { get; init; }
@@ -117,6 +123,32 @@ public sealed class LocalStagingService
         return Path.Combine(_workRoot, $"local_staging_manifest.{hash}.json");
     }
 
+    // 同一安装可由多个工作区管理。以 addons 目录为目标，避免与事务内的 addonlist 锁重入。
+    internal WriteLock TryAcquireStagingLock(GameInstallation installation, string owner) =>
+        WriteLock.TryAcquireForTarget(Path.Combine(_workRoot, "local_staging.lock"), owner, installation.AddonsRoot);
+
+    internal string? UnsubscribeBlocker(GameInstallation installation, string id, AddonListDocument list)
+    {
+        var records = LoadManifest(installation, out var problem);
+        if (problem is not null) return problem;
+        var proxy = $"{StagedFilePrefix}{id}.vpk";
+        // 配置中的“0”只表示游戏不加载代理，不能证明已解除接管。其他工作区也可能保有清单。
+        var managedHere = records.Any(r => r.WorkshopId == id);
+        if (list.Find(proxy)?.Enabled != true && !managedHere)
+        {
+            try { _ = File.GetAttributes(Path.Combine(installation.AddonsRoot, proxy)); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return $"无法核实本地代理 {proxy}，已停止退订。{ex.Message}";
+            }
+        }
+        return managedHere
+            ? $"工坊 #{id} 仍有本地接管记录。请先补回缺失的工坊原件，再到「插件与诊断」选择「恢复工坊加载」。"
+            : $"工坊 #{id} 仍有本地代理。请在原接管工作区的「插件与诊断」中恢复工坊加载后再退订。";
+    }
+
     public LocalStagingStatus InspectStatus(GameInstallation installation)
     {
         ArgumentNullException.ThrowIfNull(installation);
@@ -160,8 +192,14 @@ public sealed class LocalStagingService
         var copies = activeRecords.Count - hardLinks;
         var isActive = activeRecords.Count > 0;
 
+        // Inactive proxies may still be the user's only copy.
+        var retained = manifest.Count - activeRecords.Count;
         string summary;
-        if (!isActive)
+        if (retained > 0)
+        {
+            summary = $"加载 {activeRecords.Count} 项，保留 {retained} 条未生效的接管记录。补齐工坊原件后可选择「恢复工坊加载」。";
+        }
+        else if (!isActive)
         {
             summary = eligible > 0
                 ? $"未开启（当前有 {eligible} 个已启用工坊 MOD 可零空间硬链接本地化，消除主菜单热加载转圈）"
@@ -183,6 +221,7 @@ public sealed class LocalStagingService
         return new LocalStagingStatus
         {
             IsActive = isActive,
+            RetainedRecordCount = retained,
             StagedCount = activeRecords.Count,
             HardLinkCount = hardLinks,
             CopyCount = copies,
@@ -209,7 +248,7 @@ public sealed class LocalStagingService
         bool requireGameStopped,
         Action? beforeSaveManifest)
     {
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new LocalStagingOperationResult
             {
@@ -218,7 +257,7 @@ public sealed class LocalStagingService
             };
         }
 
-        using var writeLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "local_staging.lock"), "local-staging-sync");
+        using var writeLock = TryAcquireStagingLock(installation, "local-staging-sync");
         if (!writeLock.IsHeld)
         {
             return new LocalStagingOperationResult
@@ -438,10 +477,11 @@ public sealed class LocalStagingService
 
     public LocalStagingOperationResult DisableAndRestore(
         GameInstallation installation,
-        bool requireGameStopped = true)
+        bool requireGameStopped = true,
+        MissingOriginalReview? keepMissing = null)
     {
         ArgumentNullException.ThrowIfNull(installation);
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new LocalStagingOperationResult
             {
@@ -450,7 +490,7 @@ public sealed class LocalStagingService
             };
         }
 
-        using var writeLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "local_staging.lock"), "local-staging-restore");
+        using var writeLock = TryAcquireStagingLock(installation, "local-staging-restore");
         if (!writeLock.IsHeld)
         {
             return new LocalStagingOperationResult
@@ -471,13 +511,24 @@ public sealed class LocalStagingService
             };
         }
 
+        var path = ResolveManifestPath(installation);
+        LibraryStamp? manifestStamp;
+        try { manifestStamp = LibraryStamp.Read(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new LocalStagingOperationResult { Success = false, Error = ex.Message };
+        }
+        if (manifestStamp is null)
+            return new LocalStagingOperationResult { Success = false, Error = "没有可验证的代理记录，已保留全部文件。" };
         var manifest = LoadManifest(installation, out var manifestError);
         if (manifestError is not null)
             return new LocalStagingOperationResult { Success = false, Error = manifestError };
 
+        var retained = new List<StagedWorkshopRecord>();
         using var originals = new WorkshopOriginals();
         var desiredChanges = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        var filesToDelete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var filesToDelete = new Dictionary<string, StagedWorkshopRecord>(StringComparer.OrdinalIgnoreCase);
+        var addedRows = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rec in manifest)
         {
@@ -487,54 +538,67 @@ public sealed class LocalStagingService
             {
                 originals.VerifyAndHold(Path.Combine(installation.WorkshopAddonsRoot, $"{rec.WorkshopId}.vpk"));
             }
+            catch (IOException ex) when (ex.InnerException is FileNotFoundException && File.Exists(stagedVpk) && IsOwned(stagedVpk, rec))
+            {
+                // Never discard the last verified local copy. Leave an explicit "0" row so
+                // a future scan cannot interpret the retained proxy as a new add-on.
+                retained.Add(rec);
+                desiredChanges[rec.StagedFileName] = false;
+                continue;
+            }
             catch (IOException ex)
             {
                 return new LocalStagingOperationResult { Success = false, Error = ex.Message };
             }
-            if (File.Exists(stagedVpk) && !IsOwned(stagedVpk, rec))
-                return new LocalStagingOperationResult { Success = false,
-                    Error = $"代理 {rec.StagedFileName} 已被替换，保留文件和配置。" };
-
-            var wasEnabled = config.Find(rec.StagedFileName)?.Enabled == true;
-            if (config.Find(rec.StagedFileName) is not null)
+            if (config.Find(rec.StagedFileName) is { } row)
             {
                 desiredChanges[rec.StagedFileName] = false;
+                if (row.Enabled) desiredChanges[rec.SourceRelativeKey] = true;
+                if (!string.IsNullOrEmpty(rec.InsertedConfigLine)) addedRows.Add(rec.StagedFileName, rec.InsertedConfigLine);
             }
 
-            if (wasEnabled)
-            {
-                desiredChanges[rec.SourceRelativeKey] = true;
-            }
-
-            filesToDelete.Add(stagedVpk);
+            filesToDelete.Add(stagedVpk, rec);
             if (rec.PreviewIdentity is not null && IdentityOf(stagedJpg) == rec.PreviewIdentity)
-                filesToDelete.Add(stagedJpg);
+                filesToDelete.Add(stagedJpg, rec);
         }
+
+        if (retained.Count > 0 && retained.Count == manifest.Count &&
+            retained.All(r => config.Find(r.StagedFileName)?.Enabled == false))
+            return new LocalStagingOperationResult
+            {
+                Success = false,
+                Error = $"已停用并保留 {retained.Count} 项本地代理。请先在 Steam 重新下载缺失的工坊原件，再恢复工坊加载。",
+            };
+
+        var review = retained.Count == 0 ? null : new MissingOriginalReview(
+            installation.NormalizedKey, manifestStamp.Fingerprint, config.Sha256,
+            string.Join(", ", retained.Select(r => r.WorkshopId)));
+        if (review != keepMissing)
+            return new LocalStagingOperationResult
+            {
+                Success = false,
+                MissingOriginals = review,
+                Error = review is null ? "原件状态已变化，请刷新后重新核对。" :
+                    $"工坊原件 {retained[0].WorkshopId}.vpk 缺失。已保留全部文件，可确认停用缺失项的代理并还原其他项目。",
+            };
 
         try
         {
             var restored = desiredChanges.Count(kv => kv.Value && kv.Key.StartsWith("workshop\\", StringComparison.OrdinalIgnoreCase));
             using var transaction = new LibraryFileTransaction(installation, _workRoot, LibraryOperation.Staging, requireGameStopped);
-            var path = ResolveManifestPath(installation);
-            var manifestStamp = LibraryStamp.Read(path);
-            if (manifestStamp is null)
-                return new LocalStagingOperationResult { Success = false, Error = "没有可验证的代理记录，已保留全部文件。" };
-            foreach (var file in filesToDelete)
+            foreach (var (file, rec) in filesToDelete)
             {
                 var stamp = LibraryStamp.Read(file);
                 if (stamp is null) continue;
-                var rec = manifest.First(r => Path.GetFileNameWithoutExtension(file).Equals(
-                    Path.GetFileNameWithoutExtension(r.StagedFileName), StringComparison.OrdinalIgnoreCase));
                 if (file.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
                 {
                     if (rec.PreviewIdentity != stamp.Identity || rec.PreviewDigest != stamp.Digest) continue;
                 }
-                else if (!IsOwned(file, rec)) throw new IOException("代理内容发生变化，已停止还原。");
+                else if (!IsOwned(file, rec, stamp)) throw new IOException("代理内容发生变化，已停止还原。");
                 transaction.Remove(file, stamp);
             }
-            transaction.Remove(path, manifestStamp);
-            var addedRows = manifest.Where(r => !string.IsNullOrEmpty(r.InsertedConfigLine))
-                .ToDictionary(r => r.StagedFileName, r => r.InsertedConfigLine!, StringComparer.OrdinalIgnoreCase);
+            if (retained.Count == 0) transaction.Remove(path, manifestStamp);
+            else transaction.ReplaceManifest(retained, manifestStamp, JsonOptions);
             transaction.Commit(new AddonListEditor().ComputeManagedRestore(config, desiredChanges, addedRows),
                 checkpoint: RestoreCheckpoint);
 
@@ -542,6 +606,7 @@ public sealed class LocalStagingService
             {
                 Success = true,
                 RestoredCount = restored,
+                Warnings = review is null ? [] : [$"以下工坊原件缺失，已停用代理并保留本地文件和记录：{review.WorkshopIds}"],
                 Message = transaction.CleanupWarning ?? $"已将 {restored} 个 MOD 恢复为工坊加载，保留无法确认归属的文件。",
             };
         }
@@ -573,7 +638,7 @@ public sealed class LocalStagingService
                 if (expectedDigest is not null && Convert.ToHexString(SHA256.HashData(file)) != expectedDigest)
                     throw new IOException("同步期间原件已变化。");
                 using var package = Package.Open(path, StringComparison.OrdinalIgnoreCase);
-                if (package.Entries is null || !package.Entries.Values.Any(group => group.Any(e => e.TotalLength > 0)))
+                if (package.Entries is null || !package.Entries.Values.Any(group => group.Any(e => ValvePakVpkReader.CheckedEntryLength(e) > 0)))
                     throw new InvalidDataException("VPK 中没有资源。");
                 var crc = new Crc32();
                 foreach (var entry in package.Entries.Values.SelectMany(group => group))
@@ -581,10 +646,11 @@ public sealed class LocalStagingService
                     // Local staging maps a single <id>.vpk, never a set of external chunks.
                     if (entry.ArchiveIndex != 0x7FFF)
                         throw new InvalidDataException("无法单独核实分卷资源。");
+                    var length = ValvePakVpkReader.CheckedEntryLength(entry);
                     using var payload = package.OpenEntryStream(entry);
                     crc.Reset();
                     crc.Append(payload);
-                    if (payload.Position != entry.TotalLength || crc.GetCurrentHashAsUInt32() != entry.CRC32)
+                    if (payload.Position != length || crc.GetCurrentHashAsUInt32() != entry.CRC32)
                         throw new InvalidDataException("资源长度或校验值不匹配。");
                 }
             }
@@ -600,19 +666,33 @@ public sealed class LocalStagingService
         }
     }
 
-    internal static string? IdentityOf(string path) => TryGetFileIdentity(path, out var id)
-        ? $"{id.VolumeSerial:X8}-{id.IndexHigh:X8}-{id.IndexLow:X8}" : null;
+    internal static string? IdentityOf(string path)
+    {
+        try
+        {
+            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return IdentityOf(handle);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
-    private static bool IsOwned(string path, StagedWorkshopRecord record)
+    internal static string? IdentityOf(SafeFileHandle handle) =>
+        OperatingSystem.IsWindows() && !handle.IsInvalid && !handle.IsClosed && GetFileInformationByHandle(handle, out var info)
+            ? $"{info.VolumeSerialNumber:X8}-{info.FileIndexHigh:X8}-{info.FileIndexLow:X8}" : null;
+
+    private static bool IsOwned(string path, StagedWorkshopRecord record, LibraryStamp? stamp = null)
     {
         try
         {
             // ID guards replacement. A recorded digest also catches in-place edits on copies.
-            var identity = IdentityOf(path);
+            var identity = stamp is null ? IdentityOf(path) : stamp.Identity;
             if (record.FileIdentity is not null && record.FileIdentity != identity) return false;
             var original = Path.Combine(Path.GetDirectoryName(path)!, "workshop", record.WorkshopId + ".vpk");
             if (identity is not null && identity == IdentityOf(original)) return true;
-            return record.CopyDigest is not null && record.CopyDigest == LibraryStamp.Read(path)?.Digest;
+            return record.CopyDigest is not null && record.CopyDigest == (stamp ?? LibraryStamp.Read(path))?.Digest;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
@@ -695,7 +775,7 @@ public sealed class LocalStagingService
             if (string.Equals(record.LinkKind, "HardLink", StringComparison.OrdinalIgnoreCase)
                 && OperatingSystem.IsWindows())
             {
-                if (TryGetFileIdentity(sourcePath, out var idA) && TryGetFileIdentity(stagedPath, out var idB))
+                if (IdentityOf(sourcePath) is { } idA && IdentityOf(stagedPath) is { } idB)
                 {
                     // 若 Steam 更新替换了工坊 VPK，两个文件将指向不同 NTFS FileIndex，立刻可感知更新！
                     return idA != idB;
@@ -708,27 +788,6 @@ public sealed class LocalStagingService
         {
             return true;
         }
-    }
-
-    private readonly record struct Win32FileIdentity(uint VolumeSerial, uint IndexHigh, uint IndexLow);
-
-    private static bool TryGetFileIdentity(string path, out Win32FileIdentity identity)
-    {
-        identity = default;
-        try
-        {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (GetFileInformationByHandle(fs.SafeFileHandle, out var info))
-            {
-                identity = new Win32FileIdentity(info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow);
-                return true;
-            }
-        }
-        catch
-        {
-        }
-
-        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]

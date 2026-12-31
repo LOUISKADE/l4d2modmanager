@@ -79,6 +79,55 @@ public sealed class WorkshopMetadataClientTests : IDisposable
             seenHosts.ToArray());
     }
 
+    [Theory]
+    [InlineData("<html>Portal</html>")]
+    [InlineData("""{"response":{"publishedfiledetails":[{"publishedfileid":"777","result":1,"title":"wrong"}]}}""")]
+    public async Task Http_200_with_invalid_body_does_not_poison_shared_endpoint_or_cache(string body)
+    {
+        var hosts = new List<string>();
+        using var handler = new DelegateHttpMessageHandler((request, _) =>
+        {
+            var host = request.RequestUri!.Host;
+            hosts.Add(host);
+            return Task.FromResult(host == hosts[0]
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
+                : BuildPublishedDetailsResponse(ExtractRequestedIds(request)));
+        });
+        using var http = new HttpClient(handler);
+        var ct = TestContext.Current.CancellationToken;
+        var first = await new WorkshopMetadataClient(_cachePath, http).FetchAndCacheAsync(["1001"], ct);
+        Assert.True(first.NetworkSucceeded, first.Error);
+        Assert.Equal(2, hosts.Count);
+        Assert.NotEqual(hosts[0], hosts[1]);
+        Assert.Equal(hosts[1], first.UsedEndpointHost);
+        Assert.Equal("Title #1001", first.Items["1001"].Title);
+        var next = await new WorkshopMetadataClient(_cachePath, http).FetchAndCacheAsync(["1002"], ct);
+        Assert.True(next.NetworkSucceeded, next.Error);
+        Assert.Equal(3, hosts.Count);
+        Assert.Equal(hosts[1], hosts[2]);
+        Assert.DoesNotContain("777", next.Items.Keys);
+    }
+
+    [Fact]
+    public async Task Oversized_payload_is_not_retried_on_the_same_endpoint()
+    {
+        var hosts = new List<string>();
+        using var handler = new DelegateHttpMessageHandler((request, _) =>
+        {
+            hosts.Add(request.RequestUri!.Host);
+            var content = new ByteArrayContent([]);
+            content.Headers.ContentLength = (16 * 1024 * 1024) + 1;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var http = new HttpClient(handler);
+        var client = new WorkshopMetadataClient(_cachePath, http, ["https://a.invalid", "https://b.invalid"],
+            retryDelay: TimeSpan.Zero);
+        var result = await client.FetchAndCacheAsync(["1001"], TestContext.Current.CancellationToken);
+        Assert.False(result.NetworkSucceeded);
+        Assert.Equal(["a.invalid", "b.invalid"], hosts);
+        Assert.Empty(result.Items);
+    }
+
     [Fact]
     public async Task FetchAndCacheAsync_fails_over_quickly_when_primary_endpoint_times_out()
     {
@@ -279,8 +328,10 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         Assert.False(reloaded["6002"].IsUnavailable);
     }
 
-    [Fact]
-    public async Task FetchCollectionAsync_fails_over_to_backup_endpoint_and_fetches_child_metadata()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FetchCollectionAsync_fails_over_to_backup_endpoint_and_fetches_child_metadata(bool portal)
     {
         var ct = TestContext.Current.CancellationToken;
 
@@ -288,6 +339,8 @@ public sealed class WorkshopMetadataClientTests : IDisposable
         {
             if (req.RequestUri!.Host == "dead-primary.test.invalid")
             {
+                if (portal)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>Portal</html>") });
                 throw new HttpRequestException("Primary unreachable");
             }
 
@@ -303,7 +356,8 @@ public sealed class WorkshopMetadataClientTests : IDisposable
                         "result": 1,
                         "children": [
                           { "publishedfileid": "7001" },
-                          { "publishedfileid": "7002" }
+                          { "publishedfileid": "7500", "filetype": 2 },
+                                { "publishedfileid": "7002" }
                         ]
                       }
                     ]

@@ -132,7 +132,7 @@ public sealed class StartupTrial
 
         return new StartupBaseline
         {
-            CapturedUtc = DateTimeOffset.Now,
+            CapturedUtc = DateTimeOffset.UtcNow,
             InstallRoot = installation.InstallRoot,
             GameDataRoot = installation.GameDataRoot,
             BuildId = installation.BuildId,
@@ -140,7 +140,7 @@ public sealed class StartupTrial
             AddonListEntryCount = addonList.Entries.Count,
             WorkshopLogOffset = OffsetOf(steamRoot, "workshop_log.txt"),
             ContentLogOffset = OffsetOf(steamRoot, "content_log.txt"),
-            GameRunning = SteamLocator.IsProcessRunning("left4dead2"),
+            GameRunning = !SteamLocator.IsGameConfirmedStopped(), // 无法确认退出时也提示退出后重试。
             Files = files.OrderBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase).ToList(),
         };
     }
@@ -210,8 +210,8 @@ public sealed class StartupTrial
             diagnostics.Add($"游戏 build 变了：{baseline.BuildId} → {now.BuildId}（期间 Steam 更新了本体）。");
         }
 
-        var verdict = Decide(added, sizeChanged, timeOnly, downloadLines);
-        var note = Explain(verdict, added, sizeChanged, timeOnly, downloadLines, newEvents);
+        var verdict = Decide(added, removed, sizeChanged, timeOnly, downloadLines);
+        var note = Explain(verdict, added, removed, sizeChanged, timeOnly, downloadLines, newEvents);
 
         return new StartupComparisonResult
         {
@@ -238,6 +238,7 @@ public sealed class StartupTrial
 
     private static string Decide(
         IReadOnlyList<string> added,
+        IReadOnlyList<string> removed,
         IReadOnlyList<string> sizeChanged,
         IReadOnlyList<string> timeOnly,
         IReadOnlyList<string> downloadLines)
@@ -247,7 +248,7 @@ public sealed class StartupTrial
             return ReuseVerdict.SteamDownload;
         }
 
-        if (sizeChanged.Count > 0 || added.Count > 0)
+        if (sizeChanged.Count > 0 || added.Count > 0 || removed.Count > 0)
         {
             return ReuseVerdict.ContentChanged;
         }
@@ -263,6 +264,7 @@ public sealed class StartupTrial
     private static string Explain(
         string verdict,
         IReadOnlyList<string> added,
+        IReadOnlyList<string> removed,
         IReadOnlyList<string> sizeChanged,
         IReadOnlyList<string> timeOnly,
         IReadOnlyList<string> downloadLines,
@@ -271,13 +273,12 @@ public sealed class StartupTrial
         return verdict switch
         {
             ReuseVerdict.Reused =>
-                $"启动前后 {added.Count + sizeChanged.Count + timeOnly.Count} 处文件变化都没有，" +
-                $"workshop_log 也没有新的订阅事件（{newEvents.Count} 条）。" +
+                $"启动前后未发现 VPK 文件变化，workshop_log 新增 {newEvents.Count} 条订阅事件。" +
                 "说明这次启动直接用了已有的 VPK，没有重下同版正文 —— R 成立。",
 
             ReuseVerdict.ContentChanged =>
-                $"文件内容变了：新增 {added.Count}、大小变化 {sizeChanged.Count}。" +
-                "这可能是正常的新订阅/作者更新，也可能是重下。要看具体条目才能定性，不要直接当成 R 失败。",
+                $"VPK 文件有变化，新增 {added.Count}、移除 {removed.Count}、大小变化 {sizeChanged.Count}。" +
+                "这些变化可能来自订阅调整或作者更新，请核对具体条目后再判断是否重下。",
 
             ReuseVerdict.Rewritten =>
                 $"{timeOnly.Count} 个文件大小没变但修改时间变了。" +

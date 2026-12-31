@@ -253,7 +253,7 @@
                 <DockPanel Margin="0,6,0,0">
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource Style.Button.Danger}"
-                            Height="24"
+                            MinHeight="24"
                             Padding="8,0"
                             Content="{DynamicResource Str.Conflicts.CancelPreview}"
                             Visibility="{Binding IsDraftPreviewRunning, Converter={StaticResource BoolToVis}}"
@@ -719,7 +719,8 @@
                                         <Button DockPanel.Dock="Right"
                                                 Style="{StaticResource Style.Button.Icon}"
                                                 Width="22"
-                                                Height="22"
+                                                MinHeight="22"
+                                                AutomationProperties.Name="{DynamicResource Str.Hint.UndoRule}"
                                                 ToolTip="{DynamicResource Str.Hint.UndoRule}"
                                                 Visibility="{Binding CanUndoRule, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding UndoRuleCommand}">
@@ -1257,7 +1258,8 @@
                                     Command="{Binding ClearAllPatchesCommand}" />
                             <Button Style="{StaticResource Style.Button.Icon}"
                                     Width="26"
-                                    Height="26"
+                                    MinHeight="26"
+                                    AutomationProperties.Name="{DynamicResource Str.Hint.CloseReceipt}"
                                     Margin="0,2,0,2"
                                     ToolTip="{DynamicResource Str.Hint.CloseReceipt}"
                                     Command="{Binding DataContext.DismissPatchReceiptCommand, RelativeSource={RelativeSource AncestorType=Window}}">

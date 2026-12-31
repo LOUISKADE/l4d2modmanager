@@ -398,11 +398,48 @@ public sealed class AddonListEditorSafetyTests
         Assert.Equal(Encoding.UTF8.GetBytes(content), result.Bytes);
     }
 
+    [Theory]
+    [InlineData("\"AddonList\" {}", false)]
+    [InlineData("\"AddonList\"  {  } // end\r\n", true)]
+    [InlineData("\"AddonList\" // note\n{} // end\n", true)]
+    public void Compact_empty_root_can_expand_without_losing_comments(string body, bool atTop)
+    {
+        var doc = Read(body);
+        Assert.Null(doc.Problem);
+        var edit = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["a.vpk"] = true }, insertAtTop: atTop);
+        Assert.True(edit.Changed);
+        Assert.Empty(edit.Warnings);
+        Assert.True(Read(edit.Text).Find("a.vpk")!.Enabled);
+        Assert.EndsWith(body[body.IndexOf('}')..], edit.Text);
+        Assert.StartsWith(body[..body.IndexOf('}')], edit.Text);
+    }
+
+    [Theory]
+    [InlineData(@"a\\")]
+    [InlineData(@"中\\")]
+    [InlineData(@"a\\\\b.vpk")]
+    [InlineData("workshop/")]
+    public void Invalid_separator_sequences_cannot_be_read_or_submitted(string rawKey)
+    {
+        var malformed = Read($"\"AddonList\"\n{{\n\"{rawKey}\" \"1\"\n}}\n");
+        Assert.NotNull(malformed.Problem);
+        Assert.False(AddonListRepairService.InspectRepair(malformed).CanAutoRepair);
+        var valid = Read("\"AddonList\"\n{\n\"a.vpk\" \"1\"\n}\n");
+        var edit = new AddonListEditor().Compute(valid, new Dictionary<string, bool>
+        {
+            ["a.vpk"] = false, [rawKey.Replace(@"\\", @"\")] = true,
+        });
+        Assert.False(edit.Changed);
+        Assert.NotEmpty(edit.Warnings);
+        Assert.Equal(valid.RawBytes, edit.Bytes);
+    }
+
     [Fact]
     public void Compact_inline_document_refuses_append_instead_of_claiming_changed()
     {
         var doc = Read("\"AddonList\" { \"a.vpk\" \"1\" }\n");
-        Assert.Null(doc.Problem);
+        Assert.NotNull(doc.Problem);
+        Assert.False(AddonListRepairService.InspectRepair(doc).CanAutoRepair);
 
         var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["b.vpk"] = true });
 
@@ -412,19 +449,37 @@ public sealed class AddonListEditorSafetyTests
     }
 
     [Fact]
-    public void Non_utf8_document_refuses_edit_without_reencoding()
+    public void Gbk_document_edits_losslessly_and_preserves_ansi_bytes()
     {
-        var bytes = Encoding.ASCII.GetBytes("\"AddonList\"\n{\n\t// ")
-            .Concat(new byte[] { 0xD6, 0xD0, 0xCE, 0xC4 })
-            .Concat(Encoding.ASCII.GetBytes("\n\t\"a.vpk\"\t\t\"0\"\n}\n"))
+        var prefix = Encoding.ASCII.GetBytes("\"AddonList\"\n{\n\t// ");
+        var gbkComment = new byte[] { 0xD6, 0xD0, 0xCE, 0xC4 }; // “中文”的 GBK 字节
+        var mid = Encoding.ASCII.GetBytes("\n\t\"");
+        var gbkName = new byte[] { 0xCE, 0xE4, 0xC6, 0xF7 }; // “武器”的 GBK 字节
+        var suffix = Encoding.ASCII.GetBytes(".vpk\"\t\t\"0\"\n}\n");
+        var bytes = prefix.Concat(gbkComment).Concat(mid).Concat(gbkName).Concat(suffix).ToArray();
+        var doc = AddonListReader.Parse("fixture", bytes, ["武器.vpk"]);
+
+        Assert.Null(doc.Problem);
+        Assert.Equal("ansi-936", doc.EncodingName);
+
+        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["武器.vpk"] = true });
+
+        Assert.True(result.Changed);
+        Assert.Empty(result.Warnings);
+        var expected = prefix.Concat(gbkComment).Concat(mid).Concat(gbkName)
+            .Concat(Encoding.ASCII.GetBytes(".vpk\"\t\t\"1\"\n}\n")).ToArray();
+        Assert.Equal(expected, result.Bytes);
+
+        // Truly corrupt non-UTF-8/non-ANSI bytes must still refuse edit.
+        var bad = Encoding.ASCII.GetBytes("\"AddonList\"\n{\n\t\"a_")
+            .Concat(new byte[] { 0x81, 0xFF, 0xFE })
+            .Concat(Encoding.ASCII.GetBytes(".vpk\"\t\t\"0\"\n}\n"))
             .ToArray();
-        var doc = ReadBytes(bytes);
-
-        var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["a.vpk"] = true });
-
-        Assert.False(result.Changed);
-        Assert.NotEmpty(result.Warnings);
-        Assert.Equal(bytes, result.Bytes);
+        var badDoc = ReadBytes(bad);
+        var badResult = new AddonListEditor().Compute(badDoc, new Dictionary<string, bool> { ["a.vpk"] = true });
+        Assert.False(badResult.Changed);
+        Assert.NotEmpty(badResult.Warnings);
+        Assert.Equal(bad, badResult.Bytes);
     }
 
     [Fact]
@@ -439,7 +494,7 @@ public sealed class AddonListEditorSafetyTests
         })
         {
             var raw = enc.GetPreamble().Concat(enc.GetBytes(content)).ToArray();
-            var doc = ReadBytes(raw);
+            var doc = AddonListReader.Parse("fixture", raw, ["本地中文地图.vpk"]);
             Assert.Null(doc.Problem);
 
             var result = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["本地中文地图.vpk"] = true });
@@ -544,5 +599,37 @@ public sealed class AddonListEditorSafetyTests
         Assert.False(reorder.Changed);
         Assert.NotEmpty(reorder.Warnings);
         Assert.Equal(raw, reorder.Bytes);
+    }
+
+    [Theory]
+    [InlineData("nameª.vpk")]
+    [InlineData("nameµ.vpk")]
+    [InlineData("한.vpk")]
+    [InlineData("😄.vpk")]
+    public void Gbk_edits_reject_default_or_best_fit_characters_as_a_whole(string name)
+    {
+        var raw = "\"AddonList\"\n{\n\""u8.ToArray().Concat(new byte[] { 0xCE, 0xE4, 0xC6, 0xF7 })
+            .Concat(".vpk\" \"0\"\n}\n"u8.ToArray()).ToArray();
+        var doc = AddonListReader.Parse("fixture", raw, ["武器.vpk"], 936);
+        Assert.Null(doc.Problem);
+        var edit = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { ["武器.vpk"] = true, [name] = true });
+        Assert.False(edit.Changed);
+        Assert.NotEmpty(edit.Warnings);
+        Assert.Equal(raw, edit.Bytes);
+    }
+
+    [Fact]
+    public void Reorder_rejects_an_unavailable_code_page_without_throwing()
+    {
+        var source = Read("\"AddonList\"\n{\n\"a.vpk\" \"0\"\n\"b.vpk\" \"1\"\n}");
+        var doc = new AddonListDocument
+        {
+            Path = source.Path, Exists = true, RawBytes = source.RawBytes, Sha256 = source.Sha256,
+            Text = source.Text, Entries = source.Entries, EncodingName = "ansi-99999", NewlineStyle = source.NewlineStyle,
+        };
+        var edit = new AddonListEditor().ComputeReorder(doc, ["b.vpk"]);
+        Assert.False(edit.Changed);
+        Assert.NotEmpty(edit.Warnings);
+        Assert.Equal(doc.RawBytes, edit.Bytes);
     }
 }

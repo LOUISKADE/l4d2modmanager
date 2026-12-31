@@ -38,7 +38,7 @@ public sealed partial class AppUpdatesViewModel
             var package = await Desktop.Operations.Download(release, directory.FullName, progress, cts.Token);
             _phase = Phase.Verifying;
             Refresh();
-            pending = await Task.Run(() => UpdateArchive.Capture(directory, package, release, Desktop.Target));
+            pending = await UpdateArchive.CaptureDownloadAsync(directory, package, release, Desktop.Target);
             cts.Token.ThrowIfCancellationRequested();
             if (pending is null) throw new InvalidDataException();
             await Desktop.Operations.Verify(package.Path, release.Version, cts.Token);

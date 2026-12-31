@@ -53,6 +53,75 @@ public sealed class VpkReaderTests
         }
     }
 
+    [Theory]
+    [InlineData("materials/foo/")]
+    [InlineData(@"materials\foo\")]
+    [InlineData("  ")]
+    [InlineData(@"\Materials\OK.vmt")]
+    public void Both_writers_reject_empty_or_duplicate_names_before_reading_payloads(string invalid)
+    {
+        var path = CreateVpk("existing.vpk", ("hello.txt", "old"));
+        try
+        {
+            var old = File.ReadAllBytes(path);
+            var files = new Dictionary<string, byte[]> { ["materials/ok.vmt"] = [1], [invalid] = [2] };
+            Assert.Throws<InvalidDataException>(() => VpkPatchWriter.WriteVpk1(path, files));
+            var sources = files.Keys.Select(name => new VpkStreamingSource
+            {
+                EntryPath = name, Length = 1, OpenRead = () => throw new InvalidOperationException(),
+            }).ToList();
+            Assert.Throws<InvalidDataException>(() => VpkPatchWriter.WriteVpk1Streaming(path, sources, TestContext.Current.CancellationToken));
+            Assert.Equal(old, File.ReadAllBytes(path));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Streaming_crc_failure_preserves_prior_output_then_retry_reads_each_entry_once()
+    {
+        var path = CreateVpk("test.vpk", ("hello.txt", "old"));
+        try
+        {
+            var old = File.ReadAllBytes(path);
+            var opens = 0;
+            Stream Open() { opens++; return new MemoryStream("123456789"u8.ToArray()); }
+            var bad = new VpkStreamingSource { EntryPath = "materials/a.vmt", Length = 9, KnownCrc32 = 0, OpenRead = Open };
+            var token = TestContext.Current.CancellationToken;
+            Assert.Throws<InvalidDataException>(() => VpkPatchWriter.WriteVpk1Streaming(path, [bad], token));
+            Assert.Equal(old, File.ReadAllBytes(path));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+
+            var good = bad with { KnownCrc32 = 0xCBF43926 };
+            VpkPatchWriter.WriteVpk1Streaming(path, [good, bad with { EntryPath = "second.txt", KnownCrc32 = null }], token);
+            Assert.Equal(3, opens);
+            var summary = new ValvePakVpkReader().Read(path, cancellationToken: token);
+            Assert.True(summary.Succeeded, summary.Error);
+            Assert.Equal(2, summary.EntryCount);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Oversized_optional_metadata_is_skipped_without_rejecting_the_vpk()
+    {
+        var path = CreateVpk("oversized.vpk", ("addoninfo.txt", new string('x', 1024 * 1024 + 1)),
+            ("materials/sample.vmt", "fixture"));
+        try
+        {
+            var summary = new ValvePakVpkReader().Read(path, TestContext.Current.CancellationToken);
+            Assert.True(summary.Succeeded, summary.Error);
+            Assert.Null(summary.AddonInfoRaw);
+            Assert.Equal(2, summary.EntryCount);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
     [Fact]
     public void Detects_missions_directory_as_map_hint()
     {
@@ -140,5 +209,13 @@ public sealed class VpkReaderTests
 
         var digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(expected.ToString()));
         Assert.Equal(Convert.ToHexString(digest), ValvePakVpkReader.ComputeDirectoryDigest(entries, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Preload_and_archive_span_are_checked_before_any_allocation_or_metadata_limit()
+    {
+        var entry = new PackageEntry { FileName = "item", DirectoryName = "test", TypeName = "vmt", Length = 0xFFFFFF00u, SmallData = new byte[0x200] };
+        Assert.Throws<InvalidDataException>(() => ValvePakVpkReader.CheckedEntryLength(entry));
+        Assert.Equal(65537u, ValvePakVpkReader.CheckedEntryLength(new PackageEntry { FileName = "item", DirectoryName = "test", TypeName = "vmt", Length = 65536, SmallData = [0] }));
     }
 }

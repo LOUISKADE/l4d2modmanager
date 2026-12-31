@@ -118,7 +118,12 @@ public sealed partial class ReleaseClient
                     RequireOk(response);
                     if (response.Content.Headers.ContentLength > MaxFeedBytes)
                         throw new InvalidDataException("版本信息过大。");
-                    await response.Content.LoadIntoBufferAsync(MaxFeedBytes, ct).ConfigureAwait(false);
+                    try { await response.Content.LoadIntoBufferAsync(MaxFeedBytes, ct).ConfigureAwait(false); }
+                    catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+                    {
+                        // Chunked feeds have no Content-Length. Oversize is not a transient outage.
+                        throw new InvalidDataException("版本信息过大。", ex);
+                    }
                     var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     _cache.Value = Parse(bytes);
@@ -237,7 +242,10 @@ public sealed partial class ReleaseClient
         if (!exhausted && retry is null && response.StatusCode != HttpStatusCode.TooManyRequests) return false;
 
         var now = _clock.GetUtcNow();
-        var until = retry?.Date ?? now + (retry?.Delta ?? TimeSpan.Zero);
+        // Honour normal reset windows, even just over an hour, but bound malformed dates.
+        var ceiling = now.AddHours(2);
+        var until = retry?.Date ?? (retry?.Delta > TimeSpan.FromHours(2)
+            ? ceiling : now + (retry?.Delta ?? TimeSpan.Zero));
         if (exhausted && headers.TryGetValues("X-RateLimit-Reset", out var reset)
             && long.TryParse(reset.FirstOrDefault(), out var seconds) && seconds is > 0 and <= 253402300799)
         {
@@ -245,6 +253,7 @@ public sealed partial class ReleaseClient
             if (next > until) until = next;
         }
         if (until <= now) until = now.AddMinutes(1);
+        if (until > ceiling) until = ceiling;
         _state.RetryAt.AddOrUpdate(host, until, (_, previous) => previous > until ? previous : until);
         // The final available request may have been successful, including a 304.
         return response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable;

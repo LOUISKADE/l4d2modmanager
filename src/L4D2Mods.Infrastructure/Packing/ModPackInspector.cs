@@ -272,8 +272,7 @@ public sealed class ModPackInspector
                     {
                         if (!verifiedPayloads.ContainsKey(member.Payload))
                         {
-                            var nextTotal = actualBytes + entry.Length;
-                            if (nextTotal > effectiveMax)
+                            if (!TryAddBytes(ref actualBytes, entry.Length, effectiveMax))
                             {
                                 issues.Add(Error("total-too-large",
                                     $"载荷总大小超过安全上限 {effectiveMax / 1024 / 1024} MB，已中止校验。", item.Key));
@@ -281,7 +280,6 @@ public sealed class ModPackInspector
                                 break;
                             }
 
-                            actualBytes = nextTotal;
                             verifiedPayloads[member.Payload] = (entry.Length, member.Sha256 ?? string.Empty);
                         }
 
@@ -311,7 +309,7 @@ public sealed class ModPackInspector
                     var remainingLimit = Math.Max(0, effectiveMax - actualBytes);
                     var entryLimit = Math.Min(remainingLimit, member.Bytes);
                     var (readBytes, hash, exceeded) = HashStreamWithLimit(entry, entryLimit);
-                    actualBytes += readBytes;
+                    actualBytes = checked(actualBytes + readBytes);
 
                     if (exceeded)
                     {
@@ -468,6 +466,10 @@ public sealed class ModPackInspector
         return manifest;
     }
 
+    internal static bool IsManagedName(string? name) =>
+        Optimization.SafehousePluginService.IsManagedPluginFileName(name) ||
+        Optimization.LocalStagingService.IsStagedProxyFileName(name);
+
     private static void ValidateStructure(ModPackManifest manifest, List<ManifestIssue> issues)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -509,6 +511,9 @@ public sealed class ModPackInspector
                 {
                     issues.Add(Error("member-name", $"成员名不安全：{member.Name}", item.Key));
                 }
+
+                if (IsManagedName(member.Name))
+                    issues.Add(Error("managed-member", "联机包不能更改管理器维护的补丁、合包或本地代理。", item.Key));
 
                 if (!seenNames.Add(member.Name))
                 {
@@ -755,7 +760,7 @@ public sealed class ModPackInspector
                 break;
             }
 
-            total += read;
+            total = checked(total + read);
             if (total > maxBytes)
             {
                 return (total, string.Empty, true);
@@ -780,6 +785,13 @@ public sealed class ModPackInspector
                && rest[..64].All(Uri.IsHexDigit);
     }
 
+    internal static bool TryAddBytes(ref long total, long next, long limit)
+    {
+        if (next < 0 || next > limit - total) return false;
+        total += next;
+        return true;
+    }
+
     private static long SumDeclaredBytes(ModPackManifest manifest, List<ManifestIssue> issues)
     {
         var total = 0L;
@@ -792,13 +804,11 @@ public sealed class ModPackInspector
                     continue; // ValidateStructure 已报 member-size
                 }
 
-                if (total > long.MaxValue - member.Bytes)
+                if (!TryAddBytes(ref total, member.Bytes, long.MaxValue))
                 {
                     issues.Add(Error("total-overflow", "清单声明的成员总大小溢出。", item.Key));
                     return long.MaxValue;
                 }
-
-                total += member.Bytes;
             }
         }
 

@@ -24,7 +24,7 @@ public partial class App : System.Windows.Application
         _launchMainWindow = launchMainWindow;
         _mode = mode;
         StartupState = new(mode);
-        if (launchMainWindow && mode is DesktopLaunchMode.Normal or DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
+        if (launchMainWindow && mode is DesktopLaunchMode.Normal or DesktopLaunchMode.Safe or DesktopLaunchMode.Software or DesktopLaunchMode.StartupCheck)
             LaunchReadiness.NotifyManagedEntered();
         // Before InitializeComponent, resource loading, and the first WPF window.
         if (mode is DesktopLaunchMode.Safe or DesktopLaunchMode.Software)
@@ -59,6 +59,8 @@ public partial class App : System.Windows.Application
             Shutdown(System.Environment.ExitCode);
             return;
         }
+        // Hook before either shell loads. Resource-only test hosts must surface exceptions.
+        if (_launchMainWindow) DispatcherUnhandledException += HandleDispatcherFailure;
         if (_mode == DesktopLaunchMode.Safe)
         {
             // A separate shell can open even if the selected data folder is unavailable.
@@ -108,37 +110,38 @@ public partial class App : System.Windows.Application
         // A resource-only host must surface test failures, never open an interactive error dialog.
         if (StartupUri is null) return;
         AppUpdateInstaller.ObserveStart(e.Args, this);
-        DispatcherUnhandledException += (_, args) =>
+    }
+
+    private void HandleDispatcherFailure(object sender, DispatcherUnhandledExceptionEventArgs args)
+    {
+        StartupFaulted = true;
+        var logPath = _mode == DesktopLaunchMode.Safe ? null : TryWriteUnhandledExceptionLog(args.Exception);
+        var (showDialog, exitCode) = StartupState.HandleUiError(args);
+
+        if (showDialog)
         {
-            StartupFaulted = true;
-            var logPath = TryWriteUnhandledExceptionLog(args.Exception);
-            var (showDialog, exitCode) = StartupState.HandleUiError(args);
-
-            if (showDialog)
+            var body = Loc.Pick(
+                $"程序遇到未预期错误：{args.Exception.Message}",
+                $"Unexpected UI error: {args.Exception.Message}");
+            if (!string.IsNullOrWhiteSpace(logPath))
             {
-                var body = Loc.Pick(
-                    $"程序遇到未预期错误：{args.Exception.Message}",
-                    $"Unexpected UI error: {args.Exception.Message}");
-                if (!string.IsNullOrWhiteSpace(logPath))
-                {
-                    body += Loc.Pick(
-                        $"\n\n完整堆栈日志已保存至：\n{logPath}",
-                        $"\n\nFull stack trace saved to:\n{logPath}");
-                }
-
-                System.Windows.MessageBox.Show(
-                    body,
-                    Loc.Pick("L4D2 MOD 管理器", "L4D2 Mod Manager"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                body += Loc.Pick(
+                    $"\n\n完整堆栈日志已保存至：\n{logPath}",
+                    $"\n\nFull stack trace saved to:\n{logPath}");
             }
 
-            if (exitCode is int code)
-            {
-                System.Environment.ExitCode = code;
-                Shutdown(code);
-            }
-        };
+            System.Windows.MessageBox.Show(
+                body,
+                Loc.Pick("L4D2 MOD 管理器", "L4D2 Mod Manager"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+
+        if (exitCode is int code)
+        {
+            System.Environment.ExitCode = code;
+            Shutdown(code);
+        }
     }
 
     internal void ObserveFirstFrame(Window window)
@@ -149,7 +152,34 @@ public partial class App : System.Windows.Application
     internal sealed class WindowStartup(DesktopLaunchMode mode)
     {
         internal bool FirstFrameObserved { get; private set; }
-        internal string? PendingUpdateSignal { get; set; }
+        private System.Diagnostics.Process? _updateHelper;
+
+        internal string? PendingUpdateSignal
+        {
+            get;
+            set
+            {
+                _updateHelper?.Dispose();
+                _updateHelper = null;
+                field = value;
+            }
+        }
+
+        internal void BeginUpdateWait(string signalName, int helperId)
+        {
+            PendingUpdateSignal = signalName;
+            try
+            {
+                _updateHelper = System.Diagnostics.Process.GetProcessById(helperId);
+                // Pin the process object. A reused PID cannot keep the original wait alive.
+                _ = _updateHelper.Handle;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                PendingUpdateSignal = null;
+            }
+        }
 
         internal bool IsPendingUpdateHelperAlive()
         {
@@ -157,10 +187,10 @@ public partial class App : System.Windows.Application
             try
             {
                 using var signal = EventWaitHandle.OpenExisting(name);
-                if (!signal.WaitOne(0)) return true;
+                if (!signal.WaitOne(0) && _updateHelper is { HasExited: false }) return true;
             }
-            catch (Exception error) when (error is WaitHandleCannotBeOpenedException or
-                UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            catch (Exception error) when (error is WaitHandleCannotBeOpenedException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Security.SecurityException or IOException)
             {
             }
             PendingUpdateSignal = null;
@@ -187,17 +217,7 @@ public partial class App : System.Windows.Application
 
             // A modal dialog here would stall a waiting helper. Do not suppress
             // ordinary errors after the helper has gone away or been signalled.
-            if (PendingUpdateSignal is not { } name) return (true, null);
-            try
-            {
-                using var signal = EventWaitHandle.OpenExisting(name);
-                return signal.WaitOne(0) ? (true, null) : (false, 1);
-            }
-            catch (Exception error) when (error is WaitHandleCannotBeOpenedException or
-                UnauthorizedAccessException or System.Security.SecurityException or IOException)
-            {
-                return (true, null);
-            }
+            return IsPendingUpdateHelperAlive() ? (false, 1) : (true, null);
         }
     }
 

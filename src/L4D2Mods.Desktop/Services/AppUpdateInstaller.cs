@@ -15,10 +15,20 @@ public static class AppUpdateInstaller
     internal const string BootCommand = "--safehouse-verify-start";
     internal const string RollbackCommand = "--safehouse-recovered";
     private static string EventName(Guid id, string purpose) => $"Local\\Safehouse.Update.{id:N}.{purpose}";
-    public static bool IsPortable => Directory.Exists(Path.Combine(AppContext.BaseDirectory, AppDataPaths.PortableFolderName));
-    internal static string Distribution => IsPortable ? Loc.Pick("便携版", "Portable")
-        : File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe"))
-            ? Loc.Pick("安装版", "Installed") : Loc.Pick("独立程序", "Standalone");
+    internal enum DistributionKind { Installed, Portable, Standalone }
+
+    internal static DistributionKind DetectDistribution(string directory) =>
+        File.Exists(Path.Combine(directory, "unins000.exe")) ? DistributionKind.Installed :
+        Directory.Exists(Path.Combine(directory, AppDataPaths.PortableFolderName)) ? DistributionKind.Portable :
+        DistributionKind.Standalone;
+
+    public static bool IsPortable => DetectDistribution(AppContext.BaseDirectory) == DistributionKind.Portable;
+    internal static string Distribution => DetectDistribution(AppContext.BaseDirectory) switch
+    {
+        DistributionKind.Installed => Loc.Pick("安装版", "Installed"),
+        DistributionKind.Portable => Loc.Pick("便携版", "Portable"),
+        _ => Loc.Pick("独立程序", "Standalone"),
+    };
 
     internal enum LauncherPresence { Present, Missing, Unrecognized }
 
@@ -151,7 +161,7 @@ public static class AppUpdateInstaller
     {
         var id = Guid.NewGuid();
         var path = System.Environment.ProcessPath ?? "";
-        if (Path.GetFileName(path) != SignedUpdate.ApplicationFile || new FileInfo(path).Length < 10 * 1024 * 1024
+        if (!string.Equals(Path.GetFileName(path), SignedUpdate.ApplicationFile, StringComparison.OrdinalIgnoreCase) || new FileInfo(path).Length < 10 * 1024 * 1024
             || !ReleaseClient.IsNewerStable(version, AppVersionInfo.FullVersion))
             throw new InvalidOperationException(Loc.Pick("请使用已发布的单文件程序，或从官方发布页手动更新。",
                 "Use a published single-file build or update manually from the official release page."));
@@ -160,12 +170,16 @@ public static class AppUpdateInstaller
                 "Another instance is running or could not be verified. Close other instances and retry."));
         UpdateSwap? swap = null;
         string? oldHash = null;
+        Process? helper = null;
         try
         {
             if (GameMayBeRunning()) throw new IOException("Game running.");
             swap = new UpdateSwap(Path.GetDirectoryName(path)!, id);
             var free = new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace;
-            if (free < new FileInfo(path).Length + SignedUpdate.MaximumSize + 16 * 1024 * 1024)
+            using var archive = System.IO.Compression.ZipFile.OpenRead(zipPath);
+            var payloadBytes = archive.GetEntry(SignedUpdate.ApplicationFile)?.Length ?? 0;
+            if (payloadBytes is <= 0 or > SignedUpdate.MaximumSize ||
+                free < checked(new FileInfo(path).Length + payloadBytes + 16 * 1024 * 1024))
                 throw new IOException("Insufficient installation space.");
             if (Path.Exists(swap.DirectoryPath)) throw new IOException("Occupied update folder.");
             Directory.CreateDirectory(swap.DirectoryPath);
@@ -176,7 +190,7 @@ public static class AppUpdateInstaller
             using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "ready"));
             using var allow = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "allow"));
             using var self = Process.GetCurrentProcess();
-            using var helper = Launch(swap.Helper, ApplyCommand, id.ToString("N"), version,
+            helper = Launch(swap.Helper, ApplyCommand, id.ToString("N"), version,
                 self.Id.ToString(CultureInfo.InvariantCulture),
                 self.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture), Path.GetFullPath(zipPath));
             var deadline = Stopwatch.StartNew();
@@ -188,10 +202,21 @@ public static class AppUpdateInstaller
         }
         catch (Exception ex)
         {
-            if (oldHash is not null) swap?.DiscardOwned(swap.Helper, oldHash);
+            if (swap is not null && oldHash is not null)
+            {
+                // The executable is locked while the unacknowledged helper is still exiting.
+                // Wait only for our own process and only clean up its verified image.
+                if (helper is null) swap.DiscardOwned(swap.Helper, oldHash);
+                else
+                {
+                    ScheduleHelperCleanup(swap, helper, oldHash);
+                    helper = null;
+                }
+            }
             throw new IOException(Loc.Pick("无法交接更新。请关闭游戏，检查安装目录权限和剩余空间，或使用官方发布页手动更新。",
                 "Could not start the update. Close the game and check folder permissions and free space, or update manually."), ex);
         }
+        finally { helper?.Dispose(); }
     }
 
     internal static ProcessStartInfo ConfigureLaunch(string path, params string[] arguments)
@@ -248,7 +273,10 @@ public static class AppUpdateInstaller
                 try
                 {
                     var recovery = swap.GetRecovery(original, CanStart);
-                    if (recovery == UpdateRecovery.Restart)
+                    // A failed swap can leave the old executable unchanged. The
+                    // original app then performs the same handoff cleanup as rollback.
+                    if (recovery == UpdateRecovery.Restart ||
+                        (recovery == UpdateRecovery.NotApplied && swap.CanResumeOriginal(original, CanStart)))
                     {
                         using var restored = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(id, "restored"));
                         using var old = Launch(swap.Target, RollbackCommand, id.ToString("N"), original,
@@ -322,34 +350,35 @@ public static class AppUpdateInstaller
         }
     }
 
-    internal static void ObserveStart(string[] args, App app)
+    internal static void ObserveStart(string[] args, App app, Action<Action>? registerTick = null)
     {
         if (args.Length != 4 || args[0] is not (BootCommand or RollbackCommand) ||
             !Guid.TryParseExact(args[1], "N", out var id) || args[2].Length != 64 ||
             !int.TryParse(args[3], CultureInfo.InvariantCulture, out var helperId)) return;
         var recovery = args[0] == RollbackCommand;
         var signalName = EventName(id, recovery ? "restored" : "health");
-        app.StartupState.PendingUpdateSignal = signalName;
+        app.StartupState.BeginUpdateWait(signalName, helperId);
+        if (app.StartupState.PendingUpdateSignal is null) return;
         var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, app.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         void FinishWaiting()
         {
             timer.Stop();
             app.StartupState.PendingUpdateSignal = null;
         }
-        bool windowInitialStatePending() =>
-            app.MainWindow is MainWindow { InitialLoadSucceeded: null } && app.StartupState.FirstFrameObserved;
-        int tries = 0;
-        timer.Tick += (_, _) =>
+        // The helper owns the timeout and its close grace period. Never revoke permission
+        // to close a still-loading window merely because a local timer ticked first.
+        bool settled = false;
+        void Tick()
         {
-            if (++tries > 295) { FinishWaiting(); return; }
-            if (!recovery && windowInitialStatePending())
+            if (app.StartupState.PendingUpdateSignal != signalName || !app.StartupState.IsPendingUpdateHelperAlive())
             {
-                if (!app.StartupState.IsPendingUpdateHelperAlive()) FinishWaiting();
+                timer.Stop();
                 return;
             }
+            if (!settled) { settled = true; return; }
             if (!app.StartupState.FirstFrameObserved ||
                 app.MainWindow is not MainWindow { IsLoaded: true, IsVisible: true } window ||
-                System.Windows.PresentationSource.FromVisual(window) is null || tries < 2) return;
+                System.Windows.PresentationSource.FromVisual(window) is null) return;
             if (!recovery && window.InitialLoadSucceeded is null) return;
             Process? helper = null;
             try
@@ -372,12 +401,7 @@ public static class AppUpdateInstaller
                 }
                 // Closing the new window immediately must not abandon a large temporary
                 // updater half way through cleanup. The worker's wait is bounded.
-                var workerHandle = helper;
-                var cleanup = new Thread(() => CleanHelper(swap, workerHandle, args[2]))
-                {
-                    Name = "Safehouse update cleanup", IsBackground = false,
-                };
-                cleanup.Start();
+                ScheduleHelperCleanup(swap, helper, args[2]);
                 helper = null; // The worker owns the handle only after a successful start.
                 signal.Set();
                 FinishWaiting();
@@ -391,8 +415,19 @@ public static class AppUpdateInstaller
                 /* No valid handoff remains. Do not delete anything. */
             }
             finally { helper?.Dispose(); }
-        };
+        }
+        if (registerTick is not null) { registerTick(Tick); return; }
+        timer.Tick += (_, _) => Tick();
         timer.Start();
+    }
+
+    private static void ScheduleHelperCleanup(UpdateSwap swap, Process helper, string expected)
+    {
+        var cleanup = new Thread(() => CleanHelper(swap, helper, expected))
+        {
+            Name = "Safehouse update cleanup", IsBackground = false,
+        };
+        cleanup.Start();
     }
 
     private static void CleanHelper(UpdateSwap swap, Process helper, string expected)
@@ -403,7 +438,7 @@ public static class AppUpdateInstaller
             for (int attempt = 0; attempt < 10; attempt++)
             {
                 swap.DiscardOwned(swap.Helper, expected);
-                if (!File.Exists(swap.Helper)) return;
+                if (!Directory.Exists(swap.DirectoryPath)) return;
                 Thread.Sleep(250);
             }
         }

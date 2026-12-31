@@ -327,4 +327,257 @@ public sealed class LibraryTransactionTests : IDisposable
         Assert.Empty(service.InspectReadOnly(_game).ActionableItems);
         Assert.Empty(Directory.EnumerateFiles(_game.AddonsRoot, "*.tmp"));
     }
+
+    [Fact]
+    public void External_second_destination_does_not_strand_the_first_file_or_lock_the_next_write()
+    {
+        var first = Path.Combine(_game.AddonsRoot, "first.vpk");
+        var second = Path.Combine(_game.AddonsRoot, "second.vpk");
+        var original = File.ReadAllBytes(Config);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config), new Dictionary<string, bool> { ["a.vpk"] = false });
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false);
+        tx.Stage(first, temp => File.WriteAllText(temp, "one"));
+        tx.Stage(second, temp => File.WriteAllText(temp, "two"));
+        Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken, checkpoint: step =>
+        {
+            if (step == LibraryStep.Prepared) File.WriteAllText(second, "external");
+        }));
+        Assert.True(tx.WasRolledBack);
+        Assert.False(File.Exists(first));
+        Assert.Equal("external", File.ReadAllText(second));
+        Assert.Equal(original, File.ReadAllBytes(Config));
+        Assert.Empty(Directory.GetFiles(_game.AddonsRoot, "*.tmp"));
+        Assert.False(new OperationRecoveryService(_work).InspectReadOnly(_game).HasActionableItems);
+        var retry = new AddonListApplier(_work).Apply(_game, edit, false, TestContext.Current.CancellationToken);
+        Assert.True(retry.Success, retry.Error);
+    }
+
+    [Fact]
+    public void Parent_transaction_cannot_undo_a_child_with_an_unverified_displaced_file()
+    {
+        var original = File.ReadAllText(Config);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config), new Dictionary<string, bool> { ["a.vpk"] = false });
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false);
+        var first = Path.Combine(_game.AddonsRoot, "new.vpk");
+        tx.Stage(first, temp => File.WriteAllText(temp, "fixture"));
+        string? displaced = null;
+        Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken, checkpoint: step =>
+        {
+            if (step != LibraryStep.ConfigApplied) return;
+            var childPath = Path.Combine(_work, "journal", "library-" + tx.Id + ".json");
+            var child = AddonListApplier.ReadJournal(childPath)!;
+            displaced = child.ReplaceBackupPath!;
+            File.WriteAllText(displaced, "other version");
+            File.WriteAllText(childPath, JsonSerializer.Serialize(child with { Stage = ApplyStage.Failed }));
+            throw new IOException("interrupted");
+        }));
+        Assert.False(tx.WasRolledBack);
+        Assert.NotEqual(original, File.ReadAllText(Config));
+        Assert.Equal(edit.Bytes, File.ReadAllBytes(Config));
+        Assert.Equal("other version", File.ReadAllText(displaced!));
+        Assert.True(File.Exists(first));
+        var report = new OperationRecoveryService(_work).InspectReadOnly(_game);
+        Assert.False(Assert.Single(report.ActionableItems).CanAutoRecover);
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("delete")]
+    [InlineData("manifest")]
+    [InlineData("config")]
+    public void A_change_before_placement_only_rolls_back_owned_files_and_allows_retry(string destination)
+    {
+        var previous = File.ReadAllText(Config);
+        File.WriteAllText(Output, "first");
+        var second = Path.Combine(_game.AddonsRoot, SafehousePluginService.VpkBundlePrefix + "02.vpk");
+        File.WriteAllText(second, "second");
+        Directory.CreateDirectory(Path.GetDirectoryName(Manifest)!);
+        File.WriteAllText(Manifest, "prior");
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Bundle, false);
+        tx.Stage(Output, p => File.WriteAllText(p, "new first"), LibraryStamp.Read(Output));
+        if (destination == "delete") tx.Remove(second, LibraryStamp.Read(second)!);
+        else tx.Stage(second, p => File.WriteAllText(p, "new second"), LibraryStamp.Read(second));
+        tx.ReplaceManifest(new { SchemaVersion = 2 }, LibraryStamp.Read(Manifest), new JsonSerializerOptions());
+        var changes = new Dictionary<string, bool> { ["a.vpk"] = false };
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config), changes);
+        Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken, checkpoint: step =>
+        {
+            if (step == LibraryStep.Prepared && destination is "update" or "delete") File.WriteAllText(second, "external");
+            if (step == LibraryStep.FilesPlaced && destination == "config") File.AppendAllText(Config, "// outside\n");
+            if (step == LibraryStep.ConfigApplied && destination == "manifest") File.WriteAllText(Manifest, "external");
+        }));
+        Assert.True(tx.WasRolledBack);
+        Assert.Equal("first", File.ReadAllText(Output));
+        Assert.Equal(destination is "update" or "delete" ? "external" : "second", File.ReadAllText(second));
+        Assert.Equal(destination == "manifest" ? "external" : "prior", File.ReadAllText(Manifest));
+        Assert.Equal(destination == "config" ? previous + "// outside\n" : previous, File.ReadAllText(Config));
+        Assert.Empty(new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems);
+        var retry = new AddonListEditor().Compute(new AddonListReader().Read(Config), changes);
+        var next = new AddonListApplier(_work).Apply(_game, retry, false, TestContext.Current.CancellationToken);
+        Assert.True(next.Success, next.Error);
+        Assert.Empty(new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems);
+    }
+
+    [Fact]
+    public void Failed_producer_cannot_remove_an_unidentified_temp_file_or_block_the_next_operation()
+    {
+        var dest = Path.Combine(_game.AddonsRoot, "temp.vpk");
+        string partial = "";
+        using (var failed = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false))
+        {
+            Assert.Throws<IOException>(() => failed.Stage(dest, path =>
+            {
+                partial = path;
+                File.WriteAllText(path, "foreign");
+                throw new IOException("interrupted producer");
+            }));
+        }
+        var service = new OperationRecoveryService(_work);
+        var item = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.False(item.CanAutoRecover);
+        Assert.Equal("foreign", File.ReadAllText(partial));
+        File.Move(partial, partial + ".kept");
+        Assert.Equal(1, service.RecoverAllSafe(_game, false).Succeeded);
+        Assert.Empty(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Null(LibraryFileTransaction.ConfigWriteBlocker(_work, _game.InstallRoot));
+    }
+
+    [Fact]
+    public void An_unchanged_switch_plan_never_owns_a_later_configuration_edit()
+    {
+        var before = File.ReadAllText(Config);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config),
+            new Dictionary<string, bool> { ["a.vpk"] = true });
+        Assert.False(edit.Changed);
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Bundle, false);
+        tx.Stage(Output, p => File.WriteAllText(p, "bundle"));
+        tx.ReplaceManifest(new { SchemaVersion = 2 }, null, new JsonSerializerOptions());
+        Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken,
+            beforeManifest: () => File.AppendAllText(Config, "// external\n")));
+        Assert.True(tx.WasRolledBack);
+        Assert.False(File.Exists(Output));
+        Assert.False(File.Exists(Manifest));
+        Assert.Equal(before + "// external\n", File.ReadAllText(Config));
+        Assert.Null(LibraryFileTransaction.ConfigWriteBlocker(_work, _game.InstallRoot));
+    }
+
+    [Fact]
+    public void Interrupted_payload_cleanup_is_bound_to_the_partial_bytes_and_rechecks_on_retry()
+    {
+        var dest = Path.Combine(_game.AddonsRoot, "incomplete.vpk");
+        string preparation;
+        string staged;
+        string[] events;
+        using (var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Import, false))
+        {
+            tx.StagePayload(dest, output => output.Write("initial"u8));
+            preparation = Assert.Single(Directory.GetFiles(_work, "*.prepare", SearchOption.AllDirectories));
+            staged = Assert.Single(Directory.GetFiles(_game.AddonsRoot, "*.tmp"));
+            File.AppendAllText(staged, "partial");
+        }
+        // Restore the last complete event before the interrupted copy's final digest.
+        events = File.ReadAllLines(preparation);
+        Assert.Equal(4, events.Length);
+        File.WriteAllLines(preparation, events[..^1]);
+        var service = new OperationRecoveryService(_work);
+        var first = Assert.Single(service.InspectReadOnly(_game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, first.Status);
+        File.AppendAllText(staged, "more");
+        Assert.False(service.Recover(_game, first, false).Success);
+        Assert.True(File.Exists(staged));
+        Assert.Equal(1, service.RecoverAllSafe(_game, false).Succeeded);
+        Assert.False(File.Exists(staged));
+        Assert.False(File.Exists(preparation));
+        Assert.False(File.Exists(dest));
+        Assert.Empty(service.InspectReadOnly(_game).ActionableItems);
+    }
+
+    [Fact]
+    public void A_full_plan_supersedes_its_preparation_even_after_an_interrupted_handoff()
+    {
+        using var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Bundle, false);
+        tx.Stage(Output, p => File.WriteAllText(p, "fixture"));
+        var preparation = Assert.Single(Directory.GetFiles(_work, "*.prepare", SearchOption.AllDirectories));
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config),
+            new Dictionary<string, bool> { ["a.vpk"] = false });
+        var result = tx.Commit(edit, TestContext.Current.CancellationToken, checkpoint: step =>
+        {
+            if (step != LibraryStep.Prepared) return;
+            var header = new { Id = tx.Id, Root = GameInstallation.NormalizeInstallRoot(_game.InstallRoot),
+                Kind = LibraryOperation.Bundle, Started = DateTimeOffset.UtcNow };
+            File.WriteAllText(preparation, JsonSerializer.Serialize(header) + "\n");
+        });
+        Assert.True(result.Success);
+        Assert.False(File.Exists(preparation));
+        Assert.Empty(new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems);
+    }
+
+    [Fact]
+    public void External_deletion_of_the_next_remove_target_does_not_strand_the_first_replacement()
+    {
+        File.WriteAllText(Output, "first");
+        var second = Path.Combine(_game.AddonsRoot, SafehousePluginService.VpkBundlePrefix + "02.vpk");
+        File.WriteAllText(second, "second");
+        var original = File.ReadAllBytes(Config);
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config),
+            new Dictionary<string, bool> { ["a.vpk"] = false });
+        var interrupted = false;
+        var game = _game.WithSessionCheck(() =>
+        {
+            if (!interrupted && File.ReadAllText(Output) == "new first")
+            {
+                File.Delete(second);
+                interrupted = true;
+            }
+            return true;
+        });
+        using var tx = new LibraryFileTransaction(game, _work, LibraryOperation.Bundle, false);
+        tx.Stage(Output, p => File.WriteAllText(p, "new first"), LibraryStamp.Read(Output));
+        tx.Remove(second, LibraryStamp.Read(second)!);
+        var error = Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken));
+        Assert.True(interrupted, error.Message);
+        var pending = new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems;
+        var retry = new AddonListApplier(_work).Apply(_game, edit, false, TestContext.Current.CancellationToken);
+        Assert.True(tx.WasRolledBack, $"{error.Message} first={File.ReadAllText(Output)}, pending={pending.Count}, retry={retry.Success}");
+        Assert.Equal("first", File.ReadAllText(Output));
+        Assert.False(File.Exists(second));
+        Assert.Empty(pending);
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(original, File.ReadAllBytes(retry.SnapshotPath!));
+        Assert.Empty(new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems);
+    }
+
+    [Fact]
+    public void Restart_recovers_an_older_prepared_plan_with_an_externally_removed_second_target()
+    {
+        var second = Path.Combine(_game.AddonsRoot, SafehousePluginService.VpkBundlePrefix + "02.vpk");
+        File.WriteAllText(Output, "first");
+        File.WriteAllText(second, "second");
+        var edit = new AddonListEditor().Compute(new AddonListReader().Read(Config),
+            new Dictionary<string, bool> { ["a.vpk"] = false });
+
+        using (var tx = new LibraryFileTransaction(_game, _work, LibraryOperation.Bundle, false))
+        {
+            tx.Stage(Output, p => File.WriteAllText(p, "replacement"), LibraryStamp.Read(Output));
+            tx.Remove(second, LibraryStamp.Read(second)!);
+            // Recreate the on-disk state left by E, without letting the current writer unwind it.
+            Assert.Throws<IOException>(() => tx.Commit(edit, TestContext.Current.CancellationToken, checkpoint: step =>
+            {
+                if (step != LibraryStep.Prepared) return;
+                var staged = Assert.Single(Directory.GetFiles(_game.AddonsRoot, "*-new.tmp"));
+                File.Replace(staged, Output, staged.Replace("-new.tmp", "-old.tmp", StringComparison.Ordinal));
+                File.Delete(second);
+                throw new IOException("interrupted while placing files");
+            }));
+        }
+        var restarted = new OperationRecoveryService(_work);
+        var item = Assert.Single(restarted.InspectReadOnly(_game).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.Recoverable, item.Status);
+        var recovered = restarted.Recover(_game, item, false);
+        Assert.True(recovered.Success, recovered.Message);
+        Assert.Equal("first", File.ReadAllText(Output));
+        Assert.False(File.Exists(second));
+        Assert.Empty(new OperationRecoveryService(_work).InspectReadOnly(_game).ActionableItems);
+        Assert.True(new AddonListApplier(_work).Apply(_game, edit, false, TestContext.Current.CancellationToken).Success);
+    }
 }

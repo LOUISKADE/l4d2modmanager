@@ -5,6 +5,25 @@
              xmlns:vm="clr-namespace:L4D2Mods.Desktop.ViewModels"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
+    <!-- Share one bounded viewport across notices. Each action stays in the tab order. -->
+    <UserControl.Template>
+        <ControlTemplate TargetType="{x:Type UserControl}">
+            <ScrollViewer x:Name="NoticeViewport" MaxHeight="248"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                          Focusable="False" Padding="0" BorderThickness="0"
+                          AutomationProperties.Name="{DynamicResource Str.A11y.Notices}">
+                <ContentPresenter />
+            </ScrollViewer>
+            <ControlTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsShortWindow}" Value="True">
+                    <Setter TargetName="NoticeViewport" Property="MaxHeight" Value="124" />
+                </DataTrigger>
+                <Trigger SourceName="NoticeViewport" Property="ScrollViewer.ComputedVerticalScrollBarVisibility" Value="Visible">
+                    <Setter TargetName="NoticeViewport" Property="Focusable" Value="True" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+    </UserControl.Template>
     <StackPanel>
         <Border Visibility="{Binding ShowAccountNotice, Converter={StaticResource BoolToVis}}"
                 Margin="24,8,24,0" Padding="12,6" CornerRadius="{DynamicResource Theme.Radius.M}"
@@ -14,6 +33,20 @@
                 <Button DockPanel.Dock="Right" Content="{Binding ReviewAccountLabel}" Command="{Binding ReviewAccountCommand}"
                         Style="{StaticResource Style.Button}" IsEnabled="{Binding IsNotBusy}" Margin="10,0,0,0" />
                 <TextBlock Text="{Binding AccountNotice}" Style="{StaticResource Style.Text.Body}" TextWrapping="Wrap"
+                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
+        </Border>
+        <Border Visibility="{Binding HasAddonListProblem, Converter={StaticResource BoolToVis}}"
+                Margin="24,8,24,0" Padding="12,6" CornerRadius="{DynamicResource Theme.Radius.M}"
+                Background="{DynamicResource Brush.Signal.Danger.Soft}" BorderBrush="{DynamicResource Brush.Signal.Danger}"
+                BorderThickness="{DynamicResource Dpi.Hairline}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{Binding RepairAddonListLabel}" Command="{Binding RepairAddonListCommand}"
+                        AutomationProperties.Name="{Binding RepairAddonListLabel}"
+                        Style="{StaticResource Style.Button}" IsEnabled="{Binding IsNotBusy}" Margin="10,0,0,0" />
+                <TextBlock Text="{Binding AddonListProblemNotice}" Style="{StaticResource Style.Text.BodyS}"
+                           MaxHeight="66" TextTrimming="CharacterEllipsis" ToolTip="{Binding AddonListProblemNotice}"
+                           Foreground="{DynamicResource Brush.Signal.Danger.Fg}" TextWrapping="Wrap"
                            VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
             </DockPanel>
         </Border>
@@ -116,7 +149,7 @@
                                 </Style>
                             </controls:Icon.Style>
                         </controls:Icon>
-                        <TextBlock Text="{Binding ExternalFileChangeBannerText}"
+                        <TextBlock Text="{Binding ExternalFileChangeBannerText}" AutomationProperties.LiveSetting="Polite"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    VerticalAlignment="Center"
@@ -219,14 +252,12 @@
                                 </Style>
                             </controls:Icon.Style>
                         </controls:Icon>
-                        <ScrollViewer MaxHeight="78" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <TextBlock Text="{Binding ToastMessage}"
+                        <TextBlock Text="{Binding ToastMessage}" AutomationProperties.LiveSetting="Polite"
                                    Style="{StaticResource Style.Text.BodyS}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource Brush.Text.Primary}"
                                    VerticalAlignment="Center"
                                    TextWrapping="Wrap" />
-                        </ScrollViewer>
                     </DockPanel>
                 </DockPanel>
             </Grid>

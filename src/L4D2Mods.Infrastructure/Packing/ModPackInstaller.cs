@@ -127,7 +127,7 @@ public sealed class ModPackInstaller
         }
 
         if (commit && expectedPlan is not null &&
-            (plan.ConfigSha256 != expectedPlan.ConfigSha256
+            (expectedPlan.ConfigSnapshot?.MatchesSnapshot(plan.ConfigSnapshot) != true
                 || !string.Equals(plan.GameDataRoot, expectedPlan.GameDataRoot, StringComparison.OrdinalIgnoreCase)
                 || !plan.Items.SequenceEqual(expectedPlan.Items)))
             return Fail("plan", "预览后本机配置或匹配结果已变化，请重新加载联机包核对。", steps, log);
@@ -161,6 +161,8 @@ public sealed class ModPackInstaller
             if (item.Action == ImportAction.Reuse && item.LocalPath is not null)
             {
                 var key = item.ConfigKey!;
+                if (ModPackInspector.IsManagedName(key) || ModPackInspector.IsManagedName(item.LocalPath))
+                    return Fail("plan", "不能通过复用联机包成员更改托管配置。", steps, log);
                 // A single file may have matched a differently named but identical local copy.
                 if (definition.Members.Count > 1)
                 {
@@ -248,7 +250,7 @@ public sealed class ModPackInstaller
             };
         }
 
-        if (requireGameStopped && Steam.SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !Steam.SteamLocator.IsGameConfirmedStopped())
         {
             return Fail("preflight", "游戏正在运行；先退出再导入。", steps, log, spaceEstimate);
         }
@@ -324,11 +326,11 @@ public sealed class ModPackInstaller
                         var memberCap = member.Bytes > 0 ? member.Bytes : remainingTotal;
                         var hardLimit = Math.Min(memberCap, remainingTotal);
                         long written = 0;
-                        transaction.Stage(target, temp =>
+                        transaction.StagePayload(target, output =>
                         {
-                            var payload = ExtractAndHashStream(entry, temp, hardLimit, cancellationToken);
+                            var payload = ExtractAndHashStream(entry, output, hardLimit, cancellationToken);
                             written = payload.Bytes;
-                            cumulativeExtractedBytes += written;
+                            cumulativeExtractedBytes = checked(cumulativeExtractedBytes + written);
                             if (payload.Exceeded || written != member.Bytes)
                                 throw new InvalidDataException($"载荷大小不符或超过上限：{written} / {member.Bytes}");
                             if (!string.Equals(payload.Sha256, member.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -417,7 +419,7 @@ public sealed class ModPackInstaller
             }
             var current = new AddonListReader().Read(installation.AddonListPath);
             if (!current.Exists || current.Problem is not null) throw new IOException(current.Problem ?? "配置文件缺失。");
-            if (current.Sha256 != plan.ConfigSha256)
+            if (plan.ConfigSnapshot?.MatchesSnapshot(current) != true)
                 throw new IOException("配置在预检后发生变化，请重新加载联机包。");
             var merge = new AddonListMerger().Compute(null, current, desired);
             if (merge.ChangeCount > plan.PlannedConfigChanges)
@@ -559,7 +561,7 @@ public sealed class ModPackInstaller
 
     private (long Bytes, string Sha256, bool Exceeded) ExtractAndHashStream(
         ZipArchiveEntry entry,
-        string tempPath,
+        Stream target,
         long maxBytes,
         CancellationToken cancellationToken)
     {
@@ -567,7 +569,6 @@ public sealed class ModPackInstaller
         long total = 0;
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var source = entry.Open();
-        using var target = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 
         while (true)
         {
@@ -578,7 +579,7 @@ public sealed class ModPackInstaller
                 break;
             }
 
-            total += read;
+            total = checked(total + read);
             if (total > maxBytes)
             {
                 return (total, string.Empty, true);

@@ -1006,7 +1006,7 @@
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
-                                                    Visibility="{Binding IsLocalStagingActive, Converter={StaticResource BoolToVis}}"
+                                                    Visibility="{Binding HasLocalStagingRecords, Converter={StaticResource BoolToVis}}"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding DisableLocalStagingPluginCommand}" />
                                         </StackPanel>
@@ -1051,7 +1051,7 @@
                                                     MinHeight="24"
                                                     Padding="8,0"
                                                     Margin="8,0,0,0"
-                                                    Visibility="{Binding IsVpkBundleActive, Converter={StaticResource BoolToVis}}"
+                                                    Visibility="{Binding HasVpkBundleFiles, Converter={StaticResource BoolToVis}}"
                                                     IsEnabled="{Binding IsNotBusy}"
                                                     Command="{Binding RemoveVpkBundlesCommand}" />
                                         </StackPanel>
@@ -1164,6 +1164,7 @@
                                                 Content="{DynamicResource Str.Diag.CheckRecoveryBtn}"
                                                 Padding="10,2"
                                                 Margin="0,0,6,4"
+                                                IsEnabled="{Binding IsNotBusy}"
                                                 Command="{Binding InspectStartupRecoveryNowCommand}" />
                                         <Button x:Name="VerifyIndexButton" Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.VerifyIndex}" ToolTip="{DynamicResource Str.Diag.VerifyIndexHint}"
@@ -1180,11 +1181,13 @@
                                                 Content="{DynamicResource Str.Diag.TestWriteBtn}"
                                                 Padding="10,2"
                                                 Margin="0,0,6,4"
+                                                IsEnabled="{Binding IsNotBusy}"
                                                 Command="{Binding RunWriteCheckCommand}" />
                                         <Button Style="{StaticResource Style.Button}"
                                                 Content="{DynamicResource Str.Diag.ChangeFolderBtn}"
                                                 Padding="10,2"
                                                 Margin="0,0,0,4"
+                                                IsEnabled="{Binding IsNotBusy}"
                                                 Command="{Binding ChooseGameFolderCommand}" />
                                     </WrapPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
@@ -1520,11 +1523,25 @@
                                                     BorderThickness="{DynamicResource Dpi.Hairline.Top}"
                                                     Padding="16,9">
                                                 <DockPanel>
-                                                    <ctrl:Badge DockPanel.Dock="Right"
-                                                                Tone="{Binding BadgeTone}"
-                                                                Text="{Binding BadgeText}"
-                                                                ShowDot="True"
+                                                    <StackPanel DockPanel.Dock="Right"
+                                                                Orientation="Horizontal"
+                                                                VerticalAlignment="Center"
+                                                                Margin="8,0,0,0">
+                                                        <ctrl:Badge Tone="{Binding BadgeTone}"
+                                                                    Text="{Binding BadgeText}"
+                                                                    ShowDot="True"
+                                                                    VerticalAlignment="Center" />
+                                                        <Button Style="{StaticResource Style.Button}"
+                                                                Margin="8,0,0,0"
+                                                                Padding="10,2"
+                                                                MinHeight="24"
+                                                                Content="{Binding ActionLabel}"
+                                                                AutomationProperties.Name="{Binding ActionLabel}"
+                                                                Command="{Binding ActionCommand}"
+                                                                Visibility="{Binding HasAction, Converter={StaticResource BoolToVis}}"
+                                                                IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}"
                                                                 VerticalAlignment="Center" />
+                                                    </StackPanel>
                                                     <StackPanel Margin="0,0,12,0">
                                                         <TextBlock Style="{StaticResource Style.Text.Body}" FontWeight="SemiBold" TextWrapping="Wrap">
                                                             <Run Text="{Binding Code, Mode=OneWay}" FontFamily="{DynamicResource Theme.Font.Mono}" />

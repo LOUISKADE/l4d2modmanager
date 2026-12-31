@@ -82,6 +82,41 @@ public sealed class SteamSessionAccountTests
     }
 
     [Fact]
+    public void Two_paths_to_the_same_installation_can_verify_the_client_but_a_different_directory_cannot()
+    {
+        var root = Directory.CreateTempSubdirectory("session-alias-");
+        try
+        {
+            var other = root.CreateSubdirectory("other");
+            var client = Path.Combine(root.FullName, "steam.exe");
+            File.WriteAllText(client, "fixture");
+            var alias = @"\\?\" + root.FullName;
+            Assert.True(SteamSessionAccount.Read(alias, () => (Pid, 42), _ => client).IsActiveSession);
+            Assert.False(SteamSessionAccount.Read(other.FullName, () => (Pid, 42), _ => client).IsActiveSession);
+            Assert.False(SteamSessionAccount.Read(alias, () => (Pid, 42), _ => Path.Combine(root.FullName, "other.exe")).IsActiveSession);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Drive_root_does_not_gain_a_second_separator_and_unreadable_image_is_conservatively_live()
+    {
+        var image = System.Environment.ProcessPath!;
+        var self = GameProcessDetector.InspectPid(System.Environment.ProcessId, expectedInstallRoot: Path.GetPathRoot(image));
+        Assert.NotNull(self);
+        Assert.True(self.MatchesInstallRoot);
+        var inaccessible = self with
+        {
+            ExecutablePath = null, MatchesInstallRoot = false, Liveness = GameProcessLiveness.AccessDeniedFallbackAlive,
+        };
+        var snapshot = new GameProcessProbeResult { Processes = [inaccessible], SnapshotComplete = true };
+        Assert.True(snapshot.MayBeRunningAtExpectedRoot);
+        Assert.False(snapshot.IsConfirmedStopped);
+        Assert.False(inaccessible.MatchesInstallRoot);
+        Assert.False((snapshot with { Processes = [self with { MatchesInstallRoot = false }] }).MayBeRunningAtExpectedRoot);
+    }
+
+    [Fact]
     public void New_client_wins_over_last_owner_and_history_never_substitutes_for_a_session()
     {
         var previous = Active(31567);

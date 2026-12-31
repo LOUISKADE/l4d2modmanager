@@ -80,6 +80,7 @@
                             <Button DockPanel.Dock="Right"
                                     Style="{StaticResource Style.Button.Icon}"
                                     ToolTip="{DynamicResource Str.Hint.Changes}"
+                                    AutomationProperties.Name="{DynamicResource Str.Hint.Changes}"
                                     Command="{Binding PendingChanges.CollapseCommand}">
                                 <controls:Icon Data="{StaticResource Icon.Chevron.Down}" Size="13" />
                             </Button>
@@ -124,7 +125,8 @@
 
                                                 <Button Grid.Column="2"
                                                         Style="{StaticResource Style.Button.Ghost}"
-                                                        Height="24"
+                                                        MinHeight="24"
+                                                        IsEnabled="{Binding DataContext.IsNotBusy, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         Padding="8,0"
                                                         Content="{DynamicResource Str.Dock.RevertItem}"
                                                         Command="{Binding RevertCommand}" />
@@ -156,7 +158,7 @@
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
                                         <Condition Binding="{Binding HasPendingChanges}" Value="True" />
-                                        <Condition Binding="{Binding HasWorkspaceConcurrencyConflict}" Value="True" />
+                                        <Condition Binding="{Binding ShowWorkspaceReload}" Value="True" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Visible" />
                                 </MultiDataTrigger>
@@ -173,19 +175,22 @@
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource Style.Button}"
-                                    Height="24"
+                                    MinHeight="24"
+                                    IsEnabled="{Binding IsNotBusy}"
                                     Content="{Binding StartupRecoveryBadgeText}"
                                     Margin="0,0,6,0"
                                     Visibility="{Binding HasPendingStartupRecovery, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding OpenStartupRecoveryDialogCommand}" />
                             <Button Style="{StaticResource Style.Button}"
-                                    Height="24"
+                                    MinHeight="24"
+                                    IsEnabled="{Binding IsNotBusy}"
                                     Content="{DynamicResource Str.Dock.ReloadWorkspace}"
                                     Margin="0,0,6,0"
-                                    Visibility="{Binding HasWorkspaceConcurrencyConflict, Converter={StaticResource BoolToVis}}"
+                                    Visibility="{Binding ShowWorkspaceReload, Converter={StaticResource BoolToVis}}"
                                     Command="{Binding ReloadWorkspaceFromDiskCommand}" />
                             <Button Style="{StaticResource Style.Button}"
-                                    Height="24"
+                                    MinHeight="24"
+                                    IsEnabled="{Binding IsNotBusy}"
                                     Content="{DynamicResource Str.Dock.ImportLegacy}"
                                     ToolTip="{Binding UnassignedLegacySummaryText}"
                                     Visibility="{Binding HasUnassignedLegacyWorkspace, Converter={StaticResource BoolToVis}}"
@@ -235,6 +240,26 @@
                                 Margin="0,2,6,2"
                                 Command="{Binding DiscardDraftCommand}" />
 
+                        <!-- Account Review Lock Hint -->
+                        <Button Style="{StaticResource Style.Button}"
+                                Margin="0,2,8,2"
+                                Padding="10,2"
+                                MinHeight="28"
+                                IsEnabled="{Binding IsNotBusy}"
+                                Command="{Binding ReviewAccountCommand}"
+                                Visibility="{Binding ShowAccountReviewLockInDock, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <controls:Icon Data="{StaticResource Icon.Lock}"
+                                               Size="13"
+                                               Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                               Margin="0,0,5,0" />
+                                <TextBlock Text="{Binding ReviewAccountLabel}"
+                                           Style="{StaticResource Style.Text.BodyS}"
+                                           Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
                         <!-- Sole Bone-White Primary CTA -->
                         <Button Style="{StaticResource Style.Button.Primary}"
                                 MinHeight="32"
@@ -242,6 +267,8 @@
                                 Margin="0,2,0,2"
                                 IsEnabled="{Binding CanApplyDraftNow}"
                                 Command="{Binding ApplyDraftCommand}"
+                                ToolTipService.ShowOnDisabled="True"
+                                ToolTip="{Binding ApplyDraftToolTip}"
                                 AutomationProperties.Name="{DynamicResource Str.A11y.Apply}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="{DynamicResource Str.Dock.Apply}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -309,7 +336,7 @@
                 <DockPanel MinHeight="48"
                            Margin="14,8,10,8"
                            Visibility="{Binding HasPendingChanges, Converter={StaticResource InvBoolToVis}}">
-                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0" IsEnabled="{Binding IsNotBusy}">
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{Binding StartupRecoveryBadgeText}"
                                 Margin="0,2,6,2"
@@ -318,7 +345,7 @@
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{DynamicResource Str.Dock.ReloadWorkspace}"
                                 Margin="0,2,6,2"
-                                Visibility="{Binding HasWorkspaceConcurrencyConflict, Converter={StaticResource BoolToVis}}"
+                                Visibility="{Binding ShowWorkspaceReload, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding ReloadWorkspaceFromDiskCommand}" />
                         <Button Style="{StaticResource Style.Button}"
                                 Content="{DynamicResource Str.Dock.ImportLegacy}"
@@ -343,6 +370,7 @@
                         <Button Style="{StaticResource Style.Button.Icon}"
                                 Margin="0,2,0,2"
                                 ToolTip="{DynamicResource Str.Hint.HideReceipt}"
+                                AutomationProperties.Name="{DynamicResource Str.Hint.HideReceipt}"
                                 Visibility="{Binding IsApplyReceiptVisible, Converter={StaticResource BoolToVis}}"
                                 Command="{Binding DismissApplyReceiptCommand}">
                             <controls:Icon Data="{StaticResource Icon.Close}" Size="13" />

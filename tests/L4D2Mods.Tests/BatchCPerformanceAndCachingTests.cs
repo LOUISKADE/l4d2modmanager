@@ -297,6 +297,94 @@ public sealed class BatchCPerformanceAndCachingTests : IDisposable
     }
 
     [Fact]
+    public async Task Cold_evicted_and_warm_scans_retain_conflicts_and_directory_encoding_evidence()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(Path.Combine(_installation.AddonsRoot, "小"));
+        foreach (var key in new[] { "a.vpk", "b.vpk" })
+            WriteVpk(Path.Combine(_installation.AddonsRoot, key), ("materials/shared.vmt", key), ("scripts/common.txt", "common"));
+        WriteAddonList(("a.vpk", "1"), ("b.vpk", "1"), ("С", "0")); // D0 A1 resolves to 小 via an unpacked directory.
+        var coordinator = new LibraryScanCoordinator();
+        var request = new LibraryScanRequest
+        {
+            Installation = _installation, DatabasePath = Path.Combine(_root, "evicted.db"),
+            MaxDegreeOfParallelism = 1, VerifyDigests = false, MaxCachedEntriesBudget = 2,
+        };
+        var cold = await coordinator.ScanAsync(request, ct);
+        var evicted = await coordinator.ScanAsync(request, ct);
+        var warm = await coordinator.ScanAsync(request with { MaxCachedEntriesBudget = 4 }, ct);
+        foreach (var scan in new[] { cold, evicted, warm })
+        {
+            Assert.True(scan.HasTrustedSnapshot);
+            Assert.Null(scan.BaselineDocument.Problem);
+            Assert.False(scan.BaselineDocument.Find("小")!.Enabled);
+            Assert.Equal(2, scan.AnalyzedMods);
+            Assert.Equal(1, scan.ConflictReport!.DifferingCount);
+        }
+        Assert.True(cold.VpkMetrics.Evictions > 0);
+        Assert.True(evicted.VpkMetrics.Evictions > 0);
+        Assert.Equal(0, warm.VpkMetrics.PhysicalOpens);
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Eviction_or_oversize_never_returns_an_empty_snapshot_or_an_old_title(int budget)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var a = Path.Combine(_installation.AddonsRoot, "a.vpk");
+        var b = Path.Combine(_installation.AddonsRoot, "b.vpk");
+        WriteVpk(a, ("addoninfo.txt", "\"AddonInfo\" { \"addontitle\" \"OriginalTitleA\" }"),
+            ("materials/shared.vmt", "1"), ("scripts/a.txt", "2"), ("scripts/b.txt", "3"));
+        WriteVpk(b, ("materials/shared.vmt", "other"), ("scripts/a.txt", "4"), ("scripts/b.txt", "5"));
+        using var session = CachingVpkReader.CreateScanSession(maxCachedEntriesBudget: budget);
+
+        var cold = session.ReadWithEntries(a, ct);
+        Assert.Equal(4, cold.Entries.Count);
+        Assert.Contains("OriginalTitleA", cold.Summary.AddonInfoRaw);
+        session.ReadWithEntries(b, ct);
+        Assert.Null(session.TryGetCachedAddonInfo(a));
+        var again = session.ReadWithEntries(a, ct);
+        Assert.True(again.Summary.Succeeded);
+        Assert.Equal(cold.Entries, again.Entries);
+        Assert.Equal(again.Summary.EntryCount, again.Entries.Count);
+        Assert.Equal(3, session.GetMetrics().PhysicalOpens);
+
+        session.ListEntries(b, ct);
+        WriteVpk(a, ("scripts/now.txt", "new"));
+        Assert.Equal(["scripts/now.txt"], session.ListEntries(a, ct));
+        Assert.Null(session.TryGetCachedAddonInfo(a));
+        var current = session.ReadWithEntries(a, ct);
+        Assert.Null(current.Summary.AddonInfoRaw);
+        Assert.Single(current.Entries);
+        Assert.True(session.GetMetrics().PeakCachedEntries <= budget);
+    }
+
+    [Fact]
+    public void Replacing_or_invalidating_fifo_node_cannot_evict_the_reinserted_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new[] { "a.vpk", "b.vpk", "c.vpk" }.Select(p => Path.Combine(_installation.AddonsRoot, p)).ToArray();
+        foreach (var path in paths) WriteVpk(path, ("scripts/common.txt", "content"));
+        using var session = CachingVpkReader.CreateScanSession(maxCachedEntriesBudget: 2);
+        var a = session.ReadWithEntries(paths[0], ct);
+        session.ReadWithEntries(paths[1], ct);
+        session.Invalidate(paths[0]);
+        session.SeedCachedDetails(paths[0], a.Entries, "seed");
+        session.ReadWithEntries(paths[2], ct);
+        Assert.Equal("seed", session.TryGetCachedAddonInfo(paths[0]));
+        Assert.False(session.TryGetNewlyCapturedDetails(paths[0], out _, out _));
+        Assert.Same(a.Entries, session.ListEntryDetails(paths[0], ct));
+        Assert.Equal(3, session.GetMetrics().PhysicalOpens);
+        Assert.Equal(1, session.GetMetrics().Evictions);
+        Assert.False(session.TryGetNewlyCapturedDetails(paths[1], out _, out _));
+        session.ReadWithEntries(paths[0], ct);
+        Assert.Null(session.TryGetCachedAddonInfo(paths[0]));
+        Assert.True(session.TryGetNewlyCapturedDetails(paths[0], out _, out _));
+    }
+
+    [Fact]
     public void IncrementalIndexer_parallelism_1_2_4_produce_identical_index_results()
     {
         var ct = TestContext.Current.CancellationToken;

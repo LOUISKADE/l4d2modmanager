@@ -120,10 +120,44 @@ public sealed partial class ConflictOverrideService
     public static string DefaultManifestPath =>
         L4D2Mods.Infrastructure.Persistence.AppDataPaths.FilePath("override_patch_manifest.json");
 
-    /// <summary>
-    /// 按游戏安装实例隔离覆盖规则清单路径，防止多 L4D2 安装目录切换时规则串库。
-    /// 若本目录已有专属清单则直接返回；否则若传统全局清单已存在且当前游戏目录已有补丁，兼容沿用或按安装哈希隔离。
-    /// </summary>
+    // Loading the library must never copy or overwrite rules. If an old installation
+    // has a patch, read its legacy rules until the first successful scoped commit.
+    private sealed record LegacySource(string Path, LibraryStamp Rules, string PatchPath, string PatchFingerprint);
+    private LegacySource? _legacy;
+
+    private string ResolveReadPath(string? patchFingerprint = null)
+    {
+        if (_legacy is not { } legacy || File.Exists(_manifestPath)) return _manifestPath;
+        // Reuse the transaction's observed patch. A later rename or edit revokes
+        // the fallback even if the user has kept this window open.
+        patchFingerprint ??= LibraryStamp.Read(legacy.PatchPath)?.Fingerprint;
+        return patchFingerprint == legacy.PatchFingerprint && LibraryStamp.Read(legacy.Path) == legacy.Rules
+            ? legacy.Path : _manifestPath;
+    }
+
+    public static ConflictOverrideService ForInstallation(GameInstallation installation, string workRoot)
+    {
+        var scoped = ResolveManifestPathForInstallation(installation, workRoot);
+        var legacy = Path.Combine(Path.GetDirectoryName(scoped)!, "override_patch_manifest.json");
+        var service = new ConflictOverrideService(scoped, workRoot);
+        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
+        if (File.Exists(scoped) || !File.Exists(legacy) || !File.Exists(patchPath)) return service;
+
+        // A copied VPK is not evidence that this installation owns global rules.
+        // Reuse the completed receipt and never migrate anything on a read.
+        try
+        {
+            if (LibraryStamp.Read(legacy) is { } rules && LibraryStamp.Read(patchPath) is { } patch &&
+                service.HasPatchReceipt(installation, legacy, patch.Digest, rules.Digest))
+                service._legacy = new LegacySource(legacy, rules, patchPath, patch.Fingerprint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Keep the patch protected as unowned until the next successful scan.
+        }
+        return service;
+    }
+
     public static string ResolveManifestPathForInstallation(GameInstallation installation, string? workRoot = null)
     {
         ArgumentNullException.ThrowIfNull(installation);
@@ -133,31 +167,7 @@ public sealed partial class ConflictOverrideService
 
         var normalized = GameInstallation.NormalizeInstallRoot(installation.InstallRoot).ToLowerInvariant();
         var installHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))[..8].ToLowerInvariant();
-        var scopedPath = Path.Combine(root, $"override_patch_manifest.{installHash}.json");
-        var legacyPath = Path.Combine(root, "override_patch_manifest.json");
-
-        if (File.Exists(scopedPath))
-        {
-            return scopedPath;
-        }
-
-        // 平滑兼容升级：若用户此前已在全局文件存有规则且对应此安装目录的补丁文件存在，直接迁移一份到专属清单
-        var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
-        if (File.Exists(legacyPath) && File.Exists(patchPath))
-        {
-            try
-            {
-                Directory.CreateDirectory(root);
-                File.Copy(legacyPath, scopedPath, overwrite: false);
-                return scopedPath;
-            }
-            catch
-            {
-                return legacyPath;
-            }
-        }
-
-        return scopedPath;
+        return Path.Combine(root, $"override_patch_manifest.{installHash}.json");
     }
 
     public string ManifestPath => _manifestPath;
@@ -342,7 +352,7 @@ public sealed partial class ConflictOverrideService
             return new OverrideApplyResult { Success = false, Error = preview.BlockReason ?? "该类型冲突禁止生成覆盖补丁。" };
         }
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再生成覆盖补丁。" };
         }
@@ -369,14 +379,14 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
             }
 
-            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist", installation.AddonListPath);
             if (!configLock.IsHeld)
             {
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
             var beforeSelection = ReadOverrideTargets(installation);
-            var existingRules = ReadRulesForUpdate(patchPath);
+            var existingRules = ReadRulesForUpdate(patchPath, beforeSelection.Patch);
             var reads = new PatchReads(MaxPatchBytes);
             var selection = VerifyPreview(preview, incomingPaths, reads);
             var incomingBytesByRule = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);
@@ -458,7 +468,7 @@ public sealed partial class ConflictOverrideService
             return new OverrideApplyResult { Success = false, Error = "所选资源中包含无法应用的预览，请刷新后重新选择。" };
         }
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再批量生成覆盖补丁。" };
         }
@@ -473,14 +483,14 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
             }
 
-            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-batch-addonlist");
+            using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-batch-addonlist", installation.AddonListPath);
             if (!configLock.IsHeld)
             {
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
             var beforeSelection = ReadOverrideTargets(installation);
-            var existingRules = ReadRulesForUpdate(patchPath);
+            var existingRules = ReadRulesForUpdate(patchPath, beforeSelection.Patch);
             var warnings = new List<string>();
             var allIncomingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var now = DateTimeOffset.UtcNow;
@@ -683,7 +693,7 @@ public sealed partial class ConflictOverrideService
     {
         ArgumentNullException.ThrowIfNull(installation);
         error = null;
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             error = "L4D2 正在运行，请先退出游戏后再调整加载顺序。";
             return false;
@@ -740,7 +750,7 @@ public sealed partial class ConflictOverrideService
         Action<CommitCheckpoint>? faultInjector,
         DateTimeOffset? expectedRuleTime = null)
     {
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再修改覆盖补丁。" };
         }
@@ -766,14 +776,14 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
             }
 
-            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist", installation.AddonListPath);
             if (!configLock.IsHeld)
             {
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
             }
 
             var beforeSelection = ReadOverrideTargets(installation);
-            var existingRules = ReadRulesForUpdate(patchPath);
+            var existingRules = ReadRulesForUpdate(patchPath, beforeSelection.Patch);
             if (expectedRuleTime is { } reviewed)
             {
                 // A later import or another window may have replaced a rule at the same path.
@@ -862,7 +872,7 @@ public sealed partial class ConflictOverrideService
         Action<CommitCheckpoint>? faultInjector,
         OverrideTargetState? reviewed = null)
     {
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new OverrideApplyResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再清除补丁。" };
         }
@@ -876,7 +886,7 @@ public sealed partial class ConflictOverrideService
                 throw new IOException($"另一个补丁操作正在进行（{manifestLock.OwnerInfo}）。");
             }
 
-            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist", installation.AddonListPath);
             if (!configLock.IsHeld)
             {
                 throw new IOException($"另一个进程正在写入 addonlist.txt（{configLock.OwnerInfo}），本次未改动补丁或配置。");
@@ -923,15 +933,16 @@ public sealed partial class ConflictOverrideService
             .ToList();
     }
 
-    private List<OverrideRuleRecord> ReadRulesForUpdate(string patchPath)
+    private List<OverrideRuleRecord> ReadRulesForUpdate(string patchPath, string? patchFingerprint)
     {
         var hasPatch = File.Exists(patchPath);
-        if (!File.Exists(_manifestPath))
+        var rulesPath = ResolveReadPath(patchFingerprint);
+        if (!File.Exists(rulesPath))
         {
             if (hasPatch) throw new IOException("已有同名补丁但缺少规则清单。");
             return [];
         }
-        var rules = JsonSerializer.Deserialize<List<OverrideRuleRecord>>(File.ReadAllText(_manifestPath), JsonOptions)
+        var rules = JsonSerializer.Deserialize<List<OverrideRuleRecord>>(File.ReadAllText(rulesPath), JsonOptions)
             ?? throw new InvalidDataException("无法读取已有补丁清单。");
         if (!hasPatch && rules.Count != 0)
             throw new IOException("补丁文件已丢失，原规则仍在。请先恢复补丁，或确认清除旧规则。");
@@ -942,10 +953,11 @@ public sealed partial class ConflictOverrideService
 
     public IReadOnlyList<OverrideRuleRecord> LoadRules()
     {
-        if (!File.Exists(_manifestPath)) return Array.Empty<OverrideRuleRecord>();
         try
         {
-            using var stream = new FileStream(_manifestPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var rulesPath = ResolveReadPath();
+            if (!File.Exists(rulesPath)) return Array.Empty<OverrideRuleRecord>();
+            using var stream = new FileStream(rulesPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return JsonSerializer.Deserialize<List<OverrideRuleRecord>>(reader.ReadToEnd(), JsonOptions)
                    ?? (IReadOnlyList<OverrideRuleRecord>)Array.Empty<OverrideRuleRecord>();

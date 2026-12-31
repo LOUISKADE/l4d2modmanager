@@ -46,7 +46,13 @@ public static partial class AppDataPaths
         var temp = fullTarget + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temp, content, new UTF8Encoding(false));
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using var writer = new StreamWriter(file, new UTF8Encoding(false), leaveOpen: true);
+                writer.Write(content);
+                writer.Flush();
+                file.Flush(flushToDisk: true);
+            }
 
             // 仅在现有主文件通过完整性校验时才轮转备份，防止损坏主文件覆盖最后一份有效 .bak
             if (File.Exists(fullTarget) && IsExistingBackupValid(fullTarget, validateExisting))

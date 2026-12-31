@@ -114,6 +114,25 @@ public sealed class StartupTrialTests : IDisposable
     }
 
     [Fact]
+    public void Removed_vpk_is_reported_as_a_change_until_the_next_baseline()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var path = Seed("gone.vpk", 128);
+        var trial = new StartupTrial();
+        var baseline = trial.Capture(_installation, _root, cancellationToken: token);
+        Assert.Equal(TimeSpan.Zero, baseline.CapturedUtc.Offset);
+        File.Delete(path);
+
+        var result = trial.Compare(_installation, _root, baseline, cancellationToken: token);
+        Assert.Equal(ReuseVerdict.ContentChanged, result.Verdict);
+        Assert.Equal("workshop/gone.vpk", Assert.Single(result.RemovedFiles));
+        Assert.Contains("移除 1", result.VerdictNote);
+        Assert.DoesNotContain("R 成立", result.VerdictNote);
+        var refreshed = trial.Capture(_installation, _root, cancellationToken: token);
+        Assert.Equal(ReuseVerdict.Reused, trial.Compare(_installation, _root, refreshed, cancellationToken: token).Verdict);
+    }
+
+    [Fact]
     public void Time_only_change_verdict_is_rewritten()
     {
         var path = Seed("touch.vpk", 128);

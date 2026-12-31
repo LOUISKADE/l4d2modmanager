@@ -100,9 +100,7 @@ public sealed class GameProbe
             diagnostics.Add($"发现 {candidates.Count} 个候选安装，需要用户确认使用哪一个。");
         }
 
-        var runState = SteamLocator.IsProcessRunning(GameProcessName)
-            ? GameRunState.Running
-            : GameRunState.NotRunning;
+        var runState = GameProcessDetector.Probe(GameProcessName).RunState;
 
         var account = ResolveAccount(steamRoot, preferred?.LastOwner, diagnostics, SteamSessionAccount.Read);
 

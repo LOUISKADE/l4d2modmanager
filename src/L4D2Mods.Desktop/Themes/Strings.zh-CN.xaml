@@ -433,6 +433,7 @@
     <sys:String x:Key="Str.A11y.SyncError">查看后台同步异常详情</sys:String>
     <sys:String x:Key="Str.Hint.SyncError">后台工坊同步未完成，点击查看详情或重试</sys:String>
     <sys:String x:Key="Str.Hint.HideAlert">暂时隐藏提醒</sys:String>
+    <sys:String x:Key="Str.A11y.Notices">通知与操作</sys:String>
     <sys:String x:Key="Str.A11y.External">隐藏外部文件变更提醒</sys:String>
     <sys:String x:Key="Str.Hint.CloseNotice">关闭提示</sys:String>
     <sys:String x:Key="Str.A11y.Draft">在草稿中启用或停用此项</sys:String>

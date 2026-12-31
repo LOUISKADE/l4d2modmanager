@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using L4D2Mods.Infrastructure.Optimization;
+using Microsoft.Win32.SafeHandles;
 
 namespace L4D2Mods.Infrastructure.Environment;
 
@@ -41,9 +43,15 @@ public sealed record GameProcessProbeResult
 
     public bool IsRunning => Processes.Any(p => p.IsLive);
 
+    // 能看到活进程、但无法读取路径时，保守阻止写入；不能据此认领当前安装的会话。
+    internal bool MayBeRunningAtExpectedRoot => Processes.Any(p => p.IsLive &&
+        (p.MatchesInstallRoot || p.ExecutablePath is null));
+
     // Update handoffs require a successful snapshot. An error is not an empty process list.
     internal bool SnapshotComplete { get; init; }
     public bool IsConfirmedStopped => SnapshotComplete && !IsRunning;
+    public Core.Environment.GameRunState RunState => IsRunning ? Core.Environment.GameRunState.Running :
+        SnapshotComplete ? Core.Environment.GameRunState.NotRunning : Core.Environment.GameRunState.Unknown;
 
     public int ZombieCount => Processes.Count(p => p.IsZombie);
 
@@ -58,7 +66,7 @@ public sealed record GameProcessProbeResult
 /// 判定规则（任一命中即判为僵尸 PID 并忽略）：
 /// 1) <c>GetExitCodeProcess != STILL_ACTIVE (259)</c>；
 /// 2) <c>WaitForSingleObject(hProcess, 0) == WAIT_OBJECT_0</c>（进程对象已发退出信号）；
-/// 3) 系统进程快照中活跃线程数 <c>Threads.Count == 0</c>（Windows 僵尸 EPROCESS 恒为 0 线程）。
+/// 线程数仅用于诊断，刚创建或无访问权限的进程不能仅凭零线程认定已退出。
 /// </summary>
 [SupportedOSPlatform("windows")]
 public static class GameProcessDetector
@@ -77,7 +85,9 @@ public static class GameProcessDetector
             return false;
         }
 
-        return Probe(processNameWithoutExtension, expectedInstallRoot).IsRunning;
+        var snapshot = Probe(processNameWithoutExtension, expectedInstallRoot);
+        return string.IsNullOrWhiteSpace(expectedInstallRoot)
+            ? snapshot.IsRunning : snapshot.MayBeRunningAtExpectedRoot;
     }
 
     /// <summary>探测指定镜像名的全部进程实例，分别给出真实存活列表与被过滤的僵尸 PID 列表。</summary>
@@ -92,19 +102,7 @@ public static class GameProcessDetector
             return new GameProcessProbeResult { Processes = Array.Empty<DetectedGameProcess>() };
         }
 
-        string? normalizedRoot = null;
-        if (!string.IsNullOrWhiteSpace(expectedInstallRoot))
-        {
-            try
-            {
-                normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expectedInstallRoot))
-                                 + Path.DirectorySeparatorChar;
-            }
-            catch
-            {
-                normalizedRoot = null;
-            }
-        }
+        var normalizedRoot = NormalizeRoot(expectedInstallRoot);
 
         Process[] processes;
         try
@@ -157,19 +155,7 @@ public static class GameProcessDetector
             return null;
         }
 
-        string? normalizedRoot = null;
-        if (!string.IsNullOrWhiteSpace(expectedInstallRoot))
-        {
-            try
-            {
-                normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expectedInstallRoot))
-                                 + Path.DirectorySeparatorChar;
-            }
-            catch
-            {
-                normalizedRoot = null;
-            }
-        }
+        var normalizedRoot = NormalizeRoot(expectedInstallRoot);
 
         Process[] processes;
         try
@@ -240,7 +226,7 @@ public static class GameProcessDetector
         }
 
         var pid = process.Id;
-        var inspection = InspectPidByWin32(pid, TryGetThreadCount(process));
+        var inspection = InspectPidByWin32(pid, threadCountHint: -1);
         if (inspection.State == PidWin32State.Gone)
         {
             TryReadManagedExitCode(process, out exitCode);
@@ -277,25 +263,13 @@ public static class GameProcessDetector
     /// <summary>按 PID 检查单个进程的 Win32 真实存活状态（同时便于单元测试直接验证真实已退出但句柄未关闭的子进程）。</summary>
     public static DetectedGameProcess? InspectPid(int pid, string processName = "", string? expectedInstallRoot = null)
     {
-        string? normalizedRoot = null;
-        if (!string.IsNullOrWhiteSpace(expectedInstallRoot))
-        {
-            try
-            {
-                normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expectedInstallRoot))
-                                 + Path.DirectorySeparatorChar;
-            }
-            catch
-            {
-                normalizedRoot = null;
-            }
-        }
+        var normalizedRoot = NormalizeRoot(expectedInstallRoot);
 
         Process? proc = null;
         try
         {
             proc = Process.GetProcessById(pid);
-            return InspectSingleProcess(proc, string.IsNullOrEmpty(processName) ? proc.ProcessName : processName, normalizedRoot);
+            return InspectSingleProcess(proc, string.IsNullOrEmpty(processName) ? proc.ProcessName : processName, normalizedRoot, includeThreadCount: true);
         }
         catch (ArgumentException)
         {
@@ -332,7 +306,8 @@ public static class GameProcessDetector
         }
     }
 
-    private static DetectedGameProcess? InspectSingleProcess(Process proc, string fallbackName, string? normalizedInstallRoot)
+    private static DetectedGameProcess? InspectSingleProcess(Process proc, string fallbackName, string? normalizedInstallRoot,
+        bool includeThreadCount = false)
     {
         int pid;
         string name;
@@ -346,7 +321,7 @@ public static class GameProcessDetector
             return null;
         }
 
-        var threadCount = TryGetThreadCount(proc);
+        var threadCount = includeThreadCount ? TryGetThreadCount(proc) : -1;
         var win32 = InspectPidByWin32(pid, threadCount);
         if (win32.State == PidWin32State.Gone)
         {
@@ -425,12 +400,6 @@ public static class GameProcessDetector
                     return new Win32PidInspection(PidWin32State.Gone, null, null, threadCountHint);
                 }
 
-                // 无法打开句柄（例如高权限进程）：若系统进程快照明确报告 0 线程，则必然是僵尸壳子
-                if (threadCountHint == 0)
-                {
-                    return new Win32PidInspection(PidWin32State.ZombieExited, null, null, 0);
-                }
-
                 return new Win32PidInspection(PidWin32State.AccessDeniedFallbackAlive, null, null, threadCountHint);
             }
         }
@@ -456,12 +425,6 @@ public static class GameProcessDetector
                 {
                     return new Win32PidInspection(PidWin32State.ZombieExited, exitCode, exePath, threadCountHint);
                 }
-            }
-
-            // 即使 exitCode == 259（极罕见情况：进程以 259 退出或内核态即将清理），0 线程依然意味着进程已死亡
-            if (threadCountHint == 0)
-            {
-                return new Win32PidInspection(PidWin32State.ZombieExited, exitCode, exePath, 0);
             }
 
             return new Win32PidInspection(PidWin32State.Alive, exitCode, exePath, threadCountHint);
@@ -500,12 +463,14 @@ public static class GameProcessDetector
     {
         try
         {
-            var capacity = 512;
-            var sb = new StringBuilder(capacity);
-            var size = (uint)capacity;
-            if (QueryFullProcessImageName(handle, 0, sb, ref size) && size > 0)
+            const int insufficientBuffer = 122;
+            for (var capacity = 512; capacity <= 32768; capacity *= 2)
             {
-                return sb.ToString(0, (int)size);
+                var sb = new StringBuilder(capacity);
+                var size = (uint)capacity;
+                if (QueryFullProcessImageName(handle, 0, sb, ref size))
+                    return size > 0 ? sb.ToString(0, (int)size) : null;
+                if (Marshal.GetLastWin32Error() != insufficientBuffer) break;
             }
         }
         catch
@@ -516,15 +481,61 @@ public static class GameProcessDetector
         return null;
     }
 
+    private static string? NormalizeRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return null;
+        try
+        {
+            var full = Path.GetFullPath(root);
+            return Path.EndsInDirectorySeparator(full) ? full : full + Path.DirectorySeparatorChar;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private static bool MatchesRoot(string? executablePath, string? normalizedInstallRoot)
     {
-        if (string.IsNullOrWhiteSpace(executablePath) || string.IsNullOrWhiteSpace(normalizedInstallRoot))
+        if (string.IsNullOrWhiteSpace(executablePath) || normalizedInstallRoot is null) return false;
+        return executablePath.StartsWith(normalizedInstallRoot, StringComparison.OrdinalIgnoreCase) ||
+            IsSameExecutable(executablePath, Path.Combine(normalizedInstallRoot, Path.GetFileName(executablePath)));
+    }
+
+    /// <summary>核对进程映像。目录联接和短路径可能指向同一安装，须核对目录身份及程序名。</summary>
+    public static bool IsSameExecutable(string? actualPath, string? expectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(actualPath) || string.IsNullOrWhiteSpace(expectedPath) ||
+            !Path.IsPathFullyQualified(actualPath) || !Path.IsPathFullyQualified(expectedPath)) return false;
+        try
+        {
+            var actual = Path.GetFullPath(actualPath);
+            var expected = Path.GetFullPath(expectedPath);
+            if (Path.EndsInDirectorySeparator(actual) ||
+                !string.Equals(Path.GetFileName(actual), Path.GetFileName(expected), StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) return true;
+
+            using var first = OpenDirectory(Path.GetDirectoryName(actual)!);
+            using var second = OpenDirectory(Path.GetDirectoryName(expected)!);
+            return LocalStagingService.IdentityOf(first) is { } id && id == LocalStagingService.IdentityOf(second);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return false;
         }
-
-        return executablePath.StartsWith(normalizedInstallRoot, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static SafeFileHandle OpenDirectory(string path)
+    {
+        const uint backupSemantics = 0x02000000;
+        return CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, backupSemantics, 0);
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security,
+        FileMode mode, uint flags, nint template);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", SetLastError = true)]

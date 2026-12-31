@@ -53,9 +53,7 @@ static enum install_kind detectInstallKind(void)
 
 static enum storage_kind detectStorageKind(void)
 {
-    WCHAR probe[4];
-    DWORD n = GetEnvironmentVariableW(L"L4D2MODS_DATA_DIR", probe, ARRAYSIZE(probe));
-    if (n > 0) return STORAGE_ENV_OVERRIDE;
+    if (has_storage_override(_wgetenv(L"L4D2MODS_DATA_DIR"))) return STORAGE_ENV_OVERRIDE;
     if (siblingExists(L"portable_data")) return STORAGE_PORTABLE;
     return STORAGE_LOCALAPPDATA;
 }
@@ -123,13 +121,17 @@ static BOOL checkProduct(void)
             if (!VerQueryValueW(data,q,(void**)&value[k],&len) || !value[k] || !len || len>160) goto finish;
         }
         if (!equal(value[0],L"L4D2ModManager")) goto finish;
-        compat=equal(value[1],L"L4D2Mods.Desktop (Compatibility)");
-        if (!compat && !equal(value[1],L"L4D2Mods.Desktop")) goto finish;
-        if (FAILED(StringCchCopyW(version,ARRAYSIZE(version),value[2]))) goto finish;
+        BOOL candidateCompat=equal(value[1],L"L4D2Mods.Desktop (Compatibility)");
+        if (!candidateCompat && !equal(value[1],L"L4D2Mods.Desktop")) goto finish;
         // Versions earlier than 3.5.3 do not speak the readiness protocol.
         int major=0, minor=0, patch=0;
-        if (swscanf(version,L"%d.%d.%d",&major,&minor,&patch)!=3 ||
+        if (swscanf(value[2],L"%d.%d.%d",&major,&minor,&patch)!=3 ||
             major<3 || (major==3 && (minor<5 || (minor==5 && patch<3)))) goto finish;
+        if (FAILED(StringCchCopyW(version,ARRAYSIZE(version),value[2]))) {
+            version[0]=0;
+            goto finish;
+        }
+        compat=candidateCompat;
         ok=TRUE;
     }
 finish:
@@ -253,7 +255,8 @@ static BOOL alternateExtraction(void)
 static int run(enum mode m)
 {
     osError=childCode=0;
-    managedReached=FALSE;
+    compat=managedReached=FALSE;
+    version[0]=0;
     int error=WRONG_FILE;
     HANDLE file=openImage(&error);
     if(file==INVALID_HANDLE_VALUE) return error;
@@ -266,7 +269,9 @@ static int run(enum mode m)
         CloseHandle(file);
         return CONTROL_ERROR;
     }
-    if (!diag) {
+    // Interactive diagnostics need managed-entry evidence. The scripted --check
+    // contract deliberately has no readiness token.
+    if (m != CHECK) {
         if(!uniqueToken(id)) { CloseHandle(file); return CONTROL_ERROR; }
         StringCchPrintfW(readyName,ARRAYSIZE(readyName),PREFIX_READY L"%ls",id);
         StringCchPrintfW(managedName,ARRAYSIZE(managedName),PREFIX_MANAGED L"%ls",id);
@@ -375,6 +380,9 @@ static const WCHAR *explainPlan(const LauncherContext *ctx, const LauncherPlan *
         return TR("主程序在进入管理器托管代码前退出，未能确定具体原因。请核对解包位置、Windows 更新及事件查看器记录。",
             "The desktop host exited before managed startup. Check the extraction folder, Windows Update and Event Viewer logs.");
     case FAIL_POST_MANAGED_EXIT:
+        if (ctx->mode == DIAGNOSE || ctx->mode == CHECK)
+            return TR("无窗口检查在托管启动阶段退出。可尝试安全模式并查看 .NET 运行时记录。",
+                "The headless check exited during managed startup. Try safe mode and check the .NET runtime log.");
         return TR("程序已进入托管代码，但主窗口未完成首次渲染便退出。可尝试安全模式、本次软件渲染，或运行启动诊断。",
             "The app reached managed startup but exited before rendering its first frame. Try safe mode, software rendering once, or startup diagnostics.");
     default:
@@ -389,7 +397,7 @@ static void buildSummary(WCHAR *buf, size_t len, const LauncherContext *ctx, BOO
     readOsBuildString(osLine, ARRAYSIZE(osLine));
     const WCHAR *flavor = version[0] ? (compat ? TR("旧系统兼容版","Compatibility") : TR("普通版","Standard")) : TR("未识别","Unknown");
     const WCHAR *phaseText = (ctx->mode == DIAGNOSE || ctx->mode == CHECK)
-        ? TR("无窗口检查","headless-check")
+        ? (ctx->managedReached ? TR("无窗口检查 · 已进入托管代码","headless-check / managed") : TR("无窗口检查","headless-check"))
         : (ctx->managedReached ? TR("已进入托管代码","post-managed") : TR("进入托管代码前","pre-managed"));
     const WCHAR *probeText = ctx->tmpStatus == READY
         ? TR("根目录已测可写（下层子目录以实际解包为准）","Root writable (subdirectories verified at extract time)")
@@ -412,7 +420,9 @@ static void buildSummary(WCHAR *buf, size_t len, const LauncherContext *ctx, BOO
             version[0] ? version : L"unknown",
             ctx->installKind == INSTALL_REGISTERED ? L"installed" : ctx->installKind == INSTALL_PORTABLE ? L"portable" : L"standalone",
             storageLabel(ctx->storageKind),
-            (ctx->mode == DIAGNOSE || ctx->mode == CHECK) ? L"headless-check" : (ctx->managedReached ? L"post-managed" : L"pre-managed"),
+            (ctx->mode == DIAGNOSE || ctx->mode == CHECK)
+                ? (ctx->managedReached ? L"headless-check / managed" : L"headless-check")
+                : (ctx->managedReached ? L"post-managed" : L"pre-managed"),
             ctx->tmpStatus == READY ? L"root-writable" : L"probe-failed",
             ctx->status, ctx->childCode, ctx->osError);
     }

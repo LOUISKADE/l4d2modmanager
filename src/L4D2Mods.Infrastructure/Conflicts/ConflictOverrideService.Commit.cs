@@ -25,6 +25,8 @@ public sealed partial class ConflictOverrideService
         OverrideTargetState? reviewedTargets = null)
     {
         faultInjector?.Invoke(CommitCheckpoint.BeforeTargetVerification);
+        if (LibraryFileTransaction.ConfigWriteBlocker(_workDir, installation.InstallRoot) is { } blocker)
+            throw new IOException(blocker);
         var reader = new AddonListReader();
         var config = reader.Read(installation.AddonListPath);
         if (!config.Exists || config.Problem is not null)
@@ -40,9 +42,11 @@ public sealed partial class ConflictOverrideService
         if (reviewedTargets is not null && reviewedTargets != ReadOverrideTargets(installation))
             throw new IOException("生成补丁期间文件已变化，请刷新后重新核对。");
         if (configBefore.Sha256 != config.Sha256) throw new IOException("配置已有外部改动，请重新核对。");
+        var sourceManifest = ResolveReadPath(reviewedTargets?.Patch);
+        var legacy = sourceManifest != _manifestPath ? LibraryStamp.Read(sourceManifest) : null;
         if (metadataRepair is not null && (patchBefore.Sha256 != metadataRepair.PatchDigest ||
-            manifestBefore.Sha256 != metadataRepair.ManifestDigest || originalPatchIdentity != metadataRepair.PatchIdentity ||
-            originalManifestIdentity != metadataRepair.ManifestIdentity))
+            (legacy?.Digest ?? manifestBefore.Sha256) != metadataRepair.ManifestDigest || originalPatchIdentity != metadataRepair.PatchIdentity ||
+            (legacy?.Identity ?? originalManifestIdentity) != metadataRepair.ManifestIdentity))
             throw new IOException("旧版补丁或规则已变动，已停止修复。");
 
         var operationId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24];
@@ -70,7 +74,7 @@ public sealed partial class ConflictOverrideService
             {
                 throw new IOException("addonlist.txt 无法安全编辑：" + string.Join("；", computed.Warnings));
             }
-            if (files is not null && config.Find(PatchFileName) is not null)
+            if (files is not null && config.Find(PatchFileName) is { } entry && entry != config.Entries[0])
             {
                 var enabled = AddonListReader.Parse(config.Path, computed.Bytes);
                 var top = new AddonListEditor().ComputeReorder(enabled, [PatchFileName]);
@@ -105,6 +109,8 @@ public sealed partial class ConflictOverrideService
                 { "addoninfo.txt", OverrideAddonInfo() },
             };
             VpkPatchWriter.WriteVpk1(patchStagedPath, packageFiles);
+            using (var staged = File.Open(patchStagedPath, FileMode.Open, FileAccess.Write, FileShare.Read))
+                staged.Flush(flushToDisk: true);
             var verify = new ValvePakVpkReader().Read(patchStagedPath);
             if (!verify.Succeeded || verify.EntryCount != packageFiles.Count || string.IsNullOrWhiteSpace(verify.AddonInfoRaw))
             {
@@ -123,9 +129,9 @@ public sealed partial class ConflictOverrideService
 
         var manifestBytes = metadataRepair is null
             ? new UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(rules, JsonOptions))
-            : File.ReadAllBytes(_manifestPath);
+            : File.ReadAllBytes(sourceManifest);
         var manifestStagedPath = Path.Combine(artifactsDir, "manifest.after.tmp");
-        File.WriteAllBytes(manifestStagedPath, manifestBytes);
+        WriteDurable(manifestStagedPath, manifestBytes);
         var manifestAfter = CaptureFileState(manifestStagedPath);
 
         // 3. 写前保存受控前镜像备份并校验摘要
@@ -133,7 +139,7 @@ public sealed partial class ConflictOverrideService
         if (patchBefore.Exists)
         {
             patchBackupPath = Path.Combine(artifactsDir, "patch.before.bak");
-            File.Copy(patchPath, patchBackupPath, overwrite: true);
+            CopyDurable(patchPath, patchBackupPath);
             if (!CaptureFileState(patchBackupPath).Matches(patchBefore))
             {
                 throw new IOException("补丁前镜像备份写后校验不一致，已中止写入。");
@@ -144,7 +150,7 @@ public sealed partial class ConflictOverrideService
         if (manifestBefore.Exists)
         {
             manifestBackupPath = Path.Combine(artifactsDir, "manifest.before.bak");
-            File.Copy(_manifestPath, manifestBackupPath, overwrite: true);
+            CopyDurable(_manifestPath, manifestBackupPath);
             if (!CaptureFileState(manifestBackupPath).Matches(manifestBefore))
             {
                 throw new IOException("规则清单前镜像备份写后校验不一致，已中止写入。");
@@ -164,6 +170,7 @@ public sealed partial class ConflictOverrideService
         var journal = new OverridePatchJournal
         {
             SchemaVersion = 1,
+            ManifestFileName = Path.GetFileName(_manifestPath),
             OperationId = operationId,
             Kind = kind,
             NormalizedInstallRoot = normalizedInstallRoot,
@@ -204,9 +211,11 @@ public sealed partial class ConflictOverrideService
 
         void CheckInputs(bool configApplied)
         {
-            installation.VerifySessionForWrite();
-            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
                 throw new IOException("游戏已启动，已中止补丁写入。");
+            installation.VerifySessionForWrite();
+            if (legacy is not null && LibraryStamp.Read(sourceManifest) != legacy)
+                throw new IOException("旧规则清单已变化，请刷新后重新核对。");
             if (LibraryStamp.Read(patchPath) != (patchBefore.Exists ? new LibraryStamp(patchBefore.Sha256!, originalPatchIdentity) : null)
                 || LibraryStamp.Read(_manifestPath) != (manifestBefore.Exists ? new LibraryStamp(manifestBefore.Sha256!, originalManifestIdentity) : null)
                 || !CaptureFileState(installation.AddonListPath).Matches(configApplied ? configAfter : configBefore)
@@ -285,12 +294,13 @@ public sealed partial class ConflictOverrideService
             faultInjector?.Invoke(CommitCheckpoint.AfterPatchReplaced);
 
             // 6. 原子写入规则清单
-            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
                 throw new IOException("游戏已启动，已停止更新补丁清单。");
+            installation.VerifySessionForWrite();
             if (!CaptureFileState(patchPath).Matches(patchAfter) ||
                 !CaptureFileState(installation.AddonListPath).Matches(configAfter))
                 throw new IOException("替换补丁后文件发生外部变化，已停止更新规则。");
-            if (metadataRepair is null)
+            if (metadataRepair is null || legacy is not null)
                 SaveRulesFromBytes(manifestBytes, manifestBefore.Exists ? new LibraryStamp(manifestBefore.Sha256!, originalManifestIdentity) : null);
             log.Add(metadataRepair is null ? $"已更新规则清单（{rules.Count} 条规则）。" : "已保留原规则清单和启停配置。");
             journal = journal with
@@ -330,7 +340,7 @@ public sealed partial class ConflictOverrideService
         }
         catch (Exception ex)
         {
-            var rollback = RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector: null, preferRollbackOnFailure: true, failureReason: ex.Message);
+            var rollback = RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector: null, preferRollbackOnFailure: true, failureReason: ex.Message, requireGameStopped: requireGameStopped);
             if (!rollback.Success)
             {
                 throw new IOException($"补丁提交失败（{ex.Message}），自动回滚未完成：{rollback.Message}", ex);

@@ -572,4 +572,280 @@ public sealed class OverrideRecoveryTests : IDisposable
         Assert.Equal(OverrideRecoveryAction.AlreadyClean, rec2.Action);
         Assert.False(rec2.ChangedTargetFiles);
     }
+
+    [Fact]
+    public void Recovery_rechecks_the_patch_if_it_changed_while_the_manifest_was_restored()
+    {
+        var svc = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = svc.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "Mod A", ["Other"]);
+        Assert.Throws<SimulatedCrashException>(() => svc.ApplyOverrideInternal(_installation, preview, false, step =>
+        {
+            if (step == CommitCheckpoint.AfterManifestWritten) throw new SimulatedCrashException("before finalization");
+        }));
+        var result = svc.RecoverJournalWithLocksHeld(_installation, FindLatestOverrideJournalPath(), step =>
+        {
+            if (step == RecoveryCheckpoint.AfterManifestRestored) File.WriteAllText(PatchPath, "external");
+        }, preferRollbackOnFailure: true, requireGameStopped: false);
+        Assert.False(result.Success);
+        Assert.Equal("external", File.ReadAllText(PatchPath));
+        Assert.True(new OperationRecoveryService(_workDir, _manifestPath).InspectReadOnly(_installation).HasActionableItems);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Scoped_create_update_clear_survive_restart_and_permit_the_next_operation(bool explicitPath)
+    {
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var otherRoot = Path.Combine(_root, "second");
+        var other = new GameInstallation
+        {
+            InstallRoot = otherRoot, SteamLibraryRoot = _root, GameDataRoot = Path.Combine(otherRoot, "left4dead2"),
+            InstallDirectoryName = "second", IsUsable = true,
+        };
+        var otherPath = ConflictOverrideService.ResolveManifestPathForInstallation(other, _workDir);
+        Assert.NotEqual(writer.ManifestPath, otherPath);
+        File.WriteAllText(otherPath, "other installation");
+        var a = writer.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var b = writer.BuildPreview("sound/weapons/b.wav", "workshop:222", _modB, "B", []);
+        void Stop(CommitCheckpoint step)
+        {
+            if (step == CommitCheckpoint.AfterManifestWritten) throw new SimulatedCrashException("restart");
+        }
+
+        foreach (var count in new[] { 1, 2, 0 })
+        {
+            if (count == 0)
+                Assert.Throws<SimulatedCrashException>(() => writer.ClearAllOverridesInternal(_installation, false, Stop));
+            else
+                Assert.Throws<SimulatedCrashException>(() => writer.ApplyOverrideInternal(_installation, count == 1 ? a : b, false, Stop));
+            var state = writer.ReadOverrideTargets(_installation);
+            var recovery = new OperationRecoveryService(_workDir, explicitPath ? writer.ManifestPath : null);
+            Assert.Empty(recovery.InspectReadOnly(other).ActionableItems);
+            var item = Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems);
+            Assert.Equal(RecoveryItemStatus.CleanupOnly, item.Status);
+            var result = recovery.Recover(_installation, item, false);
+            Assert.True(result.Success, result.Message);
+            Assert.False(result.ChangedTargetFiles);
+            Assert.Equal(RecoveryItemStatus.Completed, result.FinalStatus);
+            Assert.Equal(state, writer.ReadOverrideTargets(_installation));
+            Assert.Equal(count, writer.LoadRules().Count);
+            Assert.Equal(count != 0, File.Exists(PatchPath));
+            var config = new L4D2Mods.Infrastructure.Configuration.AddonListReader().Read(_installation.AddonListPath);
+            Assert.Equal(count != 0, config.Find(ConflictOverrideService.PatchFileName)?.Enabled);
+            Assert.Empty(new OperationRecoveryService(_workDir).InspectReadOnly(_installation).ActionableItems);
+            Assert.Equal("other installation", File.ReadAllText(otherPath));
+            Assert.False(File.Exists(_manifestPath));
+        }
+        Assert.True(writer.ApplyOverride(_installation, a, false).Success);
+    }
+
+    [Fact]
+    public void Legacy_rules_are_read_only_until_a_scoped_write_and_old_journals_reopen()
+    {
+        var old = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = old.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        Assert.True(old.ApplyOverride(_installation, preview, false).Success);
+        var legacy = File.ReadAllBytes(_manifestPath);
+        var scoped = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        Assert.Single(scoped.LoadRules());
+        Assert.False(File.Exists(scoped.ManifestPath));
+        var b = scoped.BuildPreview("sound/weapons/b.wav", "workshop:222", _modB, "B", []);
+        Assert.Throws<SimulatedCrashException>(() => scoped.ApplyOverrideInternal(_installation, b, false, step =>
+        {
+            if (step == CommitCheckpoint.AfterManifestWritten) throw new SimulatedCrashException("old version exit");
+        }));
+        var path = FindLatestOverrideJournalPath();
+        var record = ConflictOverrideService.ReadOverrideJournal(path)!;
+        File.WriteAllText(path, JsonSerializer.Serialize(record with { ManifestFileName = null }));
+        var recovery = new OperationRecoveryService(_workDir);
+        var candidate = Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, candidate.Status);
+        Assert.True(recovery.Recover(_installation, candidate, false).Success);
+        Assert.Equal(legacy, File.ReadAllBytes(_manifestPath));
+        Assert.Equal(2, scoped.LoadRules().Count);
+    }
+
+    [Fact]
+    public void Cleanup_approval_cannot_be_used_for_a_later_rollback_without_a_config_child()
+    {
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var a = writer.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var b = writer.BuildPreview("sound/weapons/b.wav", "workshop:222", _modB, "B", []);
+        Assert.True(writer.ApplyOverride(_installation, a, false).Success);
+        var before = File.ReadAllBytes(PatchPath);
+        Assert.Throws<SimulatedCrashException>(() => writer.ApplyOverrideInternal(_installation, b, false, step =>
+        {
+            if (step == CommitCheckpoint.AfterArtifactsStaged) throw new SimulatedCrashException("restart");
+        }));
+        var service = new OperationRecoveryService(_workDir);
+        var cleanup = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, cleanup.Status);
+        var record = ConflictOverrideService.ReadOverrideJournal(cleanup.JournalPath)!;
+        Assert.False(record.ConfigChangePlanned);
+        Assert.NotNull(LibraryFileTransaction.ConfigWriteBlocker(_workDir, _root));
+        Assert.False(writer.ApplyOverride(_installation, b, false).Success);
+        File.Move(record.PatchStagedPath!, PatchPath, overwrite: true);
+        var state = writer.ReadOverrideTargets(_installation);
+        var stale = service.Recover(_installation, cleanup, false);
+        Assert.False(stale.Success);
+        Assert.False(stale.ChangedTargetFiles);
+        Assert.Equal(state, writer.ReadOverrideTargets(_installation));
+        var reviewed = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.Recoverable, reviewed.Status);
+        Assert.True(service.Recover(_installation, reviewed, false).Success);
+        Assert.Equal(before, File.ReadAllBytes(PatchPath));
+        Assert.Null(LibraryFileTransaction.ConfigWriteBlocker(_workDir, _root));
+        Assert.True(writer.ApplyOverride(_installation, b, false).Success);
+        Assert.Empty(service.InspectReadOnly(_installation).ActionableItems);
+    }
+
+    [Fact]
+    public void A_legacy_artifact_without_an_identity_is_preserved_and_never_loops_as_successful_cleanup()
+    {
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var a = writer.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        Assert.Throws<SimulatedCrashException>(() => writer.ApplyOverrideInternal(_installation, a, false, step =>
+        {
+            if (step == CommitCheckpoint.AfterManifestWritten) throw new SimulatedCrashException("old version");
+        }));
+        var path = FindLatestOverrideJournalPath();
+        var record = ConflictOverrideService.ReadOverrideJournal(path)!;
+        File.WriteAllText(path, JsonSerializer.Serialize(record with { ManifestStagedIdentity = null }));
+        var service = new OperationRecoveryService(_workDir);
+        var cleanup = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.False(service.Recover(_installation, cleanup, false).Success);
+        Assert.True(File.Exists(record.ManifestStagedPath));
+        Assert.False(Assert.Single(service.InspectReadOnly(_installation).ActionableItems).CanAutoRecover);
+        Assert.Equal(0, service.RecoverAllSafe(_installation, false).Attempted);
+        Assert.Null(LibraryFileTransaction.ConfigWriteBlocker(_workDir, _root));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("foreign")]
+    [InlineData("different-before")]
+    public void A_child_must_belong_to_the_reviewed_transaction_before_any_target_can_change(string fault)
+    {
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var preview = writer.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var stop = fault == "missing" ? CommitCheckpoint.AfterManifestWritten : CommitCheckpoint.AfterPatchReplaced;
+        Assert.Throws<SimulatedCrashException>(() => writer.ApplyOverrideInternal(_installation, preview, false, step =>
+        {
+            if (step == stop) throw new SimulatedCrashException("restart");
+        }));
+        var service = new OperationRecoveryService(_workDir);
+        var item = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        var childPath = item.ChildConfigJournalPath!;
+        var child = AddonListApplier.ReadJournal(childPath)!;
+        var state = writer.ReadOverrideTargets(_installation);
+        Assert.False(writer.RecoverJournal(_installation.WithSessionCheck(() => false), item.JournalPath, false).Success);
+        Assert.Equal(state, writer.ReadOverrideTargets(_installation));
+
+        File.Move(childPath, childPath + ".saved");
+        if (fault != "missing")
+        {
+            var different = fault == "foreign" ? child with { OperationId = "foreign" }
+                : child with { BeforeSha256 = new string('F', 64) };
+            File.WriteAllText(childPath, JsonSerializer.Serialize(different));
+        }
+        Assert.False(service.Recover(_installation, item, false).Success);
+        Assert.Equal(state, writer.ReadOverrideTargets(_installation));
+        Assert.DoesNotContain(service.InspectReadOnly(_installation).ActionableItems, i => i.CanAutoRecover);
+        File.Move(childPath + ".saved", childPath, overwrite: true);
+        Assert.Equal(1, service.RecoverAllSafe(_installation, false).Succeeded);
+        Assert.Empty(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.Equal(fault == "missing", File.Exists(PatchPath));
+    }
+
+    [Fact]
+    public void Updating_an_already_first_patch_preserves_unconfirmed_historical_names_byte_for_byte()
+    {
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var a = writer.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        Assert.True(writer.ApplyOverride(_installation, a, false).Success);
+        var path = _installation.AddonListPath;
+        File.WriteAllText(path, File.ReadAllText(path).Replace("}", "\"武器.vpk\" \"0\"\n}"), new UTF8Encoding(false));
+        var original = File.ReadAllBytes(path);
+        var b = writer.BuildPreview("sound/weapons/b.wav", "workshop:222", _modB, "B", []);
+        var update = writer.ApplyOverride(_installation, b, false);
+        Assert.True(update.Success, update.Error);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Equal(2, writer.LoadRules().Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Scoped_metadata_repair_accepts_only_the_owning_installations_legacy_receipt(bool named)
+    {
+        var old = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = old.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        var result = old.ApplyOverride(_installation, preview, false);
+        Assert.True(result.Success, result.Error);
+        File.Copy(_modA, PatchPath, overwrite: true);
+        var receipt = ConflictOverrideService.ReadOverrideJournal(result.JournalPath!)!;
+        File.WriteAllText(result.JournalPath!, JsonSerializer.Serialize(receipt with
+        {
+            PatchAfter = ConflictOverrideService.CaptureFileState(PatchPath),
+            ManifestFileName = named ? Path.GetFileName(_manifestPath) : null,
+        }));
+        var before = CaptureTriple();
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        var proposal = Assert.IsType<LegacyPatchInfo>(writer.InspectLegacyPatch(_installation));
+        Assert.True(proposal.Verified);
+        Assert.Equal(before, CaptureTriple());
+        Assert.False(File.Exists(writer.ManifestPath));
+        var repair = writer.RepairLegacyPatch(_installation, proposal, false);
+        Assert.True(repair.Success, repair.Error);
+        Assert.True(File.Exists(writer.ManifestPath));
+        Assert.Equal(before.Manifest, CaptureTriple().Manifest);
+        Assert.Equal(before.Config, CaptureTriple().Config);
+        Assert.False(writer.RepairLegacyPatch(_installation, proposal, false).Success);
+        Assert.Empty(new OperationRecoveryService(_workDir).InspectReadOnly(_installation).ActionableItems);
+    }
+
+    [Fact]
+    public void Another_installation_with_a_copy_of_the_patch_cannot_claim_the_global_rules()
+    {
+        var original = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = original.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        Assert.True(original.ApplyOverride(_installation, preview, false).Success);
+        var root = Path.Combine(_root, "other");
+        var other = new GameInstallation
+        {
+            SteamLibraryRoot = _root, InstallRoot = root, GameDataRoot = Path.Combine(root, "left4dead2"),
+            InstallDirectoryName = "other", IsUsable = true,
+        };
+        Directory.CreateDirectory(other.AddonsRoot);
+        File.Copy(PatchPath, Path.Combine(other.AddonsRoot, ConflictOverrideService.PatchFileName));
+        var otherWriter = ConflictOverrideService.ForInstallation(other, _workDir);
+        Assert.Empty(otherWriter.LoadRules());
+        Assert.False(File.Exists(otherWriter.ManifestPath));
+        Assert.Single(ConflictOverrideService.ForInstallation(_installation, _workDir).LoadRules());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Replacing_a_legacy_patch_after_open_invalidates_the_fallback_and_allows_fresh_review(bool sameBytes)
+    {
+        var old = new ConflictOverrideService(_manifestPath, _workDir);
+        var preview = old.BuildPreview("materials/ui/a.vmt", "workshop:111", _modA, "A", []);
+        Assert.True(old.ApplyOverride(_installation, preview, false).Success);
+        var writer = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        Assert.Single(writer.LoadRules());
+        var saved = PatchPath + ".previous";
+        File.Move(PatchPath, saved);
+        File.Copy(sameBytes ? saved : _modB, PatchPath);
+        var before = CaptureTriple();
+        Assert.Empty(writer.LoadRules());
+        Assert.False(writer.ApplyOverride(_installation, preview, false).Success);
+        Assert.Equal(before, CaptureTriple());
+        Assert.False(File.Exists(writer.ManifestPath));
+        File.Move(saved, PatchPath, overwrite: true);
+        var fresh = ConflictOverrideService.ForInstallation(_installation, _workDir);
+        Assert.Single(fresh.LoadRules());
+        Assert.True(fresh.ApplyOverride(_installation, preview, false).Success);
+    }
 }

@@ -14,9 +14,12 @@ public sealed record OverrideTargetState(string? Patch, string? Rules, string? C
 
 public sealed partial class ConflictOverrideService
 {
-    public OverrideTargetState ReadOverrideTargets(GameInstallation game) =>
-        new(LibraryStamp.Read(Path.Combine(game.AddonsRoot, PatchFileName))?.Fingerprint,
-            LibraryStamp.Read(_manifestPath)?.Fingerprint, LibraryStamp.Read(game.AddonListPath)?.Fingerprint);
+    public OverrideTargetState ReadOverrideTargets(GameInstallation game)
+    {
+        var patch = LibraryStamp.Read(Path.Combine(game.AddonsRoot, PatchFileName))?.Fingerprint;
+        return new(patch, LibraryStamp.Read(ResolveReadPath(patch))?.Fingerprint,
+            LibraryStamp.Read(game.AddonListPath)?.Fingerprint);
+    }
 
     private static byte[] OverrideAddonInfo() => Encoding.UTF8.GetBytes(
         "\"AddonInfo\"\r\n{\r\n" +
@@ -36,7 +39,8 @@ public sealed partial class ConflictOverrideService
             var entries = IndexEntries(package);
             if (entries.ContainsKey("addoninfo.txt") || entries.Count == 0) return null;
             var patch = LibraryStamp.Read(path);
-            var manifest = LibraryStamp.Read(_manifestPath);
+            var rulesPath = ResolveReadPath(patch?.Fingerprint);
+            var manifest = LibraryStamp.Read(rulesPath);
             if (patch is null) return null;
             var evidence = new LegacyPatchInfo(patch.Digest, patch.Identity, manifest?.Digest ?? "", manifest?.Identity, entries.Count, false);
             if (manifest is null || !Directory.Exists(OverrideJournalDirectory) ||
@@ -46,20 +50,26 @@ public sealed partial class ConflictOverrideService
                 return evidence;
             var expected = rules.SelectMany(r => r.BundledFiles).Select(NormalizeEntryPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (!expected.SetEquals(entries.Keys) || expected.Any(p => ClassifyTier(p) == OverrideTier.BlockedLogic)) return evidence;
-            var root = GameInstallation.NormalizeInstallRoot(game.InstallRoot);
-            foreach (var file in Directory.EnumerateFiles(OverrideJournalDirectory, "*.json").OrderByDescending(f => f, StringComparer.Ordinal))
-            {
-                var record = ReadOverrideJournal(file);
-                if (record is { SchemaVersion: 1, Stage: OverridePatchStage.Completed, PatchAfter.Exists: true, ManifestAfter.Exists: true }
-                    && record.PatchAfter.Sha256 == patch.Digest && record.ManifestAfter.Sha256 == manifest.Digest
-                    && string.Equals(record.NormalizedInstallRoot, root, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(Path.GetFileName(file), record.OperationId + ".json", StringComparison.OrdinalIgnoreCase)
-                    && ValidateJournalPathConfinement(record, game) is null)
-                    return evidence with { Verified = true };
-            }
-            return evidence;
+            return evidence with { Verified = HasPatchReceipt(game, rulesPath, patch.Digest, manifest.Digest) };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+    }
+
+    private bool HasPatchReceipt(GameInstallation game, string rulesPath, string patchDigest, string manifestDigest)
+    {
+        if (!Directory.Exists(OverrideJournalDirectory)) return false;
+        var root = GameInstallation.NormalizeInstallRoot(game.InstallRoot);
+        foreach (var file in Directory.EnumerateFiles(OverrideJournalDirectory, "*.json"))
+        {
+            var record = ReadOverrideJournal(file);
+            if (record is { SchemaVersion: 1, Stage: OverridePatchStage.Completed, PatchAfter.Exists: true, ManifestAfter.Exists: true }
+                && record.PatchAfter.Sha256 == patchDigest && record.ManifestAfter.Sha256 == manifestDigest
+                && string.Equals(record.NormalizedInstallRoot, root, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetFileName(file), record.OperationId + ".json", StringComparison.OrdinalIgnoreCase)
+                && ValidateJournalPathConfinement(record, game, rulesPath) is null)
+                return true;
+        }
+        return false;
     }
 
     public string PatchBackupDirectory => Path.Combine(_workDir, "override-backups");
@@ -80,18 +90,18 @@ public sealed partial class ConflictOverrideService
     {
         if (!reviewed.Verified)
             return new() { Success = false, Error = "无法核实补丁归属，原文件已保留。" };
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
             return new() { Success = false, Error = "游戏运行中，未更改补丁。" };
         try
         {
             using var manifestLock = WriteLock.TryAcquire(_manifestPath, "override-metadata");
             if (!manifestLock.IsHeld) throw new IOException("补丁正在使用。");
-            using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist");
+            using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-addonlist", game.AddonListPath);
             if (!configLock.IsHeld) throw new IOException("配置正在使用。");
             if (InspectLegacyPatch(game) != reviewed)
                 throw new IOException("补丁或规则已变化，请刷新核对。");
             var path = Path.Combine(game.AddonsRoot, PatchFileName);
-            var rules = ReadRulesForUpdate(path);
+            var rules = ReadRulesForUpdate(path, new LibraryStamp(reviewed.PatchDigest, reviewed.PatchIdentity).Fingerprint);
             var needed = rules.SelectMany(r => r.BundledFiles).Select(NormalizeEntryPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var payload = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             if (ExtractEntries(path, needed, payload, new PatchReads(MaxPatchBytes)) != reviewed.Resources ||

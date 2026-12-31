@@ -37,6 +37,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 detectGame: _ => new GameDetectionResult
                 {
                     Preferred = game, Candidates = [game], Diagnostics = [], Account = AccountScope.Unknown("fixture"),
+                    GameRunState = GameRunState.NotRunning,
                 },
                 watchController: new NoOpWatchController(),
                 workspaceStateStore: new WorkspaceStateStore(Path.Combine(env.RootDir, "workspace.json")),
@@ -49,6 +50,8 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 {
                     calls++;
                     Assert.Equal(ids, requested);
+                    // An all-failed batch must also reload the import preview.
+                    File.WriteAllText(file, JsonSerializer.Serialize(manifest with { Name = "Refreshed pack" }, ManifestJson));
                     return Task.FromResult(new WorkshopSyncResult
                     {
                         NetworkSucceeded = true, Requested = ids.Length, UpdatedCount = ids.Length,
@@ -65,6 +68,7 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 Assert.Equal(ids.Length, vm.MissingWorkshopCountInLoadedPack);
                 await vm.DownloadMissingFromLoadedPackCommand.ExecuteAsync(null);
                 Assert.Equal(1, calls);
+                Assert.Equal("Refreshed pack", vm.LoadedPackName);
                 Assert.Equal(ids.Length, vm.MissingWorkshopCountInLoadedPack);
                 Assert.Contains("Failed 3", vm.ToastMessage);
                 Assert.Contains("diagnostic log", vm.ToastMessage);

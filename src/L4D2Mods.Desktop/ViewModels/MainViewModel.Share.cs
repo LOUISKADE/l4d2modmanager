@@ -13,7 +13,6 @@ using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Operations;
 using L4D2Mods.Infrastructure.Packing;
-using L4D2Mods.Infrastructure.Persistence;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -459,7 +458,7 @@ public sealed partial class MainViewModel
 
             // 将解析后的清单写入持久化临时目录，再走统一的 LoadPackForImportAsync 安全预检流水线
             if (!EnsureWorkshopCurrent(accountGeneration)) return;
-            var importDir = Path.Combine(AppDataPaths.RootDirectory, "imported-manifests");
+            var importDir = Path.Combine(_workDirectory, "imported-manifests");
             Directory.CreateDirectory(importDir);
             var fileName = $"{SanitizeFileName(manifest.Name)}-{DateTime.Now:HHmmss}.l4d2mods.json";
             var manifestPath = Path.Combine(importDir, fileName);
@@ -534,12 +533,13 @@ public sealed partial class MainViewModel
 
         var names = pending.Take(4).Select(i => $"• {i.Title} (#{i.WorkshopId})");
         var summary = string.Join(Environment.NewLine, names);
-        if (pending.Length > 4) summary += Loc.Pick($"\n另有 {pending.Length - 4} 项", $"\n{pending.Length - 4} more");
-        var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+        var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = Loc.Pick("确认 Steam 订阅", "Confirm Workshop subscriptions"),
             Message = Loc.Pick($"向 Steam 订阅这 {pending.Length} 个缺失条目？", $"Subscribe to {pending.Length} missing items on Steam?"),
-            DetailText = $"{WorkshopAccountHint()}\n{summary}\n\n" + Loc.Pick(
+            DetailText = $"{WorkshopAccountHint()}\n{summary}" +
+                (pending.Length > 4 ? Loc.Pick($"\n另有 {pending.Length - 4} 项", $"\n{pending.Length - 4} more") : "") +
+                "\n\n" + Loc.Pick(
                 "订阅会保存到账号，Steam 可能开始下载。停止后续请求不会撤销已确认的订阅。",
                 "Subscriptions stay on this account. Steam may begin downloading. Stopping does not undo confirmed items."),
             PrimaryButtonText = Loc.Pick("确认订阅", "Subscribe"),

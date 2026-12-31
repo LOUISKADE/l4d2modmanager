@@ -29,7 +29,7 @@ public sealed partial class ConflictOverrideService
         Action<RecoveryCheckpoint>? recoveryFaultInjector,
         RecoveryCandidate? reviewed = null)
     {
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new OverrideRecoveryResult
             {
@@ -55,7 +55,7 @@ public sealed partial class ConflictOverrideService
             };
         }
 
-        using var configLock = WriteLock.TryAcquire(AddonListApplier.ConfigLockTargetPath(_workDir), "override-recover-addonlist");
+        using var configLock = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir), "override-recover-addonlist", installation.AddonListPath);
         if (!configLock.IsHeld)
         {
             return new OverrideRecoveryResult
@@ -69,7 +69,7 @@ public sealed partial class ConflictOverrideService
             };
         }
 
-        return RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector, reviewed: reviewed);
+        return RecoverJournalWithLocksHeld(installation, journalPath, recoveryFaultInjector, reviewed: reviewed, requireGameStopped: requireGameStopped);
     }
 
     public static OverridePatchJournal? ReadOverrideJournal(string journalPath)
@@ -101,6 +101,8 @@ public sealed partial class ConflictOverrideService
 
     internal sealed record OverrideJournalInspection
     {
+        public string? Fingerprint { get; init; }
+        public ApplyJournal? Child { get; init; }
         public required bool ParseSucceeded { get; init; }
         public OverridePatchJournal? Journal { get; init; }
         public required bool MatchesInstallation { get; init; }
@@ -115,9 +117,9 @@ public sealed partial class ConflictOverrideService
         public IReadOnlyList<string> ExternalModifiedFiles { get; init; } = Array.Empty<string>();
     }
 
-    internal OverrideJournalInspection InspectJournalCore(GameInstallation installation, string journalPath)
+    internal OverrideJournalInspection InspectJournalCore(GameInstallation installation, string journalPath, OverridePatchJournal? journal = null)
     {
-        var journal = ReadOverrideJournal(journalPath);
+        journal ??= ReadOverrideJournal(journalPath);
         if (journal is null
             || journal.SchemaVersion != 1
             || string.IsNullOrWhiteSpace(journal.OperationId)
@@ -156,7 +158,7 @@ public sealed partial class ConflictOverrideService
 
         var confinementError = !string.Equals(Path.GetFullPath(journalPath),
             Path.Combine(OverrideJournalDirectory, journal.OperationId + ".json"), StringComparison.OrdinalIgnoreCase)
-            ? "补丁日志与操作编号不匹配。" : ValidateJournalPathConfinement(journal, installation);
+            ? "补丁日志与操作编号不匹配。" : ValidateJournalPathConfinement(journal, installation, _manifestPath);
         if (confinementError is not null)
         {
             return new OverrideJournalInspection
@@ -172,17 +174,41 @@ public sealed partial class ConflictOverrideService
         }
 
         var patchPath = Path.Combine(installation.AddonsRoot, PatchFileName);
-        var patchRel = ClassifyFileRelation(CaptureFileState(patchPath), journal.PatchBefore, journal.PatchAfter);
-        var manifestRel = ClassifyFileRelation(CaptureFileState(_manifestPath), journal.ManifestBefore, journal.ManifestAfter);
-        var configRel = ClassifyFileRelation(CaptureFileState(installation.AddonListPath), journal.ConfigBefore, journal.ConfigAfter);
+        var hasLeftovers = HasConfinedLeftoverArtifacts(journal, installation);
+        // Closed history cannot authorize changing a live file. Avoid hashing the same
+        // VPK for every previous edit when the user opens the recovery panel.
+        if (journal.Stage is OverridePatchStage.Completed or OverridePatchStage.RolledBack && !hasLeftovers)
+            return new OverrideJournalInspection
+            {
+                ParseSucceeded = true, Journal = journal, MatchesInstallation = true, PathsConfined = true,
+                HasLeftoverArtifacts = false, BackupsVerifiedForRollback = false,
+            };
+
+        var patchRel = ClassifyFileRelation(CaptureFileState(patchPath, out var patchId), journal.PatchBefore, journal.PatchAfter);
+        var manifestRel = ClassifyFileRelation(CaptureFileState(_manifestPath, out var rulesId), journal.ManifestBefore, journal.ManifestAfter);
+        var configRel = ClassifyFileRelation(CaptureFileState(installation.AddonListPath, out var configId), journal.ConfigBefore, journal.ConfigAfter);
 
         var external = new List<string>();
         if (patchRel == FileMatchRelation.ExternalModified) external.Add(PatchFileName);
         if (manifestRel == FileMatchRelation.ExternalModified) external.Add(Path.GetFileName(_manifestPath));
         if (configRel == FileMatchRelation.ExternalModified) external.Add("addonlist.txt");
 
-        var hasLeftovers = HasConfinedLeftoverArtifacts(journal, installation);
-        var backupError = ValidateRollbackBackups(journal, installation, patchRel, manifestRel, configRel);
+        ApplyJournal? child = null;
+        if (journal.ConfigChangePlanned && File.Exists(journal.ConfigChildJournalPath))
+        {
+            child = AddonListApplier.ReadJournal(journal.ConfigChildJournalPath!);
+            if (child is null || child.OperationId != journal.ConfigChildOperationId ||
+                child.BeforeExists != journal.ConfigBefore.Exists || child.BeforeSha256 != journal.ConfigBefore.Sha256 ||
+                child.AfterSha256 != journal.ConfigAfter.Sha256 ||
+                !string.Equals(child.TargetPath, installation.AddonListPath, StringComparison.OrdinalIgnoreCase) ||
+                AddonListApplier.ReviewBarrier(child, installation.AddonListPath, _workDir) is not null)
+                external.Add("addonlist.txt (需核对配置子操作和替换备份)");
+        }
+
+        if (journal.ConfigChangePlanned && configRel == FileMatchRelation.MatchesAfter &&
+            child is null or { Stage: ApplyStage.NotApplied })
+            external.Add("addonlist.txt (缺少对应的配置子操作)");
+        var backupError = ValidateRollbackBackups(journal, child, patchRel, manifestRel, configRel);
 
         return new OverrideJournalInspection
         {
@@ -190,6 +216,11 @@ public sealed partial class ConflictOverrideService
             Journal = journal,
             MatchesInstallation = true,
             PathsConfined = true,
+            Child = child,
+            Fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                journal, child, manifest = _manifestPath, patchRel, manifestRel, configRel, patchId, rulesId, configId,
+            }))),
             HasLeftoverArtifacts = hasLeftovers,
             BackupsVerifiedForRollback = backupError is null,
             BackupError = backupError,
@@ -206,8 +237,16 @@ public sealed partial class ConflictOverrideService
         Action<RecoveryCheckpoint>? recoveryFaultInjector,
         bool preferRollbackOnFailure = false,
         string? failureReason = null,
-        RecoveryCandidate? reviewed = null)
+        RecoveryCandidate? reviewed = null,
+        bool requireGameStopped = true)
     {
+        void CheckRestore()
+        {
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
+                throw new IOException("无法确认游戏已退出，已保留补丁和恢复记录。");
+            if (!preferRollbackOnFailure) installation.VerifySessionForWrite();
+        }
+
         var log = new List<string>();
         var inspection = InspectJournalCore(installation, journalPath);
 
@@ -266,6 +305,14 @@ public sealed partial class ConflictOverrideService
         }
 
         // 任一文件被外部修改：拒绝自动覆写，保留现场
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
+            return new OverrideRecoveryResult
+            {
+                Success = false, Action = OverrideRecoveryAction.BlockedGameRunning, ChangedTargetFiles = false,
+                CleanedUpArtifacts = false, OperationId = journal.OperationId,
+                Message = "无法确认游戏已退出，请退出后重新核对恢复记录。",
+            };
+
         if (inspection.ExternalModifiedFiles.Count > 0)
         {
             return new OverrideRecoveryResult
@@ -282,13 +329,15 @@ public sealed partial class ConflictOverrideService
 
         // A mixed rollback restores the manifest and VPK first. Reject an outdated
         // confirmation before touching either, then recheck in the child operation.
-        if (journal.ConfigChangePlanned && reviewed is not null && !reviewed.StillMatchesConfig(installation.AddonListPath))
+        if (reviewed is not null &&
+            (reviewed.ReviewFingerprint != inspection.Fingerprint || !reviewed.CanAutoRecover ||
+             journal.ConfigChangePlanned && !reviewed.StillMatchesConfig(installation.AddonListPath)))
             return new OverrideRecoveryResult
             {
                 Success = false, Action = OverrideRecoveryAction.BlockedExternalModification,
                 ChangedTargetFiles = false, CleanedUpArtifacts = false, OperationId = journal.OperationId,
                 ExternalModifiedFiles = ["addonlist.txt"],
-                Message = "核对后 addonlist.txt 已变化，请重新检查后再确认。",
+                Message = "核对后补丁、规则或配置已变化，请重新检查后再确认。",
             };
 
         var allAtAfter = IsAtAfter(inspection.PatchRelation)
@@ -298,14 +347,38 @@ public sealed partial class ConflictOverrideService
                           && IsAtBefore(inspection.ManifestRelation)
                           && IsAtBefore(inspection.ConfigRelation);
 
+        if (!preferRollbackOnFailure)
+        {
+            try { installation.VerifySessionForWrite(); }
+            catch (IOException ex) { return RejectReview(ex.Message); }
+        }
+
+        OverrideRecoveryResult RejectReview(string reason) => new()
+        {
+            Success = false, Action = OverrideRecoveryAction.BlockedExternalModification,
+            ChangedTargetFiles = false, CleanedUpArtifacts = false, OperationId = journal.OperationId, Message = reason,
+        };
+
+        OverrideRecoveryResult RemainingFiles(bool changed) => new()
+        {
+            Success = false, Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+            ChangedTargetFiles = changed, CleanedUpArtifacts = false, OperationId = journal.OperationId,
+            Message = "已核对目标并关闭事务。部分残留文件被占用或无法证明归属，请人工核对后移走。",
+        };
+
         // 情况 A：三文件均已处于本次写入的目标态（且并非由提交期异常强制回滚）→ 补齐收口 Completed + 清理残留
         if (allAtAfter && !preferRollbackOnFailure && journal.Stage != OverridePatchStage.RolledBack)
         {
             if (journal.ConfigChangePlanned && !string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath))
             {
-                new AddonListApplier(_workDir).FinalizeVerifiedWithLockHeld(
-                    journal.ConfigChildJournalPath,
-                    installation.AddonListPath);
+                if (inspection.Child is null || !new AddonListApplier(_workDir).FinalizeVerifiedWithLockHeld(
+                    journal.ConfigChildJournalPath, installation.AddonListPath, inspection.Child))
+                    return new OverrideRecoveryResult
+                    {
+                        Success = false, Action = OverrideRecoveryAction.BlockedIncompleteOrCorrupted,
+                        ChangedTargetFiles = false, CleanedUpArtifacts = false, OperationId = journal.OperationId,
+                        Message = "无法核对关联的配置操作，已保留现场。",
+                    };
             }
 
             var cleaned = CleanupOperationArtifacts(journal, installation);
@@ -320,6 +393,8 @@ public sealed partial class ConflictOverrideService
                 });
             }
 
+            if (HasConfinedLeftoverArtifacts(journal, installation))
+                return RemainingFiles(false);
             return new OverrideRecoveryResult
             {
                 Success = true,
@@ -339,13 +414,21 @@ public sealed partial class ConflictOverrideService
                 && !string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath)
                 && File.Exists(journal.ConfigChildJournalPath))
             {
-                var child = AddonListApplier.ReadJournal(journal.ConfigChildJournalPath);
-                if (child is not null && child.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack))
+                var child = inspection.Child;
+                if (child is not null && child.Stage is not (ApplyStage.Verified or ApplyStage.RolledBack or ApplyStage.NotApplied))
                 {
-                    new AddonListApplier(_workDir).RevertWithLockHeld(
+                    var childResult = new AddonListApplier(_workDir).RevertWithLockHeld(
                         journal.ConfigChildJournalPath,
                         installation.AddonListPath, reviewedTarget: reviewed?.ReviewedConfig,
-                        reviewedMissing: reviewed is { ReviewedConfig: null });
+                        reviewedMissing: reviewed is { ReviewedConfig: null }, requireGameStopped: requireGameStopped,
+                        session: preferRollbackOnFailure ? null : installation, expectedJournal: child);
+                    if (!childResult.Success)
+                        return new OverrideRecoveryResult
+                        {
+                            Success = false, Action = OverrideRecoveryAction.BlockedExternalModification,
+                            ChangedTargetFiles = false, CleanedUpArtifacts = false, OperationId = journal.OperationId,
+                            Message = childResult.Error ?? "配置子操作未收口，已保留待核对文件。",
+                        };
                 }
             }
 
@@ -362,6 +445,8 @@ public sealed partial class ConflictOverrideService
                 });
             }
 
+            if (HasConfinedLeftoverArtifacts(journal, installation))
+                return RemainingFiles(false);
             return new OverrideRecoveryResult
             {
                 Success = true,
@@ -375,6 +460,9 @@ public sealed partial class ConflictOverrideService
         }
 
         // 情况 C：混合半写态 → 回滚至 Before 之前，必须先核验全部所需备份完整且哈希吻合
+        if (journal.Stage is OverridePatchStage.Completed or OverridePatchStage.RolledBack ||
+            reviewed is not null && reviewed.Status != RecoveryItemStatus.Recoverable)
+            return RejectReview("本次仅确认清理，不能回滚文件。请重新检查。");
         if (!inspection.BackupsVerifiedForRollback)
         {
             return new OverrideRecoveryResult
@@ -396,7 +484,7 @@ public sealed partial class ConflictOverrideService
             // 1) 回滚清单（如当前为 After）
             if (inspection.ManifestRelation == FileMatchRelation.MatchesAfter)
             {
-                RestoreFileFromBeforeBackup(_manifestPath, journal.ManifestBefore, journal.ManifestBackupPath);
+                RestoreFileFromBeforeBackup(_manifestPath, journal.ManifestBefore, journal.ManifestAfter, journal.ManifestBackupPath, CheckRestore);
                 changedAnyTarget = true;
                 log.Add("已按前镜像备份恢复规则清单。");
                 recoveryFaultInjector?.Invoke(RecoveryCheckpoint.AfterManifestRestored);
@@ -405,7 +493,7 @@ public sealed partial class ConflictOverrideService
             // 2) 回滚补丁 VPK（如当前为 After）
             if (inspection.PatchRelation == FileMatchRelation.MatchesAfter)
             {
-                RestoreFileFromBeforeBackup(patchPath, journal.PatchBefore, journal.PatchBackupPath);
+                RestoreFileFromBeforeBackup(patchPath, journal.PatchBefore, journal.PatchAfter, journal.PatchBackupPath, CheckRestore);
                 changedAnyTarget = true;
                 log.Add("已按前镜像备份恢复补丁 VPK。");
                 recoveryFaultInjector?.Invoke(RecoveryCheckpoint.AfterPatchRestored);
@@ -416,7 +504,8 @@ public sealed partial class ConflictOverrideService
             {
                 var applier = new AddonListApplier(_workDir);
                 var revertRes = applier.RevertWithLockHeld(journal.ConfigChildJournalPath!, installation.AddonListPath,
-                    reviewedTarget: reviewed?.ReviewedConfig, reviewedMissing: reviewed is { ReviewedConfig: null });
+                    reviewedTarget: reviewed?.ReviewedConfig, reviewedMissing: reviewed is { ReviewedConfig: null }, requireGameStopped: requireGameStopped,
+                    session: preferRollbackOnFailure ? null : installation, expectedJournal: inspection.Child);
                 if (!revertRes.Success)
                 {
                     throw new IOException($"addonlist.txt 子操作回滚失败：{revertRes.Error}");
@@ -449,6 +538,8 @@ public sealed partial class ConflictOverrideService
                 Log = journal.Log.Concat(log).ToArray(),
             });
 
+            if (HasConfinedLeftoverArtifacts(journal, installation))
+                return RemainingFiles(changedAnyTarget);
             return new OverrideRecoveryResult
             {
                 Success = true,
@@ -487,8 +578,11 @@ public sealed partial class ConflictOverrideService
         }
     }
 
-    private string? ValidateJournalPathConfinement(OverridePatchJournal journal, GameInstallation installation)
+    private string? ValidateJournalPathConfinement(OverridePatchJournal journal, GameInstallation installation, string manifestPath)
     {
+        if (journal.ManifestFileName is not null &&
+            !string.Equals(journal.ManifestFileName, Path.GetFileName(manifestPath), StringComparison.OrdinalIgnoreCase))
+            return "补丁日志与当前安装的规则清单不匹配。";
         if (string.IsNullOrWhiteSpace(journal.OperationId) || journal.OperationId.Length > 100
             || !journal.OperationId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
         {
@@ -553,7 +647,7 @@ public sealed partial class ConflictOverrideService
 
     private string? ValidateRollbackBackups(
         OverridePatchJournal journal,
-        GameInstallation installation,
+        ApplyJournal? child,
         FileMatchRelation patchRel,
         FileMatchRelation manifestRel,
         FileMatchRelation configRel)
@@ -586,30 +680,14 @@ public sealed partial class ConflictOverrideService
 
         if (journal.ConfigChangePlanned && configRel == FileMatchRelation.MatchesAfter)
         {
-            if (string.IsNullOrWhiteSpace(journal.ConfigChildJournalPath) || !File.Exists(journal.ConfigChildJournalPath))
-            {
-                return "配置子操作日志缺失，无法安全回滚 addonlist.txt。";
-            }
-
-            var child = AddonListApplier.ReadJournal(journal.ConfigChildJournalPath);
-            if (child is null || string.IsNullOrWhiteSpace(child.TargetPath))
-            {
-                return "配置子操作日志损坏，无法安全回滚 addonlist.txt。";
-            }
-
-            if (!string.Equals(
-                    GameInstallation.NormalizeInstallRoot(child.TargetPath),
-                    GameInstallation.NormalizeInstallRoot(installation.AddonListPath),
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return "配置子操作日志目标路径与当前安装不匹配。";
-            }
+            if (child is null)
+                return "配置子操作日志缺失或损坏，无法安全回滚 addonlist.txt。";
 
             if (child.BeforeExists)
             {
                 var snapshotDir = Path.Combine(_workDir, "snapshots");
                 if (string.IsNullOrWhiteSpace(child.SnapshotPath)
-                    || !AddonListApplier.IsPathWithinDirectory(child.SnapshotPath, snapshotDir)
+                    || !string.Equals(child.SnapshotPath, Path.Combine(snapshotDir, child.OperationId + ".addonlist.txt"), StringComparison.OrdinalIgnoreCase)
                     || !File.Exists(child.SnapshotPath))
                 {
                     return "addonlist.txt 回滚快照缺失或路径越界，无法安全回滚。";
@@ -646,6 +724,18 @@ public sealed partial class ConflictOverrideService
         if (!string.IsNullOrWhiteSpace(journal.ManifestStagedPath) && File.Exists(journal.ManifestStagedPath)) return true;
 
         return false;
+    }
+
+    internal bool HasOwnedArtifacts(OverridePatchJournal journal)
+    {
+        static bool Owned(string? path, string? id, FileStateDigest state) =>
+            path is not null && !string.IsNullOrEmpty(id) && state.Sha256 is not null &&
+            LibraryStamp.Read(path) == new LibraryStamp(state.Sha256, id);
+
+        return Owned(journal.PatchStagedPath, journal.PatchStagedIdentity, journal.PatchAfter)
+            || Owned(journal.ManifestStagedPath, journal.ManifestStagedIdentity, journal.ManifestAfter)
+            || Owned(journal.PatchBackupPath, journal.PatchBackupIdentity, journal.PatchBefore)
+            || Owned(journal.ManifestBackupPath, journal.ManifestBackupIdentity, journal.ManifestBefore);
     }
 
     private bool CleanupOperationArtifacts(OverridePatchJournal journal, GameInstallation installation)
@@ -685,12 +775,21 @@ public sealed partial class ConflictOverrideService
         return cleaned;
     }
 
-    private static void RestoreFileFromBeforeBackup(string targetPath, FileStateDigest expectedBefore, string? backupPath)
+    private static void RestoreFileFromBeforeBackup(string targetPath, FileStateDigest expectedBefore,
+        FileStateDigest expectedAfter, string? backupPath, Action ensureStopped)
     {
+        void CheckRestoreTarget()
+        {
+            ensureStopped();
+            if (!CaptureFileState(targetPath).Matches(expectedAfter))
+                throw new IOException($"恢复期间文件已变化，未覆盖：{Path.GetFileName(targetPath)}");
+        }
+
         if (!expectedBefore.Exists)
         {
             if (File.Exists(targetPath))
             {
+                CheckRestoreTarget();
                 File.Delete(targetPath);
             }
 
@@ -711,12 +810,13 @@ public sealed partial class ConflictOverrideService
         var temp = targetPath + $".restore-{Guid.NewGuid():N}.tmp";
         try
         {
-            File.Copy(backupPath, temp, overwrite: false);
+            CopyDurable(backupPath, temp);
             if (!CaptureFileState(temp).Matches(expectedBefore))
             {
                 throw new IOException("临时恢复副本摘要校验失败。");
             }
 
+            CheckRestoreTarget();
             if (File.Exists(targetPath))
             {
                 File.Replace(temp, targetPath, null, ignoreMetadataErrors: true);
@@ -751,14 +851,18 @@ public sealed partial class ConflictOverrideService
     internal static bool IsAtBefore(FileMatchRelation relation) =>
         relation is FileMatchRelation.MatchesBefore or FileMatchRelation.MatchesBoth;
 
-    internal static FileStateDigest CaptureFileState(string path)
+    internal static FileStateDigest CaptureFileState(string path) => CaptureFileState(path, out _);
+
+    private static FileStateDigest CaptureFileState(string path, out string? identity)
     {
+        identity = null;
         if (!File.Exists(path))
         {
             return new FileStateDigest { Exists = false };
         }
 
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        identity = LocalStagingService.IdentityOf(stream.SafeFileHandle);
         var sha = Convert.ToHexString(SHA256.HashData(stream));
         return new FileStateDigest
         {
@@ -766,6 +870,21 @@ public sealed partial class ConflictOverrideService
             Sha256 = sha,
             Length = stream.Length,
         };
+    }
+
+    private static void WriteDurable(string path, byte[] bytes)
+    {
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        file.Write(bytes);
+        file.Flush(flushToDisk: true);
+    }
+
+    private static void CopyDurable(string source, string path)
+    {
+        using var input = File.OpenRead(source);
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        input.CopyTo(file);
+        file.Flush(flushToDisk: true);
     }
 
     private static void WriteOverrideJournalAtomic(string path, OverridePatchJournal journal)
@@ -779,7 +898,7 @@ public sealed partial class ConflictOverrideService
         var temp = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(journal, JsonOptions), new UTF8Encoding(false));
+            WriteDurable(temp, JsonSerializer.SerializeToUtf8Bytes(journal, JsonOptions));
             File.Move(temp, path, overwrite: true);
         }
         catch

@@ -14,6 +14,9 @@ public sealed class CapabilityRowViewModel
 
     public string? CustomBadgeText { get; init; }
     public Tone? CustomBadgeTone { get; init; }
+    public string? ActionLabel { get; init; }
+    public System.Windows.Input.ICommand? ActionCommand { get; init; }
+    public bool HasAction => ActionCommand is not null && !string.IsNullOrWhiteSpace(ActionLabel);
 
     public string BadgeText => !string.IsNullOrWhiteSpace(CustomBadgeText)
         ? CustomBadgeText

@@ -18,7 +18,8 @@ namespace L4D2Mods.Infrastructure.Indexing;
 /// </summary>
 public sealed class WriteLock : IDisposable
 {
-    private readonly FileStream? _stream;
+    private FileStream? _stream;
+    private Mutex? _targetLease;
     private readonly string _lockPath;
     private readonly string _ownerPath;
     private readonly string _ownerInfo;
@@ -41,6 +42,52 @@ public sealed class WriteLock : IDisposable
     public static string LockPathFor(string databasePath) => databasePath + ".writer.lock";
 
     public static string OwnerPathFor(string databasePath) => databasePath + ".writer.owner";
+
+    // Keep the workspace file lock for older clients. A second, nonblocking lease also
+    // serializes writers from different data roots in the same Windows session. The
+    // named object's lifetime is the lease: no thread ownership, waits or lock files in the game.
+    private static string TargetName(string targetPath)
+    {
+        var normalized = Path.GetFullPath(targetPath).Replace('/', '\\').ToUpperInvariant();
+        var key = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
+        return @"Local\Safehouse.AddonList." + Convert.ToHexString(key);
+    }
+
+    internal static bool TryInspectTarget(string workspacePath, string targetPath, out string? ownerInfo)
+    {
+        if (TryInspectHolder(workspacePath, out ownerInfo)) return true;
+        try
+        {
+            if (!Mutex.TryOpenExisting(TargetName(targetPath), out var lease)) return false;
+            lease.Dispose();
+            ownerInfo = "其他工作区正在更新此游戏清单";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            ownerInfo = "无法核对配置锁";
+            return true;
+        }
+    }
+
+    internal static WriteLock TryAcquireForTarget(string workspacePath, string owner, string targetPath)
+    {
+        var gate = TryAcquire(workspacePath, owner);
+        if (!gate.IsHeld) return gate;
+        try
+        {
+            gate._targetLease = new Mutex(false, TargetName(targetPath), out var created);
+            if (created) return gate;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or WaitHandleCannotBeOpenedException or NotSupportedException)
+        {
+            gate.Dispose();
+            return new WriteLock(null, gate.LockPath, gate._ownerPath, "无法核对目标锁：" + ex.GetType().Name);
+        }
+        gate.Dispose();
+        return new WriteLock(null, gate.LockPath, gate._ownerPath, "其他工作区正在更新此游戏清单");
+    }
 
     /// <summary>尝试取得写锁。失败返回一个 <see cref="IsHeld"/> 为 false 的实例（不抛异常）。</summary>
     public static WriteLock TryAcquire(string databasePath, string owner)
@@ -93,8 +140,8 @@ public sealed class WriteLock : IDisposable
             using var probe = new FileStream(
                 lockPath,
                 FileMode.Open,
-                FileAccess.ReadWrite,
-                FileShare.None);
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
             ownerInfo = null;
             return false;
         }
@@ -151,17 +198,19 @@ public sealed class WriteLock : IDisposable
 
     public void Dispose()
     {
-        if (_stream is null)
+        var stream = Interlocked.Exchange(ref _stream, null);
+        if (stream is null)
         {
             return;
         }
 
         // 在仍持有独占句柄时清空 owner 信息，避免释放后删除其他进程刚抢到的锁文件（竞态）。
+        _targetLease?.Dispose();
         TryWriteOwner(_ownerPath, string.Empty);
 
         try
         {
-            _stream.Dispose();
+            stream.Dispose();
         }
         catch
         {

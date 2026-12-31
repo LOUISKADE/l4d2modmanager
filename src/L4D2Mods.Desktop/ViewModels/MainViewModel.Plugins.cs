@@ -20,22 +20,24 @@ public sealed partial class MainViewModel
 
     // 目标 2：外观/音效 VPK 智能合包加速
     [ObservableProperty] private bool _isVpkBundleActive;
+    public bool HasVpkBundleFiles => _bundleStatus?.SourceKeys is { Count: > 0 };
 
     public bool IsCoopFastJoinInstalled => CoopFastJoinState == CoopFastJoinState.Installed;
     public bool IsCoopFastJoinPartial => CoopFastJoinState == CoopFastJoinState.PartiallyInstalled;
-    public bool HasAnyCoopFastJoinConfig => CoopFastJoinState != CoopFastJoinState.NotInstalled;
+    public bool HasAnyCoopFastJoinConfig => IsCoopFastJoinInstalled || IsCoopFastJoinPartial;
 
     public string VmtFixStateBadgeText => _pluginCheckFailed ? PluginUnknown : IsVmtFixInstalled ? Loc.Pick("已生效", "Active") : Loc.Pick("未安装", "Off");
 
     /// <summary>v3.0 语义状态色调（§4.6：Ok=已生效 / Neutral=未安装）。</summary>
     public Tone VmtFixStateTone => IsVmtFixInstalled ? Tone.Ok : Tone.Neutral;
 
+    public bool HasLocalStagingRecords => _stagingStatus is { StagedCount: > 0 } or { RetainedRecordCount: > 0 };
     public string LocalStagingBadgeText => _pluginCheckFailed ? PluginUnknown : IsLocalStagingActive
         ? (LocalStagingOutOfSyncCount > 0 ? Loc.Pick($"有 {LocalStagingOutOfSyncCount} 项待同步", $"{LocalStagingOutOfSyncCount} out of sync") : Loc.Pick("免热加载中", "Active"))
-        : Loc.Pick("未开启", "Off");
+        : HasLocalStagingRecords ? Loc.Pick("已停用并保留", "Retained") : Loc.Pick("未开启", "Off");
     public Tone LocalStagingTone => IsLocalStagingActive
         ? (LocalStagingOutOfSyncCount > 0 ? Tone.Pending : Tone.Ok)
-        : Tone.Neutral;
+        : HasLocalStagingRecords ? Tone.Pending : Tone.Neutral;
 
     public string VpkBundleBadgeText => _pluginCheckFailed ? PluginUnknown : IsVpkBundleActive ? Loc.Pick("合包生效中", "Bundled") : Loc.Pick("未合包", "Off");
     public Tone VpkBundleTone => IsVpkBundleActive ? Tone.Ok : Tone.Neutral;
@@ -64,6 +66,7 @@ public sealed partial class MainViewModel
     {
         CoopFastJoinState.Installed => Loc.Pick("已生效", "Active"),
         CoopFastJoinState.PartiallyInstalled => Loc.Pick("部分安装", "Partial"),
+        CoopFastJoinState.Unavailable => PluginUnknown,
         _ => Loc.Pick("未安装", "Off"),
     };
 
@@ -71,7 +74,7 @@ public sealed partial class MainViewModel
     public Tone CoopFastJoinStateTone => CoopFastJoinState switch
     {
         CoopFastJoinState.Installed => Tone.Ok,
-        CoopFastJoinState.PartiallyInstalled => Tone.Pending,
+        CoopFastJoinState.PartiallyInstalled or CoopFastJoinState.Unavailable => Tone.Pending,
         _ => Tone.Neutral,
     };
 
@@ -142,6 +145,9 @@ public sealed partial class MainViewModel
 
     public string LocalStagingStatusSummary => _pluginCheckFailed ? PluginCheckFailure : _stagingStatus switch
     {
+        { RetainedRecordCount: > 0 } kept => Loc.Pick(
+            $"加载 {kept.StagedCount} 项，保留 {kept.RetainedRecordCount} 条未生效的接管记录。补齐工坊原件后可选择「恢复工坊加载」。",
+            $"{kept.StagedCount} active, {kept.RetainedRecordCount} inactive records retained. Redownload any missing originals, then select Restore Workshop loading."),
         { IsActive: true } status => Loc.Pick(
             $"代理 {status.StagedCount} 项 · 硬链接 {status.HardLinkCount} · 副本 {status.CopyCount} · 待同步 {status.OutOfSyncCount}",
             $"Staged {status.StagedCount} · Hard links {status.HardLinkCount} · Copies {status.CopyCount} · Out of sync {status.OutOfSyncCount}"),
@@ -154,6 +160,8 @@ public sealed partial class MainViewModel
     {
         { IsActive: true } b => Loc.Pick($"已将 {b.ConsolidatedModCount} 个 MOD 合并为 {b.BundleFileCount} 个 VPK，可随时拆包。",
             $"Combined {b.ConsolidatedModCount} mods into {b.BundleFileCount} VPKs. Unpack to restore the originals."),
+        { SourceKeys.Count: > 0 } => Loc.Pick("合包已停用。可拆包清理文件，保留当前原件启停。",
+            "Bundle disabled. Unpack to remove its files and keep the current original switches."),
         { } b => Loc.Pick($"可合并 {b.EligibleCandidateCount} 个外观或音效包，共 {b.EligibleCandidateBytes / 1048576d:F1} MiB。",
             $"Eligible cosmetic or audio packages — {b.EligibleCandidateCount} · {b.EligibleCandidateBytes / 1048576d:F1} MiB."),
         _ => Loc.Pick("合并外观与音效包，减少游戏挂载的文件数。", "Combine cosmetic and audio mods to reduce the number of files the game mounts."),
@@ -170,8 +178,11 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(CanManagePlugins));
         OnPropertyChanged(nameof(VmtFixStatusSummary));
+        OnPropertyChanged(nameof(HasLocalStagingRecords));
+        OnPropertyChanged(nameof(LocalStagingTone));
         OnPropertyChanged(nameof(LocalStagingStatusSummary));
         OnPropertyChanged(nameof(VpkBundleStatusSummary));
+        OnPropertyChanged(nameof(HasVpkBundleFiles));
         OnPropertyChanged(nameof(VmtFixWrittenFilesText));
         OnPropertyChanged(nameof(CoopFastJoinWrittenFilesText));
         OnPropertyChanged(nameof(VmtFixStateBadgeText));
@@ -269,6 +280,8 @@ public sealed partial class MainViewModel
             _ when !HasTrustedSnapshot => "Choose a game folder and refresh the library before changing plugins.",
             _ when detail.Contains("空间不足", StringComparison.Ordinal) =>
                 "Insufficient disk space. Check the diagnostic log for the affected drive and free up space before retrying.",
+            _ when detail.Contains("不再参与合包", StringComparison.Ordinal) =>
+                "A changed mod is no longer eligible. Choose Unpack to review the current originals first.",
             _ when detail.Contains("至少需要 2 个", StringComparison.Ordinal) =>
                 "At least two eligible cosmetic or audio packages are needed to build a bundle.",
             _ when detail.Contains("另一个", StringComparison.Ordinal) =>
@@ -301,6 +314,19 @@ public sealed partial class MainViewModel
         }
     }
 
+    // Switching storage changes which physical rows represent a user's choices.
+    // An unapplied proxy/bundle edit would otherwise disappear with those rows.
+    private bool CanConvertModSwitches(bool workshopOnly)
+    {
+        if (!HasPendingChanges || !_allMods.Any(m => m.IsModified &&
+            (m.IsWorkshop || m.IsLocalStagedProxy || IsBundleOutput(m) || !workshopOnly && !m.IsSafehousePlugin)))
+            return true;
+
+        ShowLocalizedToast("此操作会转换磁盘上的 MOD 启停状态。请先应用或放弃草稿。",
+            "This operation converts saved mod switches. Apply or discard your draft first.", "warning");
+        return false;
+    }
+
     [RelayCommand]
     private async Task SyncLocalStagingPluginAsync()
     {
@@ -312,6 +338,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanConvertModSwitches(workshopOnly: true)) return;
         var installation = guard.Installation;
         var lease = BeginBusy("local-staging-sync", Loc.Pick("正在通过 NTFS 硬链接同步工坊 MOD 至本地目录…", "Syncing local Workshop files…"));
         try
@@ -321,8 +348,7 @@ public sealed partial class MainViewModel
             {
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("开启/同步本地化免热加载", "Synced local Workshop files"), Loc.Pick($"代理 {res.StagedCount} 个工坊 MOD", $"Staged {res.StagedCount} Workshop mods"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
+                if (await ReloadAfterSwitchWriteAsync(installation))
                     ShowPluginResult(res.Message, "已完成本地化免热加载同步。", $"Staged {res.StagedCount} Workshop mods. Updated {res.UpdatedCount}.", res.Warnings);
                 return;
             }
@@ -350,17 +376,42 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanConvertModSwitches(workshopOnly: true)) return;
         var installation = guard.Installation;
         var lease = BeginBusy("local-staging-restore", Loc.Pick("正在还原工坊条目并清理本地硬链接代理…", "Restoring Workshop loading and removing managed copies…"));
         try
         {
             var res = await Task.Run(() => _localStagingService.DisableAndRestore(installation, requireGameStopped: true));
+            if (res.MissingOriginals is { } review)
+            {
+                EndBusy(ref lease);
+                var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+                {
+                    Title = Loc.Pick("部分工坊原件缺失", "Some Workshop originals are missing"),
+                    Message = Loc.Pick("保留这些代理文件和记录，仅停用它们，并将其他可验证的项目还原为工坊加载。是否继续？",
+                        "Keep these local files and their records, disable their proxies, and restore the remaining verified items. Continue?"),
+                    DetailText = review.WorkshopIds,
+                    PrimaryButtonText = Loc.Pick("保留并停用，继续还原", "Keep, disable and restore"),
+                    CancelButtonText = Loc.Pick("取消", "Cancel"),
+                    DefaultFocus = ConfirmDefaultFocus.Cancel,
+                    Tone = Tone.Pending,
+                });
+                if (choice != ConfirmResult.Primary || IsBusy || IsLaunchPending || IsGameRunning) return;
+                if (!CanConvertModSwitches(workshopOnly: true)) return;
+                var current = _targetGuard.ValidateGameMutation("还原标准工坊加载模式");
+                if (!current.Allowed || !ReferenceEquals(installation, current.Installation))
+                {
+                    ShowPluginFailure(current.Reason, "warning");
+                    return;
+                }
+                lease = BeginBusy("local-staging-restore", Loc.Pick("正在还原工坊条目…", "Restoring Workshop items…"));
+                res = await Task.Run(() => _localStagingService.DisableAndRestore(installation, requireGameStopped: true, keepMissing: review));
+            }
             if (res.Success)
             {
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("还原标准工坊加载模式", "Restored Workshop loading"), Loc.Pick($"还原 {res.RestoredCount} 项", $"Restored {res.RestoredCount}"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
+                if (await ReloadAfterSwitchWriteAsync(installation))
                     ShowPluginResult(res.Message, "已还原为标准工坊加载模式。", $"Restored {res.RestoredCount} Workshop mods. Unverified files were kept.", res.Warnings);
                 return;
             }
@@ -401,6 +452,7 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanConvertModSwitches(workshopOnly: false)) return;
         var installation = guard.Installation;
         var lease = BeginBusy("vpk-bundle-build", Loc.Pick("正在流式无损合并安全的外观/音效小包…", "Combining eligible cosmetic and audio packages…"));
         try
@@ -410,8 +462,7 @@ public sealed partial class MainViewModel
             {
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("开启 VPK 合包加速", "Bundled VPKs"), Loc.Pick($"合并 {res.ConsolidatedModCount} 个小包为 {res.BundleFileCount} 个大包", $"{res.ConsolidatedModCount} mods · {res.BundleFileCount} VPKs"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
+                if (await ReloadAfterSwitchWriteAsync(installation))
                     ShowPluginResult(res.Message, "合包加速完成。", $"Combined {res.ConsolidatedModCount} mods into {res.BundleFileCount} VPKs.");
                 return;
             }
@@ -439,18 +490,45 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanConvertModSwitches(workshopOnly: false)) return;
         var installation = guard.Installation;
         var lease = BeginBusy("vpk-bundle-remove", Loc.Pick("正在拆包并还原所有原始外观/音效 MOD…", "Restoring the original cosmetic and audio mods…"));
         try
         {
             var res = await Task.Run(() => _vpkBundleService.RemoveBundles(installation, requireGameStopped: true));
+            if (res.UpdatedOriginals is { } review)
+            {
+                EndBusy(ref lease);
+                var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+                {
+                    Title = Loc.Pick("拆包并启用更新后的原件？", "Unpack and enable updated originals?"),
+                    Message = Loc.Pick("下列 MOD 在合包后已更新，可能包含新脚本或配置。拆包将清理合包并启用现有原件，不会覆盖原件。",
+                        "These mods changed after bundling and may include new scripts or settings. Unpacking removes the bundle and enables the current originals without overwriting them."),
+                    DetailText = review.Keys,
+                    PrimaryButtonText = Loc.Pick("拆包并启用原件", "Unpack and enable"),
+                    CancelButtonText = Loc.Pick("取消", "Cancel"),
+                    DefaultFocus = ConfirmDefaultFocus.Cancel,
+                    Tone = Tone.Pending,
+                });
+                if (choice != ConfirmResult.Primary || IsBusy || IsLaunchPending || IsGameRunning) return;
+                if (!CanConvertModSwitches(workshopOnly: false)) return;
+                var current = _targetGuard.ValidateGameMutation("拆包还原原始 MOD");
+                if (!current.Allowed || !ReferenceEquals(installation, current.Installation))
+                {
+                    ShowPluginFailure(current.Reason, "warning");
+                    return;
+                }
+                lease = BeginBusy("vpk-bundle-remove", Loc.Pick("正在核对并拆包…", "Checking and unpacking…"));
+                res = await Task.Run(() => _vpkBundleService.RemoveBundles(installation, reviewed: review));
+            }
             if (res.Success)
             {
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("拆包还原原始 MOD", "Restored original mods"), Loc.Pick($"还原 {res.ConsolidatedModCount} 项", $"Restored {res.ConsolidatedModCount}"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
-                    ShowPluginResult(res.Message, "已一键拆包还原。", $"Restored {res.ConsolidatedModCount} original mods.");
+                if (await ReloadAfterSwitchWriteAsync(installation))
+                    ShowPluginResult(res.Message, "已拆包。", res.ConsolidatedModCount == 0
+                        ? "Removed the disabled bundle and kept the original switches."
+                        : $"Restored {res.ConsolidatedModCount} original mods.");
                 return;
             }
 
@@ -504,8 +582,7 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(VmtFixStatusSummary));
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("安装着色器修复插件", "Created shader repair patch"), Loc.Pick($"修复 {res.AffectedCount} 个模型材质", $"Repaired {res.AffectedCount} model materials"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
+                if (await ReloadAfterSwitchWriteAsync(installation))
                     ShowPluginResult(res.Message, "已插上安全屋着色器修复 MOD。", $"Repaired {res.AffectedCount} model materials.");
                 return;
             }
@@ -545,8 +622,7 @@ public sealed partial class MainViewModel
                 OnPropertyChanged(nameof(VmtFixStatusSummary));
                 Activity.Record(ActivityKind.Plugin, Loc.Pick("拔除着色器修复插件", "Removed shader repair patch"));
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (HasTrustedSnapshot)
+                if (await ReloadAfterSwitchWriteAsync(installation))
                     ShowPluginResult(res.Message, "已拔除安全屋着色器修复 MOD。", "Removed the shader repair patch.");
                 return;
             }

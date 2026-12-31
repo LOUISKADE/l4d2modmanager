@@ -348,6 +348,9 @@ public sealed partial class ModItemViewModel : ObservableObject
 
     public bool HasConflicts => ConflictCount > 0;
 
+    public string ReviewConflictsText => Loc.Pick($"前往冲突混搭台处理 {ConflictCount} 处冲突",
+        ConflictCount == 1 ? "Review 1 conflict" : $"Review {ConflictCount} conflicts");
+
     public string ConflictBadgeText => ConflictCount > 0 ? Loc.Pick($"冲突 {ConflictCount}", $"Conflicts {ConflictCount}") : string.Empty;
 
     public void RefreshLocalizedLabels()
@@ -364,6 +367,8 @@ public sealed partial class ModItemViewModel : ObservableObject
         OnPropertyChanged(nameof(SourceText));
         OnPropertyChanged(nameof(ShapeText));
         OnPropertyChanged(nameof(EntryCountText));
+        OnPropertyChanged(nameof(SubtitleText));
+        OnPropertyChanged(nameof(ReviewConflictsText));
         OnPropertyChanged(nameof(ScopeText));
         OnPropertyChanged(nameof(ConflictBadgeText));
         OnPropertyChanged(nameof(RemoteUpdateText));
@@ -426,6 +431,7 @@ public sealed partial class ModItemViewModel : ObservableObject
         ConflictPaths = paths;
         OnPropertyChanged(nameof(ConflictPaths));
         OnPropertyChanged(nameof(ConflictCount));
+        OnPropertyChanged(nameof(ReviewConflictsText));
         OnPropertyChanged(nameof(HasConflicts));
         OnPropertyChanged(nameof(ConflictBadgeText));
     }

@@ -240,6 +240,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ToggleNonVpkWhitelistAsync(ModItemViewModel? mod)
     {
+        if (!CanChangeWorkspace()) return;
         var target = mod ?? SelectedMod;
         if (target is null) return;
 
@@ -450,10 +451,10 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void StageUnlistedModOff(ModItemViewModel? item)
     {
-        if (item is null || IsBusy || !item.NeedsListChoice || !_allMods.Contains(item)
+        if (item is null || !CanChangeWorkspace() || !item.NeedsListChoice || !_allMods.Contains(item)
             || !_targetGuard.ValidateReadOnlyView("添加到停用草稿").Allowed) return;
         item.SetDraftSilent(false, registerUnlisted: true);
-        RecalculatePending();
+        if (!TryRecalculatePending()) return;
         ShowLocalizedToast("已加入停用草稿。应用后会在清单中明确登记为停用。",
             "Staged as disabled. Apply changes to record this choice in the list.", "info");
     }
@@ -461,10 +462,11 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void StageUnreadableModOff(ModItemViewModel? item)
     {
-        if (item is null || IsBusy || !item.ShowDangerProblemBanner || !_allMods.Contains(item) || !item.DraftEnabled)
+        if (item is null || !CanChangeWorkspace() || !item.ShowDangerProblemBanner || !_allMods.Contains(item) || !item.DraftEnabled)
             return;
         if (!_targetGuard.ValidateReadOnlyView("添加到停用草稿").Allowed) return;
-        item.DraftEnabled = false;
+        item.SetDraftSilent(false);
+        if (!TryRecalculatePending()) return;
         ShowToast(Loc.Pick("已加入停用草稿。尚未写入游戏，原文件保留。",
             "Marked for disabling. The original file and game settings are unchanged."), "info");
     }
@@ -550,7 +552,7 @@ public sealed partial class MainViewModel
 
     private void SetFilteredDraft(bool enabled)
     {
-        if (IsBusy) return;
+        if (!CanChangeWorkspace()) return;
         // C3：批量操作前强制同步冲刷搜索防抖，确保始终以最新查询结果为准，绝不误操作过期列表。
         _modSearchDebouncer.FlushNow();
 
@@ -564,10 +566,7 @@ public sealed partial class MainViewModel
             (m, value) => m.SetDraftSilent(value, registerUnlisted: true),
             m => m.StableKey);
 
-        if (batch.ChangedCount > 0)
-        {
-            RecalculatePending();
-        }
+        if (batch.ChangedCount > 0 && !TryRecalculatePending()) return;
 
         var action = enabled ? "启用" : "停用";
         var change = $"已将 {batch.ChangedCount} 项设为{action}";
@@ -619,7 +618,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void StageDisableMod(string? stableKey)
     {
-        if (IsBusy || string.IsNullOrWhiteSpace(stableKey)) return;
+        if (!CanChangeWorkspace() || string.IsNullOrWhiteSpace(stableKey)) return;
         var mod = _allMods.FirstOrDefault(m => m.StableKey == stableKey);
         if (mod is null) return;
         if (!mod.DraftEnabled && !mod.NeedsListChoice)
@@ -628,7 +627,7 @@ public sealed partial class MainViewModel
             return;
         }
         mod.SetDraftSilent(false, registerUnlisted: true);
-        RecalculatePending();
+        if (!TryRecalculatePending()) return;
         if (!mod.IsModified)
         {
             ShowLocalizedToast("已撤销待启用选择，磁盘中仍为停用。", "Pending enable cancelled. It remains disabled on disk.", "info");

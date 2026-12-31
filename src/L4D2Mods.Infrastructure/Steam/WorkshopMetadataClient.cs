@@ -254,10 +254,11 @@ public sealed class WorkshopMetadataClient
             var postResult = await PostFormWithFailoverAsync(
                 PublishedFileDetailsPath,
                 fields,
+                root => ParseDetails(root, batch, cache),
                 httpOverride: null,
                 cancellationToken);
 
-            if (!postResult.Success || postResult.Payload is null)
+            if (postResult.Payload is null)
             {
                 failedBatches++;
                 consecutiveFailedBatches++;
@@ -273,100 +274,9 @@ public sealed class WorkshopMetadataClient
             }
 
             lastUsedHost = postResult.UsedHost;
-
-            try
-            {
-                using var doc = JsonDocument.Parse(postResult.Payload, ResponseOptions);
-                if (doc.RootElement.TryGetProperty("response", out var resp)
-                    && resp.TryGetProperty("publishedfiledetails", out var details)
-                    && details.ValueKind == JsonValueKind.Array)
-                {
-                    ValidateResponseHeader(resp, details.GetArrayLength());
-                    // Publish cache changes only after the complete response has been validated.
-                    var pending = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
-                    var received = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var el in details.EnumerateArray())
-                    {
-                        var wid = el.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                        if (string.IsNullOrWhiteSpace(wid) || !batch.Contains(wid))
-                            throw new JsonException("工坊返回了未请求或无编号的条目。");
-                        if (!received.Add(wid)) throw new JsonException("工坊返回了重复的条目。");
-
-                        var resultCode = ReadNonNegativeInteger(el, "result");
-                        if (resultCode is <= 0 or > int.MaxValue) throw new JsonException("缺少有效的工坊返回状态。");
-                        var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
-                        var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
-                        if (desc is not null && desc.Length > 260)
-                        {
-                            desc = desc[..260].TrimEnd() + "…";
-                        }
-
-                        var timeUpdated = ReadNonNegativeInteger(el, "time_updated");
-                        var fileSize = ReadNonNegativeInteger(el, "file_size");
-
-                        var fileUrl = el.TryGetProperty("file_url", out var fuProp) ? fuProp.GetString()?.Trim() : null;
-                        var previewUrl = el.TryGetProperty("preview_url", out var puProp) ? puProp.GetString()?.Trim() : null;
-
-                        var tags = new List<string>();
-                        if (el.TryGetProperty("tags", out var tagsProp) && tagsProp.ValueKind != JsonValueKind.Null)
-                        {
-                            if (tagsProp.ValueKind != JsonValueKind.Array) throw new JsonException("工坊标签格式错误。");
-                            foreach (var tagEl in tagsProp.EnumerateArray())
-                            {
-                                var tag = tagEl.TryGetProperty("tag", out var tv) ? tv.GetString() : null;
-                                if (!string.IsNullOrWhiteSpace(tag))
-                                {
-                                    tags.Add(tag);
-                                }
-                            }
-                        }
-
-                        // Every record must pass validation before cache policy can skip it.
-                        cache.TryGetValue(wid, out var prior);
-                        if (resultCode != 1)
-                        {
-                            // Preserve known names. Unavailable unnamed items get a 24-hour cooldown.
-                            if (string.IsNullOrWhiteSpace(prior?.Title))
-                                pending[wid] = new WorkshopItemMetadata { WorkshopId = wid, IsUnavailable = true };
-                            continue;
-                        }
-                        if (string.IsNullOrWhiteSpace(title) && prior is not null) continue;
-                        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(desc) && timeUpdated == 0
-                            && fileSize == 0 && string.IsNullOrWhiteSpace(fileUrl) && string.IsNullOrWhiteSpace(previewUrl) && tags.Count == 0)
-                            continue;
-                        pending[wid] = new WorkshopItemMetadata
-                        {
-                            WorkshopId = wid,
-                            Title = string.IsNullOrWhiteSpace(title) ? null : title,
-                            Description = string.IsNullOrWhiteSpace(desc) ? prior?.Description : desc,
-                            TimeUpdatedUnix = timeUpdated,
-                            FileSize = fileSize,
-                            FileUrl = string.IsNullOrWhiteSpace(fileUrl) ? null : fileUrl,
-                            PreviewUrl = string.IsNullOrWhiteSpace(previewUrl) ? null : previewUrl,
-                            Tags = tags,
-                            IsUnavailable = false,
-                            FetchedUtc = DateTimeOffset.UtcNow,
-                        };
-                    }
-
-                    if (received.Count != batch.Count)
-                        throw new JsonException($"返回条目不完整（{received.Count}/{batch.Count}）。");
-                    foreach (var (id, item) in pending) changes[id] = item;
-                }
-                else throw new JsonException("找不到工坊详情列表。");
-                succeededBatches++;
-                consecutiveFailedBatches = 0;
-            }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
-            {
-                failedBatches++;
-                consecutiveFailedBatches++;
-                lastError = $"Steam 工坊返回了无法解析的响应格式：{ex.Message}";
-                if (succeededBatches == 0 || consecutiveFailedBatches >= 2)
-                {
-                    break;
-                }
-            }
+            foreach (var (id, item) in postResult.Payload) changes[id] = item;
+            succeededBatches++;
+            consecutiveFailedBatches = 0;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -393,6 +303,88 @@ public sealed class WorkshopMetadataClient
             UsedEndpointHost = lastUsedHost,
             Items = cache,
         };
+    }
+
+    private static Dictionary<string, WorkshopItemMetadata> ParseDetails(
+        JsonElement root,
+        IReadOnlyList<string> batch,
+        IReadOnlyDictionary<string, WorkshopItemMetadata> cache)
+    {
+        if (!root.TryGetProperty("response", out var resp)
+            || !resp.TryGetProperty("publishedfiledetails", out var details)
+            || details.ValueKind != JsonValueKind.Array)
+            throw new JsonException("找不到工坊详情列表。");
+
+        ValidateResponseHeader(resp, details.GetArrayLength());
+        // Publish cache changes only after the complete response has been validated.
+        var pending = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
+        var remaining = new HashSet<string>(batch, StringComparer.Ordinal);
+        foreach (var el in details.EnumerateArray())
+        {
+            var wid = el.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(wid) || !remaining.Remove(wid))
+                throw new JsonException("工坊返回了重复、未请求或无编号的条目。");
+
+            var resultCode = ReadNonNegativeInteger(el, "result");
+            if (resultCode is <= 0 or > int.MaxValue) throw new JsonException("缺少有效的工坊返回状态。");
+            var title = el.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() : null;
+            var desc = el.TryGetProperty("description", out var dProp) ? dProp.GetString()?.Trim() : null;
+            if (desc is not null && desc.Length > 260)
+            {
+                desc = desc[..260].TrimEnd() + "…";
+            }
+
+            var timeUpdated = ReadNonNegativeInteger(el, "time_updated");
+            var fileSize = ReadNonNegativeInteger(el, "file_size");
+
+            var fileUrl = el.TryGetProperty("file_url", out var fuProp) ? fuProp.GetString()?.Trim() : null;
+            var previewUrl = el.TryGetProperty("preview_url", out var puProp) ? puProp.GetString()?.Trim() : null;
+
+            var tags = new List<string>();
+            if (el.TryGetProperty("tags", out var tagsProp) && tagsProp.ValueKind != JsonValueKind.Null)
+            {
+                if (tagsProp.ValueKind != JsonValueKind.Array) throw new JsonException("工坊标签格式错误。");
+                foreach (var tagEl in tagsProp.EnumerateArray())
+                {
+                    var tag = tagEl.TryGetProperty("tag", out var tv) ? tv.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(tag))
+                    {
+                        tags.Add(tag);
+                    }
+                }
+            }
+
+            // Every record must pass validation before cache policy can skip it.
+            cache.TryGetValue(wid, out var prior);
+            if (resultCode != 1)
+            {
+                // Preserve known names. Unavailable unnamed items get a 24-hour cooldown.
+                if (string.IsNullOrWhiteSpace(prior?.Title))
+                    pending[wid] = new WorkshopItemMetadata { WorkshopId = wid, IsUnavailable = true };
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(title) && prior is not null) continue;
+            if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(desc) && timeUpdated == 0
+                && fileSize == 0 && string.IsNullOrWhiteSpace(fileUrl) && string.IsNullOrWhiteSpace(previewUrl) && tags.Count == 0)
+                continue;
+            pending[wid] = new WorkshopItemMetadata
+            {
+                WorkshopId = wid,
+                Title = string.IsNullOrWhiteSpace(title) ? null : title,
+                Description = string.IsNullOrWhiteSpace(desc) ? prior?.Description : desc,
+                TimeUpdatedUnix = timeUpdated,
+                FileSize = fileSize,
+                FileUrl = string.IsNullOrWhiteSpace(fileUrl) ? null : fileUrl,
+                PreviewUrl = string.IsNullOrWhiteSpace(previewUrl) ? null : previewUrl,
+                Tags = tags,
+                IsUnavailable = false,
+                FetchedUtc = DateTimeOffset.UtcNow,
+            };
+        }
+
+        if (remaining.Count != 0)
+            throw new JsonException($"返回条目不完整（{batch.Count - remaining.Count}/{batch.Count}）。");
+        return pending;
     }
 
     /// <summary>从 Steam 创意工坊合集链接或纯数字 ID 中提取合集 ID。</summary>
@@ -437,10 +429,11 @@ public sealed class WorkshopMetadataClient
         var postResult = await PostFormWithFailoverAsync(
             CollectionDetailsPath,
             fields,
+            root => ParseCollection(root, collectionId),
             httpOverride,
             cancellationToken);
 
-        if (!postResult.Success || postResult.Payload is null)
+        if (postResult.Payload is null)
         {
             return new WorkshopCollectionResult
             {
@@ -450,94 +443,77 @@ public sealed class WorkshopMetadataClient
             };
         }
 
-        try
+        var collection = postResult.Payload with { UsedEndpointHost = postResult.UsedHost };
+        if (!collection.Success || httpOverride is not null) return collection;
+
+        var sync = await FetchAndCacheAsync(collection.ChildWorkshopIds.Prepend(collectionId), cancellationToken);
+        return collection with
         {
-            using var doc = JsonDocument.Parse(postResult.Payload, ResponseOptions);
+            ItemMetadata = sync.Items,
+            Title = sync.Items.TryGetValue(collectionId, out var meta) && !string.IsNullOrWhiteSpace(meta.Title)
+                ? meta.Title : collection.Title,
+        };
+    }
 
-            var childIds = new List<string>();
-            if (!doc.RootElement.TryGetProperty("response", out var resp)
-                || !resp.TryGetProperty("collectiondetails", out var colls)
-                || colls.ValueKind != JsonValueKind.Array || colls.GetArrayLength() != 1)
-                throw new JsonException("工坊没有返回唯一的合集记录。");
+    private static WorkshopCollectionResult ParseCollection(JsonElement root, string collectionId)
+    {
+        var childIds = new List<string>();
+        if (!root.TryGetProperty("response", out var resp)
+            || !resp.TryGetProperty("collectiondetails", out var colls)
+            || colls.ValueKind != JsonValueKind.Array || colls.GetArrayLength() != 1)
+            throw new JsonException("工坊没有返回唯一的合集记录。");
 
-            ValidateResponseHeader(resp, colls.GetArrayLength());
-            var el = colls[0];
-            if (!el.TryGetProperty("publishedfileid", out var owner) ||
-                !string.Equals(owner.GetString(), collectionId, StringComparison.Ordinal))
-                throw new JsonException("工坊返回的合集编号不明确或与请求不一致。");
-            if (ReadNonNegativeInteger(el, "result") != 1)
-            {
-                return new WorkshopCollectionResult
-                {
-                    Success = false,
-                    CollectionId = collectionId,
-                    UsedEndpointHost = postResult.UsedHost,
-                    Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
-                };
-            }
-            if (el.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var child in children.EnumerateArray())
-                {
-                    var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsAsciiDigit)) childIds.Add(cid);
-                }
-            }
-
-            childIds = childIds.Distinct(StringComparer.Ordinal).ToList();
-            if (childIds.Count == 0)
-            {
-                return new WorkshopCollectionResult
-                {
-                    Success = false,
-                    CollectionId = collectionId,
-                    UsedEndpointHost = postResult.UsedHost,
-                    Error = $"合集 #{collectionId} 内没有任何可导入的工坊条目。",
-                };
-            }
-
-            // 同时拉取合集自身标题与全部子条目详情（测试注入自定义 HttpClient 时跳过外网二次拉取）
-            IReadOnlyDictionary<string, WorkshopItemMetadata> metaMap = new Dictionary<string, WorkshopItemMetadata>(StringComparer.Ordinal);
-            string? title = $"Steam 合集 #{collectionId}";
-            if (httpOverride is null)
-            {
-                var sync = await FetchAndCacheAsync(childIds.Prepend(collectionId), cancellationToken);
-                metaMap = sync.Items;
-                if (sync.Items.TryGetValue(collectionId, out var colMeta) && !string.IsNullOrWhiteSpace(colMeta.Title))
-                {
-                    title = colMeta.Title;
-                }
-            }
-
-            return new WorkshopCollectionResult
-            {
-                Success = true,
-                CollectionId = collectionId,
-                Title = title,
-                ChildWorkshopIds = childIds,
-                ItemMetadata = metaMap,
-                UsedEndpointHost = postResult.UsedHost,
-            };
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        ValidateResponseHeader(resp, colls.GetArrayLength());
+        var el = colls[0];
+        if (!el.TryGetProperty("publishedfileid", out var owner) ||
+            !string.Equals(owner.GetString(), collectionId, StringComparison.Ordinal))
+            throw new JsonException("工坊返回的合集编号不明确或与请求不一致。");
+        if (ReadNonNegativeInteger(el, "result") != 1)
         {
             return new WorkshopCollectionResult
             {
                 Success = false,
                 CollectionId = collectionId,
-                UsedEndpointHost = postResult.UsedHost,
-                Error = $"解析合集响应失败：{ex.Message}",
+                Error = $"Steam 未找到公开合集 #{collectionId}（可能不是合集、已删除或设为私密）。",
             };
         }
+        if (!el.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array)
+            throw new JsonException("工坊没有返回有效的合集条目。");
+        foreach (var child in children.EnumerateArray())
+        {
+            if (ReadNonNegativeInteger(child, "filetype") == 2) continue; // 嵌套合集不是可订阅的 MOD。
+            var cid = child.TryGetProperty("publishedfileid", out var idProp) ? idProp.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(cid) && cid.All(char.IsAsciiDigit)) childIds.Add(cid);
+        }
+
+        childIds = childIds.Distinct(StringComparer.Ordinal).ToList();
+        if (childIds.Count == 0)
+        {
+            return new WorkshopCollectionResult
+            {
+                Success = false,
+                CollectionId = collectionId,
+                Error = $"合集 #{collectionId} 内没有任何可导入的工坊条目。",
+            };
+        }
+
+        return new WorkshopCollectionResult
+        {
+            Success = true,
+            CollectionId = collectionId,
+            Title = $"Steam 合集 #{collectionId}",
+            ChildWorkshopIds = childIds,
+        };
     }
 
-    private readonly record struct PostOutcome(bool Success, byte[]? Payload, string? UsedHost, string? Error);
+    private readonly record struct PostOutcome<T>(T? Payload, string? UsedHost, string? Error) where T : class;
 
-    private async Task<PostOutcome> PostFormWithFailoverAsync(
+    private async Task<PostOutcome<T>> PostFormWithFailoverAsync<T>(
         string relativePath,
         IReadOnlyList<KeyValuePair<string, string>> fields,
+        Func<JsonElement, T> parse,
         HttpClient? httpOverride,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) where T : class
     {
         var client = httpOverride ?? _http;
         var candidates = httpOverride is not null
@@ -546,25 +522,22 @@ public sealed class WorkshopMetadataClient
 
         Exception? lastException = null;
         HttpStatusCode? lastStatus = null;
-        var sawTransientFailure = false;
+        var endpointCount = candidates.Count;
+        var retry = new List<string>(endpointCount);
         const int maxRounds = 2;
 
         for (var round = 0; round < maxRounds; round++)
         {
             if (round > 0)
             {
-                if (!sawTransientFailure || httpOverride is not null)
-                {
-                    break;
-                }
+                if (retry.Count == 0 || httpOverride is not null) break;
 
                 if (_retryDelay > TimeSpan.Zero)
                 {
                     await Task.Delay(_retryDelay, cancellationToken);
                 }
+                candidates = retry;
             }
-
-            sawTransientFailure = false;
 
             foreach (var baseUrl in candidates)
             {
@@ -583,49 +556,50 @@ public sealed class WorkshopMetadataClient
                     if (response.IsSuccessStatusCode)
                     {
                         await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, attemptCts.Token);
-                        var bytes = await response.Content.ReadAsByteArrayAsync(attemptCts.Token);
+                    using var stream = await response.Content.ReadAsStreamAsync(attemptCts.Token);
+                    using var document = await JsonDocument.ParseAsync(stream, ResponseOptions, attemptCts.Token);
+                    // HTTP 200 也可能是登录页，整个批次通过校验后才能记住节点或合并缓存。
+                    var payload = parse(document.RootElement);
+                    cancellationToken.ThrowIfCancellationRequested();
                         if (httpOverride is null)
                         {
                             SetPreferredBaseUrl(baseUrl);
                         }
 
                         var host = Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Host : baseUrl;
-                        return new PostOutcome(true, bytes, host, null);
+                    return new PostOutcome<T>(payload, host, null);
                     }
 
                     lastStatus = response.StatusCode;
                     lastException = null;
-                    if (IsTransientHttpStatus(response.StatusCode))
-                    {
-                        sawTransientFailure = true;
-                    }
+                    if (round == 0 && IsTransientHttpStatus(response.StatusCode)) retry.Add(baseUrl);
                 }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
                     lastException = ex;
                     lastStatus = null;
-                    sawTransientFailure = true;
                 }
                 catch (HttpRequestException ex)
                 {
                     lastException = ex;
                     lastStatus = ex.StatusCode;
-                    sawTransientFailure |= ex.StatusCode is null || IsTransientHttpStatus(ex.StatusCode.Value);
+                    if (round == 0 && ex.HttpRequestError != HttpRequestError.ConfigurationLimitExceeded &&
+                        (ex.StatusCode is null || IsTransientHttpStatus(ex.StatusCode.Value)))
+                        retry.Add(baseUrl);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     lastException = ex;
                     lastStatus = null;
-                    sawTransientFailure = true;
+                    if (round == 0) retry.Add(baseUrl);
                 }
             }
         }
 
-        return new PostOutcome(
-            false,
-            null,
-            null,
-            FormatNetworkError(lastException, lastStatus, candidates.Count));
+        var error = lastException is JsonException or InvalidOperationException
+            ? $"Steam 工坊返回了无法解析的响应格式：{lastException.Message}"
+            : FormatNetworkError(lastException, lastStatus, endpointCount);
+        return new PostOutcome<T>(null, null, error);
     }
 
     private IReadOnlyList<string> BuildOrderedBaseUrls()

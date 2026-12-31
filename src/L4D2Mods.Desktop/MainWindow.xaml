@@ -138,7 +138,7 @@
                                                     <Condition Binding="{Binding ShouldShowPendingDock}" Value="True" />
                                                     <Condition Binding="{Binding IsCompactWindow}" Value="True" />
                                                 </MultiDataTrigger.Conditions>
-                                                <Setter Property="Margin" Value="0,0,0,91" />
+                                                <Setter Property="Margin" Value="0,0,0,104" />
                                             </MultiDataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -194,6 +194,7 @@
                                         <Button DockPanel.Dock="Right"
                                                 Style="{StaticResource Style.Button.Icon}"
                                                 ToolTip="{DynamicResource Str.Shell.Close}"
+                                                AutomationProperties.Name="{DynamicResource Str.Shell.Close}"
                                                 Command="{Binding CloseBackgroundStatusPopoverCommand}">
                                             <controls:Icon Data="{StaticResource Icon.Close}" Size="12" />
                                         </Button>

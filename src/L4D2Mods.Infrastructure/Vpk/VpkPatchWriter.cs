@@ -24,136 +24,30 @@ public static class VpkPatchWriter
 
     private static readonly uint[] CrcTable = BuildCrc32Table();
 
+    private static string NormalizeEntryPath(string path)
+    {
+        if (path.Contains('\0')) throw new InvalidDataException("VPK 条目路径不能包含 NUL 字符。");
+        var normalized = path.Replace('\\', '/').TrimStart('/');
+        // VPK 用空串结束目录，写入空文件名会让后续条目全部不可见。
+        if (normalized.AsSpan(normalized.LastIndexOf('/') + 1).IsWhiteSpace())
+            throw new InvalidDataException($"VPK 条目缺少文件名：{path}");
+        return normalized;
+    }
+
     public static void WriteVpk1(string outputPath, IReadOnlyDictionary<string, byte[]> files)
     {
         ArgumentNullException.ThrowIfNull(files);
-        if (files.Count == 0)
+        var sources = new List<VpkStreamingSource>(files.Count);
+        foreach (var (path, bytes) in files)
         {
-            throw new InvalidOperationException("无法写入空 VPK 补丁。");
+            sources.Add(new VpkStreamingSource
+            {
+                EntryPath = path,
+                Length = (uint)bytes.Length,
+                OpenRead = () => new MemoryStream(bytes, writable: false),
+            });
         }
-
-        // 按 Source VPK 目录树规范分组：Extension -> Directory -> (FileNameWithoutExt, Data)
-        var tree = new SortedDictionary<string, SortedDictionary<string, List<(string Name, byte[] Data)>>>(StringComparer.Ordinal);
-
-        foreach (var (rawPath, data) in files)
-        {
-            var norm = rawPath.Replace('\\', '/').TrimStart('/');
-            if (string.IsNullOrWhiteSpace(norm)) continue;
-
-            var lastSlash = norm.LastIndexOf('/');
-            var dir = lastSlash > 0 ? norm[..lastSlash] : " ";
-            var fileName = lastSlash >= 0 ? norm[(lastSlash + 1)..] : norm;
-
-            var lastDot = fileName.LastIndexOf('.');
-            string nameNoExt;
-            string ext;
-            if (lastDot > 0 && lastDot < fileName.Length - 1)
-            {
-                nameNoExt = fileName[..lastDot];
-                ext = fileName[(lastDot + 1)..];
-            }
-            else
-            {
-                nameNoExt = fileName;
-                ext = " ";
-            }
-
-            if (!tree.TryGetValue(ext, out var dirMap))
-            {
-                dirMap = new SortedDictionary<string, List<(string, byte[])>>(StringComparer.Ordinal);
-                tree[ext] = dirMap;
-            }
-
-            if (!dirMap.TryGetValue(dir, out var list))
-            {
-                list = new List<(string, byte[])>();
-                dirMap[dir] = list;
-            }
-
-            list.Add((nameNoExt, data));
-        }
-
-        // 1) 构建目录树字节并记录数据区顺序（防 4 GiB uint32 偏移溢出）
-        using var treeStream = new MemoryStream();
-        using var treeWriter = new BinaryWriter(treeStream, Encoding.UTF8, leaveOpen: true);
-        var dataBlocks = new List<byte[]>();
-        ulong currentOffset = 0;
-
-        foreach (var (ext, dirMap) in tree)
-        {
-            WriteCString(treeWriter, ext);
-
-            foreach (var (dir, entries) in dirMap)
-            {
-                WriteCString(treeWriter, dir);
-
-                foreach (var (name, data) in entries.OrderBy(e => e.Name, StringComparer.Ordinal))
-                {
-                    if (currentOffset > uint.MaxValue || currentOffset + (ulong)data.Length > uint.MaxValue)
-                    {
-                        throw new InvalidOperationException("单卷 VPK v1 数据区超过 4 GiB 上限，请拆分合包或减少条目。");
-                    }
-
-                    WriteCString(treeWriter, name);
-
-                    var crc = ComputeCrc32(data);
-                    treeWriter.Write(crc);                      // uint32 CRC
-                    treeWriter.Write((ushort)0);                // uint16 PreloadBytes
-                    treeWriter.Write(EmbeddedArchiveIndex);     // uint16 ArchiveIndex (0x7FFF = embedded)
-                    treeWriter.Write((uint)currentOffset);      // uint32 EntryOffset
-                    treeWriter.Write((uint)data.Length);        // uint32 EntryLength
-                    treeWriter.Write(EntryTerminator);          // uint16 Terminator (0xFFFF)
-
-                    dataBlocks.Add(data);
-                    currentOffset += (ulong)data.Length;
-                }
-
-                treeWriter.Write((byte)0); // 结束当前目录
-            }
-
-            treeWriter.Write((byte)0); // 结束当前扩展名
-        }
-
-        treeWriter.Write((byte)0); // 结束整棵目录树
-        treeWriter.Flush();
-
-        var treeBytes = treeStream.ToArray();
-
-        // 2) 原子写入：先写临时文件，校验后再重命名
-        var parentDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-        if (!string.IsNullOrEmpty(parentDir))
-        {
-            Directory.CreateDirectory(parentDir);
-        }
-
-        var tempPath = outputPath + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false))
-            {
-                bw.Write(VpkSignature);
-                bw.Write(VpkVersion1);
-                bw.Write((uint)treeBytes.Length);
-                bw.Write(treeBytes);
-
-                foreach (var block in dataBlocks)
-                {
-                    bw.Write(block);
-                }
-            }
-
-            File.Move(tempPath, outputPath, overwrite: true);
-        }
-        catch
-        {
-            if (File.Exists(tempPath))
-            {
-                try { File.Delete(tempPath); } catch { }
-            }
-
-            throw;
-        }
+        WriteVpk1Streaming(outputPath, sources);
     }
 
     /// <summary>
@@ -170,12 +64,13 @@ public static class VpkPatchWriter
             throw new InvalidOperationException("无法写入空 VPK 文件。");
         }
 
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tree = new SortedDictionary<string, SortedDictionary<string, List<(string Name, VpkStreamingSource Source)>>>(StringComparer.Ordinal);
         foreach (var src in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var norm = src.EntryPath.Replace('\\', '/').TrimStart('/');
-            if (string.IsNullOrWhiteSpace(norm)) continue;
+            var norm = NormalizeEntryPath(src.EntryPath);
+            if (!paths.Add(norm)) throw new InvalidDataException($"VPK 条目路径重复：{norm}");
 
             var lastSlash = norm.LastIndexOf('/');
             var dir = lastSlash > 0 ? norm[..lastSlash] : " ";
@@ -212,7 +107,7 @@ public static class VpkPatchWriter
 
         using var treeStream = new MemoryStream();
         using var treeWriter = new BinaryWriter(treeStream, Encoding.UTF8, leaveOpen: true);
-        var orderedSources = new List<VpkStreamingSource>(sources.Count);
+        var orderedSources = new List<(VpkStreamingSource Source, long CrcOffset)>(sources.Count);
         ulong currentOffset = 0;
 
         foreach (var (ext, dirMap) in tree)
@@ -229,26 +124,15 @@ public static class VpkPatchWriter
                         throw new InvalidOperationException("单卷 VPK v1 数据区超过 4 GiB 上限，请拆分合包。");
                     }
 
-                    uint crc;
-                    if (src.KnownCrc32.HasValue)
-                    {
-                        crc = src.KnownCrc32.Value;
-                    }
-                    else
-                    {
-                        using var crcStream = src.OpenRead();
-                        crc = ComputeCrc32(crcStream);
-                    }
-
                     WriteCString(treeWriter, name);
-                    treeWriter.Write(crc);
+                    orderedSources.Add((src, treeStream.Position));
+                    treeWriter.Write(0u); // 写入数据时计算实际 CRC，并回填此处。
                     treeWriter.Write((ushort)0);
                     treeWriter.Write(EmbeddedArchiveIndex);
                     treeWriter.Write((uint)currentOffset);
                     treeWriter.Write(src.Length);
                     treeWriter.Write(EntryTerminator);
 
-                    orderedSources.Add(src);
                     currentOffset += src.Length;
                 }
 
@@ -260,7 +144,6 @@ public static class VpkPatchWriter
 
         treeWriter.Write((byte)0);
         treeWriter.Flush();
-        var treeBytes = treeStream.ToArray();
 
         var parentDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
         if (!string.IsNullOrEmpty(parentDir))
@@ -274,21 +157,18 @@ public static class VpkPatchWriter
             var copyBuf = new byte[81920];
             using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920))
             {
-                using (var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: true))
-                {
-                    bw.Write(VpkSignature);
-                    bw.Write(VpkVersion1);
-                    bw.Write((uint)treeBytes.Length);
-                    bw.Write(treeBytes);
-                }
-
-                foreach (var src in orderedSources)
+                // 在临时文件中预留目录区。每个数据流只打开一次，全部校验通过后再写回目录。
+                const int headerSize = 3 * sizeof(uint);
+                fs.Position = headerSize + treeStream.Length;
+                foreach (var (src, crcOffset) in orderedSources)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     using var input = src.OpenRead();
+                    uint crc = uint.MaxValue;
                     long remaining = src.Length;
                     while (remaining > 0)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var toRead = (int)Math.Min(copyBuf.Length, remaining);
                         var read = input.Read(copyBuf, 0, toRead);
                         if (read <= 0)
@@ -296,12 +176,26 @@ public static class VpkPatchWriter
                             throw new EndOfStreamException($"流式写入 VPK 条目 {src.EntryPath} 提前结束（还缺 {remaining} 字节）。");
                         }
 
+                        foreach (var value in copyBuf.AsSpan(0, read))
+                            crc = CrcTable[(crc ^ value) & 0xFF] ^ (crc >> 8);
                         fs.Write(copyBuf, 0, read);
                         remaining -= read;
                     }
+                    if (src.KnownCrc32 is uint expected && expected != ~crc)
+                        throw new InvalidDataException($"VPK 条目 {src.EntryPath} 的 CRC32 与来源记录不符。");
+                    treeStream.Position = crcOffset;
+                    treeWriter.Write(~crc);
                 }
+
+                fs.Position = 0;
+                using var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: true);
+                bw.Write(VpkSignature);
+                bw.Write(VpkVersion1);
+                bw.Write((uint)treeStream.Length);
+                treeStream.WriteTo(fs);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, outputPath, overwrite);
         }
         catch
@@ -313,22 +207,6 @@ public static class VpkPatchWriter
 
             throw;
         }
-    }
-
-    private static uint ComputeCrc32(Stream stream)
-    {
-        uint crc = 0xFFFFFFFF;
-        var buf = new byte[65536];
-        int read;
-        while ((read = stream.Read(buf, 0, buf.Length)) > 0)
-        {
-            for (var i = 0; i < read; i++)
-            {
-                crc = CrcTable[(crc ^ buf[i]) & 0xFF] ^ (crc >> 8);
-            }
-        }
-
-        return ~crc;
     }
 
     private static void WriteCString(BinaryWriter writer, string value)
@@ -354,16 +232,5 @@ public static class VpkPatchWriter
         }
 
         return table;
-    }
-
-    private static uint ComputeCrc32(byte[] data)
-    {
-        var crc = 0xFFFFFFFFu;
-        foreach (var b in data)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        return ~crc;
     }
 }

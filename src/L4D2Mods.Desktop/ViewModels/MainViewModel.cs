@@ -41,25 +41,27 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly BusyOperationCoordinator _busyCoordinator;
     private readonly DraftConflictPreviewCoordinator _previewCoordinator = new();
     private readonly ConflictRebuildCoordinator _conflictRebuildCoordinator = new();
-    private readonly StartupRecoveryCoordinator _recoveryCoordinator;
+    private StartupRecoveryCoordinator _recoveryCoordinator;
     private readonly IAddonWatchController _watchController;
     private readonly AddonWatchNotificationCoordinator _watchNotification = new();
     private readonly SearchDebounceCoordinator _modSearchDebouncer;
     private readonly SearchDebounceCoordinator _conflictSearchDebouncer;
     private readonly SearchDebounceCoordinator _profilePickerSearchDebouncer;
+    private readonly SearchDebounceCoordinator _launchPreferencesDebouncer;
     private readonly SynchronizationContext? _uiSyncContext;
-    private readonly WorkshopMetadataClient _workshopClient = new();
+    private readonly WorkshopMetadataClient _workshopClient;
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<WorkshopSyncResult>> _fetchWorkshopMetadata;
     private readonly SteamSubscriptionReader _subscriptionReader = new();
     private readonly WorkshopPrefetcher _prefetcher;
     private readonly bool _hasInjectedOverrideService;
     private readonly string _workDirectory;
+    private readonly bool _usesCustomDataRoot;
     private ConflictOverrideService _overrideService;
     private readonly SafehousePluginService _pluginService;
     private readonly LocalStagingService _localStagingService;
     private readonly VpkBundleService _vpkBundleService;
     private readonly SteamWorkshopUnsubscriber _unsubscriber;
-    private readonly CrashAnalyzer _crashAnalyzer = new();
+    private readonly CrashAnalyzer _crashAnalyzer;
     private readonly List<ModItemViewModel> _allMods = new();
     private readonly List<ConflictItemViewModel> _allConflicts = new();
     private readonly HashSet<string> _ignoredConflictKeys = new(StringComparer.Ordinal);
@@ -152,11 +154,14 @@ public sealed partial class MainViewModel : ObservableObject
         ISteamUgcClient? steamClient = null,
         Func<string?, AccountScope>? readSessionAccount = null)
     {
-        _workDirectory = string.IsNullOrWhiteSpace(workDirectory)
-            ? AddonListApplier.DefaultWorkDirectory
-            : Path.GetFullPath(workDirectory);
+        _usesCustomDataRoot = !string.IsNullOrWhiteSpace(workDirectory);
+        _workDirectory = _usesCustomDataRoot ? Path.GetFullPath(workDirectory!) : AddonListApplier.DefaultWorkDirectory;
+        string DataFile(string name) => Path.Combine(_workDirectory, name);
+        _databasePathText = CatalogPath;
+        _workshopClient = new WorkshopMetadataClient(DataFile("workshop_meta.json"));
+        _crashAnalyzer = new CrashAnalyzer(DataFile("crash-reports"));
         _unsubscriber = new SteamWorkshopUnsubscriber(steamClient, workRoot: _workDirectory);
-        _syncPreferences = new UiPreferencesStore(Path.Combine(_workDirectory, UiPreferencesStore.FileName));
+        _syncPreferences = new UiPreferencesStore(DataFile(UiPreferencesStore.FileName));
         _autoSyncWorkshop = _syncPreferences.Load().AutoSyncWorkshop;
         _pluginService = new SafehousePluginService(_workDirectory);
         _localStagingService = new LocalStagingService(_workDirectory, diskSpaceProbe);
@@ -165,11 +170,11 @@ public sealed partial class MainViewModel : ObservableObject
         _conflictAnalyzer = conflictAnalyzer ?? new ConflictAnalyzer();
         _scanCoordinator = scanCoordinator ?? new LibraryScanCoordinator();
         _diskSpaceProbe = diskSpaceProbe;
-        ThemeService = themeService ?? new ThemeService();
-        PreviewModeService = previewModeService ?? new PreviewModeService();
-        BackgroundService = backgroundService ?? new CustomBackgroundService();
-        LocalizationService = localizationService ?? new LocalizationService();
-        FontScaleService = fontScaleService ?? new FontScaleService();
+        ThemeService = themeService ?? new ThemeService(_syncPreferences);
+        PreviewModeService = previewModeService ?? new PreviewModeService(_syncPreferences);
+        BackgroundService = backgroundService ?? new CustomBackgroundService(_syncPreferences);
+        LocalizationService = localizationService ?? new LocalizationService(_syncPreferences);
+        FontScaleService = fontScaleService ?? new FontScaleService(_syncPreferences);
         BackgroundService.AttachThemeService(ThemeService);
         var currentApp = System.Windows.Application.Current;
         if (backgroundService is null && (currentApp is null || currentApp.Dispatcher is null || currentApp.Dispatcher.CheckAccess()))
@@ -194,11 +199,11 @@ public sealed partial class MainViewModel : ObservableObject
         _dialogService = dialogService ?? new ModalDialogService(Confirm, DispatchToUi);
         _shellService = shellService ?? new ShellService();
         _fileDialogService = fileDialogService ?? new FileDialogService();
-        Activity = activityLog ?? new ActivityLogService(dispatchToUi: DispatchToUi);
+        Activity = activityLog ?? new ActivityLogService(DataFile(ActivityLogService.FileName), DispatchToUi);
         _hasInjectedOverrideService = overrideService is not null;
-        _overrideService = overrideService ?? new ConflictOverrideService();
-        _profilePersistence = new ProfilePersistenceCoordinator(profileStore);
-        _workspaceStateStore = workspaceStateStore ?? new WorkspaceStateStore();
+        _overrideService = overrideService ?? new ConflictOverrideService(DataFile("override_patch_manifest.json"), _workDirectory);
+        _profilePersistence = new ProfilePersistenceCoordinator(profileStore ?? new ProfileStore(DataFile("profiles.json")));
+        _workspaceStateStore = workspaceStateStore ?? new WorkspaceStateStore(DataFile("workspace_state.json"));
         _readSessionAccount = readSessionAccount;
         if (detectGame is null && readSessionAccount is null) _readSessionAccount = SteamSessionAccount.Read;
         Func<string?, GameDetectionResult> detector = detectGame ??
@@ -211,7 +216,8 @@ public sealed partial class MainViewModel : ObservableObject
         _targetGuard.AccountWriteBlocker = AccountWriteBlocker;
         _workspaceAutoSave = new WorkspaceAutoSaveCoordinator(_workspaceStateStore);
         _busyCoordinator = new BusyOperationCoordinator(OnBusyCoordinatorStateChanged);
-        _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ?? new OperationRecoveryService(_workDirectory));
+        _recoveryCoordinator = new StartupRecoveryCoordinator(recoveryService ??
+            new OperationRecoveryService(_workDirectory, overrideService?.ManifestPath));
         _fetchWorkshopMetadata = fetchWorkshopMetadata ?? ((ids, ct) => _workshopClient.FetchAndCacheAsync(ids, ct));
         _prefetcher = new WorkshopPrefetcher(workDirectory: _workDirectory, diskSpaceProbe: _diskSpaceProbe);
         _uiSyncContext = SynchronizationContext.Current;
@@ -220,6 +226,8 @@ public sealed partial class MainViewModel : ObservableObject
             ((_uiSyncContext is not null || System.Windows.Application.Current?.Dispatcher is not null)
                 ? DefaultSearchDebounceDelay
                 : TimeSpan.Zero);
+        _launchPreferencesDebouncer = new SearchDebounceCoordinator(PersistLaunchPreferences,
+            TimeSpan.FromMilliseconds(250), DispatchToUi);
         _modSearchDebouncer = new SearchDebounceCoordinator(ApplyFilter, effectiveDebounce, DispatchToUi);
         _conflictSearchDebouncer = new SearchDebounceCoordinator(ApplyConflictFilter, effectiveDebounce, DispatchToUi);
         _profilePickerSearchDebouncer = new SearchDebounceCoordinator(ApplyProfilePickerFilter, effectiveDebounce, DispatchToUi);
@@ -288,7 +296,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _writeCapabilityText = Loc.Pick("未探测（只读扫描模式）", "Not tested (read-only scan)");
     [ObservableProperty] private bool _isGameRunning;
     [ObservableProperty] private string _gameRunStatusText = "游戏未运行";
-    [ObservableProperty] private string _databasePathText = IndexStore.DefaultDatabasePath;
+    private string CatalogPath => Path.Combine(_workDirectory, "catalog.db");
+    [ObservableProperty] private string _databasePathText;
     [ObservableProperty] private bool _isReadOnlyMode;
 
     partial void OnHasTrustedSnapshotChanged(bool value)
@@ -389,6 +398,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (switchedAccount)
             {
                 ResetAccountWorkshopState();
+                ClearAccountContext();
                 acknowledgedListDigest = null;
                 acknowledgedSwitches = null;
                 _draftUndoSwitches = null;
@@ -399,8 +409,10 @@ public sealed partial class MainViewModel : ObservableObject
             _lastDetection = detection;
 
             SteamRootText = detection.SteamRoot ?? Loc.Pick("未检测到 Steam", "Steam not detected");
-            IsGameRunning = detection.GameRunState == GameRunState.Running;
-            GameRunStatusText = IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
+            IsGameRunning = detection.GameRunState != GameRunState.NotRunning;
+            GameRunStatusText = detection.GameRunState == GameRunState.Unknown
+                ? Loc.Pick("无法确认游戏是否已退出", "Could not verify that the game has stopped")
+                : IsGameRunning ? Loc.Get("Status.GameRunning") : Loc.Get("Status.GameNotRunning");
             AccountText = detection.Account.IsKnown
                 ? $"{GameProbe.MaskSteamId(detection.Account.SteamId64)} ({detection.Account.Confidence})"
                 : Loc.Pick("账号未知", "Unknown account");
@@ -456,11 +468,15 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             _installation = installation;
-            PrepareAccountContext(detection, installation);
+            // Preload the target account's whitelist without detaching the current draft.
+            // A cancelled or failed scan must leave its autosave baseline intact.
+            var account = _readSessionAccount is null ? null :
+                new AccountWorkspaceStore(_workDirectory, detection.Account, installation.InstallRoot);
+            var workspaceStore = account is null ? _workspaceStateStore :
+                new WorkspaceStateStore(Path.Combine(account.DirectoryPath, "workspace_state.json"));
             if (!_hasInjectedOverrideService)
             {
-                _overrideService = new ConflictOverrideService(
-                    ConflictOverrideService.ResolveManifestPathForInstallation(installation, _workDirectory), _workDirectory);
+                _overrideService = ConflictOverrideService.ForInstallation(installation, _workDirectory);
             }
             HasInstallation = true;
             _manualRootOverride = installation.InstallRoot;
@@ -477,7 +493,7 @@ public sealed partial class MainViewModel : ObservableObject
             var preloadedWhitelist = new HashSet<string>(StringComparer.Ordinal);
             try
             {
-                var preWs = _workspaceStateStore.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy: false);
+                var preWs = workspaceStore.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy: false);
                 if (preWs.Snapshot?.WhitelistedNonVpkKeys is { Count: > 0 } wl)
                 {
                     foreach (var k in wl) preloadedWhitelist.Add(k);
@@ -491,7 +507,7 @@ public sealed partial class MainViewModel : ObservableObject
             var scanOutcome = await _scanCoordinator.ScanAsync(new LibraryScanRequest
             {
                 Installation = installation,
-                DatabasePath = IndexStore.DefaultDatabasePath,
+                DatabasePath = CatalogPath,
                 BundleWorkDirectory = _workDirectory,
                 CachedWorkshopMetadata = cachedWorkshopMeta,
                 ConflictAnalyzerOverride = _usesDefaultConflictAnalyzer ? null : _conflictAnalyzer,
@@ -558,14 +574,26 @@ public sealed partial class MainViewModel : ObservableObject
 
             var swUiCommit = Stopwatch.StartNew();
 
-            var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview;
+            var accountState = ReadAccountState(account);
+            var rememberList = !isIndexReadOnly && !IsGameRunning && !IsLaunchPending &&
+                (account is null || accountState?.IsCurrentOwner == true);
             var (workshopList, legacyPatch, subscriptions) = await Task.Run(() =>
-                (new WorkshopListContinuity(AccountHistoryRoot).Inspect(installation, baseline, mods,
-                    rememberList && !GameProcessDetector.IsProcessAlive(GameProbe.GameProcessName, installation.InstallRoot),
+                (new WorkshopListContinuity(account?.DirectoryPath ?? _workDirectory).Inspect(installation, baseline, mods,
+                    rememberList && SteamLocator.IsGameConfirmedStopped(),
                     acknowledgedListDigest, acknowledgedSwitches), _overrideService.InspectLegacyPatch(installation),
-                    _accountStore is not null && detection.Account.IsActiveSession
+                    account is not null && detection.Account.IsActiveSession
                         ? _subscriptionReader.ReadForExactAccount(detection.SteamRoot, detection.Account) : null),
                 cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var allowAutoAttributeLegacy = !isIndexReadOnly && detection.Candidates.Count <= 1 && knownInstallCount <= 1;
+            var autoSave = account is null ? _workspaceAutoSave : new WorkspaceAutoSaveCoordinator(workspaceStore);
+            var workspaceLoad = autoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
+            _accountStore = account;
+            _accountState = accountState;
+            _hasPreviousWorkspace = account is not null && File.Exists(Path.Combine(_workDirectory, "workspace_state.json"));
+            _workspaceStateStore = workspaceStore;
+            _workspaceAutoSave = autoSave;
             _installation = installation;
             _baselineDocument = baseline;
             _targetGuard.CommitTrustedSnapshot(installation, baseline.Path, isIndexReadOnly, readOnlyReason);
@@ -605,13 +633,10 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             // A3 按安装目录隔离加载工作区状态（仅单安装时自动归属旧版 v1 数据，多安装保留旧数据供用户显式导入）
-            var allowAutoAttributeLegacy = !isIndexReadOnly && detection.Candidates.Count <= 1 && knownInstallCount <= 1;
             var restoredDraftCount = 0;
-            WorkspaceLoadResult workspaceLoad;
             _suppressWorkspaceAutoSave = true;
             try
             {
-                workspaceLoad = _workspaceAutoSave.LoadForInstallation(installation.InstallRoot, allowAutoAttributeLegacy);
                 var savedWorkspace = workspaceLoad.Snapshot ?? new WorkspaceStateSnapshot();
                 // A confirmed owner can still have unapplied choices that coincide
                 // with another user's earlier writes. Keep those across reloads.
@@ -672,6 +697,14 @@ public sealed partial class MainViewModel : ObservableObject
             RebuildProfileCards();
 
             UpdateAccountSummary(subscriptions);
+
+            // Watch the committed library even if Steam changed accounts during the scan.
+            var loadedAddonListSha256 = baseline.Exists ? baseline.Sha256 : null;
+            _watchNotification.SetCurrentInstallation(installation.InstallRoot);
+            _watchNotification.ClearAfterRefresh(loadedAddonListSha256);
+            SyncExternalWatchProperties();
+            await SwitchWatcherSafelyAsync(installation);
+            _watchController.AcknowledgeLoadedAddonListSha256(installation.InstallRoot, loadedAddonListSha256);
             if (!SessionStillMatches())
             {
                 MarkAccountStale();
@@ -680,7 +713,7 @@ public sealed partial class MainViewModel : ObservableObject
             _indexFault = scanOutcome.IndexUnavailableReason;
             IsReadOnlyMode = isIndexReadOnly;
             NotifyAccountContext();
-            var portableWarning = AppDataPaths.PortableDataWarning;
+            var portableWarning = _usesCustomDataRoot ? null : AppDataPaths.PortableDataWarning;
             if (!string.IsNullOrWhiteSpace(portableWarning))
             {
                 DiagnosticLogs.Add(portableWarning);
@@ -723,19 +756,19 @@ public sealed partial class MainViewModel : ObservableObject
                 conflictGroupCount: _allConflicts.Count);
             DiagnosticLogs.Add(LatestScanTelemetry.FormatSanitizedSummary());
 
-            // C4：刷新完成后清除待刷新横幅并同步已加载 addonlist.txt 基线 SHA-256，
-            // 消除自写配置/补丁后监听轮询延迟引发的假阳性横幅，同时保留对外部改动（含回退旧内容）的灵敏捕获。
-            var loadedAddonListSha256 = baseline.Exists ? baseline.Sha256 : null;
-            _watchNotification.SetCurrentInstallation(installation.InstallRoot);
-            _watchNotification.ClearAfterRefresh(loadedAddonListSha256);
-            SyncExternalWatchProperties();
-            await SwitchWatcherSafelyAsync(installation);
-            _watchController.AcknowledgeLoadedAddonListSha256(installation.InstallRoot, loadedAddonListSha256);
-
+            if (baseline.Problem is { } listProblem)
+                DiagnosticLogs.Add($"[addonlist] {listProblem}");
             if (readOnlyReason is not null)
             {
                 SetStatus(indexNotice.Chinese, indexNotice.English);
                 ShowStatusToast("warning");
+            }
+            else if (baseline.Problem is { } listToastProblem && !workspaceLoad.IsAllCorrupted)
+            {
+                ShowLocalizedToast(
+                    $"addonlist.txt 存在读取异常（{listToastProblem}）。请点击顶部「检查并修复清单」查看处理方式。",
+                    $"addonlist.txt issue ({listToastProblem}). Click 'Inspect & repair list' above for details.",
+                    "warning");
             }
             else if (indexResult is not null)
             {
@@ -782,6 +815,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            if (switchedDirectory && !HasTrustedSnapshot) await SwitchWatcherSafelyAsync(null);
             SetStatus("已取消 VPK 目录复核。", "Directory check canceled.");
             ShowStatusToast("info");
             return false;
@@ -988,9 +1022,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             await _watchController.DisposeAsync();
         }
-        catch
+        catch (Exception ex)
         {
-            // 退出清理阶段吞掉句柄释放异常，确保窗口正常关闭
+            Trace.TraceWarning("Watcher shutdown failed: {0}", ex.GetType().Name);
         }
     }
 
@@ -1006,11 +1040,12 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            Task.Run(() => _watchController.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
+            if (!Task.Run(() => _watchController.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3)))
+                Trace.TraceWarning("Watcher shutdown exceeded three seconds.");
         }
-        catch
+        catch (Exception ex)
         {
-            // 退出清理兜底
+            Trace.TraceWarning("Watcher shutdown failed: {0}", ex.GetBaseException().GetType().Name);
         }
     }
 
@@ -1022,6 +1057,8 @@ public sealed partial class MainViewModel : ObservableObject
         Confirm.OpenStateChanged -= OnShellChildModalStateChanged;
         Palette.OpenStateChanged -= OnShellChildModalStateChanged;
         CancelAutomaticSync();
+        _prefetchCts?.Cancel();
+        _workshopCloudCts?.Cancel();
         if (IsVerifyingIndex) VerifyLibraryIndexCommand.Cancel();
         if (IsSubscribing) SubscribeMissingOnSteamCommand.Cancel();
         StopGameMonitor();
@@ -1032,6 +1069,8 @@ public sealed partial class MainViewModel : ObservableObject
         BackgroundService.DetachThemeService();
         LocalizationService.LanguageChanged -= OnLanguageChanged;
         FontScaleService.FontScaleChanged -= OnFontScaleChanged;
+        _launchPreferencesDebouncer.FlushNow();
+        _launchPreferencesDebouncer.Dispose();
         _modSearchDebouncer.Dispose();
         _conflictSearchDebouncer.Dispose();
         _profilePickerSearchDebouncer.Dispose();

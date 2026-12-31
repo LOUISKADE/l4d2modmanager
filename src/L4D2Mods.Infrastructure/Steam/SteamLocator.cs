@@ -84,7 +84,7 @@ public sealed class SteamLocator
 
         try
         {
-            using var stream = File.OpenRead(vdfPath);
+            using var stream = OpenSteamFile(vdfPath);
             var kv = ValveKeyValue.KVSerializer.Create(ValveKeyValue.KVSerializationFormat.KeyValues1Text);
             var root = kv.Deserialize(stream).Root;
             var container = root.Children.FirstOrDefault(c => c.Key.Equals("libraryfolders", StringComparison.OrdinalIgnoreCase)).Value
@@ -145,7 +145,7 @@ public sealed class SteamLocator
 
         try
         {
-            using var stream = File.OpenRead(acfPath);
+            using var stream = OpenSteamFile(acfPath);
             var kv = ValveKeyValue.KVSerializer.Create(ValveKeyValue.KVSerializationFormat.KeyValues1Text);
             var root = kv.Deserialize(stream).Root;
             var state = root.Children.FirstOrDefault(c => c.Key.Equals("AppState", StringComparison.OrdinalIgnoreCase)).Value ?? root;
@@ -194,9 +194,17 @@ public sealed class SteamLocator
         }
     }
 
+    private static FileStream OpenSteamFile(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    // VDF 可能保留转义后的 UNC 前缀。普通 UNC、盘符路径和来自用户的路径不能再次反转义。
+    internal static string NormalizeLibraryPath(string rawPath) =>
+        NormalizeSteamRoot(rawPath.StartsWith(@"\\\\", StringComparison.Ordinal)
+            ? rawPath.Replace(@"\\", @"\", StringComparison.Ordinal) : rawPath);
+
     private void AddLibrary(List<string> result, string rawPath, string sourceKey)
     {
-        var normalized = NormalizeSteamRoot(rawPath);
+        var normalized = NormalizeLibraryPath(rawPath);
         if (string.IsNullOrWhiteSpace(normalized) || !Directory.Exists(normalized))
         {
             _diagnostics.Add($"库条目 {sourceKey} 指向不存在路径: {rawPath}");
@@ -243,6 +251,10 @@ public sealed class SteamLocator
     /// </summary>
     public static bool IsProcessRunning(string processNameWithoutExtension) =>
         L4D2Mods.Infrastructure.Environment.GameProcessDetector.IsProcessAlive(processNameWithoutExtension);
+
+    // Mutation guards require a complete snapshot. A failed enumeration is not permission to write.
+    public static bool IsGameConfirmedStopped() =>
+        Environment.GameProcessDetector.Probe(Environment.GameProbe.GameProcessName).IsConfirmedStopped;
 }
 
 /// <summary>appmanifest_550.acf 的读取结果。</summary>

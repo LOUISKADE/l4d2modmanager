@@ -5,6 +5,7 @@
 #define SAFEHOUSE_LAUNCHER_POLICY_H
 
 #include <windows.h>
+#include <wctype.h>
 
 enum mode { NORMAL, SAFE, SOFTWARE, DIAGNOSE, CHECK };
 
@@ -47,6 +48,13 @@ enum storage_kind {
     STORAGE_PORTABLE,
     STORAGE_ENV_OVERRIDE
 };
+
+static inline BOOL has_storage_override(const WCHAR *value)
+{
+    if (!value) return FALSE;
+    while (*value && iswspace(*value)) ++value;
+    return *value != 0;
+}
 
 enum action_id {
     ACT_SAFE_MODE = 101,
@@ -185,7 +193,8 @@ static inline LauncherPlan buildLauncherPlan(const LauncherContext *ctx)
     }
 
     if (ctx->status == BEFORE_WINDOW) {
-        if (!ctx->managedReached) {
+        // A CLR exception may escape before the application can signal its first managed step.
+        if (!ctx->managedReached && ctx->childCode != EXIT_CLR_EXCEPTION) {
             if (!ctx->localCache && ctx->tmpStatus != READY) {
                 planAddAction(&plan, ACT_ALT_CACHE);
             }

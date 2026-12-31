@@ -37,6 +37,7 @@ public sealed record PrefetchDownloadResult
     public string? TargetPreviewPath { get; init; }
     public long BytesWritten { get; init; }
     public DiskSpaceEstimate? DiskSpaceEstimate { get; init; }
+    public string? Warning { get; init; }
     public string? Error { get; init; }
 }
 
@@ -96,6 +97,8 @@ public sealed class WorkshopPrefetcher
         _maxDownloadBytes = maxDownloadBytes is > 0 ? maxDownloadBytes.Value : DefaultMaxDownloadBytes;
     }
 
+    internal Func<bool> GameStopped { get; init; } = SteamLocator.IsGameConfirmedStopped;
+
     private static readonly HttpClient DownloadHttp = CreateDownloadClient();
 
     private static HttpClient CreateDownloadClient()
@@ -152,7 +155,7 @@ public sealed class WorkshopPrefetcher
         var title = meta.Title ?? wid;
         var versionUnverified = string.IsNullOrWhiteSpace(expectedSha256);
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !GameStopped())
         {
             return Fail(wid, "L4D2 正在运行，请先退出游戏再预下载安装。");
         }
@@ -187,13 +190,19 @@ public sealed class WorkshopPrefetcher
             return Fail(wid, lastSpaceEstimate.InsufficientSpaceMessage ?? "磁盘空间不足，已中止预下载。", lastSpaceEstimate);
         }
 
+        if (Redirected(installation.AddonsRoot) || Redirected(targetDir))
+            return Fail(wid, "预下载目录已重定向，请先核对游戏库。");
         Directory.CreateDirectory(targetDir);
         var tempVpk = Path.Combine(targetDir, $".{wid}.{Guid.NewGuid():N}.dl.tmp");
-        var movedToTarget = false;
         string? downloadIdentity = null;
 
         try
         {
+            var before = LibraryStamp.Read(targetVpk);
+            if (before is not null && !overwriteExisting)
+                return Fail(wid, $"本地已存在 {targetFileName}，拒绝覆盖。");
+            if (before is { Identity: null })
+                return Fail(wid, "无法确认本地原件的身份，已取消覆盖。");
             progress?.Report(new PrefetchProgress
             {
                 WorkshopId = wid,
@@ -400,126 +409,60 @@ public sealed class WorkshopPrefetcher
                 : DateTime.UtcNow;
             File.SetLastWriteTimeUtc(tempVpk, targetTime);
 
-            string? journal = null;
-            bool configApplied = false;
-            var existedBeforeMove = File.Exists(targetVpk);
-            string? backupVpk = null;
-            string? originalIdentity = null;
-            FileStream? original = null;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (isAccountCurrent?.Invoke() == false) throw new IOException(accountChanged);
+            if (requireGameStopped && !GameStopped())
+                throw new IOException("游戏已启动或无法确认已退出，未安装下载的文件。");
 
-            bool OwnsBackup() => backupVpk is not null && originalIdentity is not null
-                && LocalStagingService.IdentityOf(backupVpk) == originalIdentity
-                && !File.GetAttributes(backupVpk).HasFlag(FileAttributes.ReparsePoint);
+            // Download outside the lock. Once verified, use the same durable parent,
+            // rollback and child config journal as a local library import.
+            var game = isAccountCurrent is null ? installation : installation.WithSessionCheck(() =>
+            {
+                installation.VerifySessionForWrite();
+                return isAccountCurrent();
+            });
+            game.VerifySessionForWrite();
+            AddonEditResult? edit = null;
+            if (mayModifyConfig)
+            {
+                var current = new AddonListReader().Read(game.AddonListPath);
+                if (!current.Exists || current.Problem is not null)
+                    throw new IOException(current.Problem ?? "缺少 addonlist.txt，无法登记。");
+                if (desiredEnabledState.HasValue || before is null && current.Find(addonKey) is null)
+                    edit = new AddonListEditor().Compute(current,
+                        new Dictionary<string, bool> { [addonKey] = desiredEnabledState ?? true });
+            }
 
+            using var transaction = new LibraryFileTransaction(game, _applier.WorkDirectory,
+                LibraryOperation.Prefetch, requireGameStopped);
+            var staged = transaction.Stage(targetVpk, path => File.Move(tempVpk, path), before);
+            if (staged != new LibraryStamp(actualSha256.ToUpperInvariant(), downloadIdentity))
+                throw new IOException("预下载暂存文件已变化，未安装。");
             try
             {
-                if (!overwriteExisting && existedBeforeMove)
-                {
-                    throw new IOException($"本地已存在 {targetFileName}，拒绝覆盖。");
-                }
-
-                // 严格遵守「先落盘 VPK 文件，后登记 addonlist.txt」，防止移包失败留下悬空配置条目
-                cancellationToken.ThrowIfCancellationRequested();
-                if (isAccountCurrent?.Invoke() == false) throw new IOException(accountChanged);
-                Directory.CreateDirectory(targetDir);
-                if (existedBeforeMove)
-                {
-                    // Keep the original read-only through the rename and rollback window.
-                    // A second full read of a multi-GB package is unnecessary on success.
-                    original = new FileStream(targetVpk, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                    originalIdentity = LocalStagingService.IdentityOf(targetVpk);
-                    if (originalIdentity is null || File.GetAttributes(targetVpk).HasFlag(FileAttributes.ReparsePoint))
-                        throw new IOException("无法确认本地原件的身份，已取消覆盖。");
-                    backupVpk = targetVpk + $".{Guid.NewGuid():N}.bak";
-                    File.Replace(tempVpk, targetVpk, backupVpk, ignoreMetadataErrors: true);
-                }
-                else
-                {
-                    File.Move(tempVpk, targetVpk);
-                }
-                movedToTarget = true;
-                if (mayModifyConfig && isAccountCurrent?.Invoke() == false) throw new IOException(accountChanged);
-
-                if (desiredEnabledState.HasValue)
-                {
-                    var reader = new AddonListReader();
-                    var current = reader.Read(installation.AddonListPath);
-                    if (!current.Exists || current.Problem is not null)
-                        throw new IOException(current.Problem ?? "缺少 addonlist.txt，无法登记。");
-                    var want = desiredEnabledState.Value;
-                    var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [addonKey] = want });
-                    if (edit.Changed)
-                    {
-                        var result = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
-                        if (!result.Success) throw new IOException(result.Error);
-                        journal = result.JournalPath;
-                    }
-                    if (reader.Read(installation.AddonListPath).Find(addonKey)?.Enabled != want)
-                        throw new IOException("未能验证目标启停状态。");
-                    configApplied = true;
-                }
-                else if (enableInAddonList)
-                {
-                    var reader = new AddonListReader();
-                    var current = reader.Read(installation.AddonListPath);
-                    if (!current.Exists || current.Problem is not null)
-                        throw new IOException(current.Problem ?? "缺少 addonlist.txt，无法登记。");
-                    if (current.Find(addonKey) is null && !existedBeforeMove)
-                    {
-                        var edit = new AddonListEditor().Compute(current, new Dictionary<string, bool> { [addonKey] = true });
-                        var result = _applier.Apply(installation, edit, requireGameStopped, cancellationToken);
-                        if (!result.Success) throw new IOException(result.Error);
-                        journal = result.JournalPath;
-                        if (reader.Read(installation.AddonListPath).Find(addonKey)?.Enabled != true)
-                            throw new IOException("未能验证新订阅的启用状态。");
-                        configApplied = true;
-                    }
-                }
-
-                if (LocalStagingService.IdentityOf(targetVpk) != downloadIdentity || (backupVpk is not null && !OwnsBackup()))
-                    throw new IOException("安装期间原件备份或目标文件被替换。");
-                if (backupVpk is not null) File.Delete(backupVpk);
+                transaction.Commit(edit, cancellationToken, applier: _applier);
             }
-            catch (Exception failure)
+            catch (IOException ex) when (transaction.HasPendingRecovery || before is null && File.Exists(targetVpk))
             {
-                try
-                {
-                    if (journal is not null)
-                    {
-                        var revert = _applier.Revert(journal, expectedTargetPath: installation.AddonListPath);
-                        if (!revert.Success) throw new IOException($"启停清单恢复失败：{revert.Error}");
-                    }
-
-                    if (movedToTarget)
-                    {
-                        // Do not remove a later writer's file, even an exact copy or an
-                        // in-place edit. Only the failure path needs a full digest read.
-                        if (LocalStagingService.IdentityOf(targetVpk) != downloadIdentity
-                            || LibraryStamp.Read(targetVpk) != new LibraryStamp(actualSha256.ToUpperInvariant(), downloadIdentity))
-                            throw new IOException("目标 VPK 已被外部修改、替换或移走。");
-                        if (existedBeforeMove && !OwnsBackup())
-                            throw new IOException("原件备份已变化或丢失，无法安全还原。");
-                        if (existedBeforeMove) File.Move(backupVpk!, targetVpk, overwrite: true);
-                        else File.Delete(targetVpk);
-                    }
-                    else if (backupVpk is not null && File.Exists(backupVpk))
-                        throw new IOException("替换未完成，保留可能包含原件的备份。");
-                }
-                catch (Exception recovery)
-                {
-                    var backup = backupVpk is null ? "" : $" 请检查备份 {Path.GetFileName(backupVpk)}。";
-                    return Fail(wid, $"{failure.Message} 自动恢复未完成：{recovery.Message} 已保留现场，请核对 {targetFileName} 和启停清单。{backup}");
-                }
-
-                throw;
+                return Fail(wid, $"自动恢复未完成，请在插件与诊断中核对 {targetFileName} 和清单。{ex.Message}");
             }
-            finally { original?.Dispose(); }
+            var configApplied = edit is not null;
 
+            var warning = transaction.CleanupWarning;
             string? targetPreview = null;
             if (!string.IsNullOrWhiteSpace(meta.PreviewUrl) && (_allowNonOfficialUrls || IsOfficialSteamCdnUrl(meta.PreviewUrl)))
             {
                 var previewPath = Path.Combine(targetDir, Path.GetFileNameWithoutExtension(targetFileName) + ".jpg");
-                targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, previewPath, cancellationToken, isAccountCurrent);
+                try
+                {
+                    targetPreview = await TryDownloadPreviewAsync(meta.PreviewUrl, previewPath, cancellationToken, isAccountCurrent, requireGameStopped);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // The VPK and configuration were already committed. Report them so
+                    // the caller refreshes the library before stopping the batch.
+                    warning = "已安装 MOD，预览图下载已取消。" + warning;
+                }
             }
 
             return new PrefetchDownloadResult
@@ -533,6 +476,7 @@ public sealed class WorkshopPrefetcher
                 ActualSha256 = actualSha256,
                 TargetVpkPath = targetVpk,
                 TargetPreviewPath = targetPreview,
+                Warning = warning,
                 BytesWritten = written,
                 DiskSpaceEstimate = lastSpaceEstimate,
             };
@@ -543,10 +487,13 @@ public sealed class WorkshopPrefetcher
         }
         finally
         {
-            if (!movedToTarget && downloadIdentity is not null && LocalStagingService.IdentityOf(tempVpk) == downloadIdentity)
+            if (downloadIdentity is not null && LocalStagingService.IdentityOf(tempVpk) == downloadIdentity)
                 TryDelete(tempVpk);
         }
     }
+
+    private static bool Redirected(string path) =>
+        Directory.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
 
     public static bool IsOfficialSteamCdnUrl(string url)
     {
@@ -556,7 +503,7 @@ public sealed class WorkshopPrefetcher
         var host = uri.Host.ToLowerInvariant();
         return host.EndsWith(".steamusercontent.com", StringComparison.Ordinal)
                || host.EndsWith(".steamstatic.com", StringComparison.Ordinal)
-               || host.EndsWith(".akamaihd.net", StringComparison.Ordinal)
+               || host is "steamuserimages-a.akamaihd.net" or "steamcdn-a.akamaihd.net" or "steamcommunity-a.akamaihd.net"
                || host == "steamusercontent.com";
     }
 
@@ -632,7 +579,7 @@ public sealed class WorkshopPrefetcher
         return _diskSpaceEstimator.Evaluate(demands);
     }
 
-    private async Task<string?> TryDownloadPreviewAsync(string url, string targetPath, CancellationToken ct, Func<bool>? isAccountCurrent)
+    private async Task<string?> TryDownloadPreviewAsync(string url, string targetPath, CancellationToken ct, Func<bool>? isAccountCurrent, bool requireGameStopped)
     {
         var temp = targetPath + $".{Guid.NewGuid():N}.tmp";
         try
@@ -673,8 +620,17 @@ public sealed class WorkshopPrefetcher
 
             ct.ThrowIfCancellationRequested();
             if (isAccountCurrent?.Invoke() == false) throw new IOException("Steam 账号已变化，已停止写入预览图。");
+            if (requireGameStopped && !GameStopped()) throw new IOException("无法确认游戏已退出，未写入预览图。");
+            if (Redirected(Path.GetDirectoryName(targetPath)!) || File.Exists(targetPath)
+                && File.GetAttributes(targetPath).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("预览图位置已重定向。");
             File.Move(temp, targetPath, overwrite: true);
             return targetPath;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            TryDelete(temp);
+            throw;
         }
         catch
         {

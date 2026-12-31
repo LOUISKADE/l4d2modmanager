@@ -124,6 +124,35 @@ public sealed class ModPackTests : IDisposable
     }
 
     [Fact]
+    public void Zip_preflight_budget_does_not_wrap_around_or_charge_a_rejected_entry()
+    {
+        var total = 1L;
+        Assert.False(ModPackInspector.TryAddBytes(ref total, long.MaxValue, long.MaxValue));
+        Assert.False(ModPackInspector.TryAddBytes(ref total, -1, long.MaxValue));
+        Assert.Equal(1, total);
+        Assert.True(ModPackInspector.TryAddBytes(ref total, long.MaxValue - 1, long.MaxValue));
+        Assert.Equal(long.MaxValue, total);
+
+        SeedTwoMods();
+        var path = Path.Combine(_root, "preflight.l4d2pack");
+        Assert.True(new ModPackExporter().Export(_installation, path, "计量", withFiles: true).Success);
+        var inspector = new ModPackInspector();
+        var limit = inspector.Inspect(path, verifyPayloadStreams: false).ActualPayloadBytes;
+        Assert.True(limit > 0);
+        Assert.True(inspector.Inspect(path, limit, verifyPayloadStreams: false).Ok);
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        {
+            var payload = zip.Entries.Last(e => e.FullName.StartsWith("payload/", StringComparison.Ordinal));
+            using var stream = payload.Open();
+            stream.SetLength(stream.Length + 1);
+        }
+        var rejected = inspector.Inspect(path, limit, verifyPayloadStreams: false);
+        Assert.False(rejected.Ok);
+        Assert.Contains(rejected.Issues, issue => issue.Code == "total-too-large");
+        Assert.InRange(rejected.ActualPayloadBytes, 0, limit);
+    }
+
+    [Fact]
     public void Tampered_payload_is_rejected()
     {
         SeedTwoMods();

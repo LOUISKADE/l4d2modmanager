@@ -33,8 +33,9 @@ public sealed class RecoveryCandidateViewModel
     /// <remarks>v3.0 过渡遗留属性（Phase 3 删除），新视图请改用 <see cref="StatusTone"/>。</remarks>
     public string StatusBadgeFg => Presentation.StatusBadgeFg;
 
-    public string ActionButtonText => Presentation.ActionButtonText;
-    public bool CanConfirmAction => Presentation.CanConfirmAction;
+    public string ActionButtonText => Candidate.CanArchive
+        ? Services.Loc.Pick("核对并归档", "Review and archive") : Presentation.ActionButtonText;
+    public bool CanConfirmAction => Candidate.CanArchive || Presentation.CanConfirmAction;
     public bool HasMergedChildConfig => Presentation.HasMergedChildConfig;
     public string MergedChildNotice => Presentation.MergedChildNotice;
     public string Summary => Presentation.DisplaySummary ?? Candidate.Summary;

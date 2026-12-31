@@ -373,6 +373,41 @@ public sealed partial class Phase3ExternalReviewRegressionTests
     }
 
     [Fact]
+    public async Task Platform_unreadable_preferences_require_explicit_reset_and_preserve_originals()
+    {
+        var root = Directory.CreateTempSubdirectory("safehouse-bad-settings-");
+        try
+        {
+            var prefs = Path.Combine(root.FullName, "app-updates.json");
+            File.WriteAllText(prefs, "{broken");
+            File.WriteAllText(prefs + ".bak", "{other-broken");
+            var checks = 0;
+            var ops = new UpdateOperations((_, _) => { checks++; return Task.FromResult<ReleaseInfo?>(null); },
+                (_, _, _, _) => throw new InvalidOperationException(), (_, _, _) => Task.CompletedTask,
+                () => DateTimeOffset.UtcNow);
+            var vm = new AppUpdatesViewModel(root.FullName, new RecordingShellService(), () => true,
+                (_, _) => Task.CompletedTask, ops, canInstallInPlace: () => true);
+            try
+            {
+                Assert.False(vm.IsAutomatic);
+                Assert.True(vm.HasNote);
+                await vm.TickAsync();
+                Assert.Equal(0, checks);
+                Assert.Equal("{broken", File.ReadAllText(prefs));
+                Assert.Empty(Directory.GetFiles(root.FullName, "*.unreadable-*"));
+                vm.IsAutomatic = true;
+                Assert.True(vm.IsAutomatic);
+                Assert.False(vm.HasNote);
+                Assert.True(JsonSerializer.Deserialize<UpdatePreferences>(File.ReadAllText(prefs))!.Automatic);
+                Assert.Equal("{broken", File.ReadAllText(Assert.Single(Directory.GetFiles(root.FullName, "*.unreadable-*"))));
+                Assert.Equal("{other-broken", File.ReadAllText(prefs + ".bak"));
+            }
+            finally { vm.Shutdown(); }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Corrupt_primary_preferences_never_overwrite_valid_backup_F11()
     {
         var root = Directory.CreateTempSubdirectory("safehouse-f11-");
@@ -441,6 +476,9 @@ public sealed partial class Phase3ExternalReviewRegressionTests
                 // Live unsignaled event during startup (InitialLoadSucceeded == null): allows close.
                 using var liveEvent = new EventWaitHandle(false, EventResetMode.ManualReset, signalName);
                 app.StartupState.PendingUpdateSignal = signalName;
+                Assert.False(app.StartupState.IsPendingUpdateHelperAlive());
+                Assert.Null(app.StartupState.PendingUpdateSignal);
+                app.StartupState.BeginUpdateWait(signalName, Environment.ProcessId);
                 window.Close();
                 Assert.True(closed);
             }
@@ -448,6 +486,48 @@ public sealed partial class Phase3ExternalReviewRegressionTests
             {
                 app.StartupState.PendingUpdateSignal = null;
                 vm.IsBusy = false;
+            }
+            return Task.CompletedTask;
+        });
+
+    [Fact]
+    public void Platform_live_helper_keeps_busy_startup_close_enabled_through_timeout_and_grace() =>
+        WithDraftLibrary((env, _) =>
+        {
+            var app = Assert.IsType<App>(Application.Current);
+            var previous = app.MainWindow;
+            var vm = env.ViewModel;
+            var window = NewHiddenWindow(vm);
+            var id = Guid.NewGuid().ToString("N");
+            var signal = @"Local\Safehouse.Update." + id + ".health";
+            using var live = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+            Action? tick = null;
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            try
+            {
+                app.MainWindow = window;
+                window.Show();
+                vm.IsBusy = true;
+                AppUpdateInstaller.ObserveStart(
+                    [AppUpdateInstaller.BootCommand, id, new string('A', 64), Environment.ProcessId.ToString()],
+                    app, callback => tick = callback);
+                Assert.NotNull(tick);
+                for (var second = 1; second <= 315; second++) tick();
+                Assert.Equal(signal, app.StartupState.PendingUpdateSignal);
+                Assert.False(AppUpdateInstaller.WaitForConfirmation(
+                    _ => closed, () => false, window.Close, TimeSpan.Zero));
+                Assert.True(closed);
+                live.Set();
+                tick();
+                Assert.Null(app.StartupState.PendingUpdateSignal);
+            }
+            finally
+            {
+                app.StartupState.PendingUpdateSignal = null;
+                app.MainWindow = previous;
+                vm.IsBusy = false;
+                if (!closed) window.Close();
             }
             return Task.CompletedTask;
         });

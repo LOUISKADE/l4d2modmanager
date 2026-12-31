@@ -39,6 +39,32 @@ public sealed class SteamLocatorTests : IDisposable
         Assert.Contains(steam, libraries);
     }
 
+    [Theory]
+    [InlineData(@"\\\\server\\share\\Steam")]
+    [InlineData(@"\\server\share\Steam")]
+    public void Both_escaped_and_decoded_library_paths_keep_the_UNC_root(string raw)
+    {
+        Assert.Equal(@"\\server\share\Steam", SteamLocator.NormalizeLibraryPath(raw));
+    }
+
+    [Fact]
+    public void Library_and_manifest_discovery_allow_an_open_writer()
+    {
+        var other = _root.CreateSubdirectory("第二个库").FullName;
+        var steam = WriteSteamFile("libraryfolders.vdf", $$"""
+            "libraryfolders" { "1" { "path" "{{other.Replace('\\', '/')}}" } }
+            """);
+        WriteSteamFile("appmanifest_550.acf", """
+            "AppState" { "appid" "550" "installdir" "Left 4 Dead 2" }
+            """);
+        FileStream Writer(string name) => File.Open(Path.Combine(steam, "steamapps", name), FileMode.Open,
+            FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        using var folders = Writer("libraryfolders.vdf");
+        using var manifest = Writer("appmanifest_550.acf");
+        Assert.Equal([other, steam], _locator.FindLibraries(steam));
+        Assert.Equal("Left 4 Dead 2", _locator.ReadManifest(steam)?.InstallDir);
+    }
+
     [Fact]
     public void Relative_steam_roots_cannot_be_resolved_against_the_current_working_directory()
     {

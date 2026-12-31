@@ -121,20 +121,24 @@ public sealed class WorkshopLogReader
             };
         }
 
-        var fileInfo = new FileInfo(logPath);
+        long? length = null;
+        DateTimeOffset? lastWrite = null;
+        WorkshopLogEvent? lastChanged = null, lastCount = null;
         var events = new List<WorkshopLogEvent>();
         string? problem = null;
 
         try
         {
-            var lines = maxLines > 0 ? ReadTail(logPath, maxLines) : File.ReadLines(logPath, Encoding.UTF8).ToList();
-            var baseLine = 1;
-
-            for (var i = 0; i < lines.Count; i++)
+            using var stream = OpenLog(logPath);
+            length = stream.Length;
+            lastWrite = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+            if (maxLines > 0) SeekTail(stream, maxLines, cancellationToken);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var lineNumber = 0;
+            while (reader.ReadLine() is { } line)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var line = lines[i];
-                var parsed = ParseLine(line, baseLine + i, appId);
+                var parsed = ParseLine(line, ++lineNumber, appId);
                 if (parsed is null)
                 {
                     continue;
@@ -146,27 +150,28 @@ public sealed class WorkshopLogReader
                 }
 
                 events.Add(parsed);
+                if (parsed.Kind == "changed" && (lastChanged is null || parsed.Timestamp >= lastChanged.Timestamp))
+                    lastChanged = parsed;
+                if (parsed.ItemCount.HasValue && (lastCount is null || parsed.Timestamp >= lastCount.Timestamp))
+                    lastCount = parsed;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             problem = $"{ex.GetType().Name}: {ex.Message}";
         }
-
-        var changed = events.Where(e => e.Kind == "changed").OrderBy(e => e.Timestamp).ToList();
-        var counts = events.Where(e => e.ItemCount.HasValue).OrderBy(e => e.Timestamp).ToList();
 
         return new WorkshopLogScan
         {
             LogPath = logPath,
             Exists = true,
-            FileLength = fileInfo.Length,
-            LastWriteUtc = fileInfo.LastWriteTimeUtc,
+            FileLength = length,
+            LastWriteUtc = lastWrite,
             AppId = appId,
             Events = events,
-            LastKnownItemCount = counts.Count > 0 ? counts[^1].ItemCount : null,
-            LastChangeUtc = changed.Count > 0 ? changed[^1].Timestamp : null,
-            LastChangeItemCount = changed.Count > 0 ? changed[^1].ItemCount : null,
+            LastKnownItemCount = lastCount?.ItemCount,
+            LastChangeUtc = lastChanged?.Timestamp.ToUniversalTime(),
+            LastChangeItemCount = lastChanged?.ItemCount,
             Problem = problem,
         };
     }
@@ -263,7 +268,7 @@ public sealed class WorkshopLogReader
 
     /// <summary>
     /// 从给定的字节偏移往后读新行。用于「观察期间新增了什么」。
-    /// 若文件比偏移还短（日志被轮转/清空），自动从头读。
+    /// 只提交完整换行的 UTF-8 行（含 CRLF），未写完的尾行下次重读。若文件轮转变短，从头读。
     /// </summary>
     public (IReadOnlyList<WorkshopLogEvent> Events, long NewOffset) ReadFromOffset(
         string logPath,
@@ -278,117 +283,74 @@ public sealed class WorkshopLogReader
 
         try
         {
-            using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var stream = OpenLog(logPath);
 
-            if (stream.Length < offset)
-            {
-                // 轮转：文件变短了，从头来
-                offset = 0;
-            }
+            var end = stream.Length;
+            if (offset < 0 || end < offset) offset = 0;
+            if (offset == end) return (Array.Empty<WorkshopLogEvent>(), offset);
 
-            stream.Seek(offset, SeekOrigin.Begin);
-
-            using var reader = new StreamReader(stream, Encoding.UTF8);
+            // 以本次打开的句柄长度为界，按字节记录换行位置，不使用 StreamReader 的预读位置。
+            stream.Position = offset;
+            var buffer = new byte[Math.Min(end - offset, 64 * 1024)];
+            using var line = new MemoryStream();
             var events = new List<WorkshopLogEvent>();
             var lineNumber = 0;
-            string? line;
-
-            while ((line = reader.ReadLine()) is not null)
+            var committed = offset;
+            while (stream.Position < end)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                lineNumber++;
-                var parsed = ParseLine(line, lineNumber, appId);
-                if (parsed is not null)
+                var count = (int)Math.Min(end - stream.Position, buffer.Length);
+                stream.ReadExactly(buffer, 0, count);
+                var bytes = buffer.AsSpan(0, count);
+                int newline;
+                while ((newline = bytes.IndexOf((byte)'\n')) >= 0)
                 {
-                    events.Add(parsed);
+                    line.Write(bytes[..newline]);
+                    var text = Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length).TrimEnd('\r');
+                    if (committed == 0) text = text.TrimStart('\uFEFF');
+                    if (ParseLine(text, ++lineNumber, appId) is { } parsed) events.Add(parsed);
+                    line.SetLength(0);
+                    bytes = bytes[(newline + 1)..];
+                    committed = stream.Position - bytes.Length;
                 }
+                line.Write(bytes);
             }
-
-            return (events, stream.Position);
+            return (events, committed);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return (Array.Empty<WorkshopLogEvent>(), offset);
         }
     }
 
-    /// <summary>只读文件尾部 N 行，避免把几十 MB 的日志整个读进内存。</summary>
-    private static List<string> ReadTail(string path, int maxLines)
+    private static FileStream OpenLog(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    // Walk backwards only to locate the first complete row. Decode forwards once, so
+    // a block boundary cannot split a line or a multi-byte UTF-8 character.
+    private static void SeekTail(FileStream stream, int maxLines, CancellationToken token)
     {
         const int chunkSize = 64 * 1024;
-        var result = new List<string>(maxLines);
-
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var length = stream.Length;
-        if (length == 0)
-        {
-            return result;
-        }
-
-        var buffer = new byte[chunkSize];
         var position = length;
-        var carry = new List<byte>();
-
-        while (position > 0 && result.Count < maxLines)
+        var buffer = new byte[Math.Min(length, chunkSize)];
+        while (position > 0)
         {
-            var toRead = (int)Math.Min(chunkSize, position);
-            position -= toRead;
-            stream.Seek(position, SeekOrigin.Begin);
-            var read = stream.Read(buffer, 0, toRead);
-            if (read <= 0)
+            token.ThrowIfCancellationRequested();
+            var count = (int)Math.Min(position, chunkSize);
+            position -= count;
+            stream.Position = position;
+            stream.ReadExactly(buffer, 0, count);
+            for (var i = count - 1; i >= 0; i--)
             {
-                break;
+                if (buffer[i] != (byte)'\n' || position + i == length - 1) continue;
+                if (--maxLines == 0)
+                {
+                    stream.Position = position + i + 1;
+                    return;
+                }
             }
-
-            var chunk = new List<byte>(read + carry.Count);
-            chunk.AddRange(buffer.Take(read));
-            chunk.AddRange(carry);
-
-            var lines = SplitLines(chunk, out var remainder);
-            // 从后往前收集，凑够就停
-            for (var i = lines.Count - 1; i >= 0 && result.Count < maxLines; i--)
-            {
-                result.Add(lines[i]);
-            }
-
-            carry = remainder;
         }
-
-        if (carry.Count > 0 && result.Count < maxLines)
-        {
-            result.Add(Encoding.UTF8.GetString(carry.ToArray()));
-        }
-
-        result.Reverse();
-        return result;
-    }
-
-    private static List<string> SplitLines(List<byte> data, out List<byte> remainder)
-    {
-        var lines = new List<string>();
-        var start = 0;
-
-        for (var i = 0; i < data.Count; i++)
-        {
-            if (data[i] != (byte)'\n')
-            {
-                continue;
-            }
-
-            var end = i;
-            if (end > start && data[end - 1] == (byte)'\r')
-            {
-                end--;
-            }
-
-            lines.Add(Encoding.UTF8.GetString(data.GetRange(start, end - start).ToArray()));
-            start = i + 1;
-        }
-
-        remainder = start < data.Count
-            ? data.GetRange(start, data.Count - start)
-            : new List<byte>();
-
-        return lines;
+        stream.Position = 0;
     }
 }

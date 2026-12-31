@@ -50,8 +50,12 @@ internal sealed class UpdateSwap
         try
         {
             CheckDirectory(DirectoryPath);
-            if ((path == Backup || path == Candidate || path == Helper) && Digest(path) == expected)
+            if (path != Backup && path != Candidate && path != Helper) return;
+            if (File.Exists(path))
+            {
+                if (Digest(path) != expected) return;
                 File.Delete(path);
+            }
             Directory.Delete(DirectoryPath, recursive: false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -73,16 +77,29 @@ internal sealed class UpdateSwap
     internal bool Apply(string original, string approved, Func<bool> canStart, Func<bool> startAndConfirm)
     {
         _recovery = UpdateRecovery.NotApplied;
-        CheckDirectory(DirectoryPath);
-        if (!canStart() || Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
-            Digest(Candidate) != approved || Digest(Target) != original)
-            throw new IOException("The update preconditions changed.");
-
         bool healthy;
         try
         {
-            _recovery = UpdateRecovery.Inspect;
-            File.Replace(Candidate, Target, Backup);
+            RetrySharingViolation(() =>
+            {
+                CheckDirectory(DirectoryPath);
+                if (!canStart() || Path.Exists(Backup) || new FileInfo(Backup).LinkTarget is not null ||
+                    Digest(Candidate) != approved || Digest(Target) != original)
+                    throw new IOException("The update preconditions changed.");
+
+                // Replace can fail after creating the backup. Never retry or roll
+                // back a pre-existing backup that failed the admission check.
+                try
+                {
+                    File.Replace(Candidate, Target, Backup);
+                    _recovery = UpdateRecovery.Inspect;
+                }
+                catch
+                {
+                    if (Path.Exists(Backup) || !Path.Exists(Target)) _recovery = UpdateRecovery.Inspect;
+                    throw;
+                }
+            }, () => _recovery == UpdateRecovery.NotApplied);
             if (!canStart()) throw new UpdateStillRunningException();
             if (Digest(Target) != approved || Digest(Backup) != original)
                 throw new IOException("Unexpected file after update.");
@@ -97,7 +114,7 @@ internal sealed class UpdateSwap
         {
             // A failed Replace can also leave a recovery file. Keep the original error
             // if the recovery itself fails, rather than throwing from a finally block.
-            if (File.Exists(Backup))
+            if (_recovery == UpdateRecovery.Inspect && File.Exists(Backup))
             {
                 try { RestoreOriginal(original, approved); }
                 catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
@@ -123,16 +140,41 @@ internal sealed class UpdateSwap
         return true;
     }
 
+    // Only a helper whose parent has already exited may request this second
+    // check. A changed file or a partial swap always stays for inspection.
+    internal bool CanResumeOriginal(string original, Func<bool> canStart)
+    {
+        if (_recovery != UpdateRecovery.NotApplied || !canStart()) return false;
+        CheckDirectory(DirectoryPath);
+        return !Path.Exists(Backup) && new FileInfo(Backup).LinkTarget is null && Digest(Target) == original;
+    }
+
+    private static void RetrySharingViolation(Action operation, Func<bool>? canRetry = null)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { operation(); return; }
+            catch (Exception ex) when (attempt < 6 && (ex is IOException or UnauthorizedAccessException) &&
+                (ex.HResult & 0xffff) is 5 or 32 or 33 && canRetry?.Invoke() != false)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
+
     private void RestoreOriginal(string original, string approved)
     {
-        CheckDirectory(DirectoryPath);
-        if (Digest(Backup) != original) throw new IOException("The recovery copy changed.");
-        if (!Path.Exists(Target)) File.Move(Backup, Target);
-        else
+        RetrySharingViolation(() =>
         {
-            if (Digest(Target) != approved) throw new IOException("The installed file changed.");
-            File.Replace(Backup, Target, null);
-        }
+            CheckDirectory(DirectoryPath);
+            if (Digest(Backup) != original) throw new IOException("The recovery copy changed.");
+            if (!Path.Exists(Target)) File.Move(Backup, Target);
+            else
+            {
+                if (Digest(Target) != approved) throw new IOException("The installed file changed.");
+                File.Replace(Backup, Target, null);
+            }
+        });
         if (Digest(Target) != original) throw new IOException("Could not verify rollback.");
         _recovery = UpdateRecovery.Restored;
     }

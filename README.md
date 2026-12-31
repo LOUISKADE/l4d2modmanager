@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="L4D2 安全屋 MOD 管理器 v3.0 图标" />
 </p>
 
-<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.3「Safehouse Ops」</h1>
+<h1 align="center">L4D2 安全屋 MOD 管理器 · v3.5.4「Safehouse Ops」</h1>
 
 <p align="center">
   面向 <strong>Left 4 Dead 2（求生之路 2）</strong> 的 Windows 桌面 MOD 管理器，支持本地库与 Steam 工坊。<br />
@@ -10,32 +10,33 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v3.5.3-C8372D?style=flat-square" alt="v3.5.3" />
+  <img src="https://img.shields.io/badge/Version-v3.5.4-C8372D?style=flat-square" alt="v3.5.4" />
   <img src="https://img.shields.io/badge/.NET-10.0%20WPF%20x64-512BD4?style=flat-square" alt=".NET 10 WPF x64" />
   <img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20en--US-3B82F6?style=flat-square" alt="Bilingual zh-CN / en-US" />
   <img src="https://img.shields.io/badge/Process-No%20Injection-5E9ED6?style=flat-square" alt="No process injection" />
   <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-B%E7%AB%99%EF%BC%9ALouizs-ECE9E3?style=flat-square" alt="Free and Open Source" />
 </p>
 
-## 📥 下载 v3.5.3（Windows 64 位）
+## 📥 下载 v3.5.4（Windows 64 位）
 
-**[下载二合一安装包（推荐）](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.3/L4D2ModManager-Setup-v3.5.3-win-x64-combined.exe)**　不确定选哪个就下这个。双击安装，保留默认的「普通版」，装好后从桌面快捷方式打开。
+**[下载二合一安装包（推荐）](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.4/L4D2ModManager-Setup-v3.5.4-win-x64-combined.exe)**　不确定选哪个就下这个。双击安装，保留默认的「普通版」，装好后从桌面快捷方式打开。
 
-- **不想安装？** [下载普通便携版](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.3/L4D2ModManager-Portable-v3.5.3-win-x64.zip)，完整解压后双击 `SafehouseLauncher.exe`。
-- **旧版 Windows 上普通版打不开？** 可在二合一安装包里改选「兼容版」，也可以[下载兼容便携版](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.3/L4D2ModManager-Portable-v3.5.3-win-x64-compat.zip)。
+- **不想安装？** [下载普通便携版](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.4/L4D2ModManager-Portable-v3.5.4-win-x64.zip)，完整解压后双击 `SafehouseLauncher.exe`。
+- **旧版 Windows 上普通版打不开？** 可在二合一安装包里改选「兼容版」，也可以[下载兼容便携版](https://github.com/LOUISKADE/l4d2modmanager/releases/download/v3.5.4/L4D2ModManager-Portable-v3.5.4-win-x64-compat.zip)。
 
 上面三个包选一个就够了。手动安装时，请跳过文件名带 `Update` 的更新包和 `Source code` 源代码。
 
-**老用户升级**　先退出游戏和管理器。在线更新只更新主程序，如果旧版没有启动器，请用上面的完整安装包或便携包。便携版用户请保留原来的 `portable_data` 文件夹。
+**老用户升级**　先退出游戏和管理器。在线更新只替换主程序。要一并更新启动器和卸载器，请使用上面的完整安装包或便携包。便携版用户请保留原来的 `portable_data` 文件夹。
 
-[查看全部下载文件和校验值](https://github.com/LOUISKADE/l4d2modmanager/releases/tag/v3.5.3)
+[查看全部下载文件和校验值](https://github.com/LOUISKADE/l4d2modmanager/releases/tag/v3.5.4)
 
-## v3.5.3 正式版亮点
+## v3.5.4 正式版亮点
 
-- **管理器双击没反应、打开就闪退？** 新启动器能帮你排查原因，也能复制诊断信息。安装版可在开始菜单里点「启动诊断」，或用「安全启动」进入只读模式。
-- **不同 Steam 账号分别保留自己的 MOD 草稿。** 切换账号后点「核对账号配置」就能选择要用的设置。同一游戏目录里的 MOD 文件仍然共用。
-- **工坊里的 MOD 少了几个？** 等工坊加载完，按提示核对缺少的 MOD。还修复了重新启用已移动的 MOD 时误报排序变化的问题。
-- **以后可以直接在管理器里更新。** 打开「插件与诊断」→「软件更新」查看新版本和更新内容。由你确认下载，验证通过后再点「重启并安装更新」。
+- **工坊原件更新后可以拆包。** 即使更新后的 MOD 不再适合合包，也能核对变更，确认后拆包并使用新版原件。拆包不会用旧文件覆盖工坊的新版本。
+- **切账号时保留各自选择。** 管理器会记住合包成员和本地代理对应的原件。选择「从停用开始」后，请核对草稿，再点击「应用到游戏」。
+- **缺失原件可以稍后恢复。** 如果曾在关闭本地接管时保留副本，请等工坊重新下载原件，再到「插件与诊断」恢复工坊加载，之后可以重新退订。
+- **操作中断后更容易继续。** 取消扫描后仍能保存草稿，配置或文件被外部更改时会重新核对。遇到未完成的操作，请先到「插件与诊断」检查恢复记录。
+- **多语言清单更稳妥。** 已删除的旧 MOD 名称不会轻易阻止其他条目的启停。无法确定编码的名称仍需核对，避免改错文件。
 
 <details>
 <summary>查看启动方式、账号切换和旧版草稿注意事项</summary>
@@ -168,13 +169,13 @@
 
 | 文件 | 适用场景 |
 | --- | --- |
-| `L4D2ModManager-Setup-v3.5.3-win-x64-combined.exe` | **二合一安装版（推荐）**：默认选择普通版，仅旧系统确认存在 CET 兼容问题时手动选择兼容版 |
-| `L4D2ModManager-Setup-v3.5.3-win-x64.exe` | **标准安装版**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
-| `L4D2ModManager-Portable-v3.5.3-win-x64.zip` | **绿色便携版（普通）**：解压即用，内置 `SafehouseLauncher.exe`、`L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
-| `L4D2ModManager-Portable-v3.5.3-win-x64-compat.zip` | **绿色便携版（旧系统兼容）**：针对部分旧 Windows 早期运行时 CET 故障，仅在普通版无法启动时选用 |
+| `L4D2ModManager-Setup-v3.5.4-win-x64-combined.exe` | **二合一安装版（推荐）**：默认选择普通版，仅旧系统确认存在 CET 兼容问题时手动选择兼容版 |
+| `L4D2ModManager-Setup-v3.5.4-win-x64.exe` | **标准安装版**：向导安装、自动创建开始菜单与桌面快捷方式，支持控制面板卸载 |
+| `L4D2ModManager-Portable-v3.5.4-win-x64.zip` | **绿色便携版（普通）**：解压即用，内置 `SafehouseLauncher.exe`、`L4D2Mods.Desktop.exe` 与安全卸载器 `Uninstall.exe`；同级建 `portable_data` 即开启便携模式 |
+| `L4D2ModManager-Portable-v3.5.4-win-x64-compat.zip` | **绿色便携版（旧系统兼容）**：针对部分旧 Windows 早期运行时 CET 故障，仅在普通版无法启动时选用 |
 | `L4D2Mods.Desktop.exe` | 独立单文件可执行程序（自包含 `.NET 10` ReadyToRun，无需额外安装运行时） |
-| `L4D2ModManager-Update-v3.5.3-win-x64.zip` | 主程序签名在线更新包（普通版，供已安装 V1 签名更新客户端使用） |
-| `L4D2ModManager-Update-v3.5.3-win-x64-compat.zip` | 主程序签名在线更新包（旧系统兼容版） |
+| `L4D2ModManager-Update-v3.5.4-win-x64.zip` | 主程序签名在线更新包（普通版，供已安装 V1 签名更新客户端使用） |
+| `L4D2ModManager-Update-v3.5.4-win-x64-compat.zip` | 主程序签名在线更新包（旧系统兼容版） |
 | `SHA256SUMS.txt` | 全部发布成品的 SHA-256 校验清单 |
 
 ### Windows SmartScreen 首次运行说明
@@ -182,7 +183,7 @@
 
 1. 在发布页下载 `SHA256SUMS.txt`，在 PowerShell 中核对本地文件校验值完全一致：
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.5.3-win-x64-combined.exe
+   Get-FileHash -Algorithm SHA256 .\L4D2ModManager-Setup-v3.5.4-win-x64-combined.exe
    ```
 2. 确认哈希一致后，在 SmartScreen 弹窗中点击 **「更多信息」→「仍要运行」** 即可。
 

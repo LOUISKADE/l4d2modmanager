@@ -265,11 +265,12 @@ public sealed partial class MainViewModel
         RebuildProfileCards();
     }
 
-    private HashSet<string> CollectActiveStagedWorkshopIds()
+    private HashSet<string> CollectActiveStagedWorkshopIds(bool listedOnly = false)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var m in _allMods)
         {
+            if (listedOnly && m.IsUnlisted) continue;
             if (L4D2Mods.Infrastructure.Optimization.LocalStagingService.TryExtractWorkshopId(m.AddonListKey) is { } wid)
             {
                 ids.Add(wid);
@@ -289,6 +290,7 @@ public sealed partial class MainViewModel
 
         var normalized = ProfileStateResolver.NormalizeStates(PendingProfile.States);
         var activeStaged = CollectActiveStagedWorkshopIds();
+        var bundled = EnabledBundleSources(draft: true);
         var diverged = false;
         foreach (var m in _allMods)
         {
@@ -298,7 +300,7 @@ public sealed partial class MainViewModel
             }
 
             var expected = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
-            if (m.NeedsListChoice || m.DraftEnabled != expected)
+            if (m.NeedsListChoice || (m.DraftEnabled || IsBundleMember(m, bundled)) != expected)
             {
                 diverged = true;
                 break;
@@ -337,6 +339,7 @@ public sealed partial class MainViewModel
     {
         ProfileCards.Clear();
         var stagedIds = CollectActiveStagedWorkshopIds();
+        var bundled = EnabledBundleSources(draft: false);
 
         foreach (var p in Profiles)
         {
@@ -357,7 +360,7 @@ public sealed partial class MainViewModel
                 }
 
                 var want = ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
-                if (m.IsUnlisted || m.DiskEnabled != want)
+                if (m.IsUnlisted || (m.DiskEnabled || IsBundleMember(m, bundled)) != want)
                 {
                     diff++;
                     if (want) enableDiff++;
@@ -443,6 +446,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void PickCoopRequiredForProfile()
     {
+        if (IsBusy) return;
         foreach (var m in _allMods)
         {
             var isCoopEssential = !m.IsSafehousePlugin && (
@@ -459,7 +463,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void PickFromSavedProfile(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (IsBusy || profile is null) return;
         var normalized = ProfileStateResolver.NormalizeStates(profile.States);
         var activeStaged = CollectActiveStagedWorkshopIds();
 
@@ -479,6 +483,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void OpenNewProfileEditor()
     {
+        if (IsBusy) return;
         RememberSharePicker();
         _editingProfileId = null;
         NewProfileName = string.Empty;
@@ -506,6 +511,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void QuickSnapshotCurrentProfile()
     {
+        if (IsBusy) return;
         var guard = _targetGuard.ValidateReadOnlyView("保存当前配装方案");
         if (!guard.Allowed)
         {
@@ -514,20 +520,12 @@ public sealed partial class MainViewModel
         }
 
         var states = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var bundled = EnabledBundleSources(draft: true);
         foreach (var m in _allMods)
         {
-            if (!string.IsNullOrWhiteSpace(m.AddonListKey) && !m.IsSafehousePlugin)
-            {
-                var storageKey = ProfileStateResolver.CanonicalizeStorageKey(m.AddonListKey);
-                if (states.TryGetValue(storageKey, out var existing))
-                {
-                    states[storageKey] = existing || m.DraftEnabled;
-                }
-                else
-                {
-                    states[storageKey] = m.DraftEnabled;
-                }
-            }
+            if (string.IsNullOrWhiteSpace(m.AddonListKey) || m.IsSafehousePlugin) continue;
+            var key = ProfileStateResolver.CanonicalizeStorageKey(m.AddonListKey);
+            states[key] = m.DraftEnabled || IsBundleMember(m, bundled) || states.GetValueOrDefault(key);
         }
 
         var name = Profiles.Count == 0 ? Loc.Pick("日常默认配置", "Default loadout") : Loc.Pick($"当前快照 {DateTime.Now:MM-dd HH:mm}", $"Snapshot {DateTime.Now:MM-dd HH:mm}");
@@ -567,13 +565,17 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void PickFromCurrentEnabled()
     {
-        foreach (var m in _allMods) m.SetPickedSilent(!m.IsSafehousePlugin && m.DraftEnabled);
+        if (IsBusy) return;
+        var bundled = EnabledBundleSources(draft: true);
+        foreach (var m in _allMods)
+            m.SetPickedSilent(!m.IsSafehousePlugin && (m.DraftEnabled || IsBundleMember(m, bundled)));
         RecalculatePickedCount();
     }
 
     [RelayCommand]
     private void PickAllVisibleForProfile()
     {
+        if (IsBusy) return;
         // C3：全选可见前强制冲刷搜索防抖，确保以最新搜索条件匹配的列表为准
         _profilePickerSearchDebouncer.FlushNow();
         foreach (var m in ProfilePickerMods) m.SetPickedSilent(true);
@@ -583,6 +585,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void ClearAllPickedForProfile()
     {
+        if (IsBusy) return;
         foreach (var m in _allMods) m.SetPickedSilent(false);
         RecalculatePickedCount();
     }
@@ -590,7 +593,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void EditProfileInPicker(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (IsBusy || profile is null) return;
         RememberSharePicker();
         _editingProfileId = profile.Id;
         NewProfileName = profile.Name;
@@ -629,7 +632,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DuplicateProfile(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (IsBusy || profile is null) return;
         var copy = profile with
         {
             Id = Guid.NewGuid().ToString("N")[..12],
@@ -657,6 +660,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void SavePickedAsProfile()
     {
+        if (IsBusy) return;
         var guard = _targetGuard.ValidateReadOnlyView("保存配装方案");
         if (!guard.Allowed)
         {
@@ -724,7 +728,7 @@ public sealed partial class MainViewModel
     /// </summary>
     private bool CanLoadProfile(ModProfile profile)
     {
-        if (IsBusy) return false;
+        if (!CanChangeWorkspace()) return false;
         var missing = ProfileStateResolver.CountMissingEnabled(_allMods.Select(m => m.AddonListKey), profile.States);
         if (missing == 0) return true;
         ShowToast(Loc.Pick($"方案「{profile.Name}」缺少 {missing} 项 MOD。请先补齐或编辑方案，已保留当前配置。",
@@ -770,9 +774,7 @@ public sealed partial class MainViewModel
         }
 
         if (!await ReviewDraftReplacementAsync(profile)) return;
-        PendingProfile = profile;
-        PendingProfileDiverged = false;
-        ApplyProfileToDraftInternal(profile);
+        if (!ApplyProfileToDraftInternal(profile)) return;
         RebuildProfileCards();
 
         if (!HasPendingChanges)
@@ -816,8 +818,7 @@ public sealed partial class MainViewModel
         }
 
         if (!await ReviewDraftReplacementAsync(profile)) return;
-        PendingProfile = profile;
-        ApplyProfileToDraftInternal(profile);
+        if (!ApplyProfileToDraftInternal(profile)) return;
 
         if (!HasPendingChanges)
         {
@@ -865,8 +866,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        PendingProfile = profile;
-        ApplyProfileToDraftInternal(profile);
+        if (!ApplyProfileToDraftInternal(profile)) return;
 
         if (HasPendingChanges)
         {
@@ -893,38 +893,50 @@ public sealed partial class MainViewModel
         }
 
         if (!await ReviewDraftReplacementAsync(profile)) return;
-        PendingProfile = profile;
-        ApplyProfileToDraftInternal(profile);
+        if (!ApplyProfileToDraftInternal(profile)) return;
         ActiveSection = "Mods";
         ShowWorkspaceOutcome($"已将方案「{profile.Name}」载入草稿（{PendingChangeCount} 项差异）",
             $"Loaded “{profile.Name}” as a draft with {PendingChangeCount} changes",
             "info", "确认后点底部「应用更改」", "Choose Apply Changes to save it to the game.");
     }
 
-    private void ApplyProfileToDraftInternal(ModProfile profile)
+    private bool ApplyProfileToDraftInternal(ModProfile profile)
     {
         var normalized = ProfileStateResolver.NormalizeStates(profile.States);
         var activeStaged = CollectActiveStagedWorkshopIds();
-
+        var proposed = new Dictionary<ModItemViewModel, bool>();
+        var bundled = EnabledBundleSources(draft: true);
+        // One bundle switch cannot represent a mixed selection. Use the
+        // originals instead, without removing the shared files.
+        var keepBundle = bundled is not null &&
+            bundled.All(key => ProfileStateResolver.ResolveDesired(normalized, key, activeStaged));
         foreach (var m in _allMods)
         {
-            if (string.IsNullOrWhiteSpace(m.AddonListKey) || m.IsSafehousePlugin)
-            {
-                continue;
-            }
-
-            // 方案是完整快照：不在方案里的新 MOD 默认关闭，避免「方案卡显示当前正在使用，实际多加载了别的 MOD」。
-            // 托管安全屋插件/覆盖补丁保留当前启停状态，不会被切方案静默停用。
-            m.SetDraftSilent(ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged), registerUnlisted: true);
+            if (IsBundleOutput(m) && m.DraftEnabled && !keepBundle) proposed[m] = false;
+            if (string.IsNullOrWhiteSpace(m.AddonListKey) || m.IsSafehousePlugin) continue;
+            proposed[m] = !(keepBundle && IsBundleMember(m, bundled)) &&
+                ProfileStateResolver.ResolveDesired(normalized, m.AddonListKey, activeStaged);
         }
 
-        RecalculatePending();
+        // Save first. A rejected loadout must never become the draft applied by a later click.
+        var snapshot = BuildCurrentWorkspaceSnapshot(keepMatchingChoices: true, proposed);
+        var result = PersistWorkspaceState(explicitUserAction: true, snapshot, proposed: true);
+        if (!result.Succeeded || !_workspaceAutoSave.IsPersistedConfirmed)
+        {
+            ShowLocalizedToast("方案未载入，已保留原草稿。请检查工作区后重试。",
+                "Loadout not loaded. Your draft was kept. Check the workspace and retry.", "warning");
+            return false;
+        }
+
+        PendingProfile = profile;
+        foreach (var (mod, enabled) in proposed) mod.SetDraftSilent(enabled, registerUnlisted: true);
+        return TryRecalculatePending(snapshot);
     }
 
     [RelayCommand]
     private async Task DeleteProfileAsync(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (IsBusy || profile is null) return;
         var confirm = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = Loc.Pick("删除方案确认", "Delete loadout?"),
@@ -936,7 +948,7 @@ public sealed partial class MainViewModel
             IsDestructive = true,
             DefaultFocus = ConfirmDefaultFocus.Cancel,
         });
-        if (confirm != ConfirmResult.Primary) return;
+        if (confirm != ConfirmResult.Primary || IsBusy) return;
 
         var deleteOutcome = _profilePersistence.TryDelete(profile.Id);
         if (!deleteOutcome.Succeeded)
@@ -964,7 +976,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ExportSpecificProfileAsync(ModProfile? profile)
     {
-        if (profile is null) return;
+        if (IsBusy || profile is null) return;
         var normalized = ProfileStateResolver.NormalizeStates(profile.States);
         var activeStaged = CollectActiveStagedWorkshopIds();
 

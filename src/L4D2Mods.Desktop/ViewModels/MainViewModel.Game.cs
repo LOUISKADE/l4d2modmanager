@@ -6,6 +6,7 @@ using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Diagnostics;
 using L4D2Mods.Infrastructure.Environment;
+using L4D2Mods.Infrastructure.Steam;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -53,27 +54,32 @@ public sealed partial class MainViewModel
     partial void OnLaunchEnableConsoleChanged(bool value) => OnLaunchOptionsChanged();
     partial void OnLaunchHighPriorityChanged(bool value) => OnLaunchOptionsChanged();
     partial void OnLaunchLowViolenceChanged(bool value) => OnLaunchOptionsChanged();
-    partial void OnCustomLaunchArgumentsChanged(string value) => OnLaunchOptionsChanged();
+    partial void OnCustomLaunchArgumentsChanged(string value) => OnLaunchOptionsChanged(typing: true);
 
     private bool _suppressLaunchPrefSave;
 
-    private void OnLaunchOptionsChanged()
+    private void OnLaunchOptionsChanged(bool typing = false)
     {
         OnPropertyChanged(nameof(EffectiveLaunchArgsPreview));
         OnPropertyChanged(nameof(LaunchArgsSummary));
-        if (!_suppressLaunchPrefSave)
+        if (_suppressLaunchPrefSave) return;
+        if (typing)
         {
-            PersistLaunchPreferences();
+            _launchPreferencesDebouncer.Schedule();
+            return;
         }
+
+        // An immediate checkbox save also captures any pending argument edits.
+        _launchPreferencesDebouncer.CancelPending();
+        PersistLaunchPreferences();
     }
 
     private void PersistLaunchPreferences()
     {
         try
         {
-            var store = new UiPreferencesStore();
-            var existing = store.Load();
-            store.Save(existing with
+            var existing = _syncPreferences.Load();
+            _syncPreferences.Save(existing with
             {
                 LaunchSkipIntro = LaunchSkipIntro,
                 LaunchEnableConsole = LaunchEnableConsole,
@@ -94,7 +100,7 @@ public sealed partial class MainViewModel
         _suppressLaunchPrefSave = true;
         try
         {
-            var prefs = new UiPreferencesStore().Load();
+            var prefs = _syncPreferences.Load();
             LaunchSkipIntro = prefs.LaunchSkipIntro;
             LaunchEnableConsole = prefs.LaunchEnableConsole;
             LaunchHighPriority = prefs.LaunchHighPriority;
@@ -232,7 +238,7 @@ public sealed partial class MainViewModel
         var current = await Task.Run(() => new AddonListReader().Read(selected.AddonListPath));
         if (!CanLaunchGame || !ReferenceEquals(selected, _installation) || !ReferenceEquals(baseline, _baselineDocument) || !EnsureAccountCurrent())
             return false;
-        if (current.Exists == baseline.Exists && current.Sha256 == baseline.Sha256 && current.Problem == baseline.Problem)
+        if (current.Sha256 == baseline.Sha256 && current.HasSameSemantics(baseline))
             return true;
         ShowLocalizedToast("启动前发现清单在其他地方发生变化。请先刷新，核对启用项后再启动。",
             "The add-on list changed elsewhere. Refresh and review enabled items before launching.", "warning");
@@ -251,6 +257,15 @@ public sealed partial class MainViewModel
         try
         {
             _preLaunchConsole = _installation is { } game ? CrashAnalyzer.CaptureConsole(game.GameDataRoot) : null;
+            // Another copy can start while the launch confirmation or an apply is open.
+            if (!SteamLocator.IsGameConfirmedStopped() || !EnsureAccountCurrent())
+            {
+                _preLaunchConsole = null;
+                if (!_accountStale)
+                    ShowLocalizedToast("无法确认游戏已退出，请刷新后重试。",
+                        "Could not verify that the game has stopped. Refresh and retry.", "warning");
+                return;
+            }
             _shellService.OpenUri(BuildGameLaunchUri());
             _launchRequestedAt = System.Environment.TickCount64;
             IsLaunchPending = true;
@@ -422,11 +437,20 @@ public sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(installRoot) || probe.AliveProcesses is not
             [{ Liveness: GameProcessLiveness.Alive, MatchesInstallRoot: true, ExecutablePath: { } exe } game])
             return false;
-        return game.Pid == pid && string.Equals(exe, System.IO.Path.Combine(installRoot, GameProbe.GameExecutable),
-            StringComparison.OrdinalIgnoreCase);
+        return game.Pid == pid && GameProcessDetector.IsSameExecutable(exe,
+            System.IO.Path.Combine(installRoot, GameProbe.GameExecutable));
     }
 
     private static string OtherGameStatus => Loc.Pick("游戏运行中，未匹配当前目录", "Game running, folder not verified");
+
+    private static DateTimeOffset? ProcessStartUtc(Process process)
+    {
+        try { return process.StartTime.ToUniversalTime(); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     private async Task RunGameMonitorLoopAsync(CancellationToken ct)
     {
@@ -472,10 +496,8 @@ public sealed partial class MainViewModel
                         var live = GameProcessDetector.TryAcquireLiveProcess(GameProbe.GameProcessName, installRoot, out var zombies);
                         if (live is not null)
                         {
-                            DateTimeOffset startUtc;
-                            try { startUtc = live.StartTime.ToUniversalTime(); }
-                            catch { startUtc = DateTimeOffset.UtcNow; }
-                            var selected = IsSelectedGameSession(installRoot, live.Id,
+                            var startUtc = ProcessStartUtc(live);
+                            var selected = startUtc is not null && IsSelectedGameSession(installRoot, live.Id,
                                 GameProcessDetector.Probe(GameProbe.GameProcessName, installRoot));
                             return (live, startUtc, (CrashAnalyzer.ConsoleCheckpoint?)null, zombies, selected);
                         }
@@ -483,7 +505,7 @@ public sealed partial class MainViewModel
                         var cp = !string.IsNullOrWhiteSpace(gameDataRoot)
                             ? CrashAnalyzer.CaptureConsole(gameDataRoot)
                             : null;
-                        return ((Process?)null, DateTimeOffset.UtcNow, cp, zombies, false);
+                        return ((Process?)null, (DateTimeOffset?)null, cp, zombies, false);
                     }, ct);
 
                     if (ct.IsCancellationRequested || !string.Equals(_installation?.InstallRoot, installRoot, StringComparison.OrdinalIgnoreCase))
@@ -511,6 +533,14 @@ public sealed partial class MainViewModel
 
                     if (foundProc is not null)
                     {
+                        if (procStartUtc is null)
+                        {
+                            // An inaccessible PID still blocks writes, but cannot identify a session.
+                            foundProc.Dispose();
+                            ObserveRunningCopy(false);
+                            GameRunStatusText = OtherGameStatus;
+                            continue;
+                        }
                         trackedProc = foundProc;
                         trackedGame = matches ? _installation : null;
                         launchList = matches ? _baselineDocument : null;
@@ -519,7 +549,7 @@ public sealed partial class MainViewModel
                         else if (_preLaunchConsole is { } before && IsLaunchPending)
                             consoleCheckpoint = before;
                         _preLaunchConsole = null;
-                        sessionStart = procStartUtc;
+                        sessionStart = procStartUtc.Value;
                         peakWsMb = 0;
                         peakVirtMb = 0;
                         ObserveRunningCopy(matches);
@@ -529,6 +559,7 @@ public sealed partial class MainViewModel
                     {
                         if (IsGameRunning)
                         {
+                            if (!await Task.Run(SteamLocator.IsGameConfirmedStopped, ct)) continue;
                             IsGameRunning = false;
                             GameRunStatusText = Loc.Get("Status.GameNotRunning");
                         }
@@ -545,7 +576,8 @@ public sealed partial class MainViewModel
                     (long Size, DateTime Modified)? sampledStamp = null;
                     var sample = await Task.Run(() =>
                     {
-                        if (GameProcessDetector.IsTrackedProcessAlive(procRef, out var code))
+                        if (GameProcessDetector.IsTrackedProcessAlive(procRef, out var code) &&
+                            ProcessStartUtc(procRef) == sessionStart)
                         {
                             double wsMb = 0;
                             double virtMb = 0;
@@ -601,6 +633,8 @@ public sealed partial class MainViewModel
                         trackedProc.Dispose();
                         trackedProc = null;
 
+                        // Keep the write gate closed until all copies have exited.
+                        if (!await Task.Run(SteamLocator.IsGameConfirmedStopped, ct)) continue;
                         IsGameRunning = false;
                         GameRunStatusText = Loc.Get("Status.GameNotRunning");
 

@@ -18,6 +18,7 @@ public enum CoopFastJoinState
     NotInstalled = 0,
     PartiallyInstalled = 1,
     Installed = 2,
+    Unavailable = 3,
 }
 
 public sealed record BrokenVmtEntry
@@ -134,7 +135,7 @@ public sealed class SafehousePluginService
                         var path = (entry.GetFullPath() ?? string.Empty).Replace('\\', '/').TrimStart('/').ToLowerInvariant();
                         if (!path.EndsWith(".vmt", StringComparison.Ordinal)) continue;
                         if (!resolvedHighestPriorityPaths.Add(path)) continue;
-                        if (entry.TotalLength is 0 or > 65536) continue;
+                        if (ValvePakVpkReader.CheckedEntryLength(entry) is 0 or > 65536) continue;
 
                         if (sources is not null && entry.ArchiveIndex != 0x7FFF && entry.Length > 0)
                             sources.HoldFile(pkg.GetChunkFilePath(entry.ArchiveIndex));
@@ -245,7 +246,7 @@ public sealed class SafehousePluginService
         bool requireGameStopped = true)
     {
         ArgumentNullException.ThrowIfNull(installation);
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再插上修复 MOD。" };
         }
@@ -411,7 +412,7 @@ public sealed class SafehousePluginService
     public PluginOperationResult RemoveVmtFixMod(GameInstallation installation, bool requireGameStopped = true)
     {
         ArgumentNullException.ThrowIfNull(installation);
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除修复 MOD。" };
         }
@@ -461,6 +462,15 @@ public sealed class SafehousePluginService
         ArgumentNullException.ThrowIfNull(installation);
         var autoexec = Path.Combine(installation.GameDataRoot, "cfg", "autoexec.cfg");
         var listen = Path.Combine(installation.GameDataRoot, "cfg", "listenserver.cfg");
+        try
+        {
+            RequireLocalCfg(autoexec);
+            RequireLocalCfg(listen);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return CoopFastJoinState.Unavailable;
+        }
         var hasAuto = HasMarkerBlock(autoexec);
         var hasListen = HasMarkerBlock(listen);
         if (hasAuto && hasListen) return CoopFastJoinState.Installed;
@@ -471,61 +481,55 @@ public sealed class SafehousePluginService
     public bool IsCoopFastJoinInstalled(GameInstallation installation) =>
         GetCoopFastJoinState(installation) == CoopFastJoinState.Installed;
 
-    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
+    public PluginOperationResult InstallCoopFastJoin(GameInstallation installation, bool requireGameStopped = true) =>
+        ChangeCoopFastJoin(installation, requireGameStopped, install: true);
+
+    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = true) =>
+        ChangeCoopFastJoin(installation, requireGameStopped, install: false);
+
+    private PluginOperationResult ChangeCoopFastJoin(GameInstallation installation, bool requireGameStopped, bool install)
     {
         ArgumentNullException.ThrowIfNull(installation);
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
-        {
-            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再修改联机配置插件。" };
-        }
-
-        using var cfgLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_coop_cfg.lock"), "coop-fast-join-install");
-        if (!cfgLock.IsHeld)
-        {
-            return new PluginOperationResult { Success = false, Error = $"另一个 cfg 配置写入正在进行（持有者：{cfgLock.OwnerInfo}），请稍候重试。" };
-        }
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
+            return new PluginOperationResult { Success = false, Error = "请先退出游戏后再修改联机配置插件。" };
 
         var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
+        using var gate = WriteLock.TryAcquireForTarget(Path.Combine(_workRoot, "safehouse_coop_cfg.lock"),
+            install ? "coop-fast-join-install" : "coop-fast-join-remove", cfgDir);
+        if (!gate.IsHeld)
+            return new PluginOperationResult { Success = false, Error = $"另一个 cfg 配置写入正在进行（{gate.OwnerInfo}），请稍后重试。" };
+
         var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
         var listen = Path.Combine(cfgDir, "listenserver.cfg");
-
-        return ApplyTwoCfgFilesAtomically(
-            installation, cfgDir,
-            (autoexec, raw => ComputeUpsertedCfgBytes(raw, new[] { "cl_downloadfilter none", "sv_consistency 0" })),
-            (listen, raw => ComputeUpsertedCfgBytes(raw, new[] { "sv_consistency 0" })),
-            "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0；listenserver.cfg 写入 sv_consistency 0）。");
+        return install
+            ? ApplyTwoCfgFilesAtomically(installation, cfgDir, requireGameStopped,
+                (autoexec, raw => ComputeUpsertedCfgBytes(raw, ["cl_downloadfilter none", "sv_consistency 0"])),
+                (listen, raw => ComputeUpsertedCfgBytes(raw, ["sv_consistency 0"])),
+                "已插上联机秒进防卡顿插件（autoexec.cfg 写入 cl_downloadfilter none + sv_consistency 0，listenserver.cfg 写入 sv_consistency 0）。")
+            : ApplyTwoCfgFilesAtomically(installation, cfgDir, requireGameStopped,
+                (autoexec, ComputeRemovedCfgBytes), (listen, ComputeRemovedCfgBytes),
+                "已一键拔除联机秒进防卡顿配置块，你的原有 cfg 编码、换行与内容完整保留。");
     }
 
-    public PluginOperationResult RemoveCoopFastJoin(GameInstallation installation, bool requireGameStopped = true)
+    private static void RequireLocalCfg(string path)
     {
-        ArgumentNullException.ThrowIfNull(installation);
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        static bool Redirected(string file)
         {
-            return new PluginOperationResult { Success = false, Error = "L4D2 正在运行，请先退出游戏后再拔除联机配置插件。" };
+            try { return File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint); }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
         }
 
-        using var cfgLock = WriteLock.TryAcquire(Path.Combine(_workRoot, "safehouse_coop_cfg.lock"), "coop-fast-join-remove");
-        if (!cfgLock.IsHeld)
-        {
-            return new PluginOperationResult { Success = false, Error = $"另一个 cfg 配置写入正在进行（持有者：{cfgLock.OwnerInfo}），请稍候重试。" };
-        }
-
-        var cfgDir = Path.Combine(installation.GameDataRoot, "cfg");
-        var autoexec = Path.Combine(cfgDir, "autoexec.cfg");
-        var listen = Path.Combine(cfgDir, "listenserver.cfg");
-
-        return ApplyTwoCfgFilesAtomically(
-            installation, cfgDir,
-            (autoexec, ComputeRemovedCfgBytes),
-            (listen, ComputeRemovedCfgBytes),
-            "已一键拔除联机秒进防卡顿配置块，你的原有 cfg 编码、换行与内容完整保留。");
+        var dir = Path.GetDirectoryName(path)!;
+        if (Redirected(Path.GetDirectoryName(dir)!) || Redirected(dir) || Redirected(path))
+            throw new IOException($"联机配置路径已重定向，请先核对游戏目录和 {Path.GetFileName(path)}。");
     }
 
     private sealed record CfgFileSnapshot(string Path, bool Existed, byte[]? OriginalBytes, string? OriginalSha256);
 
     private static PluginOperationResult ApplyTwoCfgFilesAtomically(
         GameInstallation installation,
-        string cfgDir,
+        string cfgDir, bool requireGameStopped,
         (string Path, Func<byte[]?, byte[]?> Transform) file1,
         (string Path, Func<byte[]?, byte[]?> Transform) file2,
         string successMessage)
@@ -535,6 +539,8 @@ public sealed class SafehousePluginService
         byte[]? target1, target2;
         try
         {
+            RequireLocalCfg(file1.Path);
+            RequireLocalCfg(file2.Path);
             Directory.CreateDirectory(cfgDir);
             snap1 = CaptureCfgSnapshot(file1.Path);
             snap2 = CaptureCfgSnapshot(file2.Path);
@@ -552,6 +558,13 @@ public sealed class SafehousePluginService
 
         string? staged1 = null;
         string? staged2 = null;
+        void CheckCommit()
+        {
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
+                throw new IOException("无法确认游戏退出，暂停写入游戏配置。");
+            installation.VerifySessionForWrite();
+        }
+
         bool committed1 = false;
         string? written1Sha = null;
 
@@ -570,8 +583,7 @@ public sealed class SafehousePluginService
             // 提交文件 1
             if (staged1 is not null)
             {
-                installation.VerifySessionForWrite();
-                CommitStagedFile(staged1, snap1);
+                CommitStagedFile(staged1, snap1, CheckCommit);
                 staged1 = null;
                 committed1 = true;
                 written1Sha = Sha256Hex(target1!);
@@ -580,8 +592,7 @@ public sealed class SafehousePluginService
             // 提交文件 2
             if (staged2 is not null)
             {
-                installation.VerifySessionForWrite();
-                CommitStagedFile(staged2, snap2);
+                CommitStagedFile(staged2, snap2, CheckCommit);
                 staged2 = null;
             }
 
@@ -597,7 +608,7 @@ public sealed class SafehousePluginService
             var rollbackNote = string.Empty;
             if (committed1)
             {
-                rollbackNote = RollbackCfgFile(snap1, written1Sha);
+                rollbackNote = RollbackCfgFile(snap1, written1Sha, requireGameStopped);
             }
 
             var err = string.IsNullOrEmpty(rollbackNote)
@@ -608,9 +619,20 @@ public sealed class SafehousePluginService
         }
         finally
         {
-            if (staged1 is not null) { try { File.Delete(staged1); } catch { } }
-            if (staged2 is not null) { try { File.Delete(staged2); } catch { } }
+            DeleteCfgTemp(staged1);
+            DeleteCfgTemp(staged2);
         }
+    }
+
+    private static void DeleteCfgTemp(string? path)
+    {
+        if (path is null) return;
+        try
+        {
+            RequireLocalCfg(path);
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static CfgFileSnapshot CaptureCfgSnapshot(string path)
@@ -627,22 +649,31 @@ public sealed class SafehousePluginService
     private static string StageAndVerify(string targetPath, byte[] bytes)
     {
         var staged = targetPath + $".l4d2mods-{Guid.NewGuid():N}.tmp";
+        var created = false;
         try
         {
-            File.WriteAllBytes(staged, bytes);
+            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
             if (!File.ReadAllBytes(staged).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"暂存文件校验不一致：{Path.GetFileName(targetPath)}");
             return staged;
         }
         catch
         {
-            try { File.Delete(staged); } catch (IOException) { }
+            if (created) DeleteCfgTemp(staged);
             throw;
         }
     }
 
-    private static void CommitStagedFile(string stagedPath, CfgFileSnapshot original)
+    private static void CommitStagedFile(string stagedPath, CfgFileSnapshot original, Action checkCommit)
     {
+        checkCommit();
+        RequireLocalCfg(original.Path);
+        RequireLocalCfg(stagedPath);
         if (original.Existed)
         {
             using var probe = new FileStream(original.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -653,18 +684,20 @@ public sealed class SafehousePluginService
         File.Move(stagedPath, original.Path, overwrite: original.Existed);
     }
 
-    private static string RollbackCfgFile(CfgFileSnapshot snap, string? writtenSha)
+    private static string RollbackCfgFile(CfgFileSnapshot snap, string? writtenSha, bool requireGameStopped)
     {
         var name = Path.GetFileName(snap.Path);
         try
         {
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
+                return $"未确认游戏退出，已停止回滚 {name}，请核对文件。";
+            RequireLocalCfg(snap.Path);
             if (File.Exists(snap.Path) && writtenSha is not null)
             {
                 var currentSha = Sha256Hex(File.ReadAllBytes(snap.Path));
                 if (!string.Equals(currentSha, writtenSha, StringComparison.OrdinalIgnoreCase))
                 {
-                    var backupPath = WriteRecoveryBackup(snap);
-                    return $"检测到 {name} 在写入后被外部并发修改，未覆盖该文件；原始恢复副本已保存至 {backupPath}。";
+                    return $"检测到 {name} 在写入后被外部并发修改，未覆盖该文件。{WriteRecoveryBackup(snap)}";
                 }
             }
 
@@ -674,34 +707,31 @@ public sealed class SafehousePluginService
                 return string.Empty;
             }
 
-            var tmp = snap.Path + $".rollback-{Guid.NewGuid():N}.tmp";
-            File.WriteAllBytes(tmp, snap.OriginalBytes!);
-            File.Move(tmp, snap.Path, overwrite: true);
+            var tmp = StageAndVerify(snap.Path, snap.OriginalBytes!);
+            try { File.Move(tmp, snap.Path, overwrite: true); }
+            finally { DeleteCfgTemp(tmp); }
             return string.Empty;
         }
         catch (Exception rbEx)
         {
-            var backupPath = WriteRecoveryBackup(snap);
-            return $"回滚 {name} 失败（{rbEx.Message}），{name} 仍有变更；原始恢复副本已保存至 {backupPath}。";
+            return $"回滚 {name} 失败（{rbEx.Message}），{name} 仍有变更。{WriteRecoveryBackup(snap)}";
         }
     }
 
     private static string WriteRecoveryBackup(CfgFileSnapshot snap)
     {
-        var backupPath = snap.Path + $".l4d2mods-recovery-{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
+        var backupPath = snap.Path + $".l4d2mods-recovery-{Guid.NewGuid():N}.bak";
         try
         {
-            if (snap.Existed && snap.OriginalBytes is not null)
-            {
-                File.WriteAllBytes(backupPath, snap.OriginalBytes);
-            }
-            else
-            {
-                File.WriteAllText(backupPath, "// Original file did not exist before L4D2ModManager operation.\r\n", new UTF8Encoding(false));
-            }
+            RequireLocalCfg(backupPath);
+            using var output = new FileStream(backupPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            output.Write(snap.OriginalBytes ?? "// Original file did not exist before L4D2ModManager operation.\r\n"u8.ToArray());
+            return $"原始恢复副本已保存至 {backupPath}。";
         }
-        catch { }
-        return backupPath;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"无法保存恢复副本，请核对原件。{ex.Message}";
+        }
     }
 
     private static string Sha256Hex(byte[] bytes) =>

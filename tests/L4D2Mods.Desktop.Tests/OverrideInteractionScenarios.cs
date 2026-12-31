@@ -1,4 +1,6 @@
 using System.IO;
+using System.Text.Json;
+using L4D2Mods.Infrastructure.Operations;
 using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Desktop.Services;
 using L4D2Mods.Desktop.ViewModels;
@@ -10,6 +12,46 @@ namespace L4D2Mods.Desktop.Tests;
 
 public sealed partial class Phase3ExternalReviewRegressionTests
 {
+    [Fact]
+    public void Desktop_defaults_use_the_same_rules_for_patch_commit_recovery_and_refresh()
+    {
+        RunOnStaAndWait(async () =>
+        {
+            using var env = DesktopTestEnv.CreateTwoWorkshopMods(defaultOverrides: true);
+            var vm = env.ViewModel;
+            var game = env.Installation;
+            var work = Path.Combine(env.RootDir, "appdata", "work");
+            try
+            {
+                await vm.LoadAndIndexAsync(game.InstallRoot);
+                await vm.RequestOverridePatchForAsync(PatchConflict(vm), PatchSource(vm).StableKey);
+                var rules = ConflictOverrideService.ForInstallation(game, work);
+                Assert.Single(rules.LoadRules());
+                var targets = rules.ReadOverrideTargets(game);
+                Assert.NotNull(targets.Patch);
+                Assert.NotNull(targets.Rules);
+                var path = Assert.Single(Directory.GetFiles(rules.OverrideJournalDirectory, "*.json"));
+                var completed = ConflictOverrideService.ReadOverrideJournal(path)!;
+                Assert.Equal(OverridePatchStage.Completed, completed.Stage);
+                // Replay the prior version's last durable checkpoint, without a file-name hint.
+                File.WriteAllText(path, JsonSerializer.Serialize(completed with
+                {
+                    Stage = OverridePatchStage.ManifestWritten, FinishedUtc = null, ManifestFileName = null,
+                }));
+                await vm.InspectStartupRecoveryNowCommand.ExecuteAsync(null);
+                var pending = Assert.Single(vm.StartupRecoveryItems);
+                Assert.Equal(RecoveryItemStatus.CleanupOnly, pending.Candidate.Status);
+                await vm.RecoverStartupCandidateCommand.ExecuteAsync(pending);
+                Assert.Empty(vm.StartupRecoveryItems);
+                await vm.LoadAndIndexAsync(game.InstallRoot);
+                Assert.Equal(1, vm.ActiveOverrideRuleCount);
+                Assert.Equal(targets, rules.ReadOverrideTargets(game));
+                Assert.False(File.Exists(Path.Combine(work, "override_patch_manifest.json")));
+            }
+            finally { vm.ShutdownOnExit(); }
+        });
+    }
+
     private sealed class PatchDialog : IDialogService
     {
         public int Count { get; private set; }

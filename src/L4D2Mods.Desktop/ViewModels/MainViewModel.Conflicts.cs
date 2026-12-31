@@ -445,6 +445,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ToggleIgnoreSelectedSubjectAsync()
     {
+        if (!CanChangeWorkspace()) return;
         var subject = SelectedConflictSubject;
         if (subject is null || subject.Rows.Count == 0)
         {
@@ -484,6 +485,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task MarkSelectedSubjectAsCampaignFamilyAsync()
     {
+        if (!CanChangeWorkspace()) return;
         var subject = SelectedConflictSubject;
         if (subject is null || subject.Columns.Count < 2)
         {
@@ -550,6 +552,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void ToggleConflictProviderDraft(string? stableKey)
     {
+        if (!CanChangeWorkspace()) return;
         if (string.IsNullOrWhiteSpace(stableKey)) return;
         var mod = _allMods.FirstOrDefault(m => m.StableKey == stableKey);
         if (mod is null) return;
@@ -571,6 +574,7 @@ public sealed partial class MainViewModel
 
     private async Task ToggleIgnoreConflictItemAsync(ConflictItemViewModel conflict)
     {
+        if (!CanChangeWorkspace()) return;
         var providerKeys = conflict.Providers.Select(p => p.StableKey).ToList();
         var nowIgnored = !conflict.IsIgnored;
 
@@ -603,6 +607,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void KeepOnlyConflictProvider(string? keepStableKey)
     {
+        if (!CanChangeWorkspace()) return;
         if (SelectedConflict is null || string.IsNullOrWhiteSpace(keepStableKey)) return;
 
         var keptName = keepStableKey;
@@ -634,7 +639,7 @@ public sealed partial class MainViewModel
     /// <summary>v3.0 混搭矩阵显式对象版「只留这个」：对该对象下全部类别的其余提供者做草稿停用（§6.7）。</summary>
     public void KeepOnlyForSubject(ConflictSubjectViewModel? subject, string? keepStableKey)
     {
-        if (subject is null || string.IsNullOrWhiteSpace(keepStableKey)) return;
+        if (!CanChangeWorkspace() || subject is null || string.IsNullOrWhiteSpace(keepStableKey)) return;
 
         var keptName = keepStableKey;
         var disabledCount = 0;

@@ -66,6 +66,30 @@ public sealed class AddonListApplierTests : IDisposable
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(_installation.AddonListPath)));
 
     [Fact]
+    public void Missing_addons_root_and_unresolved_history_allow_safe_apply_reload_and_retry()
+    {
+        Directory.Delete(_installation.AddonsRoot);
+        const string text = "\"AddonList\"\n{\n\"workshop\\100.vpk\" \"1\"\n\"武器.vpk\" \"0\" // 保留\n}\n";
+        File.WriteAllText(_installation.AddonListPath, text);
+        var applier = new AddonListApplier(_workDir);
+        var original = File.ReadAllBytes(_installation.AddonListPath);
+        var first = MakeEdit(("workshop/100.vpk", false));
+        var applied = applier.Apply(_installation, first, requireGameStopped: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        Assert.Equal(Encoding.UTF8.GetBytes(text.Replace("\"1\"", "\"0\"")), File.ReadAllBytes(_installation.AddonListPath));
+
+        var retry = MakeEdit(("workshop/100.vpk", true));
+        var restored = applier.Apply(_installation, retry, requireGameStopped: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(restored.Success, restored.Error);
+        Assert.Equal(original, File.ReadAllBytes(_installation.AddonListPath));
+        Directory.CreateDirectory(_installation.AddonsRoot);
+        File.WriteAllBytes(Path.Combine(_installation.AddonsRoot, "武器.vpk"), []);
+        Assert.True(MakeEdit(("武器.vpk", true)).Changed);
+    }
+
+    [Fact]
     public void Apply_writes_and_verifies()
     {
         var originalSha = TargetSha();
@@ -560,5 +584,319 @@ public sealed class AddonListApplierTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
         Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(ApplyStage.Failed)]
+    [InlineData(ApplyStage.StagedVerified)]
+    [InlineData(ApplyStage.Displaced)]
+    public void Displaced_version_never_uses_a_stale_snapshot_even_if_recording_the_failure_was_interrupted(string stage)
+    {
+        var writer = new AddonListApplier(_workDir);
+        var applied = writer.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        var journal = AddonListApplier.ReadJournal(applied.JournalPath!)!;
+        var external = "external version";
+        if (stage != ApplyStage.Displaced) File.WriteAllText(journal.ReplaceBackupPath!, external);
+        File.WriteAllText(applied.JournalPath!, System.Text.Json.JsonSerializer.Serialize(journal with { Stage = stage }));
+        var service = new OperationRecoveryService(_workDir);
+        var item = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.False(item.CanAutoRecover);
+        Assert.False(service.Recover(_installation, item, false).Success);
+        Assert.False(writer.RevertWithLockHeld(applied.JournalPath!, _installation.AddonListPath,
+            TestContext.Current.CancellationToken, requireGameStopped: false).Success);
+        Assert.False(writer.FinalizeVerifiedWithLockHeld(applied.JournalPath!, _installation.AddonListPath));
+        Assert.Equal(applied.AfterSha256, TargetSha());
+        Assert.True(item.CanArchive);
+        Assert.False(service.ArchiveReviewedConflict(_installation.WithSessionCheck(() => true), item with { ReviewFile = null, Stage = "stale" }));
+        Assert.True(service.ArchiveReviewedConflict(_installation, item));
+        Assert.False(service.InspectReadOnly(_installation).HasActionableItems);
+        Assert.True(File.Exists(applied.JournalPath + ".reviewed"));
+        Assert.True(File.Exists(applied.SnapshotPath));
+        Assert.Equal(applied.AfterSha256, TargetSha());
+        if (stage != ApplyStage.Displaced) Assert.Equal(external, File.ReadAllText(journal.ReplaceBackupPath!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Rejected_repair_does_not_block_subsequent_repair_after_restart(bool occupySnapshots)
+    {
+        var path = _installation.AddonListPath;
+        var snapshots = Path.Combine(_workDir, "snapshots");
+        const string first = "\"AddonList\"\n{\n\"x.vpk\" \"0\"\n\"x.vpk\" \"1\"\n}\n";
+        var external = first.Replace("x.vpk", "other.vpk");
+        Directory.CreateDirectory(_workDir);
+        File.WriteAllText(path, first);
+        if (occupySnapshots) File.WriteAllText(snapshots, "occupied");
+        var writer = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage =>
+            {
+                if (stage == ApplyStage.StagedVerified) File.WriteAllText(path, external);
+            },
+        };
+        var doc = new AddonListReader().Read(path);
+        var result = writer.Apply(_installation, AddonListRepairService.InspectRepair(doc).Edit!, false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        if (occupySnapshots)
+        {
+            File.Move(snapshots, snapshots + ".obstruction");
+            File.WriteAllText(path, external);
+        }
+        Assert.Equal(external, File.ReadAllText(path));
+        Assert.Equal(ApplyStage.NotApplied, AddonListApplier.ReadJournal(result.JournalPath!)!.Stage);
+        Assert.False(new OperationRecoveryService(_workDir).InspectReadOnly(_installation).HasActionableItems);
+        var next = new AddonListReader().Read(path);
+        var retry = AddonListRepairService.ApplyRepair(_installation, next, AddonListRepairService.InspectRepair(next), _workDir);
+        Assert.True(retry.Succeeded, retry.ErrorMessage);
+        Assert.Equal(external, File.ReadAllText(retry.BackupPath!));
+        Assert.Empty(Directory.EnumerateFiles(_installation.GameDataRoot, ".l4d2mods-*"));
+    }
+
+    [Fact]
+    public void Changing_inventory_after_staging_cannot_reinterpret_an_untouched_key()
+    {
+        var before = "\"AddonList\"\n{\n\""u8.ToArray().Concat(new byte[] { 0xD0, 0xA1 })
+            .Concat(".vpk\" \"0\"\n\"other.vpk\" \"0\"\n}\n"u8.ToArray()).ToArray();
+        File.WriteAllBytes(_installation.AddonListPath, before);
+        var name = Path.Combine(_installation.AddonsRoot, "小.vpk");
+        File.WriteAllBytes(name, []);
+        var writer = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage =>
+            {
+                if (stage == ApplyStage.StagedVerified)
+                    File.Move(name, Path.Combine(_installation.AddonsRoot, "С.vpk"));
+            },
+        };
+        var result = writer.Apply(_installation, MakeEdit(("other.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.False(File.Exists(name));
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+    }
+
+    [Fact]
+    public void Undo_rechecks_the_game_at_the_actual_replacement()
+    {
+        var write = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        var probes = 0;
+        var undo = new AddonListApplier(_workDir) { GameStopped = () => ++probes == 1 };
+        Assert.False(undo.Revert(write.JournalPath!, TestContext.Current.CancellationToken).Success);
+        Assert.Equal(write.AfterSha256, TargetSha());
+        Assert.Equal(2, probes);
+    }
+
+    [Fact]
+    public void Matching_backup_without_file_id_is_retained_and_does_not_block_the_next_operation()
+    {
+        var writer = new AddonListApplier(_workDir);
+        var applied = writer.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.True(applied.Success);
+        var journal = AddonListApplier.ReadJournal(applied.JournalPath!)! with { BeforeFileIdentity = null };
+        File.Copy(applied.SnapshotPath!, journal.ReplaceBackupPath!);
+        File.SetLastWriteTimeUtc(journal.ReplaceBackupPath!, new DateTime(journal.BeforeLastWriteUtcTicks!.Value, DateTimeKind.Utc));
+        File.WriteAllText(applied.JournalPath!, System.Text.Json.JsonSerializer.Serialize(journal));
+        var service = new OperationRecoveryService(_workDir);
+        Assert.False(service.InspectReadOnly(_installation).HasActionableItems);
+        Assert.Throws<IOException>(() => AddonListApplier.DeleteVerifiedBackup(journal, _installation.AddonListPath, _workDir));
+        Assert.True(File.Exists(journal.ReplaceBackupPath));
+        File.AppendAllText(journal.ReplaceBackupPath!, "changed");
+        Assert.Equal(RecoveryItemStatus.ExternalModified, Assert.Single(service.InspectReadOnly(_installation).ActionableItems).Status);
+    }
+
+    [Fact]
+    public void A_rename_at_the_final_stop_check_preserves_the_displaced_version_across_restart()
+    {
+        var replacement = Path.Combine(_installation.GameDataRoot, "other.txt");
+        File.WriteAllText(replacement, "outside writer");
+        var checks = 0;
+        var writer = new AddonListApplier(_workDir)
+        {
+            GameStopped = () =>
+            {
+                if (++checks == 3)
+                {
+                    File.Move(_installation.AddonListPath, _installation.AddonListPath + ".prior");
+                    File.Move(replacement, _installation.AddonListPath);
+                }
+                return true;
+            },
+        };
+        var result = writer.Apply(_installation, MakeEdit(("a.vpk", true)), true, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        var journal = AddonListApplier.ReadJournal(result.JournalPath!)!;
+        Assert.Equal(3, checks);
+        Assert.False(File.Exists(replacement), result.Error);
+        Assert.Equal(ApplyStage.Displaced, journal.Stage);
+        Assert.Equal("outside writer", File.ReadAllText(journal.ReplaceBackupPath!));
+        var service = new OperationRecoveryService(_workDir);
+        var item = Assert.Single(service.InspectReadOnly(_installation).ActionableItems);
+        Assert.False(item.CanAutoRecover);
+        var retry = service.RecoverAllSafe(_installation, false);
+        Assert.Equal(0, retry.Attempted);
+        Assert.Equal(journal.AfterSha256, TargetSha());
+        Assert.Equal("outside writer", File.ReadAllText(journal.ReplaceBackupPath!));
+    }
+
+    [Fact]
+    public void Different_workspaces_share_the_same_configuration_write_lease()
+    {
+        var second = new AddonListApplier(Path.Combine(_root, "portable"));
+        var edit = MakeEdit(("a.vpk", true));
+        var before = TargetSha();
+        using (var gate = WriteLock.TryAcquireForTarget(AddonListApplier.ConfigLockTargetPath(_workDir),
+            "fixture", _installation.AddonListPath.ToUpperInvariant()))
+        {
+            Assert.True(gate.IsHeld);
+            Assert.True(WriteLock.TryInspectTarget(AddonListApplier.ConfigLockTargetPath(second.WorkDirectory),
+                _installation.AddonListPath, out _));
+            Assert.False(second.Apply(_installation, edit, false, TestContext.Current.CancellationToken).Success);
+            Assert.Equal(before, TargetSha());
+        }
+        Assert.True(second.Apply(_installation, edit, false, TestContext.Current.CancellationToken).Success);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Session_change_at_last_stop_check_cancels_creation_or_replacement_and_allows_retry(bool create)
+    {
+        var path = _installation.AddonListPath;
+        var edit = MakeEdit(("a.vpk", true));
+        if (create)
+        {
+            File.Delete(path);
+            edit = edit with { BaselineSha256 = null };
+        }
+        var before = LibraryStamp.Read(path);
+        var checks = 0;
+        var writer = new AddonListApplier(_workDir) { GameStopped = () => { checks++; return true; } };
+        var game = _installation.WithSessionCheck(() => checks < 3);
+        var failed = writer.Apply(game, edit, true, TestContext.Current.CancellationToken);
+        Assert.Equal(3, checks);
+        Assert.False(failed.Success);
+        Assert.Equal(before, LibraryStamp.Read(path));
+        Assert.Empty(new OperationRecoveryService(_workDir).InspectReadOnly(_installation).ActionableItems);
+        var next = writer.Apply(_installation, edit, true, TestContext.Current.CancellationToken);
+        Assert.True(next.Success, next.Error);
+        Assert.Equal(edit.NewSha256, TargetSha());
+    }
+
+    [Fact]
+    public void Recovery_rechecks_session_under_lock_then_retries_and_closes_the_backup_in_one_pass()
+    {
+        var before = TargetSha();
+        var writer = new AddonListApplier(_workDir);
+        var applied = writer.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        var journal = AddonListApplier.ReadJournal(applied.JournalPath!)!;
+        File.Copy(journal.SnapshotPath!, journal.ReplaceBackupPath!);
+        var backup = AddonListApplier.ConfigStamp.Read(journal.ReplaceBackupPath!);
+        var crash = journal with
+        {
+            Stage = ApplyStage.ConfigWritten, BeforeFileIdentity = backup.Identity, BeforeLastWriteUtcTicks = backup.LastWriteUtcTicks,
+        };
+        File.WriteAllText(applied.JournalPath!, System.Text.Json.JsonSerializer.Serialize(crash));
+        var recovery = new OperationRecoveryService(_workDir);
+        var item = Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems);
+        Assert.True(item.CanAutoRecover);
+        int calls = 0;
+        var changed = _installation.WithSessionCheck(() => ++calls == 1);
+        Assert.False(recovery.Recover(changed, item, false).Success);
+        Assert.Equal(applied.AfterSha256, TargetSha());
+        Assert.True(File.Exists(journal.ReplaceBackupPath));
+        var next = recovery.RecoverAllSafe(_installation, false);
+        Assert.Equal(1, next.Succeeded);
+        Assert.Equal(before, TargetSha());
+        Assert.False(File.Exists(journal.ReplaceBackupPath));
+        Assert.True(File.Exists(journal.SnapshotPath));
+        Assert.Empty(new OperationRecoveryService(_workDir).InspectReadOnly(_installation).ActionableItems);
+        Assert.True(writer.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken).Success);
+    }
+
+    [Theory]
+    [InlineData(ApplyStage.Verified)]
+    [InlineData(ApplyStage.RolledBack)]
+    [InlineData(ApplyStage.Displaced)]
+    public void Archive_is_bound_to_each_file_and_a_name_collision_is_retryable(string stage)
+    {
+        var writer = new AddonListApplier(_workDir);
+        var applied = writer.Apply(_installation, MakeEdit(("a.vpk", true)), false, TestContext.Current.CancellationToken);
+        Assert.True(applied.Success, applied.Error);
+        var path = applied.JournalPath!;
+        if (stage == ApplyStage.RolledBack)
+            Assert.True(writer.RevertWithLockHeld(path, _installation.AddonListPath, TestContext.Current.CancellationToken, requireGameStopped: false).Success);
+        var journal = AddonListApplier.ReadJournal(path)!;
+        if (stage == ApplyStage.Displaced)
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(journal with { Stage = stage }));
+        var target = TargetSha();
+        var recovery = new OperationRecoveryService(_workDir);
+        RecoveryCandidate Inspect() => Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems);
+        File.WriteAllText(journal.ReplaceBackupPath!, "foreign");
+        foreach (var side in new[] { journal.ReplaceBackupPath!, journal.SnapshotPath! })
+        {
+            var item = Inspect();
+            Assert.True(item.CanArchive);
+            Assert.False(item.CanAutoRecover);
+            File.Move(side, side + ".previous");
+            File.Copy(side + ".previous", side);
+            Assert.False(recovery.ArchiveReviewedConflict(_installation, item));
+            Assert.True(File.Exists(path));
+        }
+        var current = Inspect();
+        File.WriteAllText(path + ".reviewed", "occupied");
+        Assert.False(recovery.ArchiveReviewedConflict(_installation, current));
+        Assert.Equal("occupied", File.ReadAllText(path + ".reviewed"));
+        File.Move(path + ".reviewed", path + ".older");
+        Assert.True(recovery.ArchiveReviewedConflict(_installation, current));
+        Assert.True(File.Exists(path + ".reviewed"));
+        Assert.Equal("foreign", File.ReadAllText(journal.ReplaceBackupPath!));
+        Assert.Equal(journal.BeforeSha256, LibraryStamp.Read(journal.SnapshotPath!)!.Digest);
+        Assert.Equal(target, TargetSha());
+        Assert.Empty(recovery.InspectReadOnly(_installation).ActionableItems);
+        var next = writer.Apply(_installation, MakeEdit(("b.vpk", false)), false, TestContext.Current.CancellationToken);
+        Assert.True(next.Success, next.Error);
+    }
+
+    [Fact]
+    public void A_busy_list_does_not_hide_an_unrelated_journal_and_reinspection_succeeds()
+    {
+        var result = new AddonListApplier(_workDir).Apply(_installation, MakeEdit(("a.vpk", true)),
+            false, TestContext.Current.CancellationToken);
+        var journal = AddonListApplier.ReadJournal(result.JournalPath!)!;
+        File.WriteAllText(result.JournalPath!, System.Text.Json.JsonSerializer.Serialize(journal with { Stage = ApplyStage.ConfigWritten }));
+        var other = Path.Combine(_workDir, "journal", "unrelated.json");
+        File.WriteAllText(other, "{");
+        var service = new OperationRecoveryService(_workDir);
+        using (File.Open(_installation.AddonListPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var report = service.InspectReadOnly(_installation);
+            Assert.Contains(report.ActionableItems, x => x.Kind == RecoveryItemKind.InspectionFailure && x.JournalPath == result.JournalPath);
+            Assert.Contains(report.ActionableItems, x => x.JournalPath == other);
+        }
+        File.Move(other, other + ".kept");
+        Assert.Equal(1, service.RecoverAllSafe(_installation, false).Succeeded);
+        Assert.Equal(journal.BeforeSha256, TargetSha());
+        Assert.Empty(service.InspectReadOnly(_installation).ActionableItems);
+    }
+
+    [Fact]
+    public void Failed_stage_flush_keeps_the_new_staging_identity_and_allows_an_immediate_retry()
+    {
+        var before = TargetSha();
+        var edit = MakeEdit(("a.vpk", true));
+        var writer = new AddonListApplier(_workDir)
+        {
+            BeforeJournalFlush = stage => { if (stage == ApplyStage.Staged) throw new IOException("full"); },
+        };
+        var result = writer.Apply(_installation, edit, false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        var journal = AddonListApplier.ReadJournal(result.JournalPath!)!;
+        Assert.NotNull(journal.StagedPath);
+        Assert.NotNull(journal.StagedFileIdentity);
+        Assert.False(File.Exists(journal.StagedPath));
+        Assert.Equal(before, TargetSha());
+        Assert.True(new AddonListApplier(_workDir).Apply(_installation, edit, false, TestContext.Current.CancellationToken).Success);
     }
 }

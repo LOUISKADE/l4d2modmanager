@@ -422,20 +422,8 @@ public sealed partial class MainViewModel
 
         var installation = guard.Installation;
 
-        // 与扫描/写配置/导入共用 BusyLease 互斥：下载期间禁止另一条路径改 addonlist。
-        var lease = BeginBusy("prefetch", Loc.Pick("正在从 Steam 官方 CDN 预下载并校验 MOD…", "Downloading and verifying Workshop mods…"));
-        IsPrefetching = true;
-        PrefetchPercent = 0;
-        _prefetchCts = new CancellationTokenSource();
-        var ct = _prefetchCts.Token;
-
         var items = PendingSyncItems.ToList();
-        var succeeded = 0;
-        var unverified = 0;
-        var failed = new List<string>();
-        ActionFeedback? result = null;
-
-        try
+        await RunPrefetchBatchAsync(installation, fromPack: false, async (batch, ct) =>
         {
             for (var i = 0; i < items.Count; i++)
             {
@@ -454,85 +442,22 @@ public sealed partial class MainViewModel
 
                 if (item.Metadata is null || string.IsNullOrWhiteSpace(item.Metadata.FileUrl))
                 {
-                    failed.Add($"#{item.WorkshopId} {item.Title}（无官方 CDN 直链 / No official CDN link）");
+                    batch.Failures.Add($"#{item.WorkshopId} {item.Title}（无官方 CDN 直链 / No official CDN link）");
                     continue;
                 }
-
-                var index = i + 1;
-                var total = items.Count;
-                var progress = new Progress<PrefetchProgress>(p =>
-                {
-                    if (accountGeneration != WorkshopAccountGeneration || ct.IsCancellationRequested || !IsPrefetching) return;
-                    PrefetchPercent = p.Percent;
-                    var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
-                    var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
-                    var speed = p.BytesPerSecond / 1024.0 / 1024.0;
-                    PrefetchProgressText = $"[{index}/{total}] {p.Title} · {PrefetchStage(p.Stage)} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
-                });
 
                 var res = await _prefetcher.DownloadAndInstallAsync(
                     installation,
                     item.Metadata,
                     enableInAddonList: item.RegisterNewSubscription,
                     requireGameStopped: true,
-                    progress: progress,
+                    progress: PrefetchProgressFor(i + 1, items.Count, ct),
                     cancellationToken: ct,
                     isAccountCurrent: () => IsWorkshopCurrent(accountGeneration));
+                batch.Record(res, item.Title);
                 if (!EnsureWorkshopCurrent(accountGeneration, requireSubscriptions: true)) return;
-
-                if (res.Success)
-                {
-                    succeeded++;
-                    if (res.VersionUnverified)
-                    {
-                        unverified++;
-                    }
-                }
-                else
-                {
-                    var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
-                        ? (est.InsufficientSpaceMessage ?? res.Error)
-                        : res.Error;
-                    failed.Add($"#{item.WorkshopId} {item.Title}（{detail}）");
-                }
             }
-
-            result = SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(succeeded, unverified, failed);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!IsWorkshopCurrent(accountGeneration)) return;
-            ShowLocalizedToast("已取消预下载（未完成的临时文件已清理）。", "Download cancelled. Incomplete temporary files were cleaned up.", "info");
-        }
-        catch (Exception ex)
-        {
-            if (!EnsureWorkshopCurrent(accountGeneration)) return;
-            ShowLocalizedToast($"预下载异常：{ex.GetType().Name}: {ex.Message}", $"Download failed — {ex.Message}", "error");
-        }
-        finally
-        {
-            IsPrefetching = false;
-            EndBusy(ref lease);
-            PrefetchPercent = 0;
-            PrefetchProgressText = string.Empty;
-            _prefetchCts?.Dispose();
-            _prefetchCts = null;
-        }
-
-        if (succeeded > 0)
-        {
-            await LoadAndIndexAsync(installation.InstallRoot);
-        }
-
-        if (!IsWorkshopCurrent(accountGeneration)) return;
-        // A scan clears DiagnosticLogs. Publish the receipt only after it has completed.
-        foreach (var detail in failed) DiagnosticLogs.Add($"[prefetch] {detail}");
-        if (result is not null && (failed.Count > 0 || HasTrustedSnapshot))
-        {
-            ShowLocalizedToast(result.Message,
-                $"Installed {succeeded} · Unverified {unverified} · Failed {failed.Count}." +
-                (failed.Count > 0 ? " See the diagnostic log." : ""), result.Severity);
-        }
+        });
     }
 
     [RelayCommand]
@@ -578,21 +503,15 @@ public sealed partial class MainViewModel
             return;
         }
 
-        if (SteamLocator.IsProcessRunning("left4dead2"))
+        if (!SteamLocator.IsGameConfirmedStopped())
         {
             ShowLocalizedToast("L4D2 正在运行，请先退出游戏后再一键下载缺失的工坊 MOD。", "Exit the game before downloading missing mods.", "warning");
             return;
         }
 
-        var lease = BeginBusy("prefetch-pack", Loc.Pick("正在从 Steam 官方 CDN 下载缺失的工坊 MOD…", "Downloading missing Workshop mods…"));
-        IsPrefetching = true;
-        PrefetchPercent = 0;
-        PrefetchProgressText = Loc.Pick($"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…", $"Looking up download links for {missingIds.Count} missing mods…");
-        _prefetchCts = new CancellationTokenSource();
-
-        try
+        await RunPrefetchBatchAsync(installation, fromPack: true, async (batch, ct) =>
         {
-            var ct = _prefetchCts.Token;
+            PrefetchProgressText = Loc.Pick($"正在从 Steam 创意工坊获取 {missingIds.Count} 个缺失 MOD 的官方下载地址…", $"Looking up download links for {missingIds.Count} missing mods…");
             var sync = await _fetchWorkshopMetadata(missingIds, ct);
             if (!EnsureWorkshopCurrent(accountGeneration)) return;
             var manifestByWid = LoadedManifest?.Items
@@ -601,13 +520,6 @@ public sealed partial class MainViewModel
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
                 ?? new Dictionary<string, L4D2Mods.Core.Packing.ModPackItem>(StringComparer.Ordinal);
 
-            var ok = 0;
-            var configApplied = 0;
-            var unverified = 0;
-            var mismatched = 0;
-            var fail = 0;
-            var failedNames = new List<string>();
-
             for (var i = 0; i < missingIds.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -615,8 +527,7 @@ public sealed partial class MainViewModel
                 var id = missingIds[i];
                 if (!sync.Items.TryGetValue(id, out var meta) || string.IsNullOrWhiteSpace(meta.FileUrl))
                 {
-                    fail++;
-                    failedNames.Add(meta is null
+                    batch.Failures.Add(meta is null
                         ? $"#{id}（未获取工坊信息 / Workshop metadata unavailable）"
                         : $"#{id}（无官方 CDN 直链 / No official CDN link）");
                     continue;
@@ -628,24 +539,12 @@ public sealed partial class MainViewModel
                 var expectedSha = primaryMember?.Sha256;
                 long? expectedBytes = primaryMember is { Bytes: > 0 } ? primaryMember.Bytes : null;
 
-                var idx = i + 1;
-                var total = missingIds.Count;
-                var progress = new Progress<PrefetchProgress>(p =>
-                {
-                    if (accountGeneration != WorkshopAccountGeneration || ct.IsCancellationRequested || !IsPrefetching) return;
-                    PrefetchPercent = p.Percent;
-                    var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
-                    var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
-                    var speed = p.BytesPerSecond / 1024.0 / 1024.0;
-                    PrefetchProgressText = $"[{idx}/{total}] {p.Title} · {PrefetchStage(p.Stage)} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
-                });
-
                 var res = await _prefetcher.DownloadAndInstallAsync(
                     installation,
                     meta,
                     enableInAddonList: desiredEnabled,
                     requireGameStopped: true,
-                    progress: progress,
+                    progress: PrefetchProgressFor(i + 1, missingIds.Count, ct),
                     cancellationToken: ct,
                     desiredEnabledState: desiredEnabled,
                     expectedSha256: expectedSha,
@@ -654,74 +553,112 @@ public sealed partial class MainViewModel
                     allowVersionMismatch: AllowLatestWorkshopVersion,
                     installAsLocalProxy: ImportWorkshopAsLocalProxy,
                     isAccountCurrent: () => IsWorkshopCurrent(accountGeneration));
+                batch.Record(res, meta.Title);
                 if (!EnsureWorkshopCurrent(accountGeneration)) return;
-
-                if (res.Success)
-                {
-                    ok++;
-                    if (res.ConfigApplied) configApplied++;
-                    if (res.VersionUnverified) unverified++;
-                }
-                else if (res.VersionMismatch)
-                {
-                    mismatched++;
-                    failedNames.Add($"#{id} {meta.Title}（版本差异未采用 / Version mismatch）");
-                }
-                else
-                {
-                    fail++;
-                    var detail = res.DiskSpaceEstimate is { HasSufficientSpace: false } est
-                        ? (est.InsufficientSpaceMessage ?? res.Error)
-                        : res.Error;
-                    failedNames.Add($"#{id} {meta.Title}（{detail}）");
-                }
             }
+        });
+    }
 
-            PrefetchPercent = 100;
-            var packPrefetchFeedback = SharePackFeedbackCoordinator.BuildPackPrefetchFeedback(
-                ok,
-                configApplied,
-                unverified,
-                mismatched,
-                fail,
-                failedNames);
-            IsPrefetching = false;
-            EndBusy(ref lease);
-            var reloadPackPath = LoadedPackPath;
-            await LoadAndIndexAsync(installation.InstallRoot);
-            if (!IsWorkshopCurrent(accountGeneration)) return;
-            if (!string.IsNullOrWhiteSpace(reloadPackPath) && File.Exists(reloadPackPath))
-            {
-                await LoadPackForImportAsync(reloadPackPath);
-                if (!IsWorkshopCurrent(accountGeneration)) return;
-            }
+    // Keep the completion of a committed item independent of cancellation of later
+    // items or its optional preview image. Both queues share the same receipt.
+    internal sealed class PrefetchBatch
+    {
+        public int Installed { get; private set; }
+        public int Applied { get; private set; }
+        public int Unverified { get; private set; }
+        public int Mismatched { get; private set; }
+        public List<string> Failures { get; } = [];
+        public List<string> Warnings { get; } = [];
 
-            // Do not replace a failure with the refreshed preview, or truncate the log to the first two items.
-            foreach (var detail in failedNames) DiagnosticLogs.Add($"[prefetch] {detail}");
-            if (failedNames.Count > 0 || (HasTrustedSnapshot && !LoadedPackInspectionFailed))
-            {
-                ShowLocalizedToast(packPrefetchFeedback.Message,
-                    $"Downloaded {ok} · Settings applied {configApplied} · Unverified {unverified} · Version conflicts {mismatched} · Failed {fail}." +
-                    (failedNames.Count > 0 ? " See the diagnostic log." : ""), packPrefetchFeedback.Severity);
-            }
-        }
-        catch (OperationCanceledException)
+        public void Record(PrefetchDownloadResult result, string? title)
         {
-            if (!IsWorkshopCurrent(accountGeneration)) return;
-            ShowLocalizedToast("已取消云端下载。", "Download cancelled.", "info");
+            var label = $"#{result.WorkshopId} {title}";
+            if (result.Success)
+            {
+                Installed++;
+                if (result.ConfigApplied) Applied++;
+                if (result.VersionUnverified) Unverified++;
+                if (!string.IsNullOrWhiteSpace(result.Warning)) Warnings.Add($"{label}（{result.Warning}）");
+                return;
+            }
+
+            if (result.VersionMismatch) Mismatched++;
+            var detail = result.VersionMismatch ? "版本差异未采用 / Version mismatch"
+                : result.DiskSpaceEstimate?.InsufficientSpaceMessage ?? result.Error;
+            Failures.Add($"{label}（{detail}）");
+        }
+    }
+
+    private IProgress<PrefetchProgress> PrefetchProgressFor(int index, int total, CancellationToken ct) =>
+        new Progress<PrefetchProgress>(p =>
+        {
+            if (ct.IsCancellationRequested || _prefetchCts?.Token != ct || !IsPrefetching) return;
+            PrefetchPercent = p.Percent;
+            var mbDone = p.BytesDownloaded / 1024.0 / 1024.0;
+            var mbTotal = p.TotalBytes / 1024.0 / 1024.0;
+            var speed = p.BytesPerSecond / 1024.0 / 1024.0;
+            PrefetchProgressText = $"[{index}/{total}] {p.Title} · {PrefetchStage(p.Stage)} {mbDone:F1} / {mbTotal:F1} MB ({speed:F1} MB/s)";
+        });
+
+    internal async Task RunPrefetchBatchAsync(GameInstallation installation, bool fromPack,
+        Func<PrefetchBatch, CancellationToken, Task> download)
+    {
+        var generation = WorkshopAccountGeneration;
+        var batch = new PrefetchBatch();
+        var lease = BeginBusy(fromPack ? "prefetch-pack" : "prefetch",
+            Loc.Pick("正在从 Steam 官方 CDN 下载并校验 MOD…", "Downloading and verifying Workshop mods…"));
+        using var source = new CancellationTokenSource();
+        _prefetchCts = source;
+        IsPrefetching = true;
+        PrefetchPercent = 0;
+        try
+        {
+            try { await download(batch, source.Token); }
+            catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+            catch (Exception ex) { batch.Failures.Add($"{ex.GetType().Name}: {ex.Message}"); }
+            finally { EndBusy(ref lease); }
+
+            // Keep IsPrefetching set until the receipt is ready. Closing the window
+            // during a download waits for this signal before disposing the view model.
+            if (!IsWorkshopCurrent(generation)) return;
+            var packPath = fromPack ? LoadedPackPath : null;
+            var attempted = batch.Installed > 0 || batch.Failures.Count > 0;
+            var refreshed = !attempted || await ReloadAfterSwitchWriteAsync(installation, changed: batch.Applied > 0);
+            if (!IsWorkshopCurrent(generation)) return;
+            if (refreshed && attempted && File.Exists(packPath))
+            {
+                await LoadPackForImportAsync(packPath);
+                if (!IsWorkshopCurrent(generation)) return;
+            }
+
+            // A scan clears DiagnosticLogs. Publish all details after the reload.
+            foreach (var detail in batch.Failures.Concat(batch.Warnings)) DiagnosticLogs.Add($"[prefetch] {detail}");
+            if (!refreshed || (fromPack && LoadedPackInspectionFailed && batch.Failures.Count == 0)) return;
+
+            var result = fromPack
+                ? SharePackFeedbackCoordinator.BuildPackPrefetchFeedback(batch.Installed, batch.Applied, batch.Unverified,
+                    batch.Mismatched, batch.Failures.Count - batch.Mismatched, batch.Failures)
+                : SharePackFeedbackCoordinator.BuildPendingPrefetchFeedback(batch.Installed, batch.Unverified, batch.Failures);
+            var stopped = source.IsCancellationRequested;
+            var warning = batch.Warnings.Count > 0;
+            var details = warning || batch.Failures.Count > 0;
+            var message = stopped ? $"已停止下载，已安装 {batch.Installed} 项，失败 {batch.Failures.Count} 项。" : result.Message;
+            ShowLocalizedToast(message + (warning || stopped && details ? "请查看诊断日志。" : ""),
+                (stopped ? "Download stopped. " : "") +
+                $"Installed {batch.Installed} · Settings applied {batch.Applied} · Unverified {batch.Unverified} · Version conflicts {batch.Mismatched} · Failed {batch.Failures.Count - batch.Mismatched}." +
+                (details ? " See the diagnostic log." : ""), details ? "warning" : stopped ? "info" : result.Severity);
         }
         catch (Exception ex)
         {
-            if (!EnsureWorkshopCurrent(accountGeneration)) return;
-            ShowLocalizedToast($"云端下载失败：{ex.Message}", $"Download failed — {ex.Message}", "error");
+            if (IsWorkshopCurrent(generation))
+                ShowOperationError("下载后刷新失败，请手动刷新", "Refresh after download failed. Refresh manually.", ex.Message);
         }
         finally
         {
-            IsPrefetching = false;
-            EndBusy(ref lease);
-            PrefetchProgressText = string.Empty;
-            _prefetchCts?.Dispose();
             _prefetchCts = null;
+            PrefetchPercent = 0;
+            PrefetchProgressText = string.Empty;
+            IsPrefetching = false;
         }
     }
 
@@ -763,18 +700,22 @@ public sealed partial class MainViewModel
 
         var account = _lastDetection?.Account;
         var steamRoot = _lastDetection?.SteamRoot;
-        var detail = WorkshopAccountHint() + "\n\n" + Loc.Pick(
-            "Steam 确认退订后会同步本地状态。只有账号、订阅记录、配置和文件都能核对时，管理器才会停用并清理本地文件。其他账号仍订阅时将保留共用文件。Steam 也可能自行移除文件。",
-            "Steam may remove the files after confirming. The manager only disables and cleans verified files when the account, subscription list and local state agree. Files shared by another local account are kept.");
-        if (dependentRuleCount > 0)
-            detail += Loc.Pick($"\n\n{dependentRuleCount} 条覆盖规则依赖此 MOD。退订不会自动撤销已生成的覆盖补丁。",
-                $"\n\n{dependentRuleCount} override rules depend on this mod. Existing patches will remain.");
+        string DescribeCleanup()
+        {
+            var detail = WorkshopAccountHint() + "\n\n" + Loc.Pick(
+                "Steam 确认退订后会同步本地状态。只有账号、订阅记录、配置和文件都能核对时，管理器才会停用并清理本地文件。其他账号仍订阅时将保留共用文件。Steam 也可能自行移除文件。",
+                "Steam may remove the files after confirming. The manager only disables and cleans verified files when the account, subscription list and local state agree. Files shared by another local account are kept.");
+            if (dependentRuleCount > 0)
+                detail += Loc.Pick($"\n\n{dependentRuleCount} 条覆盖规则依赖此 MOD。退订不会自动撤销已生成的覆盖补丁。",
+                    $"\n\n{dependentRuleCount} override rules depend on this mod. Existing patches will remain.");
+            return detail;
+        }
 
-        var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+        var confirm = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = Loc.Pick("确认 Steam 退订", "Unsubscribe from Steam Workshop"),
             Message = Loc.Pick($"退订「{mod.DisplayName}」并清理本地副本？", $"Unsubscribe from “{mod.DisplayName}” and clean the local copy?"),
-            DetailText = $"#{mod.WorkshopId}\n{detail}",
+            DetailText = $"#{mod.WorkshopId}\n{DescribeCleanup()}",
             PrimaryButtonText = Loc.Pick("确认退订并清理", "Unsubscribe and clean"),
             CancelButtonText = Loc.Pick("取消", "Cancel"),
             Tone = Tone.Danger, IsDestructive = true, DefaultFocus = ConfirmDefaultFocus.Cancel,
@@ -809,8 +750,8 @@ public sealed partial class MainViewModel
                     res.Success ? $"Unsubscribed and cleaned “{mod.DisplayName}”" : $"Unsubscribed from “{mod.DisplayName}”. Local files need review.");
                 Activity.Record(ActivityKind.Unsubscribe, status, $"Workshop #{mod.WorkshopId} · {res.LocalCleanupStatus}");
                 EndBusy(ref lease);
-                await LoadAndIndexAsync(installation.InstallRoot);
-                if (!IsWorkshopCurrent(accountGeneration)) return;
+                if (!await ReloadAfterSwitchWriteAsync(installation, changed: res.Success, unsubscribedId: mod.WorkshopId) ||
+                    !IsWorkshopCurrent(accountGeneration)) return;
                 if (!res.Success) DiagnosticLogs.Add($"[unsubscribe] {res.Error}");
                 ShowToast(res.Success || Loc.IsEnglish ? status : $"{status} · {res.Error}", res.Success ? "success" : "warning");
                 return;

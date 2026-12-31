@@ -67,6 +67,8 @@ public sealed record OverridePatchJournal
 
     public string? PatchBackupPath { get; init; }
     public string? PatchStagedPath { get; init; }
+    // Absent on older records. Never use a journal value as a filesystem path.
+    public string? ManifestFileName { get; init; }
     public string? ManifestBackupPath { get; init; }
     public string? ManifestStagedPath { get; init; }
     public string? PatchStagedIdentity { get; init; }

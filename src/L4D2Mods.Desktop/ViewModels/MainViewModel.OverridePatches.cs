@@ -221,20 +221,23 @@ public sealed partial class MainViewModel
 
             if (preview.Tier == OverrideTier.ModelCaution)
             {
-                var display = DescribeOverride(preview);
-                var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+                var confirm = await ConfirmLocalizedAsync(() =>
                 {
-                    Title = Loc.Pick($"确认优先「{preview.WinnerDisplayName}」的 {conflict.CategoryLabel}",
-                        $"Use {conflict.CategoryLabel} from {preview.WinnerDisplayName}?"),
-                    Message = display.FinalEffectHeadline,
-                    DetailText = display.RiskWarning + "\n" + Loc.Pick(
-                        $"将 {preview.FilesToBundle.Count} 个关联模型文件打包到 {ConflictOverrideService.PatchFileName}。原 MOD 文件保持不变。",
-                        $"Bundle {preview.FilesToBundle.Count} model files into {ConflictOverrideService.PatchFileName}. The original mods stay untouched."),
-                    PrimaryButtonText = Loc.Pick("生成覆盖补丁", "Create patch"),
-                    CancelButtonText = Loc.Pick("取消", "Cancel"),
-                    Tone = Tone.Pending,
-                    IsDestructive = false,
-                    DefaultFocus = ConfirmDefaultFocus.Primary,
+                    var display = DescribeOverride(preview);
+                    return new ConfirmRequest
+                    {
+                        Title = Loc.Pick($"确认优先「{preview.WinnerDisplayName}」的 {conflict.CategoryLabel}",
+                            $"Use {conflict.CategoryLabel} from {preview.WinnerDisplayName}?"),
+                        Message = display.FinalEffectHeadline,
+                        DetailText = display.RiskWarning + "\n" + Loc.Pick(
+                            $"将 {preview.FilesToBundle.Count} 个关联模型文件打包到 {ConflictOverrideService.PatchFileName}。原 MOD 文件保持不变。",
+                            $"Bundle {preview.FilesToBundle.Count} model files into {ConflictOverrideService.PatchFileName}. The original mods stay untouched."),
+                        PrimaryButtonText = Loc.Pick("生成覆盖补丁", "Create patch"),
+                        CancelButtonText = Loc.Pick("取消", "Cancel"),
+                        Tone = Tone.Pending,
+                        IsDestructive = false,
+                        DefaultFocus = ConfirmDefaultFocus.Primary,
+                    };
                 });
                 if (confirm != ConfirmResult.Primary) return;
                 if (!IsCurrentPatchContext(context) || !IsAvailableWinner(installation, conflict, winnerStableKey, out _, request.Path))
@@ -596,7 +599,7 @@ public sealed partial class MainViewModel
         var service = _overrideService;
         var targets = await Task.Run(() => service.ReadOverrideTargets(installation));
         if (!IsCurrentPatchContext(context)) return;
-        var confirm = await _dialogService.ConfirmAsync(new ConfirmRequest
+        var confirm = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = Loc.Pick("确认清除覆盖补丁", "Clear override patch?"),
             Message = orphan

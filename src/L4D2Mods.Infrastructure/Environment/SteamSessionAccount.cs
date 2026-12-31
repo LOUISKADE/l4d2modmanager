@@ -30,9 +30,7 @@ public static class SteamSessionAccount
                 return AccountScope.Unknown("no-active-user");
 
             var image = readLiveImage(before.Pid);
-            if (string.IsNullOrWhiteSpace(image) || !Path.IsPathFullyQualified(image) ||
-                !string.Equals(Path.GetFullPath(image), Path.GetFullPath(Path.Combine(steamRoot, "steam.exe")),
-                    StringComparison.OrdinalIgnoreCase))
+            if (!GameProcessDetector.IsSameExecutable(image, Path.Combine(steamRoot, "steam.exe")))
                 return AccountScope.Unknown("steam-client-unverified");
 
             // A login change can reuse the same Steam process. Do not cache one
@@ -70,9 +68,8 @@ public static class SteamSessionAccount
     {
         using var client = Process.GetProcessById(pid);
         using var manager = Process.GetCurrentProcess();
-        if (client.HasExited || client.SessionId != manager.SessionId) return null;
-        using var module = client.MainModule;
-        var path = module?.FileName;
-        return client.HasExited ? null : path;
+        if (client.SessionId != manager.SessionId) return null;
+        // The process probe queries the image with limited rights. Do not require module enumeration.
+        return GameProcessDetector.InspectPid(pid) is { IsLive: true, ExecutablePath: { } image } ? image : null;
     }
 }

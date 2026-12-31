@@ -14,6 +14,15 @@ namespace L4D2Mods.Infrastructure.Vpk;
 public sealed class ValvePakVpkReader : IVpkSnapshotReader
 {
     private const string AddonInfoName = "addoninfo.txt";
+    private const int MaxAddonInfoBytes = 1024 * 1024; // Optional display metadata, not a payload.
+    // ValvePak stores the archive span and the preload separately. Never add them in UInt32.
+    internal static uint CheckedEntryLength(PackageEntry entry)
+    {
+        ulong length = (ulong)entry.Length + (uint)(entry.SmallData?.Length ?? 0);
+        if (length > uint.MaxValue) throw new InvalidDataException("VPK 条目长度超出可表示范围。");
+        return (uint)length;
+    }
+
     private const ushort EmbeddedArchiveIndex = 0x7FFF;
 
     public VpkSummary Read(string vpkPath, CancellationToken cancellationToken = default) =>
@@ -55,8 +64,9 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
                     entryCount++;
                     var rawPath = entry.GetFullPath();
                     var fullPath = (rawPath ?? string.Empty).Replace('\\', '/');
+                    var length = CheckedEntryLength(entry);
                     var preloadHash = ComputePreloadHash(entry.SmallData);
-                    digestEntries.Add((fullPath, entry.CRC32, entry.TotalLength, preloadHash));
+                    digestEntries.Add((fullPath, entry.CRC32, length, preloadHash));
 
                     if (!string.IsNullOrEmpty(rawPath))
                     {
@@ -64,7 +74,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
                         {
                             Path = fullPath,
                             Crc32 = entry.CRC32,
-                            Length = entry.TotalLength,
+                            Length = length,
                             PreloadHash = preloadHash,
                         });
                     }
@@ -85,7 +95,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
 
                     if (addonInfoRaw is null && fullPath.Equals(AddonInfoName, StringComparison.OrdinalIgnoreCase))
                     {
-                        addonInfoRaw = TryReadText(package, entry);
+                        addonInfoRaw = TryReadText(package, entry, length);
                     }
                 }
             }
@@ -116,7 +126,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return Failed($"{ex.GetType().Name}: {ex.Message}");
         }
@@ -228,7 +238,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
                     Path = fullPath.Replace('\\', '/'),
                     Crc32 = entry.CRC32,
                     // Length 是 archive 段长度，不含 preload；冲突的「大小」必须用 TotalLength。
-                    Length = entry.TotalLength,
+                    Length = CheckedEntryLength(entry),
                     PreloadHash = ComputePreloadHash(entry.SmallData),
                 });
             }
@@ -247,8 +257,9 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
         return Convert.ToHexString(SHA256.HashData(smallData)).ToLowerInvariant();
     }
 
-    private static string? TryReadText(Package package, PackageEntry entry)
+    private static string? TryReadText(Package package, PackageEntry entry, uint length)
     {
+        if (length is 0 or > MaxAddonInfoBytes) return null;
         try
         {
             package.ReadEntry(entry, out var data, validateCrc: false);
@@ -277,7 +288,7 @@ public sealed class ValvePakVpkReader : IVpkSnapshotReader
 
             return System.Text.Encoding.UTF8.GetString(data);
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return null;
         }

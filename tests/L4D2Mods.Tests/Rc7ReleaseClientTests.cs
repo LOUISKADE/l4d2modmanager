@@ -246,6 +246,35 @@ public sealed class Rc7ReleaseClientTests : IDisposable
     }
 
     [Fact]
+    public async Task An_extreme_reset_date_does_not_suppress_future_checks_forever()
+    {
+        var client = Client(_ =>
+        {
+            if (_calls.Count > 1) return Feed();
+            var error = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            error.Headers.Add("X-RateLimit-Remaining", "0");
+            error.Headers.Add("X-RateLimit-Reset", "253402300799");
+            return error;
+        });
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CheckAsync("3.5.0", Token));
+        _clock.Now = _clock.Now.AddHours(2);
+        Assert.NotNull(await client.CheckAsync("3.5.0", Token));
+        Assert.Equal(2, _calls.Count);
+    }
+
+    [Fact]
+    public async Task Chunked_oversized_feed_is_invalid_and_can_be_retried_without_a_backoff()
+    {
+        var client = Client(_ => _calls.Count > 1 ? Feed() : new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new MemoryStream(new byte[1024 * 1024 + 1])) { Headers = { ContentLength = null } },
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.CheckAsync("3.5.0", Token));
+        Assert.Single(_calls);
+        Assert.NotNull(await client.CheckAsync("3.5.0", Token));
+    }
+
+    [Fact]
     public async Task An_asset_limit_does_not_consume_the_api_budget()
     {
         var desktop = Client(request => request.RequestUri!.AbsoluteUri == LauncherApi ? LauncherFeed() :

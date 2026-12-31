@@ -994,7 +994,7 @@
                                                    Size="14"
                                                    Foreground="{DynamicResource Brush.Signal.Pending.Fg}"
                                                    Margin="0,0,6,0" />
-                                        <TextBlock Text="{Binding ConflictCount, StringFormat='前往冲突混搭台处理 {0} 处冲突'}"
+                                        <TextBlock Text="{Binding ReviewConflictsText}"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>

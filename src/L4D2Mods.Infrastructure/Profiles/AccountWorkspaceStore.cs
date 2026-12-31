@@ -32,6 +32,10 @@ public sealed class AccountLibraryState
     public bool HasSavedSwitches => SavedAt.HasValue;
     public DateTimeOffset? SavedAt { get; }
     public IReadOnlyDictionary<string, bool> Switches { get; }
+
+    public bool MatchesRevision(AccountLibraryState? other) =>
+        other is not null && Account == other.Account && Digest == other.Digest &&
+        string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

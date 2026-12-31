@@ -6,6 +6,7 @@ using L4D2Mods.Desktop.Services;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Conflicts;
 using L4D2Mods.Infrastructure.Environment;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Profiles;
 using L4D2Mods.Infrastructure.Steam;
 
@@ -26,6 +27,11 @@ public sealed partial class MainViewModel
     private string AccountHistoryRoot => _accountStore?.DirectoryPath ?? _workDirectory;
 
     public bool HasAccountContext => _accountStore is not null && HasTrustedSnapshot;
+    public bool HasAddonListProblem => HasInstallation && _baselineDocument?.Problem is not null;
+    public string AddonListProblemNotice => !HasAddonListProblem ? string.Empty :
+        Loc.Pick("addonlist.txt 需要检查。请先核对清单，再应用更改或启动游戏。",
+            "Check addonlist.txt before applying changes or launching the game.");
+    public string RepairAddonListLabel => Loc.Pick("检查并修复清单", "Inspect & repair list");
     public bool CanEditAccountDraft => !_accountStale && !IsBusy && _indexFault is null;
     public bool NeedsAccountReview => _accountStale || (_accountStore is not null && _accountState?.IsCurrentOwner != true);
     public bool ShowAccountNotice => HasAccountContext && NeedsAccountReview;
@@ -40,7 +46,10 @@ public sealed partial class MainViewModel
         ? $"Steam {GameProbe.MaskSteamId(_lastDetection!.Account.SteamId64)}"
         : Loc.Pick("本地离线配置", "Local offline settings");
     public string AccountNotice => _accountStale
-        ? Loc.Pick("Steam 登录状态已变。已暂停写入和启动，请刷新后核对账号。", "Steam sign-in changed. Refresh before applying changes or launching.")
+        ? ShowWorkspaceReload
+            ? Loc.Pick("登录状态已变。可切回原账号重试保存，或在底部重新加载工作区，放弃未保存的修改。",
+                "Sign-in changed. Switch back to retry saving, or reload the workspace below to discard unsaved edits.")
+            : Loc.Pick("Steam 登录状态已变。已暂停写入和启动，请刷新后核对账号。", "Steam sign-in changed. Refresh before applying changes or launching.")
         : _accountState is null
             ? Loc.Pick("无法读取账号配置，已保护现有数据。请检查数据目录并刷新。", "Account settings unavailable. Check the data folder and refresh.")
             : _accountState.IsOffline
@@ -73,7 +82,13 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(CanEditAccountDraft));
         OnPropertyChanged(nameof(CanChangeVisibleMods));
         OnPropertyChanged(nameof(HasAccountContext));
+        OnPropertyChanged(nameof(HasAddonListProblem));
+        OnPropertyChanged(nameof(AddonListProblemNotice));
+        OnPropertyChanged(nameof(RepairAddonListLabel));
         OnPropertyChanged(nameof(NeedsAccountReview));
+        OnPropertyChanged(nameof(ShowAccountReviewLockInDock));
+        OnPropertyChanged(nameof(LaunchGameToolTip));
+        OnPropertyChanged(nameof(ApplyDraftToolTip));
         OnPropertyChanged(nameof(ShowAccountNotice));
         OnPropertyChanged(nameof(CanUseAccountSubscriptions));
         OnPropertyChanged(nameof(HasPreviousWorkspace));
@@ -124,19 +139,39 @@ public sealed partial class MainViewModel
 
     // Even a checkbox click can race sign-out between two monitor ticks. Restore the
     // in-memory baseline without emitting another edit or flushing to the previous user.
+    private bool CanChangeWorkspace()
+    {
+        if (IsBusy)
+        {
+            ShowLocalizedToast("请等待当前任务完成。", "Wait for the current operation to finish.", "warning");
+            return false;
+        }
+        if (_indexFault is not null)
+        {
+            ShowToast(DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text, "warning");
+            return false;
+        }
+        if (IsAccountCurrent()) return true;
+        MarkAccountStale();
+        ShowToast(AccountNotice, "warning");
+        return false;
+    }
+
     private bool AcceptDraftEdit()
     {
         if (_indexFault is null)
         {
             if (_accountStore is null || IsAccountCurrent()) return true;
             MarkAccountStale();
+            ShowToast(AccountNotice, "warning");
         }
         else
         {
             var notice = DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null);
             ShowLocalizedToast(notice.Chinese, notice.English, "warning");
         }
-        var saved = _workspaceAutoSave.CurrentBaseline.BaseSnapshot ?? new WorkspaceStateSnapshot();
+        var saved = _workspaceAutoSave.UnsavedSnapshot ??
+            _workspaceAutoSave.CurrentBaseline.BaseSnapshot ?? new WorkspaceStateSnapshot();
         RestoreWorkspaceCollections(saved);
         foreach (var mod in _allMods)
         {
@@ -151,6 +186,9 @@ public sealed partial class MainViewModel
     {
         if (_indexFault is not null) return DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text;
         if (!IsAccountCurrent()) MarkAccountStale();
+        if (IsLaunchPending || IsGameRunning)
+            return Loc.Pick("游戏正在启动或运行，请退出游戏后重试。", "The game is starting or running. Exit the game first.");
+        if (HasAddonListProblem) return AddonListProblemNotice;
         return NeedsAccountReview ? AccountNotice : null;
     }
 
@@ -165,6 +203,7 @@ public sealed partial class MainViewModel
     {
         _accountStore = null;
         _accountState = null;
+        _pendingAccountChoices = null;
         _accountStale = false;
         _accountSubscriptionCount = null;
         _unmatchedWorkshopCount = 0;
@@ -172,21 +211,13 @@ public sealed partial class MainViewModel
         NotifyAccountContext();
     }
 
-    private void PrepareAccountContext(GameDetectionResult detection, GameInstallation game)
+    private AccountLibraryState? ReadAccountState(AccountWorkspaceStore? store)
     {
-        // An injected, fixed detector can own its own workspace (demo / isolated harness).
-        if (_readSessionAccount is null) return;
-        _accountStale = false;
-        _accountState = null;
-        _pendingAccountChoices = null;
-        _accountStore = new AccountWorkspaceStore(_workDirectory, detection.Account, game.InstallRoot);
-        _workspaceStateStore = new WorkspaceStateStore(Path.Combine(_accountStore.DirectoryPath, "workspace_state.json"));
-        _workspaceAutoSave = new WorkspaceAutoSaveCoordinator(_workspaceStateStore);
-        _hasPreviousWorkspace = File.Exists(Path.Combine(_workDirectory, "workspace_state.json"));
-        try { _accountState = _accountStore.Read(); }
+        try { return store?.Read(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             DiagnosticLogs.Add(Loc.Pick("账号配置读取失败，已保留旧文件。", "Unable to read account settings. Existing files were kept."));
+            return null;
         }
     }
 
@@ -204,27 +235,50 @@ public sealed partial class MainViewModel
     }
 
     private static bool IsAccountSwitch(ModItemViewModel mod) =>
-        !string.IsNullOrWhiteSpace(mod.AddonListKey) && !mod.IsSafehousePlugin && !mod.IsLocalStagedProxy;
+        !string.IsNullOrWhiteSpace(mod.AddonListKey) && !mod.IsSafehousePlugin;
+
+    private static string AccountSwitchKey(ModItemViewModel mod) =>
+        LocalStagingService.TryExtractWorkshopId(mod.AddonListKey) is { } id ? $"workshop:{id}" : mod.StableKey;
+
     private static bool IsSharedPatch(ModItemViewModel mod) =>
         string.Equals(mod.AddonListKey, ConflictOverrideService.PatchFileName, StringComparison.OrdinalIgnoreCase);
 
-    private bool RecordAccount(AccountLibraryState expected, bool rememberDisk)
+    private static bool IsBundleOutput(ModItemViewModel mod) =>
+        mod.AddonListKey?.StartsWith(SafehousePluginService.VpkBundlePrefix, StringComparison.OrdinalIgnoreCase) == true
+        && mod.IsSafehousePlugin;
+
+    // The manifest describes the whole bundle. There is no per-chunk member map.
+    private IReadOnlySet<string>? EnabledBundleSources(bool draft)
+    {
+        if (_bundleStatus is not { AllPartsActive: true, SourceKeys: { } keys }) return null;
+        if (draft && _allMods.Any(m => IsBundleOutput(m) && m.DiskEnabled && !m.DraftEnabled)) return null;
+        return keys;
+    }
+
+    private static bool IsBundleMember(ModItemViewModel mod, IReadOnlySet<string>? keys) =>
+        keys is not null && mod.AddonListKey is { } key && keys.Contains(AddonListDocument.Normalize(key));
+
+    private bool RecordAccount(AccountLibraryState expected, bool rememberDisk, string? unsubscribedId = null)
     {
         if (_accountStore is not { } store || !ReferenceEquals(expected, _accountState) || !IsAccountCurrent()) return false;
         try
         {
             if (rememberDisk)
             {
+                // A proxy and its source are one logical switch. An absent file or
+                // unlisted row supplies no new choice. Preserve this user's last value.
                 var switches = new Dictionary<string, bool>(StringComparer.Ordinal);
+                var bundled = EnabledBundleSources(draft: false);
+                var incomplete = _bundleStatus is { IsActive: true, AllPartsActive: false } ? _bundleStatus.SourceKeys : null;
                 foreach (var mod in _allMods)
                 {
-                    if (!IsAccountSwitch(mod) || IsSharedPatch(mod)) continue;
-                    // The game can drop a row without removing the VPK. A missing row
-                    // supplies no new choice. Keep only this account's reviewed value.
-                    if (!mod.IsUnlisted) switches.Add(mod.StableKey, mod.DiskEnabled);
-                    else if (expected.Switches.TryGetValue(mod.StableKey, out var previous))
-                        switches.Add(mod.StableKey, previous);
+                    if (!IsAccountSwitch(mod) || IsSharedPatch(mod) || mod.IsUnlisted) continue;
+                    var key = AccountSwitchKey(mod);
+                    if (!mod.DiskEnabled && IsBundleMember(mod, incomplete)) continue;
+                    switches[key] = mod.DiskEnabled || IsBundleMember(mod, bundled) || switches.GetValueOrDefault(key);
                 }
+                foreach (var prior in expected.Switches) switches.TryAdd(prior.Key, prior.Value);
+                if (unsubscribedId is not null) switches.Remove($"workshop:{unsubscribedId}");
                 store.Save(expected, switches);
             }
             else store.ConfirmOwner(expected);
@@ -241,14 +295,225 @@ public sealed partial class MainViewModel
         }
     }
 
-    private bool RememberAppliedSwitches() => _accountState is not { IsCurrentOwner: true } state ||
-        (_baselineDocument is { Problem: null } && RecordAccount(state, rememberDisk: true));
+    private bool RememberAppliedSwitches(AccountLibraryState? reviewed, string? unsubscribedId = null)
+    {
+        if (reviewed is null) return _accountStore is null;
+        if (reviewed.IsCurrentOwner && _accountState is { } current && reviewed.MatchesRevision(current) &&
+            _baselineDocument is { Problem: null } && _indexFault is null)
+            return RecordAccount(current, rememberDisk: true, unsubscribedId);
+
+        MarkAccountStale();
+        ShowLocalizedToast("清单或个人启停已变化。请刷新后核对，未覆盖账号记录。",
+            "The list or settings changed. Refresh and review. Account settings were not overwritten.", "warning");
+        return false;
+    }
+
+    // Only the reviewed account may adopt the result of a direct game write.
+    // A plain refresh, an incomplete scan or a switch during reload must never adopt it.
+    private async Task<bool> ReloadAfterSwitchWriteAsync(GameInstallation game, bool changed = true,
+        string? acknowledgedListDigest = null, string? unsubscribedId = null)
+    {
+        var generation = WorkshopAccountGeneration;
+        var reviewed = _accountState;
+        AddonListDocument? written = null;
+        if (changed && reviewed?.IsCurrentOwner == true)
+        {
+            var lease = BeginBusy("verify-switches", Loc.Pick("正在核对清单…", "Verifying the list…"));
+            try { written = await Task.Run(() => new AddonListReader().Read(game.AddonListPath)); }
+            finally { EndBusy(ref lease); }
+        }
+        if (!await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false, acknowledgedListDigest: acknowledgedListDigest)
+            || !HasTrustedSnapshot || !IsWorkshopCurrent(generation) ||
+            !OperationTargetGuard.PathsEqual(_installation?.InstallRoot, game.InstallRoot))
+        {
+            // A completed write invalidates the old snapshot, unlike a failed plain refresh.
+            if (written is not null && generation == WorkshopAccountGeneration) MarkAccountStale();
+            return false;
+        }
+
+        if (written is null) return true;
+        if (written.Problem is not null ||
+            _baselineDocument is not { Problem: null } current || current.Sha256 != written.Sha256 ||
+            (acknowledgedListDigest is not null && current.Sha256 != acknowledgedListDigest) ||
+            !current.HasSameSemantics(written))
+        {
+            MarkAccountStale();
+            ShowLocalizedToast("操作完成，但无法核对清单或账号。未更新个人启停，请刷新并核对。",
+                "Operation completed. Verify the list and account before saving personal switches.", "warning");
+            return false;
+        }
+        return RememberAppliedSwitches(reviewed, unsubscribedId);
+    }
 
     [RelayCommand]
     private Task ReviewAccountAsync() => ChooseAccountSettingsAsync(saveOnly: false);
 
     [RelayCommand]
     private Task SaveAccountSwitchesAsync() => ChooseAccountSettingsAsync(saveOnly: true);
+
+    private bool CanReviewList()
+    {
+        if (_indexFault is not null || IsReadOnlyMode)
+        {
+            ShowToast(_indexFault is not null
+                ? DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text
+                : Loc.Pick("索引库只读。请关闭其他实例或检查数据目录权限，然后刷新。",
+                    "The index is read-only. Close other instances or check folder permissions, then refresh."), "warning");
+            return false;
+        }
+        if (!HasTrustedSnapshot || _accountStore is not null && _accountState is null)
+        {
+            ShowLocalizedToast("账号配置或库快照尚未就绪，请先刷新后重试。",
+                "Account settings or library snapshot is not ready yet. Refresh and retry.", "warning");
+            return false;
+        }
+        return true;
+    }
+
+    [RelayCommand]
+    private Task RepairAddonListAsync() => RepairAddonListInteractiveAsync(continueAccountReview: false);
+
+    private async Task RepairAddonListInteractiveAsync(bool continueAccountReview)
+    {
+        if (IsBusy || IsGameRunning || IsLaunchPending)
+        {
+            ShowLocalizedToast("请先退出游戏并等待当前任务完成。", "Exit the game and wait for current tasks to finish.", "warning");
+            return;
+        }
+        if (_installation is not { } game || _baselineDocument is not { Problem: not null } badDoc)
+        {
+            ShowLocalizedToast("当前未检测到需要修复的清单异常。", "No add-on list issue currently detected.", "info");
+            return;
+        }
+
+        // First-use repair precedes ownership confirmation. The live session must still be the same.
+        bool StillCurrent()
+        {
+            if (IsBusy || IsGameRunning || IsLaunchPending || !ReferenceEquals(game, _installation) ||
+                !ReferenceEquals(badDoc, _baselineDocument) || !CanReviewList()) return false;
+            if (!IsAccountCurrent())
+            {
+                MarkAccountStale();
+                ShowToast(AccountNotice, "warning");
+                return false;
+            }
+            if (!ReferenceEquals(game, _targetGuard.SnapshotInstallation) ||
+                !OperationTargetGuard.PathsEqual(badDoc.Path, game.AddonListPath))
+            {
+                ShowLocalizedToast("目标目录已变化，请先刷新。", "The game folder changed. Refresh first.", "warning");
+                return false;
+            }
+            return true;
+        }
+        if (!StillCurrent()) return;
+
+        var inspection = BeginBusy("inspect-addonlist", Loc.Pick("正在检查清单…", "Checking the add-on list…"));
+        AddonListRepairPlan plan;
+        try { plan = await Task.Run(() => AddonListRepairService.InspectRepair(badDoc)); }
+        finally { EndBusy(ref inspection); }
+        if (!StillCurrent()) return;
+        ConfirmResult choice;
+        if (plan.CanAutoRepair)
+        {
+            choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+            {
+                Title = Loc.Pick("检查并修复 addonlist.txt", "Inspect & repair addonlist.txt"),
+                Message = Loc.Pick(
+                    $"当前游戏清单无法安全读取：{badDoc.Problem}\n\n" +
+                    $"自动修复预览：{plan.PreviewSummary}\n\n" +
+                    "修复前会把原文件完整备份到管理器数据目录的 snapshots 文件夹。",
+                    $"The add-on list could not be read safely: {badDoc.Problem}\n\n" +
+                    $"Repair preview: {plan.Describe(english: true)}\n\n" +
+                    "The original file will be backed up to the snapshots folder before replacing."),
+                DetailText = badDoc.Path,
+                PrimaryButtonText = Loc.Pick("备份并自动修复清单", "Backup & repair list"),
+                SecondaryButtonText = Loc.Pick("打开文件位置", "Reveal file"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel,
+                Tone = Tone.Pending,
+            });
+            if (choice == ConfirmResult.Secondary)
+            {
+                OpenInExplorer(badDoc.Path);
+                return;
+            }
+            if (choice != ConfirmResult.Primary) return;
+        }
+        else
+        {
+            choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
+            {
+                Title = Loc.Pick("addonlist.txt 无法自动修复", "addonlist.txt cannot be auto-repaired"),
+                Message = Loc.Pick(
+                    $"读取异常：{badDoc.Problem}\n\n原因：{plan.RefusalReason}\n请先备份并核对文件名、原编码和条目，手动处理后点击刷新。",
+                    $"Issue: {badDoc.Problem}\n\nReason: {plan.RefusalReason}\nBack up the file and check the original encoding, filenames and entries before editing. Refresh when done."),
+                DetailText = badDoc.Path,
+                PrimaryButtonText = Loc.Pick("打开文件位置", "Reveal file"),
+                CancelButtonText = Loc.Pick("取消", "Cancel"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel,
+                Tone = Tone.Danger,
+            });
+            if (choice == ConfirmResult.Primary) OpenInExplorer(badDoc.Path);
+            return;
+        }
+
+        if (!StillCurrent()) return;
+        if (HasPendingStartupRecovery || IsGameDirectoryReadOnly)
+        {
+            ShowLocalizedToast("请先检查待恢复操作和游戏目录写入权限，再修复清单。",
+                "Check pending recovery and game folder permissions before repairing.", "warning");
+            return;
+        }
+
+        FlushWorkspaceBeforeTransition();
+        if (_workspaceAutoSave.HasUnsavedChanges || !_workspaceAutoSave.IsPersistedConfirmed)
+        {
+            ShowLocalizedToast("草稿尚未安全保存，未修复清单。请检查工作区权限或解决保存冲突。",
+                "The draft is not safely saved. Resolve the workspace issue before repairing.", "warning");
+            return;
+        }
+        var reviewedAccount = _accountStore?.DirectoryPath;
+
+        var lease = BeginBusy("repair-addonlist", Loc.Pick("正在备份并修复 addonlist.txt…", "Backing up and repairing addonlist.txt…"));
+        AddonListRepairResult result;
+        try
+        {
+            result = await Task.Run(() => AddonListRepairService.ApplyRepair(game, badDoc, plan, _workDirectory));
+        }
+        finally
+        {
+            EndBusy(ref lease);
+        }
+
+        if (!result.Succeeded)
+        {
+            if (!IsAccountCurrent()) MarkAccountStale();
+            if (result.ErrorMessage is { } error) DiagnosticLogs.Add($"[addonlist] {error}");
+            ShowLocalizedToast(result.ErrorMessage ?? "修复清单失败。", "Repair failed. Check the diagnostic log and refresh.", "warning");
+            return;
+        }
+
+        Activity.Record(ActivityKind.Apply, Loc.Pick("备份并修复 addonlist.txt", "Backed up and repaired addonlist.txt"));
+        var refreshed = await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false);
+        if (!refreshed || !HasTrustedSnapshot || _baselineDocument is not { Problem: null } current ||
+            current.Sha256 != result.NewSha256 || !plan.MatchesRepaired(current) ||
+            !OperationTargetGuard.PathsEqual(_installation?.InstallRoot, game.InstallRoot) ||
+            reviewedAccount != _accountStore?.DirectoryPath || !IsAccountCurrent())
+        {
+            MarkAccountStale();
+            ShowLocalizedToast($"清单已写入，但未能核对刷新结果。请刷新后再继续。备份：{result.BackupPath}",
+                $"List written, but refresh could not be verified. Refresh before continuing. Backup: {result.BackupPath}", "warning");
+            return;
+        }
+        if (!CanReviewList()) return;
+        ShowLocalizedToast(
+            $"已修复 addonlist.txt，原文件已备份至：{result.BackupPath}",
+            $"Repaired addonlist.txt. Backup saved to: {result.BackupPath}",
+            "success");
+
+        if (continueAccountReview && NeedsAccountReview)
+            await ChooseAccountSettingsAsync(saveOnly: false);
+    }
 
     private async Task ChooseAccountSettingsAsync(bool saveOnly)
     {
@@ -262,20 +527,38 @@ public sealed partial class MainViewModel
             MarkAccountStale();
             if (saveOnly || !await LoadAndIndexInternalAsync(_manualRootOverride, skipPreFlush: false)) return;
         }
-        if (_accountState is not { } state || _installation is not { } game ||
-            _baselineDocument is not { Problem: null } baseline || !HasTrustedSnapshot || IsReadOnlyMode)
+        if (!CanReviewList() || _accountState is not { } state || _installation is not { } game) return;
+        if (_baselineDocument is null)
         {
-            ShowLocalizedToast("请先刷新并确认清单可读。", "Refresh and verify that the add-on list is readable.", "warning");
+            ShowLocalizedToast("尚未读取到游戏清单，请先刷新后重试。",
+                "The add-on list has not been loaded yet. Refresh and retry.", "warning");
             return;
         }
+        if (_baselineDocument is { Problem: not null })
+        {
+            await RepairAddonListInteractiveAsync(continueAccountReview: !saveOnly);
+            return;
+        }
+        var baseline = _baselineDocument;
 
         var digest = _lastObservedDraftDigest;
         var hasSaved = state.HasSavedSwitches && !saveOnly;
         var edits = new List<(ModItemViewModel Mod, bool Enabled)>();
         if (!saveOnly)
         {
+            var staged = CollectActiveStagedWorkshopIds(listedOnly: true);
+            bool Desired(ModItemViewModel mod) => hasSaved && state.Switches.GetValueOrDefault(AccountSwitchKey(mod)) &&
+                !(mod.IsWorkshop && mod.WorkshopId is { } id && staged.Contains(id));
+            var bundled = EnabledBundleSources(draft: true);
+            var keepBundle = state.IsCurrentOwner && bundled is not null &&
+                _allMods.Where(m => IsBundleMember(m, bundled)).All(Desired);
             foreach (var mod in _allMods)
             {
+                if (IsBundleOutput(mod))
+                {
+                    if (!keepBundle && mod.DraftEnabled && !mod.IsUnlisted) edits.Add((mod, false));
+                    continue;
+                }
                 if (mod.IsModified || mod.IsUnlisted || HasMatchingPersonalChoice(mod)) continue;
                 // Never turn a shared managed package on from an account record.
                 if (IsSharedPatch(mod))
@@ -284,7 +567,7 @@ public sealed partial class MainViewModel
                     continue;
                 }
                 if (!IsAccountSwitch(mod)) continue;
-                var enabled = hasSaved && state.Switches.GetValueOrDefault(mod.StableKey);
+                var enabled = Desired(mod) && !(keepBundle && IsBundleMember(mod, bundled));
                 if (enabled == mod.DiskEnabled || enabled && (mod.IsTextOnly || mod.Mod.IsBroken)) continue;
                 edits.Add((mod, enabled));
             }
@@ -295,14 +578,17 @@ public sealed partial class MainViewModel
         if (edits.Count > 12) detail += $"\n… +{edits.Count - 12}";
         var patch = _allMods.Any(m => m.DiskEnabled && IsSharedPatch(m));
         var stagePatchOff = edits.Any(e => IsSharedPatch(e.Mod));
+        var stageBundleOff = edits.Any(e => IsBundleOutput(e.Mod));
         var turnOn = edits.Count(e => e.Enabled);
         var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = saveOnly ? SaveAccountLabel : ReviewAccountLabel,
             Message = AccountDetails + "\n\n" + (saveOnly
                 ? Loc.Pick("只保存已写入磁盘的普通 MOD 开关，不含待应用草稿。", "Save ordinary switches from disk, excluding pending edits.")
-                : Loc.Pick($"「{(hasSaved ? "载入本号草稿" : "从停用开始")}」将暂存启用 {turnOn} 项、停用 {edits.Count - turnOn} 项。保留已有草稿、未登记项和托管插件。点击「应用到游戏」后才写入。",
-                    $"{(hasSaved ? "Stage saved settings" : "Start disabled")} stages {turnOn} on and {edits.Count - turnOn} off. Existing edits, unlisted items and managed plugins stay unchanged until you apply.")) +
+                : Loc.Pick($"「{(hasSaved ? "载入本号草稿" : "从停用开始")}」将暂存启用 {turnOn} 项、停用 {edits.Count - turnOn} 项。保留已有个人草稿和未登记项。点击「应用到游戏」后才写入。",
+                    $"{(hasSaved ? "Stage saved settings" : "Start disabled")} stages {turnOn} on and {edits.Count - turnOn} off. Personal edits and unlisted mods are kept. Nothing is written until you apply.")) +
+                (stageBundleOff ? Loc.Pick("\n草稿将停用共享合包，按本账号选择使用原件。合包文件会保留。",
+                    "\nThe draft disables the shared bundle and uses the selected originals. Bundle files are kept.") : "") +
                 (stagePatchOff ? Loc.Pick("\n草稿包含停用共享覆盖补丁，不会删除补丁。", "\nThe draft disables the shared override without deleting it.")
                     : patch ? Loc.Pick("\n共享覆盖补丁已启用，请核对混搭效果。", "\nA shared override is enabled. Check its effects.") : ""),
             DetailText = detail.Length == 0 ? null : detail,
@@ -316,7 +602,7 @@ public sealed partial class MainViewModel
             !ReferenceEquals(game, _installation) || !ReferenceEquals(baseline, _baselineDocument) ||
             digest != _lastObservedDraftDigest || IsGameRunning || IsBusy || IsLaunchPending) return;
         var current = new AddonListReader().Read(game.AddonListPath);
-        if (!IsAccountCurrent() || current.Sha256 != baseline.Sha256 || current.Exists != baseline.Exists || current.Problem is not null)
+        if (!IsAccountCurrent() || current.Sha256 != baseline.Sha256 || !current.HasSameSemantics(baseline))
         {
             MarkAccountStale();
             ShowLocalizedToast("账号或清单已变化，请刷新后重新核对。", "Account or list changed. Refresh and review again.", "warning");
@@ -342,8 +628,8 @@ public sealed partial class MainViewModel
         }
         if (!RecordAccount(state, rememberDisk: saveOnly || !hasSaved && !stage)) return;
         // Confirming ownership does not apply or discard the personal draft.
-        ShowLocalizedToast(stage ? $"已暂存 {edits.Count} 项，核对后再应用。" : "已确认本账号配置，游戏文件未更改。",
-            stage ? $"Staged {edits.Count} changes. Review before applying." : "Account settings confirmed. Game files were not changed.", "info");
+        ShowLocalizedToast(stage ? $"已暂存 {edits.Count} 项，核对后再应用。" : "已确认本账号配置，核对步骤未写入游戏文件。",
+            stage ? $"Staged {edits.Count} changes. Review before applying." : "Account confirmed. The review step made no game file changes.", "info");
     }
 
     // Pre-account workspaces lack an owner. Never attach one just because the path matches.

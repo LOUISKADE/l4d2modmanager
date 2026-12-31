@@ -77,7 +77,8 @@ public sealed record ImportPlan
     public int PlannedConfigChanges { get; init; }
 
     /// <summary>Only the exact configuration used to calculate the preview may be updated.</summary>
-    public string? ConfigSha256 { get; init; }
+    internal AddonListDocument? ConfigSnapshot { get; init; }
+    public string? ConfigSha256 => ConfigSnapshot?.Sha256;
 
     /// <summary>是否存在实际待落地的变更（需复制文件或需修改配置）。</summary>
     public bool HasEffectiveChanges => ImportCount > 0 || PlannedConfigChanges > 0;
@@ -130,6 +131,12 @@ public sealed class ModPackImporter
             return EmptyPlan(packPath, installation, diagnostics, issues);
         }
 
+        if (manifest.Items.Any(item => item.Members.Any(m => ModPackInspector.IsManagedName(m.Name))))
+        {
+            issues.Add(new ManifestIssue { Severity = "error", Code = "managed-member", Message = "请从联机包中移除管理器托管文件。" });
+            return EmptyPlan(packPath, installation, diagnostics, issues);
+        }
+
         var added = _addonListReader.Read(installation.AddonListPath);
         var addonsRoot = installation.AddonsRoot;
         var workshopRoot = installation.WorkshopAddonsRoot;
@@ -145,7 +152,8 @@ public sealed class ModPackImporter
             {
                 try
                 {
-                    var len = new FileInfo(file).Length;
+                    if (ModPackInspector.IsManagedName(file)) continue;
+                var len = new FileInfo(file).Length;
                     if (!localVpksByLength.TryGetValue(len, out var list))
                     {
                         list = new List<string>();
@@ -373,6 +381,11 @@ public sealed class ModPackImporter
             }
             else continue;
 
+            if (ModPackInspector.IsManagedName(target))
+            {
+                items[i] = itemPlan with { Action = ImportAction.Blocked, Reason = "管理器托管文件不可作为普通 MOD 复用。" };
+                continue;
+            }
             var key = Path.GetRelativePath(addonsRoot, target);
             items[i] = itemPlan with { ConfigKey = key, DesiredEnabled = def.Enabled };
             if (!desiredConfig.TryAdd(key, def.Enabled) && desiredConfig[key] != def.Enabled)
@@ -413,7 +426,7 @@ public sealed class ModPackImporter
             Manifest = manifest,
             Items = items,
             PlannedConfigChanges = plannedConfigChanges,
-            ConfigSha256 = added.Exists && added.Problem is null ? added.Sha256 : null,
+            ConfigSnapshot = added.Exists && added.Problem is null ? added : null,
             Diagnostics = diagnostics,
             Issues = issues,
         };

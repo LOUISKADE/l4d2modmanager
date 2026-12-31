@@ -33,9 +33,35 @@ public sealed class Rc7UpdateArchiveTests
         finally { work.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task A_busy_completed_download_fails_as_io_then_releases_only_the_verified_package()
+    {
+        var root = Directory.CreateTempSubdirectory("Safehouse-Update-");
+        var folder = root.CreateSubdirectory("download-" + Guid.NewGuid().ToString("N"));
+        var release = new ReleaseInfo("9.1.0", "", DateTimeOffset.UnixEpoch,
+            new Uri(UpdateTarget.Current.LatestPage), null, 8, null);
+        var path = Path.Combine(folder.FullName, UpdateTarget.Current.FileName(release.Version));
+        var neighbor = Path.Combine(folder.FullName, "keep");
+        try
+        {
+            File.WriteAllText(path, "original");
+            File.WriteAllText(neighbor, "owned by someone else");
+            var receipt = UpdateArchive.Capture(root, new DownloadedPackage(path), release)!.Receipt;
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                await Assert.ThrowsAsync<IOException>(() =>
+                    UpdateArchive.CaptureDownloadAsync(root, receipt, release, UpdateTarget.Current));
+            for (var i = 0; i < 50 && File.Exists(path); i++)
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            Assert.False(File.Exists(path));
+            Assert.True(File.Exists(neighbor));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData("failed")]
     [InlineData("canceled")]
+    [InlineData("locked-canceled")]
     [InlineData("closed")]
     [InlineData("replaced")]
     public async Task Rc7_completed_package_cleanup_handles_each_terminal_state(string scenario)
@@ -45,6 +71,8 @@ public sealed class Rc7UpdateArchiveTests
             new Uri("https://github.com/LOUISKADE/l4d2modmanager/releases/latest"),
             new Uri("https://github.com/LOUISKADE/l4d2modmanager/releases/download/v9.1.0/test.zip"), 8, null);
         string? package = null;
+        FileStream? locked = null;
+        using var releaseLock = new Timer(_ => locked?.Dispose());
         var checks = 0;
         AppUpdatesViewModel? vm = null;
         var operations = new UpdateOperations(
@@ -54,7 +82,12 @@ public sealed class Rc7UpdateArchiveTests
                 var folder = Directory.CreateDirectory(Path.Combine(directory, "download-" + Guid.NewGuid().ToString("N")));
                 package = Path.Combine(folder.FullName, UpdateTarget.Current.FileName("9.1.0"));
                 File.WriteAllText(package, "original");
-                if (scenario == "canceled") vm!.CancelCommand.Execute(null);
+                if (scenario == "locked-canceled")
+                {
+                    locked = File.Open(package, FileMode.Open, FileAccess.Read, FileShare.None);
+                    releaseLock.Change(200, Timeout.Infinite);
+                }
+                if (scenario is "canceled" or "locked-canceled") vm!.CancelCommand.Execute(null);
                 return Task.FromResult(new DownloadedPackage(package));
             },
             (_, _, _) => scenario == "failed" ? throw new InvalidDataException("signature") : Task.CompletedTask,
@@ -76,6 +109,7 @@ public sealed class Rc7UpdateArchiveTests
         }
         finally
         {
+            locked?.Dispose();
             vm.Shutdown();
             root.Delete(recursive: true);
         }

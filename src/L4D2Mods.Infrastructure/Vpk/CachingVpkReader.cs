@@ -34,12 +34,11 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
     private readonly bool _cacheFailuresInSession;
     private readonly object _gate = new();
 
-    private readonly Dictionary<string, CachedSummaryEntry> _summaries = new(StringComparer.OrdinalIgnoreCase);
+    // One generation owns the details, optional summary and addoninfo. Its FIFO node
+    // leaves with it, including on explicit invalidation or replacement.
     private readonly Dictionary<string, CachedDetailsEntry> _details = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string?> _addonInfos = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _physicallyLoadedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _detailFifo = new();
     private readonly Dictionary<string, CachedFailureEntry> _sessionFailures = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<string> _detailFifo = new();
 
     private int _physicalOpens;
     private int _readHits;
@@ -82,18 +81,10 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
 
         lock (_gate)
         {
-            if (_summaries.TryGetValue(key, out var cachedSummary) && cachedSummary.Stat == currentStat)
+            if (FindLocked(key, currentStat) is { Summary: { } summary } cached)
             {
                 _readHits++;
-                var entries = _details.TryGetValue(key, out var cachedDetails) && cachedDetails.Stat == currentStat
-                    ? cachedDetails.Entries
-                    : Array.Empty<VpkEntryRef>();
-                return new VpkDirectorySnapshot
-                {
-                    Summary = cachedSummary.Summary,
-                    Entries = entries,
-                    FileChangedDuringRead = false,
-                };
+                return new VpkDirectorySnapshot { Summary = summary, Entries = cached.Entries };
             }
 
             if (_cacheFailuresInSession
@@ -110,6 +101,12 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             }
         }
 
+        return ReadUncached(vpkPath, key, currentStat, cancellationToken);
+    }
+
+    private VpkDirectorySnapshot ReadUncached(string vpkPath, string key,
+        (long Length, long LastWriteUtcTicks)? currentStat, CancellationToken cancellationToken)
+    {
         Interlocked.Increment(ref _physicalOpens);
         VpkDirectorySnapshot snapshot;
         if (_inner is IVpkSnapshotReader snapshotReader)
@@ -119,12 +116,18 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         else
         {
             var summary = _inner.Read(vpkPath, cancellationToken);
-            snapshot = new VpkDirectorySnapshot
+            try
             {
-                Summary = summary,
-                Entries = Array.Empty<VpkEntryRef>(),
-                FileChangedDuringRead = false,
-            };
+                snapshot = new VpkDirectorySnapshot
+                {
+                    Summary = summary,
+                    Entries = summary.Succeeded ? _inner.ListEntryDetails(vpkPath, cancellationToken) : [],
+                };
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+            {
+                snapshot = new VpkDirectorySnapshot { Summary = new VpkSummary { Error = ex.Message }, Entries = [] };
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -141,13 +144,7 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             if (snapshot.Summary.Succeeded)
             {
                 _sessionFailures.Remove(key);
-                _summaries[key] = new CachedSummaryEntry(afterStat, snapshot.Summary);
-                _addonInfos[key] = snapshot.Summary.AddonInfoRaw;
-                if (_inner is IVpkSnapshotReader)
-                {
-                    StoreDetailsLocked(key, afterStat, snapshot.Entries);
-                    _physicallyLoadedKeys.Add(key);
-                }
+                StoreDetailsLocked(key, afterStat, snapshot.Entries, snapshot.Summary.AddonInfoRaw, snapshot.Summary);
             }
             else if (_cacheFailuresInSession && !string.IsNullOrWhiteSpace(snapshot.Summary.Error))
             {
@@ -163,17 +160,23 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             .Select(e => e.Path)
             .ToList();
 
-    public IReadOnlyList<VpkEntryRef> ListEntryDetails(string vpkPath, CancellationToken cancellationToken = default)
+    public IReadOnlyList<VpkEntryRef> ListEntryDetails(string vpkPath, CancellationToken cancellationToken = default) =>
+        ListEntryDetails(vpkPath, out _, cancellationToken);
+
+    internal IReadOnlyList<VpkEntryRef> ListEntryDetails(
+        string vpkPath, out string? addonInfoRaw, CancellationToken cancellationToken)
     {
+        addonInfoRaw = null;
         cancellationToken.ThrowIfCancellationRequested();
         var key = NormalizeKey(vpkPath);
         var currentStat = ValvePakVpkReader.TryCaptureFileStat(vpkPath);
 
         lock (_gate)
         {
-            if (_details.TryGetValue(key, out var cached) && cached.Stat == currentStat)
+            if (FindLocked(key, currentStat) is { } cached)
             {
                 _detailHits++;
+                addonInfoRaw = cached.AddonInfoRaw;
                 return cached.Entries;
             }
 
@@ -184,6 +187,15 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
                 _failureShortCircuits++;
                 throw new InvalidDataException(cachedFailure.Error);
             }
+        }
+
+        // After eviction (or with a zero budget), read metadata and entries together.
+        if (_inner is IVpkSnapshotReader)
+        {
+            var snapshot = ReadUncached(vpkPath, key, currentStat, cancellationToken);
+            if (!snapshot.Summary.Succeeded) throw new InvalidDataException(snapshot.Summary.Error);
+            addonInfoRaw = snapshot.Summary.AddonInfoRaw;
+            return snapshot.Entries;
         }
 
         Interlocked.Increment(ref _physicalOpens);
@@ -230,30 +242,23 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
             }
 
             StoreDetailsLocked(key, afterStat, loaded);
-            _physicallyLoadedKeys.Add(key);
             return loaded;
         }
     }
 
     /// <summary>从 SQLite 持久化缓存预灌条目列表与 addoninfo.txt，不计入物理 VPK 打开次数。</summary>
-    public void SeedCachedDetails(string vpkPath, IReadOnlyList<VpkEntryRef> entries, string? addonInfoRaw = null)
+    public void SeedCachedDetails(string vpkPath, IReadOnlyList<VpkEntryRef> entries, string? addonInfoRaw = null,
+        (long Length, long LastWriteUtcTicks)? expectedStat = null)
     {
         if (string.IsNullOrWhiteSpace(vpkPath) || entries is null) return;
         var key = NormalizeKey(vpkPath);
         var currentStat = ValvePakVpkReader.TryCaptureFileStat(vpkPath);
-        if (!currentStat.HasValue) return;
+        if (!currentStat.HasValue || (expectedStat.HasValue && currentStat != expectedStat)) return;
 
         lock (_gate)
         {
-            if (!_details.ContainsKey(key))
-            {
-                StoreDetailsLocked(key, currentStat, entries);
-            }
-
-            if (addonInfoRaw is not null && !_addonInfos.ContainsKey(key))
-            {
-                _addonInfos[key] = addonInfoRaw;
-            }
+            if (FindLocked(key, currentStat) is null)
+                StoreDetailsLocked(key, currentStat, entries, addonInfoRaw, seeded: true);
         }
     }
 
@@ -262,10 +267,8 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
     {
         if (string.IsNullOrWhiteSpace(vpkPath)) return null;
         var key = NormalizeKey(vpkPath);
-        lock (_gate)
-        {
-            return _addonInfos.TryGetValue(key, out var info) ? info : null;
-        }
+        var stat = ValvePakVpkReader.TryCaptureFileStat(vpkPath);
+        lock (_gate) return FindLocked(key, stat)?.AddonInfoRaw;
     }
 
     /// <summary>尝试提取本轮扫描中新物理读取的 VPK 条目与 addoninfo（用于回写 SQLite 持久化缓存）。</summary>
@@ -279,20 +282,12 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         if (string.IsNullOrWhiteSpace(vpkPath)) return false;
 
         var key = NormalizeKey(vpkPath);
+        var stat = ValvePakVpkReader.TryCaptureFileStat(vpkPath);
         lock (_gate)
         {
-            if (!_physicallyLoadedKeys.Contains(key))
-            {
-                return false;
-            }
-
-            if (!_details.TryGetValue(key, out var cached))
-            {
-                return false;
-            }
-
+            if (FindLocked(key, stat) is not { Seeded: false } cached) return false;
             entries = cached.Entries;
-            _addonInfos.TryGetValue(key, out addonInfoRaw);
+            addonInfoRaw = cached.AddonInfoRaw;
             return true;
         }
     }
@@ -307,14 +302,8 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         var key = NormalizeKey(vpkPath);
         lock (_gate)
         {
-            _summaries.Remove(key);
-            _addonInfos.Remove(key);
-            _physicallyLoadedKeys.Remove(key);
             _sessionFailures.Remove(key);
-            if (_details.Remove(key, out var removed))
-            {
-                _cachedEntryCount = Math.Max(0, _cachedEntryCount - removed.Entries.Count);
-            }
+            RemoveDetailsLocked(key);
         }
     }
 
@@ -322,10 +311,7 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
     {
         lock (_gate)
         {
-            _summaries.Clear();
             _details.Clear();
-            _addonInfos.Clear();
-            _physicallyLoadedKeys.Clear();
             _sessionFailures.Clear();
             _detailFifo.Clear();
             _cachedEntryCount = 0;
@@ -353,42 +339,40 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
 
     public void Dispose() => Clear();
 
-    private void StoreDetailsLocked(string key, (long Length, long LastWriteUtcTicks)? stat, IReadOnlyList<VpkEntryRef> entries)
+    private CachedDetailsEntry? FindLocked(string key, (long Length, long LastWriteUtcTicks)? stat)
     {
-        var count = entries.Count;
-        if (_maxCachedEntriesBudget <= 0 || count > _maxCachedEntriesBudget)
-        {
-            if (count > _maxCachedEntriesBudget)
-            {
-                _evictions++;
-            }
+        if (!_details.TryGetValue(key, out var cached)) return null;
+        if (cached.Stat == stat) return cached;
+        RemoveDetailsLocked(key);
+        return null;
+    }
 
+    private void RemoveDetailsLocked(string key)
+    {
+        if (!_details.Remove(key, out var removed)) return;
+        _detailFifo.Remove(removed.Node);
+        _cachedEntryCount -= removed.Entries.Count;
+    }
+
+    private void StoreDetailsLocked(string key, (long Length, long LastWriteUtcTicks)? stat,
+        IReadOnlyList<VpkEntryRef> entries, string? addonInfoRaw = null, VpkSummary? summary = null, bool seeded = false)
+    {
+        RemoveDetailsLocked(key);
+        if (_maxCachedEntriesBudget <= 0 || entries.Count > _maxCachedEntriesBudget)
+        {
+            if (entries.Count > _maxCachedEntriesBudget) _evictions++;
             return;
         }
 
-        if (_details.TryGetValue(key, out var existing))
+        while (_cachedEntryCount + entries.Count > _maxCachedEntriesBudget && _detailFifo.First is { } oldest)
         {
-            _cachedEntryCount = Math.Max(0, _cachedEntryCount - existing.Entries.Count);
-            _details.Remove(key);
+            RemoveDetailsLocked(oldest.Value);
+            _evictions++;
         }
 
-        while (_cachedEntryCount + count > _maxCachedEntriesBudget && _detailFifo.Count > 0)
-        {
-            var oldestKey = _detailFifo.Dequeue();
-            if (_details.Remove(oldestKey, out var evicted))
-            {
-                _cachedEntryCount = Math.Max(0, _cachedEntryCount - evicted.Entries.Count);
-                _evictions++;
-            }
-        }
-
-        _details[key] = new CachedDetailsEntry(stat, entries);
-        _detailFifo.Enqueue(key);
-        _cachedEntryCount += count;
-        if (_cachedEntryCount > _peakCachedEntries)
-        {
-            _peakCachedEntries = _cachedEntryCount;
-        }
+        _details[key] = new(stat, entries, addonInfoRaw, summary, seeded, _detailFifo.AddLast(key));
+        _cachedEntryCount += entries.Count;
+        _peakCachedEntries = Math.Max(_peakCachedEntries, _cachedEntryCount);
     }
 
     private static string NormalizeKey(string vpkPath)
@@ -403,7 +387,7 @@ public sealed class CachingVpkReader : IVpkSnapshotReader, IDisposable
         }
     }
 
-    private readonly record struct CachedSummaryEntry((long Length, long LastWriteUtcTicks)? Stat, VpkSummary Summary);
-    private readonly record struct CachedDetailsEntry((long Length, long LastWriteUtcTicks)? Stat, IReadOnlyList<VpkEntryRef> Entries);
+    private sealed record CachedDetailsEntry((long Length, long LastWriteUtcTicks)? Stat,
+        IReadOnlyList<VpkEntryRef> Entries, string? AddonInfoRaw, VpkSummary? Summary, bool Seeded, LinkedListNode<string> Node);
     private readonly record struct CachedFailureEntry((long Length, long LastWriteUtcTicks)? Stat, string Error);
 }

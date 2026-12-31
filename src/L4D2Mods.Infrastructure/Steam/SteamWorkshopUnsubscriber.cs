@@ -4,6 +4,7 @@ using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Indexing;
 using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
 using L4D2Mods.Infrastructure.Prefetch;
 using Steamworks;
 
@@ -382,7 +383,7 @@ public sealed class SteamWorkshopUnsubscriber
             };
         }
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return new WorkshopBatchSubscribeResult
             {
@@ -424,7 +425,7 @@ public sealed class SteamWorkshopUnsubscriber
             {
                 ct.ThrowIfCancellationRequested();
                 RequireLiveAccount(account);
-                if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+                if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
                     throw new IOException("游戏已经启动，已停止后续订阅。");
                 var (text, id) = parsedIds[i];
                 progress?.Report((i, parsedIds.Count, text));
@@ -483,7 +484,7 @@ public sealed class SteamWorkshopUnsubscriber
         if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
         var canonicalWorkshopId = workshopId.ToString(CultureInfo.InvariantCulture);
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
         {
             return Fail("L4D2 正在运行，请先退出游戏后再退订工坊 MOD。");
         }
@@ -495,10 +496,15 @@ public sealed class SteamWorkshopUnsubscriber
             return Fail("另一个退订操作正在进行中，请稍候。");
         }
 
-        // Capture file ownership before contacting Steam. Missing access prevents cleanup,
-        // but a confirmed request to unsubscribe can still be sent to the current account.
+        // Keep a staging sync from taking ownership between local review and cloud confirmation.
+        var staging = new LocalStagingService(_workRoot);
+        using var stagingLock = staging.TryAcquireStagingLock(installation, "unsubscribe");
+        if (!stagingLock.IsHeld) return Fail("正在处理本地工坊代理，请稍后再退订。");
         var snapshot = await Task.Run(() => CaptureLocalState(installation, canonicalWorkshopId, ct)).ConfigureAwait(false);
         if (ct.IsCancellationRequested) return Fail("操作已取消，未调用 Steam。");
+        if (snapshot.Error is not null) return Fail(snapshot.Error);
+        if (staging.UnsubscribeBlocker(installation, canonicalWorkshopId, snapshot.Document!) is { } blocker)
+            return Fail(blocker);
         if (!TryStartSteam(out var initErr))
             return Fail(initErr ?? "无法连接 Steam 客户端。");
 
@@ -509,9 +515,14 @@ public sealed class SteamWorkshopUnsubscriber
         try
         {
             var live = RequireLiveAccount(account);
-            if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+            if (requireGameStopped && !SteamLocator.IsGameConfirmedStopped())
                 return Fail("游戏正在运行，已停止退订。");
             ct.ThrowIfCancellationRequested();
+            installation.VerifySessionForWrite();
+            if (LibraryStamp.Read(installation.AddonListPath) != snapshot.Config)
+                return Fail("游戏配置已变化，请刷新后再退订。");
+            if (staging.UnsubscribeBlocker(installation, canonicalWorkshopId, snapshot.Document!) is { } changed)
+                return Fail(changed);
             var cloud = await _ugcClient.UnsubscribeAndAwaitAsync(workshopId, _cloudTimeout, ct).ConfigureAwait(false);
             if (!cloud.Succeeded) return Fail(cloud.Error ?? "未收到 Steam 退订确认，保留本地文件。");
             cloudConfirmed = true;
@@ -549,14 +560,14 @@ public sealed class SteamWorkshopUnsubscriber
             }
 
             VerifySubscriptions();
-            if (snapshot.Error is not null) throw new IOException(snapshot.Error);
             var current = CaptureLocalState(installation, canonicalWorkshopId, ct);
             if (current.Error is not null || snapshot.Config != current.Config ||
                 current.Files.Any(kv => !snapshot.Files.TryGetValue(kv.Key, out var stamp) || stamp != kv.Value))
                 throw new IOException("等待期间配置或文件已更改，保留现场。");
-            var doc = new AddonListReader().Read(installation.AddonListPath);
-            if (!doc.Exists || doc.Problem is not null || doc.Sha256 != snapshot.Config?.Digest)
-                throw new IOException("无法确认当前游戏配置，请重新扫描。");
+            var doc = current.Document!;
+            if (!doc.HasSameSemantics(snapshot.Document) ||
+                staging.UnsubscribeBlocker(installation, canonicalWorkshopId, doc) is not null)
+                throw new IOException("游戏配置或本地代理状态已变化，保留现场。");
 
             var changes = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in new[] { $"{canonicalWorkshopId}.vpk", $"{canonicalWorkshopId}_dir.vpk" })
@@ -594,15 +605,17 @@ public sealed class SteamWorkshopUnsubscriber
         finally { _ugcClient.Shutdown(); }
     }
 
-    private sealed record LocalState(LibraryStamp? Config, Dictionary<string, LibraryStamp> Files, string? Error);
+    private sealed record LocalState(LibraryStamp? Config, Dictionary<string, LibraryStamp> Files, string? Error, AddonListDocument? Document = null);
 
     private static LocalState CaptureLocalState(GameInstallation game, string id, CancellationToken token)
     {
         var files = new Dictionary<string, LibraryStamp>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var config = LibraryStamp.Read(game.AddonListPath);
-            if (config is null) return new(null, files, "缺少 addonlist.txt。");
+            var doc = new AddonListReader().Read(game.AddonListPath);
+            if (!doc.Exists || doc.Problem is not null)
+                return new(null, files, doc.Problem ?? "缺少 addonlist.txt。");
+            var config = new LibraryStamp(doc.Sha256, LocalStagingService.IdentityOf(game.AddonListPath));
             foreach (var folder in new[] { game.AddonsRoot, game.WorkshopAddonsRoot })
                 if (Directory.Exists(folder) && File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
                     throw new IOException("保留重定向的工坊目录。");
@@ -618,7 +631,7 @@ public sealed class SteamWorkshopUnsubscriber
                     files.Add(path, LibraryStamp.Read(path) ?? throw new IOException("工坊文件正在变动。"));
                 }
             }
-            return new(config, files, null);
+            return new(config, files, null, doc);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {

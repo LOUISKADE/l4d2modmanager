@@ -47,6 +47,7 @@ public sealed record AddonEditResult
     // Exact lines written by this edit, retained only for managed plugin entries.
     internal IReadOnlyDictionary<string, string> InsertedLines { get; init; } = new Dictionary<string, string>();
     internal IReadOnlyList<string> RemovedKeys { get; init; } = [];
+    internal AddonListDocument? RepairSource { get; init; }
     public string? BaselineSha256 { get; init; }
     public required string NewSha256 { get; init; }
 
@@ -71,7 +72,8 @@ public sealed class AddonListEditor
     private static readonly Encoding StrictUtf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
 
     private static bool IsSupportedEncoding(string? encodingName) =>
-        encodingName is "ascii" or "utf-8" or "utf-8-bom" or "utf-16le" or "utf-16be";
+        encodingName is "ascii" or "utf-8" or "utf-8-bom" or "utf-16le" or "utf-16be"
+        || NativeAnsiCodec.TryParseAnsiCodePage(encodingName, out _);
 
     public AddonEditResult Compute(
         AddonListDocument document,
@@ -149,8 +151,7 @@ public sealed class AddonListEditor
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var key in desired.Keys)
         {
-            if (string.IsNullOrWhiteSpace(key) || key.Contains('"', StringComparison.Ordinal) || key.Any(char.IsControl)
-                || key.EndsWith('\\') || !seen.Add(AddonListDocument.Normalize(key)))
+            if (!AddonListDocument.IsValidKey(key) || !seen.Add(AddonListDocument.Normalize(key)))
             {
                 return new AddonEditResult
                 {
@@ -165,9 +166,13 @@ public sealed class AddonListEditor
         foreach (var (key, want) in desired)
         {
             var normalized = AddonListDocument.Normalize(key);
+            if (document.UnconfirmedNames && !Ascii.IsValid(key))
+                return Rejected(document, "历史文件名编码尚未确认，暂时只能更改 ASCII 名称的条目。" + AddonListDocument.EncodingHelp);
 
             if (!indexByKey.TryGetValue(normalized, out var entryIndex))
             {
+                if (document.AmbiguousComments && key.Any(c => c > 127))
+                    return Rejected(document, "非 ASCII 注释的原编码不确定，无法安全添加此文件名。请先核对清单编码。");
                 toAdd.Add((key, want));
                 changes.Add(new AddonChange
                 {
@@ -278,7 +283,8 @@ public sealed class AddonListEditor
             text = inserted;
         }
 
-        var bytes = Encode(text, document.EncodingName);
+        if (!TryEncode(text, document.EncodingName, out var bytes))
+            return Rejected(document, EncodingWarning(document.EncodingName));
 
         return new AddonEditResult
         {
@@ -305,6 +311,8 @@ public sealed class AddonListEditor
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(orderedKeys);
+        if (document.UnconfirmedNames)
+            return Rejected(document, "历史文件名编码尚未确认，无法重排清单。" + AddonListDocument.EncodingHelp);
         if (!document.Exists)
         {
             return new AddonEditResult
@@ -406,7 +414,8 @@ public sealed class AddonListEditor
         }
 
         var newText = string.Join('\n', lines);
-        var newBytes = Encode(newText, document.EncodingName);
+        if (!TryEncode(newText, document.EncodingName, out var newBytes))
+            return Rejected(document, EncodingWarning(document.EncodingName));
         return new AddonEditResult
         {
             Changed = true,
@@ -463,12 +472,24 @@ public sealed class AddonListEditor
             return (pos < 0 ? line : line[..pos]).Trim();
         }
 
+        var cr = newline == "\r\n" ? "\r" : string.Empty;
         var closeIndex = -1;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
-            if (BeforeComment(lines[i]) == "}")
+            var block = BeforeComment(lines[i]);
+            if (block == "}")
             {
                 closeIndex = i;
+                break;
+            }
+            // The reader accepts a compact, empty block only. Split before its } so
+            // the existing spelling, spacing, trailing comment and final newline survive.
+            if (document.Entries.Count == 0 && block.EndsWith('}') && block[..^1].TrimEnd().EndsWith('{'))
+            {
+                var close = lines[i].IndexOf('}');
+                lines.Insert(i + 1, lines[i][close..]);
+                lines[i] = lines[i][..close] + cr;
+                closeIndex = i + 1;
                 break;
             }
         }
@@ -499,7 +520,6 @@ public sealed class AddonListEditor
             }
         }
 
-        var cr = newline == "\r\n" ? "\r" : string.Empty;
         var additions = new List<string>(toAdd.Count);
         foreach (var (key, enabled) in toAdd)
         {
@@ -510,6 +530,29 @@ public sealed class AddonListEditor
 
         lines.InsertRange(insertIndex, additions);
         return string.Join("\n", lines);
+    }
+
+    private static AddonEditResult Rejected(AddonListDocument document, string message) => new()
+    {
+        Changed = false, Text = document.Text, Bytes = document.RawBytes,
+        Changes = [], BaselineSha256 = document.Sha256, NewSha256 = document.Sha256, Warnings = [message],
+    };
+
+    private static string EncodingWarning(string name) =>
+        $"无法用清单原编码（{name}）无损表示文件名，已保留原文件。请检查文件名或手动核对编码。";
+
+    internal static bool TryEncode(string text, string encodingName, out byte[] bytes)
+    {
+        try
+        {
+            bytes = Encode(text, encodingName);
+            return true;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or EncoderFallbackException)
+        {
+            bytes = [];
+            return false;
+        }
     }
 
     private static byte[] Encode(string text, string encodingName)
@@ -551,6 +594,12 @@ public sealed class AddonListEditor
             }
 
             default:
+                if (NativeAnsiCodec.TryParseAnsiCodePage(encodingName, out var codePage))
+                {
+                    if (NativeAnsiCodec.TryEncodeStrict(text, codePage, out var ansiBytes))
+                        return ansiBytes;
+                    throw new NotSupportedException($"新增内容包含无法用原编码（{encodingName}）无损表示的字符，已拒绝自动写回。");
+                }
                 throw new NotSupportedException($"Unsupported addonlist encoding '{encodingName}'.");
         }
     }

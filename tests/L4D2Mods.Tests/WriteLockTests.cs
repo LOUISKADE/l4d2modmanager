@@ -151,4 +151,18 @@ public sealed class WriteLockTests : IDisposable
         }
         finally { File.Delete(file); }
     }
+
+    [Fact]
+    public void Disposing_an_old_lock_twice_does_not_clear_its_successor()
+    {
+        var old = WriteLock.TryAcquire(_dbPath, "first");
+        Assert.True(old.IsHeld);
+        old.Dispose();
+        using var next = WriteLock.TryAcquire(_dbPath, "second");
+        Assert.True(next.IsHeld);
+        old.Dispose();
+        Assert.False(old.IsHeld);
+        Assert.True(WriteLock.TryInspectHolder(_dbPath, out var owner));
+        Assert.Equal(next.OwnerInfo, owner);
+    }
 }

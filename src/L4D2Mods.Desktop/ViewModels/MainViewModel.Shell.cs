@@ -83,7 +83,19 @@ public sealed partial class MainViewModel
         _localizedToast = new UiMessage(chinese, english);
     }
 
-    private async Task<ConfirmResult> ConfirmLocalizedAsync(Func<ConfirmRequest> buildRequest)
+    private async Task<ConfirmResult> ConfirmLocalizedAsync(Func<ConfirmRequest> buildRequest, CancellationToken cancellationToken = default)
+    {
+        var openedFor = _accountStore;
+        var choice = await ShowLocalizedConfirmationAsync(buildRequest, cancellationToken);
+        if (choice == ConfirmResult.Cancel || openedFor is null) return choice;
+        if (!ReferenceEquals(openedFor, _accountStore)) return ConfirmResult.Cancel;
+        if (IsAccountCurrent()) return choice;
+        MarkAccountStale();
+        ShowToast(AccountNotice, "warning");
+        return ConfirmResult.Cancel;
+    }
+
+    private async Task<ConfirmResult> ShowLocalizedConfirmationAsync(Func<ConfirmRequest> buildRequest, CancellationToken cancellationToken = default)
     {
         void RefreshPrompt(object? sender, PropertyChangedEventArgs args)
         {
@@ -91,17 +103,8 @@ public sealed partial class MainViewModel
                 Confirm.RefreshLabels(buildRequest());
         }
 
-        var openedFor = _accountStore;
         PropertyChanged += RefreshPrompt;
-        try
-        {
-            var choice = await _dialogService.ConfirmAsync(buildRequest());
-            if (choice == ConfirmResult.Cancel || openedFor is null) return choice;
-            if (!ReferenceEquals(openedFor, _accountStore)) return ConfirmResult.Cancel;
-            if (IsAccountCurrent()) return choice;
-            MarkAccountStale();
-            return ConfirmResult.Cancel;
-        }
+        try { return await _dialogService.ConfirmAsync(buildRequest(), cancellationToken); }
         finally { PropertyChanged -= RefreshPrompt; }
     }
     [ObservableProperty] private string? _toastMessage;
@@ -178,7 +181,25 @@ public sealed partial class MainViewModel
     public bool ShowLibraryControls => !IsCompactWindow || !ShowLibraryInspector;
     public bool ShowNavSummary => HasTrustedSnapshot && !IsShortWindow;
     public bool StackModBadges => IsCompactWindow || (_viewportWidth < 1350 && IsLibraryDrawerOpen) || FontScalePercent > 110;
-    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending && !NeedsAccountReview && _indexFault is null;
+    public bool CanLaunchGame => HasInstallation && !IsBusy && !IsGameRunning && !IsLaunchPending &&
+        !NeedsAccountReview && !HasAddonListProblem && _indexFault is null;
+    public bool ShowAccountReviewLockInDock => NeedsAccountReview && !IsGameRunning && !IsLaunchPending;
+
+    private string? GameActionBlockReason()
+    {
+        if (!HasInstallation) return Loc.Pick("请先选择游戏目录。", "Select a game folder first.");
+        if (IsGameRunning) return Loc.Pick("游戏正在运行，请先退出游戏。", "Exit the game before continuing.");
+        if (IsLaunchPending) return Loc.Pick("正在等待游戏启动。", "Waiting for the game to start.");
+        if (IsBusy) return Loc.Pick("请等待当前任务完成。", "Wait for the current task to finish.");
+        if (_indexFault is not null) return DescribeIndexFallback(_indexFault, HasTrustedSnapshot, null).Text;
+        if (NeedsAccountReview) return Loc.Pick($"请先点击顶部「{ReviewAccountLabel}」确认账号与清单。",
+            $"Click '{ReviewAccountLabel}' above to check the account and list.");
+        return HasAddonListProblem ? AddonListProblemNotice : null;
+    }
+
+    public string LaunchGameToolTip => GameActionBlockReason() ?? Loc.Pick("启动 Left 4 Dead 2（F9）。", "Launch Left 4 Dead 2 (F9).");
+    public string ApplyDraftToolTip => GameActionBlockReason() ?? Loc.Pick(
+        "将当前草稿写入 addonlist.txt（Ctrl+S）。", "Apply pending draft changes to addonlist.txt (Ctrl+S).");
     public bool IsDiagnosticsSingleColumn => _viewportWidth < 1140.0 || EffectiveViewportWidth < 1060.0;
     public bool IsShareStacked => _viewportWidth < 980.0 || EffectiveViewportWidth < 920.0;
     public bool IsBackgroundPanelStacked => _viewportWidth < 1040.0 || EffectiveViewportWidth < 960.0;
@@ -574,10 +595,10 @@ public sealed partial class MainViewModel
         HasPendingChanges
         || IsApplyReceiptVisible
         || HasPendingStartupRecovery
-        || HasWorkspaceConcurrencyConflict
+        || ShowWorkspaceReload
         || HasUnassignedLegacyWorkspace;
 
-    public bool CanApplyDraftNow => IsNotBusy && !IsGameRunning && HasPendingChanges && !NeedsAccountReview;
+    public bool CanApplyDraftNow => HasPendingChanges && CanLaunchGame;
 
     public bool HasActivityItems => Activity.Items.Count > 0;
 
@@ -629,15 +650,19 @@ public sealed partial class MainViewModel
 
             case nameof(IsApplyReceiptVisible):
             case nameof(HasPendingStartupRecovery):
-            case nameof(HasWorkspaceConcurrencyConflict):
+            case nameof(ShowWorkspaceReload):
             case nameof(HasUnassignedLegacyWorkspace):
                 OnPropertyChanged(nameof(ShouldShowPendingDock));
                 break;
 
             case nameof(IsBusy):
+            case nameof(IsLaunchPending):
             case nameof(IsGameRunning):
                 OnPropertyChanged(nameof(CanLaunchGame));
                 OnPropertyChanged(nameof(CanApplyDraftNow));
+                OnPropertyChanged(nameof(ShowAccountReviewLockInDock));
+                OnPropertyChanged(nameof(LaunchGameToolTip));
+                OnPropertyChanged(nameof(ApplyDraftToolTip));
                 break;
 
             case nameof(ConflictPathCount):
@@ -655,6 +680,7 @@ public sealed partial class MainViewModel
             case nameof(HasTrustedSnapshot):
             case nameof(HasInstallation):
             case nameof(TotalModCount):
+                if (e.PropertyName != nameof(TotalModCount)) NotifyAccountContext();
                 NotifyLibraryZeroState();
                 OnPropertyChanged(nameof(ShowNavSummary));
                 OnPropertyChanged(nameof(CanLaunchGame));
@@ -669,6 +695,12 @@ public sealed partial class MainViewModel
                 NotifyHomeHeroPropertiesChanged();
                 break;
             case nameof(IsReadOnlyMode):
+                NotifyAccountContext();
+                NotifyWorkshopListReview();
+                OnPropertyChanged(nameof(CanRepairLegacyPatch));
+                OnPropertyChanged(nameof(LegacyPatchNotice));
+                NotifyHomeHeroPropertiesChanged();
+                break;
             case nameof(LastAppliedUtc):
                 NotifyHomeHeroPropertiesChanged();
                 break;
@@ -719,6 +751,7 @@ public sealed partial class MainViewModel
 
         if (IsStartupRecoveryDialogOpen)
         {
+            if (IsBusy) return false;
             DismissStartupRecoveryDialogCommand.Execute(null);
             return true;
         }

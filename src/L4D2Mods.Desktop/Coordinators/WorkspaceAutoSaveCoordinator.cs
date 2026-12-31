@@ -39,6 +39,7 @@ public sealed class WorkspaceAutoSaveCoordinator
     public string? LastErrorMessage { get; private set; }
     public bool IsCorruptedDiskLock { get; private set; }
 
+    public WorkspaceStateSnapshot? UnsavedSnapshot { get; private set; }
     public WorkspaceStateSnapshot? LatestConflictDiskSnapshot { get; private set; }
     public WorkspaceBaseline? LatestConflictDiskBaseline { get; private set; }
     public IReadOnlyList<string> ConflictingDraftKeys { get; private set; } = Array.Empty<string>();
@@ -56,6 +57,7 @@ public sealed class WorkspaceAutoSaveCoordinator
 
         CurrentInstallRoot = load.NormalizedInstallRoot;
         CurrentBaseline = load.Baseline;
+        UnsavedSnapshot = null;
         DirtySequence = 0;
         LastSavedSequence = 0;
         LatestConflictDiskSnapshot = null;
@@ -76,6 +78,7 @@ public sealed class WorkspaceAutoSaveCoordinator
     {
         CurrentInstallRoot = null;
         CurrentBaseline = WorkspaceBaseline.Empty;
+        UnsavedSnapshot = null;
         DirtySequence = 0;
         LastSavedSequence = 0;
         Status = WorkspacePersistenceStatus.Clean;
@@ -88,8 +91,9 @@ public sealed class WorkspaceAutoSaveCoordinator
         UnassignedLegacySnapshot = null;
     }
 
-    public void MarkDirtyPending()
+    public void MarkDirtyPending(WorkspaceStateSnapshot? snapshot = null)
     {
+        if (snapshot is not null) UnsavedSnapshot = snapshot;
         DirtySequence++;
         if (Status != WorkspacePersistenceStatus.ConcurrencyConflict)
         {
@@ -101,22 +105,30 @@ public sealed class WorkspaceAutoSaveCoordinator
         string installRoot,
         WorkspaceStateSnapshot snapshot,
         bool explicitUserAction,
-        WorkspaceSaveMode mode = WorkspaceSaveMode.RejectOnConflict)
+        WorkspaceSaveMode mode = WorkspaceSaveMode.RejectOnConflict,
+        bool retainOnFailure = true)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var normalizedTarget = GameInstallation.NormalizeInstallRoot(installRoot);
         if (string.IsNullOrEmpty(CurrentInstallRoot)
-            || !string.Equals(CurrentInstallRoot, normalizedTarget, StringComparison.Ordinal))
+            || !string.Equals(CurrentInstallRoot, normalizedTarget, StringComparison.Ordinal)
+            || (snapshot.InstallRoot is { Length: > 0 } root &&
+                !string.Equals(GameInstallation.NormalizeInstallRoot(root), normalizedTarget, StringComparison.Ordinal)))
         {
-            return new WorkspaceSaveResult
-            {
-                Status = WorkspaceSaveStatus.Failed,
-                ErrorMessage = "工作区安装目录不匹配，已阻止跨目录保存。",
-            };
+            DirtySequence++;
+            Status = WorkspacePersistenceStatus.Failed;
+            LastErrorMessage = "工作区安装目录不匹配，已阻止跨目录保存。";
+            return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.Failed, ErrorMessage = LastErrorMessage };
         }
 
-        if (IsCorruptedDiskLock && !explicitUserAction)
+        // Keep the last accepted edit available if a later checkbox event is rejected
+        // after a save failure. Restoring only the disk baseline would lose that edit.
+        // A proposed profile has not replaced the user's accepted edits yet.
+        if (retainOnFailure) UnsavedSnapshot = snapshot;
+        var targetSequence = ++DirtySequence;
+        var isEmptySnapshot = snapshot.DraftOverrides.Count == 0 && snapshot.IgnoredConflictKeys.Count == 0;
+        if (IsCorruptedDiskLock && (!explicitUserAction || isEmptySnapshot))
         {
             Status = WorkspacePersistenceStatus.CorruptedDiskBlocked;
             return new WorkspaceSaveResult
@@ -126,18 +138,6 @@ public sealed class WorkspaceAutoSaveCoordinator
             };
         }
 
-        var isEmptySnapshot = snapshot.DraftOverrides.Count == 0 && snapshot.IgnoredConflictKeys.Count == 0;
-        if (IsCorruptedDiskLock && isEmptySnapshot)
-        {
-            Status = WorkspacePersistenceStatus.CorruptedDiskBlocked;
-            return new WorkspaceSaveResult
-            {
-                Status = WorkspaceSaveStatus.CorruptedDiskBlocked,
-                ErrorMessage = LastErrorMessage ?? "磁盘工作区文件及备份均损坏，已阻止以空状态覆盖原文件。",
-            };
-        }
-
-        var targetSequence = ++DirtySequence;
         var expectedBaseline = CurrentBaseline;
 
         // 写入落盘前诚实处于「待保存」态
@@ -189,6 +189,7 @@ public sealed class WorkspaceAutoSaveCoordinator
 
             if (DirtySequence == targetSequence)
             {
+                UnsavedSnapshot = null;
                 LastSavedSequence = targetSequence;
                 Status = WorkspacePersistenceStatus.Saved;
             }
@@ -295,6 +296,7 @@ public sealed class WorkspaceAutoSaveCoordinator
             LatestConflictDiskSnapshot = null;
             LatestConflictDiskBaseline = null;
             ConflictingDraftKeys = Array.Empty<string>();
+            UnsavedSnapshot = null;
             LastSavedSequence = DirtySequence;
             Status = WorkspacePersistenceStatus.Saved;
         }

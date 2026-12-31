@@ -81,9 +81,10 @@ public sealed class SteamSubscriptionReader
 
         try
         {
-            var lastWrite = File.GetLastWriteTimeUtc(vdfPath);
+            // 普通预览允许 Steam 写入或轮转，退订清理使用的严格核对仍需要稳定的只读快照。
             using var stream = new FileStream(vdfPath, FileMode.Open, FileAccess.Read,
-                requireValidContainer ? FileShare.Read : FileShare.ReadWrite);
+                requireValidContainer ? FileShare.Read : FileShare.ReadWrite | FileShare.Delete);
+            var lastWrite = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
             var kv = KVSerializer.Create(KVSerializationFormat.KeyValues1Text);
             var document = kv.Deserialize(stream);
             var root = document.Root;

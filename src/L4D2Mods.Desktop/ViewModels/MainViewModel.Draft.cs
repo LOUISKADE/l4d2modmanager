@@ -31,6 +31,7 @@ public sealed partial class MainViewModel
     [ObservableProperty] private bool _hasUnassignedLegacyWorkspace;
     [ObservableProperty] private string _unassignedLegacySummaryText = string.Empty;
 
+    public bool ShowWorkspaceReload => _workspaceAutoSave.HasUnsavedChanges || _workspaceAutoSave.IsCorruptedDiskLock;
     public bool HasPendingChanges => PendingChangeCount > 0;
     public bool CanUndoLastApply =>
         !string.IsNullOrWhiteSpace(LastJournalPath)
@@ -68,6 +69,8 @@ public sealed partial class MainViewModel
     {
         WorkspacePersistenceStatusText = _workspaceAutoSave.GetShortPersistenceLabel(Loc.IsEnglish);
         HasWorkspaceConcurrencyConflict = _workspaceAutoSave.HasConcurrencyConflict;
+        OnPropertyChanged(nameof(ShowWorkspaceReload));
+        OnPropertyChanged(nameof(AccountNotice));
         HasUnassignedLegacyWorkspace = _workspaceAutoSave.HasUnassignedLegacyState;
         if (_workspaceAutoSave.HasUnassignedLegacyState && _workspaceAutoSave.UnassignedLegacySnapshot is { } legacy)
         {
@@ -89,13 +92,11 @@ public sealed partial class MainViewModel
         ShowLocalizedToast(zh, en, tone);
     }
 
-    private void RecalculatePending()
+    private void RecalculatePending() => TryRecalculatePending();
+
+    private bool TryRecalculatePending(WorkspaceStateSnapshot? persisted = null)
     {
-        if (!_suppressWorkspaceAutoSave && !AcceptDraftEdit())
-        {
-            ShowToast(AccountNotice, "warning");
-            return;
-        }
+        if (!_suppressWorkspaceAutoSave && !AcceptDraftEdit()) return false;
         var summary = ModLibraryDraftEngine.CountChanges(_allMods.Select(m => (m.IsModified, m.DraftEnabled)));
         PendingEnableCount = summary.PendingEnableCount;
         PendingDisableCount = summary.PendingDisableCount;
@@ -130,7 +131,8 @@ public sealed partial class MainViewModel
             RebuildConflictSubjects(allowReorder: false);
         }
 
-        var currentDigest = WorkspaceStateStore.ComputeContentDigest(BuildCurrentWorkspaceSnapshot());
+        var snapshot = persisted ?? BuildCurrentWorkspaceSnapshot();
+        var currentDigest = WorkspaceStateStore.ComputeContentDigest(snapshot);
         var draftChanged = !string.Equals(currentDigest, _lastObservedDraftDigest, StringComparison.Ordinal);
         if (draftChanged)
         {
@@ -149,10 +151,11 @@ public sealed partial class MainViewModel
             }
         }
 
-        if (!_suppressWorkspaceAutoSave && _allMods.Count > 0 && _targetGuard.HasTrustedSnapshot && _installation is not null)
+        if (persisted is null && !_suppressWorkspaceAutoSave && _allMods.Count > 0 && _targetGuard.HasTrustedSnapshot && _installation is not null)
         {
-            PersistWorkspaceState(explicitUserAction: true);
+            PersistWorkspaceState(explicitUserAction: true, snapshot);
         }
+        return !_accountStale && _indexFault is null;
     }
 
     private void RevertSingleModDraft(string stableKey)
@@ -188,24 +191,31 @@ public sealed partial class MainViewModel
             DiagnosticLogs.Add($"[whitelist] 已自动清理 {pruned} 项不再为非 VPK 容器的过期白名单记录。");
     }
 
-    private bool HasMatchingPersonalChoice(ModItemViewModel mod) =>
+    private bool HasMatchingPersonalChoice(ModItemViewModel mod, bool? proposed = null) =>
         _pendingAccountChoices is { } choices && choices.TryGetValue(mod.StableKey, out var choice)
-        && choice == mod.DraftEnabled && IsAccountSwitch(mod) && !IsSharedPatch(mod);
+        && choice == (proposed ?? mod.DraftEnabled) && IsAccountSwitch(mod) && !IsSharedPatch(mod);
 
     private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot() =>
         BuildCurrentWorkspaceSnapshot(keepMatchingChoices: true);
 
-    private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot(bool keepMatchingChoices)
+    private WorkspaceStateSnapshot BuildCurrentWorkspaceSnapshot(bool keepMatchingChoices,
+        IReadOnlyDictionary<ModItemViewModel, bool>? proposed = null)
     {
         var drafts = new Dictionary<string, bool>(StringComparer.Ordinal);
         // A personal edit may already match another user's shared disk state.
         // Keep it for autosave and restart checks, never as an extra game write.
         foreach (var m in _allMods)
         {
-            if (m.IsModified || (keepMatchingChoices && HasMatchingPersonalChoice(m)))
+            var enabled = m.DraftEnabled;
+            var modified = m.IsModified;
+            if (proposed is not null && proposed.TryGetValue(m, out var choice))
             {
-                drafts[m.StableKey] = m.DraftEnabled;
+                enabled = choice;
+                // A profile explicitly registers even an off choice for an unlisted MOD.
+                modified = choice != m.DiskEnabled || m.IsUnlisted;
             }
+            if (modified || keepMatchingChoices && HasMatchingPersonalChoice(m, enabled))
+                drafts[m.StableKey] = enabled;
         }
 
         return new WorkspaceStateSnapshot
@@ -219,16 +229,20 @@ public sealed partial class MainViewModel
         };
     }
 
-    private WorkspaceSaveResult PersistWorkspaceState(bool explicitUserAction = false)
+    private WorkspaceSaveResult PersistWorkspaceState(bool explicitUserAction = false,
+        WorkspaceStateSnapshot? snapshot = null, bool proposed = false)
     {
+        snapshot ??= BuildCurrentWorkspaceSnapshot();
         if (_accountStore is not null && !IsAccountCurrent())
         {
+            if (!proposed) _workspaceAutoSave.MarkDirtyPending(snapshot);
+            RefreshWorkspacePersistenceProperties();
             MarkAccountStale();
             return new WorkspaceSaveResult { Status = WorkspaceSaveStatus.Failed, ErrorMessage = AccountNotice };
         }
         if (!_targetGuard.HasTrustedSnapshot || _installation is null)
         {
-            _workspaceAutoSave.MarkDirtyPending();
+            if (!proposed) _workspaceAutoSave.MarkDirtyPending();
             RefreshWorkspacePersistenceProperties();
             return new WorkspaceSaveResult
             {
@@ -237,8 +251,8 @@ public sealed partial class MainViewModel
             };
         }
 
-        var snapshot = BuildCurrentWorkspaceSnapshot();
-        var result = _workspaceAutoSave.SaveForInstallation(_installation.InstallRoot, snapshot, explicitUserAction);
+        var result = _workspaceAutoSave.SaveForInstallation(_installation.InstallRoot, snapshot, explicitUserAction,
+            retainOnFailure: !proposed);
         RefreshWorkspacePersistenceProperties();
 
         if (!result.Succeeded && !string.IsNullOrWhiteSpace(result.ErrorMessage))
@@ -274,8 +288,29 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ReloadWorkspaceFromDiskAsync()
     {
-        if (_installation is null) return;
-        await LoadAndIndexInternalAsync(_installation.InstallRoot, skipPreFlush: true);
+        if (IsBusy || _installation is not { } game) return;
+        var workspace = _workspaceAutoSave;
+        var revision = workspace.DirtySequence;
+        if (revision > workspace.LastSavedSequence || workspace.IsCorruptedDiskLock)
+        {
+            // This is deliberately available after sign-out. Only discard the reviewed
+            // in-memory revision, never flush the previous account or authorize a write.
+            var digest = _lastObservedDraftDigest;
+            var choice = await ShowLocalizedConfirmationAsync(() => new ConfirmRequest
+            {
+                Title = Loc.Pick("重新加载工作区？", "Reload workspace?"),
+                Message = Loc.Pick(
+                    "将放弃本窗口未保存的草稿、忽略项和其他修改，并读取当前登录账号的工作区。不会覆盖之前的工作区或游戏清单。",
+                    "Discard unsaved edits in this window and load the current account’s workspace? Saved workspaces and the game list are left intact."),
+                PrimaryButtonText = Loc.Pick("放弃未保存的修改并重新加载", "Discard unsaved edits and reload"),
+                CancelButtonText = Loc.Pick("保留修改", "Keep edits"),
+                DefaultFocus = ConfirmDefaultFocus.Cancel, Tone = Tone.Danger, IsDestructive = true
+            });
+            if (choice != ConfirmResult.Primary || IsBusy || !ReferenceEquals(game, _installation) ||
+                !ReferenceEquals(workspace, _workspaceAutoSave) || revision != workspace.DirtySequence ||
+                digest != _lastObservedDraftDigest) return;
+        }
+        await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: true);
     }
 
     private void ShowOperationError(string chinese, string english, string? original, string severity = "error")
@@ -396,6 +431,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissLegacyWorkspace()
     {
+        if (!CanChangeWorkspace()) return;
         var result = _workspaceAutoSave.DismissLegacyState();
         RefreshWorkspacePersistenceProperties();
         if (result.Succeeded)
@@ -408,7 +444,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DiscardDraft()
     {
-        if (!AcceptDraftEdit()) return;
+        if (!CanChangeWorkspace()) return;
         _pendingAccountChoices = null;
         foreach (var m in _allMods) m.SetDraftSilent(m.DiskEnabled);
         DraftDiscarded?.Invoke();
@@ -505,6 +541,11 @@ public sealed partial class MainViewModel
     private async Task<bool> TryApplyDraftAsync(bool forLaunch = false)
     {
         if (!HasPendingChanges || IsBusy) return false;
+        if (IsGameRunning || IsLaunchPending || HasAddonListProblem)
+        {
+            ShowToast(ApplyDraftToolTip, "warning");
+            return false;
+        }
         var notices = _allMods.Where(m => m.IsModified && m.IsTextOnly && m.DraftEnabled)
             .Select(m => m.AddonListKey).ToArray();
         if (notices.Length > 0)
@@ -537,6 +578,7 @@ public sealed partial class MainViewModel
         var installation = guard.Installation;
         var baseline = _baselineDocument;
         var reviewedAccount = _accountStore?.DirectoryPath;
+        var reviewedSettings = _accountState;
         var lease = BeginBusy("apply-draft", Loc.Pick("正在执行三方合并与原子写入（含快照备份）…", "Checking changes, backing up and saving the configuration…"));
 
         try
@@ -560,12 +602,15 @@ public sealed partial class MainViewModel
             // or clear them on the strength of an unrelated edit after a disk change.
             var matchingChoices = _allMods.Where(m => !m.IsModified && HasMatchingPersonalChoice(m))
                 .Select(m => (Key: m.AddonListKey!, Enabled: m.DraftEnabled)).ToArray();
-            var (merge, result) = await Task.Run(() =>
+            var (merge, result, expectedText) = await Task.Run(() =>
             {
                 var current = new AddonListReader().Read(installation.AddonListPath);
-                if (forLaunch && (current.Sha256 != baseline?.Sha256 || current.Problem is not null))
-                    throw new InvalidOperationException(Loc.Pick("启动前清单已变化或无法读取，请刷新后重试。",
-                        "The list changed or could not be read. Refresh before launching."));
+                // A filename change can alter the interpretation of the exact same bytes.
+                // Allow three-way merging only for genuine external edits outside launch.
+                if (baseline is null || current.Problem is not null ||
+                    (current.Sha256 == baseline.Sha256 ? !current.HasSameSemantics(baseline) : forLaunch))
+                    throw new InvalidOperationException(Loc.Pick("清单已变化或无法读取，请刷新后重新核对。",
+                        "The list changed or could not be read. Refresh and review it."));
                 if (matchingChoices.Any(choice => current.Find(choice.Key)?.Enabled != choice.Enabled))
                     throw new InvalidOperationException(Loc.Pick("清单中的个人启停已在外部更改或移除。已保留草稿，请刷新后重新核对。",
                         "A personal switch was changed or removed externally. Your draft was kept. Refresh and review it."));
@@ -577,7 +622,7 @@ public sealed partial class MainViewModel
                     throw new InvalidOperationException(Loc.Pick("Steam 账号已变化，请刷新并核对当前账号。",
                         "The Steam account changed. Refresh and review the current account."));
                 var applyRes = applier.Apply(installation, edit, requireGameStopped: true);
-                return (mergePlan, applyRes);
+                return (mergePlan, applyRes, edit.Text);
             });
 
             if (result.Success)
@@ -620,11 +665,13 @@ public sealed partial class MainViewModel
                         .ToDictionary(d => d.Key, d => d.Value, StringComparer.OrdinalIgnoreCase));
                 // A failed or switched refresh can clear the visible draft. Only a
                 // refreshed copy of the reviewed result can authorize auto-launch.
-                if (!refreshed || !HasTrustedSnapshot || _baselineDocument is null ||
+                if (!refreshed || !HasTrustedSnapshot || _baselineDocument is not { Problem: null } ||
+                    _baselineDocument.Text != expectedText ||
                     reviewedAccount != _accountStore?.DirectoryPath || !IsAccountCurrent() ||
                     !OperationTargetGuard.PathsEqual(_installation?.InstallRoot, installation.InstallRoot) ||
                     _baselineDocument.Sha256 != result.AfterSha256)
                 {
+                    if (reviewedSettings is not null && reviewedAccount == _accountStore?.DirectoryPath) MarkAccountStale();
                     ShowLocalizedToast("磁盘操作已完成，刷新后未能核对同一份清单。请重新扫描并核对，未自动启动游戏。",
                         "Disk operation completed, but the refreshed list could not be verified. Rescan and check it. No automatic launch.", "warning");
                     return false;
@@ -633,7 +680,7 @@ public sealed partial class MainViewModel
                 // The verified result is still the player's choice, but creates no undo entry.
                 if (saved.Succeeded && remaining.Count == 0 &&
                     (written || merge.Decisions.All(d => d.Outcome == MergeOutcome.AlreadyMatches)) &&
-                    !RememberAppliedSwitches()) return false;
+                    !RememberAppliedSwitches(reviewedSettings)) return false;
                 if (written && saved.Succeeded && remaining.Count == 0 &&
                     _draftUndoSwitches is { } undo && undo.Journal == result.JournalPath &&
                     undo.Original.Count == merge.ChangeCount)
@@ -701,10 +748,11 @@ public sealed partial class MainViewModel
                 ShowLocalizedToast("已逐字节回滚至上次写入前的 addonlist.txt 快照。", "Restored the previous addonlist.txt snapshot byte for byte.", "success");
                 EndBusy(ref lease);
                 var reviewedAccount = _accountStore?.DirectoryPath;
+                var reviewedSettings = _accountState;
                 if (await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true, acknowledgedListDigest: result.AfterSha256,
                     acknowledgedSwitches: original) && reviewedAccount == _accountStore?.DirectoryPath &&
                     _baselineDocument?.Sha256 == result.AfterSha256)
-                    RememberAppliedSwitches();
+                    RememberAppliedSwitches(reviewedSettings);
                 return;
             }
 

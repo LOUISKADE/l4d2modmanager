@@ -489,6 +489,59 @@ public sealed class UninstallerSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Platform_registered_handoff_uses_manifest_and_never_authorizes_a_foreign_desktop()
+    {
+        // Reflect the compiled decision helpers only. No registry access or process launch.
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic;
+        var start = program.GetMethod("InnoStartInfo", flags)!;
+        var expected = Path.Combine(_root, "unins000.exe");
+        foreach (var silent in new[] { false, true })
+        {
+            var psi = Assert.IsType<ProcessStartInfo>(start.Invoke(null, [expected, silent]));
+            Assert.True(psi.UseShellExecute);
+            Assert.Equal(expected, psi.FileName);
+            Assert.Equal(string.Empty, psi.Verb);
+            Assert.Equal(silent ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" : "/SILENT /NORESTART", psi.Arguments);
+        }
+        var path = Path.Combine(_root, "L4D2Mods.Desktop.exe");
+        var guard = program.GetMethod("CanRemoveDesktop", flags)!;
+        bool Allowed(bool registered) => (bool)guard.Invoke(null, [path, registered])!;
+        Assert.True(Allowed(true));
+        Assert.False(Allowed(false));
+        File.WriteAllText(path, "unrelated file");
+        Assert.False(Allowed(true));
+        Assert.False(Allowed(false));
+        Assert.Equal("unrelated file", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Portable_data_file_is_preserved_without_authorizing_a_purge_or_falling_back()
+    {
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic;
+        var path = Path.Combine(_root, "portable_data");
+        File.WriteAllText(path, "keep");
+        var previous = Environment.GetEnvironmentVariable("L4D2MODS_DATA_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", null);
+            object?[] args = [_root, null];
+            var selected = program.GetMethod("ResolveInstanceDataDir", flags)!.Invoke(null, args);
+            Assert.Equal(path, selected);
+            Assert.Equal("portable-conflict", args[1]);
+            var allowed = program.GetMethod("CanPurgePortableData", flags)!.Invoke(null, [_root, selected, args[1], false]);
+            Assert.False((bool)allowed!);
+            Assert.Equal("keep", File.ReadAllText(path));
+        }
+        finally { Environment.SetEnvironmentVariable("L4D2MODS_DATA_DIR", previous); }
+    }
+
+    [Fact]
     public void AG001_uninstaller_verifies_all_instances_before_requesting_close_and_disposes_each_handle()
     {
         // Exercise the actual Framework-compiled guard with disposable stand-ins, never a live application.
@@ -498,16 +551,24 @@ public sealed class UninstallerSafetyTests : IDisposable
             System.Reflection.BindingFlags.NonPublic)!.MakeGenericMethod(typeof(MemoryStream));
         var target = Path.Combine(_root, "L4D2Mods.Desktop.exe");
         var other = Path.Combine(_root, "other", Path.GetFileName(target));
-        foreach (var mode in new[] { "denied", "unknown", "missing", "relative", "enumeration", "exited",
+        foreach (var mode in new[] { "exited-between-checks", "normalized-recheck", "denied", "unknown", "missing", "relative", "enumeration", "exited",
                      "no-consent", "timeout", "close-denied", "other", "close" })
         {
             var handles = new[] { new MemoryStream(), new MemoryStream(), new MemoryStream() };
             var requests = new List<MemoryStream>();
             MemoryStream[] Enumerate() => mode == "enumeration" ? throw new System.ComponentModel.Win32Exception(5) : handles;
-            bool Exited(MemoryStream p) => mode == "exited" && p == handles[1];
+            var imageReads = 0;
+            bool Exited(MemoryStream p) => mode == "exited" && p == handles[1]
+                || mode == "exited-between-checks" && imageReads == 2 && p == handles[0];
             string? Image(MemoryStream p)
             {
-                if (p == handles[0]) return mode is "other" or "exited" ? other : target;
+                if (p == handles[0])
+                {
+                    imageReads++;
+                    if (imageReads == 2 && mode == "exited-between-checks") throw new InvalidOperationException();
+                    if (imageReads == 2 && mode == "normalized-recheck") return Path.Combine(_root, ".", Path.GetFileName(target));
+                    return mode is "other" or "exited" ? other : target;
+                }
                 if (p == handles[2]) return other;
                 return mode switch
                 {
@@ -526,8 +587,8 @@ public sealed class UninstallerSafetyTests : IDisposable
             }
             var result = guard.Invoke(null, [target, mode != "no-consent", (Func<MemoryStream[]>)Enumerate,
                 (Func<MemoryStream, bool>)Exited, (Func<MemoryStream, string?>)Image, (Func<MemoryStream, bool>)Close]);
-            Assert.True((result is null) == (mode is "other" or "exited" or "close"), mode);
-            if (mode is "timeout" or "close-denied" or "close") Assert.Same(handles[0], Assert.Single(requests));
+            Assert.True((result is null) == (mode is "other" or "exited" or "close" or "exited-between-checks" or "normalized-recheck"), mode);
+            if (mode is "timeout" or "close-denied" or "close" or "normalized-recheck") Assert.Same(handles[0], Assert.Single(requests));
             else Assert.Empty(requests);
             if (mode != "enumeration") Assert.All(handles, p => Assert.False(p.CanRead));
             else foreach (var p in handles) p.Dispose();
@@ -546,7 +607,7 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.Contains("L4D2MODS_CLEANUP_EXE", codeOnly, StringComparison.Ordinal);
         Assert.Contains("-EncodedCommand", codeOnly, StringComparison.Ordinal);
         // Modal dialogs may outlive the cleanup helper's bounded wait.
-        var deleted = codeOnly.IndexOf("File.Delete(mainExePath)", StringComparison.Ordinal);
+        var deleted = codeOnly.IndexOf("RemovePortableFiles(installDir,", StringComparison.Ordinal);
         var message = codeOnly.IndexOf("MessageBox.Show(msg,", deleted, StringComparison.Ordinal);
         var helper = codeOnly.IndexOf("ScheduleLiteralSelfCleanup(", deleted, StringComparison.Ordinal);
         Assert.True(deleted >= 0 && message > deleted && helper > message);
@@ -610,5 +671,51 @@ public sealed class UninstallerSafetyTests : IDisposable
         Assert.Equal("saved", File.ReadAllText(profile));
         Assert.Equal("fixture", File.ReadAllText(app));
         Assert.True(File.Exists(exe));
+    }
+
+    [Theory]
+    [InlineData("desktop")]
+    [InlineData("launcher")]
+    [InlineData("data")]
+    [InlineData("desktop-readonly")]
+    [InlineData("launcher-readonly")]
+    public void Portable_commit_holds_both_images_and_can_retry_a_busy_data_file(string locked)
+    {
+        // Use the actual file commit routine without registration lookup, elevation or self-cleanup.
+        var program = System.Reflection.Assembly.Load(File.ReadAllBytes(_builtUninstaller))
+            .GetType("L4D2Mods.Uninstaller.Program", throwOnError: true)!;
+        var commit = program.GetMethod("RemovePortableFiles", System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic)!;
+        var dir = Directory.CreateDirectory(Path.Combine(_root, "private-app")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(dir, "portable_data")).FullName;
+        var marker = Path.Combine(data, "keep.txt");
+        File.WriteAllText(marker, "test");
+        var app = Path.Combine(dir, "L4D2Mods.Desktop.exe");
+        var launcher = Path.Combine(dir, "SafehouseLauncher.exe");
+        CreateDesktop(app);
+        CreateProductFile(launcher, "Safehouse Launcher");
+        static string Digest(string path) => Convert.ToBase64String(SHA256.HashData(File.ReadAllBytes(path)));
+        object[] args = [dir, Digest(app), Digest(launcher), true];
+        var path = locked.Split('-')[0] switch { "desktop" => app, "launcher" => launcher, _ => marker };
+        var readOnly = locked.EndsWith("-readonly", StringComparison.Ordinal);
+        var attributes = File.GetAttributes(path);
+        try
+        {
+            if (readOnly) File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+            using var held = readOnly ? null : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var failure = Assert.Throws<System.Reflection.TargetInvocationException>(() => commit.Invoke(null, args));
+            Assert.IsAssignableFrom<IOException>(failure.InnerException);
+        }
+        finally
+        {
+            if (readOnly && File.Exists(path)) File.SetAttributes(path, attributes);
+        }
+        Assert.True(File.Exists(app));
+        Assert.True(File.Exists(launcher));
+        Assert.Equal("test", File.ReadAllText(marker));
+        commit.Invoke(null, args);
+        Assert.False(File.Exists(app));
+        Assert.False(File.Exists(launcher));
+        Assert.False(Directory.Exists(data));
     }
 }

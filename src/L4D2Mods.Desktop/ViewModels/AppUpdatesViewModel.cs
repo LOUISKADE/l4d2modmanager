@@ -66,7 +66,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
     private DownloadProgress? _progress;
     private CancellationTokenSource? _active;
     private (Guid Id, DateTimeOffset? Previous)? _inflightCheck;
-    private bool _background, _closed, _saveFailed, _localOptOut;
+    private bool _background, _closed, _saveFailed, _unreadable, _localOptOut;
     private enum Phase { Idle, Checking, Checked, Downloading, Verifying, Handoff, Failed, Canceled }
     private Phase _phase;
     private Func<string>? _detail;
@@ -92,7 +92,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         {
             var saved = AppDataPaths.LoadJsonWithBackupFallback(_file, s => JsonSerializer.Deserialize<UpdatePreferences>(s));
             _prefs = saved.Value ?? new UpdatePreferences(Automatic: !saved.IsAllCorrupted);
-            _saveFailed = saved.IsAllCorrupted;
+            _saveFailed = _unreadable = saved.IsAllCorrupted;
         }
         catch { _prefs = new(Automatic: false); _saveFailed = true; }
     }
@@ -108,7 +108,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         {
             if (value == _prefs.Automatic) return;
             _localOptOut = false;
-            if (!Save(p => p with { Automatic = value }) && !value)
+            if (!Save(p => p with { Automatic = value }, resetUnreadable: true) && !value)
             {
                 // A busy or read-only preferences file cannot override the local opt-out.
                 _localOptOut = true;
@@ -171,9 +171,12 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
         ? Loc.Pick("重试下载", "Retry download") : Loc.Pick("下载并验证", "Download and verify")) + "  " +
         UpdateComponent.FormatSize(Desktop.Release?.Size ?? 0);
     public string DiscardLabel => Loc.Pick("清除已验包", "Discard download");
-    public string Note => _saveFailed
-        ? Loc.Pick("偏好设置无法保存。请检查数据目录权限。", "Could not save settings. Check access to the data folder.")
-        : _feedback?.Invoke() ?? "";
+    public string Note => _unreadable
+        ? Loc.Pick("无法读取更新偏好。切换自动检查开关可保留原文件并重建偏好。",
+            "Update settings unreadable. Toggle automatic checks to back up the original and reset settings.")
+        : _saveFailed
+            ? Loc.Pick("偏好设置无法保存。请检查数据目录权限。", "Could not save settings. Check access to the data folder.")
+            : _feedback?.Invoke() ?? "";
     public bool HasNote => Note.Length != 0;
 
     public string Status => _phase switch
@@ -212,22 +215,36 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
 
     private void ClearNotice() => Desktop.Notified = false;
 
-    private void RefreshPreferences()
+    private void RefreshPreferences(bool resetUnreadable = false)
     {
         var saved = AppDataPaths.LoadJsonWithBackupFallback(_file, s => JsonSerializer.Deserialize<UpdatePreferences>(s));
-        if (saved.IsAllCorrupted) throw new InvalidDataException("Unreadable update preferences.");
+        _unreadable = saved.IsAllCorrupted;
+        if (_unreadable)
+        {
+            // No automatic check or background save may reset an unreadable opt-out.
+            _prefs = new(Automatic: false);
+            ClearNotice();
+            if (!resetUnreadable) throw new InvalidDataException("Unreadable update preferences.");
+            if (File.Exists(_file))
+            {
+                if ((File.GetAttributes(_file) & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) != 0)
+                    throw new IOException("Cannot safely back up update settings.");
+                File.Copy(_file, _file + ".unreadable-" + Guid.NewGuid().ToString("N"), overwrite: false);
+            }
+            return;
+        }
         var latest = saved.Value ?? new UpdatePreferences();
         _prefs = _localOptOut ? latest with { Automatic = false } : latest;
         if (!_prefs.Automatic || Desktop.Skipped) Desktop.Notified = false;
     }
 
-    private bool Save(Func<UpdatePreferences, UpdatePreferences?> change)
+    private bool Save(Func<UpdatePreferences, UpdatePreferences?> change, bool resetUnreadable = false)
     {
         try
         {
             using var gate = WriteLock.TryAcquire(_file, "update-preferences");
             if (!gate.IsHeld) { _saveFailed = true; return false; }
-            RefreshPreferences();
+            RefreshPreferences(resetUnreadable);
             _saveFailed = false;
             var next = change(_prefs);
             if (next is null) return false;
@@ -235,6 +252,7 @@ public sealed partial class AppUpdatesViewModel : ObservableObject
             AppDataPaths.AtomicWriteWithBackup(_file, JsonSerializer.Serialize(next), maxRollingBackups: 1,
                 validateExisting: s => JsonSerializer.Deserialize<UpdatePreferences>(s) is not null);
             _prefs = next;
+            _unreadable = false;
             return true;
         }
         catch { _saveFailed = true; return false; }

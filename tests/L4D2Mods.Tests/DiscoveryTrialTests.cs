@@ -89,6 +89,25 @@ public sealed class DiscoveryTrialTests : IDisposable
     }
 
     [Fact]
+    public async Task Baseline_partial_row_is_read_once_when_completed_in_last_poll_interval()
+    {
+        var start = new FileInfo(_logPath).Length;
+        File.AppendAllText(_logPath, "[2026-11-24 10:00:01] [AppID 550] Subscribed items changed. Number of ", new UTF8Encoding(false));
+        var run = new DiscoveryTrial().RunAsync(_installation, _root, Path.Combine(_root, "timeline.jsonl"),
+            duration: TimeSpan.FromMilliseconds(400), pollInterval: TimeSpan.FromSeconds(2),
+            externalToken: TestContext.Current.CancellationToken);
+        File.AppendAllText(_logPath, "items: 91 (update time: 91)\r\n", new UTF8Encoding(false));
+        var result = await run;
+        Assert.Equal(90, result.StartItemCount);
+        Assert.Equal(91, result.EndItemCount);
+        Assert.Equal(1, result.SubscriptionChangeCount);
+        Assert.Equal(start, result.LogOffsetStart);
+        Assert.Equal(new FileInfo(_logPath).Length, result.LogOffsetEnd);
+        Assert.Equal(TimeSpan.Zero, result.StartedUtc.Offset);
+        Assert.Equal(TimeSpan.Zero, result.EndedUtc.Offset);
+    }
+
+    [Fact]
     public async Task ListOnly_when_log_changes_but_no_file()
     {
         var jsonl = Path.Combine(_root, "timeline.jsonl");

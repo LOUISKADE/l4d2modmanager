@@ -52,14 +52,23 @@ public partial class MainWindow : Window
         _vm.CrashPopupRequested += OnCrashPopupRequested;
         Loaded += async (_, _) =>
         {
-            _vm.UpdateViewportSize(RootFrameBorder.ActualWidth, RootFrameBorder.ActualHeight);
-            UpdateMaximizeStateVisual();
-            ReconcileDisplay(initial: false);
-            VerifyAttributionAndWatermarks();
-            if (enableAutoLoad)
+            try
             {
-                _vm.StartGameMonitor();
-                InitialLoadSucceeded = await _vm.LoadForStartupAsync(null);
+                _vm.UpdateViewportSize(RootFrameBorder.ActualWidth, RootFrameBorder.ActualHeight);
+                UpdateMaximizeStateVisual();
+                ReconcileDisplay(initial: false);
+                VerifyAttributionAndWatermarks();
+                if (enableAutoLoad)
+                {
+                    _vm.StartGameMonitor();
+                    InitialLoadSucceeded = await _vm.LoadForStartupAsync(null);
+                }
+            }
+            catch (Exception ex)
+            {
+                InitialLoadSucceeded = false;
+                _vm.DiagnosticLogs.Add($"[startup] {ex.GetType().Name}: {ex.Message}");
+                _vm.ShowToast(Loc.Pick("初始化失败，请查看诊断日志并刷新。", "Startup failed. Check diagnostics and refresh."), "error");
             }
         };
         Closed += (_, _) =>
@@ -98,6 +107,10 @@ public partial class MainWindow : Window
             RefreshTrayText();
             return;
         }
+
+        if (e.PropertyName is nameof(MainViewModel.CanLaunchGame) or nameof(MainViewModel.IsAnyModalOpen)
+            or nameof(MainViewModel.LaunchGameToolTip))
+            RefreshTrayLaunch();
 
         if (e.PropertyName is nameof(MainViewModel.IsBusy) or nameof(MainViewModel.IsGameRunning)
             or nameof(MainViewModel.IsAnyModalOpen) or nameof(MainViewModel.IsLaunchPending))
@@ -189,7 +202,8 @@ public partial class MainWindow : Window
         }
         var allowStartupTimeoutClose = InitialLoadSucceeded is null &&
             (System.Windows.Application.Current as App)?.StartupState.IsPendingUpdateHelperAlive() == true;
-        if (_vm.IsBusy && !_vm.IsDraftPreviewRunning && !_vm.IsAnyModalOpen && !allowStartupTimeoutClose)
+        if (_vm.IsBusy && !_vm.IsDraftPreviewRunning && !allowStartupTimeoutClose &&
+            (!_vm.IsAnyModalOpen || _vm.IsStartupRecoveryDialogOpen))
         {
             e.Cancel = true;
             _vm.ShowToast(Loc.Pick("正在处理文件，请等操作结束后再退出。", "Please wait for the current operation before closing."), "warning");
@@ -323,6 +337,32 @@ public partial class MainWindow : Window
         menu.Items[0].Text = Loc.Pick("显示主窗口", "Show main window");
         menu.Items[1].Text = Loc.Pick("启动 Left 4 Dead 2", "Launch Left 4 Dead 2");
         menu.Items[3].Text = Loc.Pick("退出", "Exit");
+        RefreshTrayLaunch();
+    }
+
+    private void RefreshTrayLaunch()
+    {
+        if (_trayIcon?.ContextMenuStrip is not { } menu) return;
+        menu.Items[1].Enabled = !_vm.IsAnyModalOpen && _vm.CanLaunchGame;
+        menu.Items[1].ToolTipText = _vm.IsAnyModalOpen
+            ? Loc.Pick("请先关闭当前对话框。", "Close the open dialog first.")
+            : _vm.LaunchGameToolTip;
+    }
+
+    internal void RequestShellLaunch()
+    {
+        // Recheck after dispatch: the tray menu can outlive the state in which it opened.
+        if (_vm.IsAnyModalOpen)
+        {
+            FocusTopMostModal();
+            return;
+        }
+        if (!_vm.CanLaunchGame)
+        {
+            _vm.ShowToast(_vm.LaunchGameToolTip, "warning");
+            return;
+        }
+        if (_vm.LaunchGameCommand.CanExecute(null)) _vm.LaunchGameCommand.Execute(null);
     }
 
     internal void SetupTrayIcon(bool visible = true)
@@ -332,7 +372,7 @@ public partial class MainWindow : Window
         {
             var menu = new System.Windows.Forms.ContextMenuStrip();
             menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(RestoreWindow));
-            menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(() => _vm.LaunchGameCommand.Execute(null)));
+            menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(RequestShellLaunch));
             menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             menu.Items.Add(string.Empty, null, (_, _) => Dispatcher.Invoke(Close));
 
@@ -440,17 +480,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (TryExtractSupportedPackFile(e, out var filePath) && filePath is not null)
+        try
         {
-            e.Effects = WpfDragDropEffects.Copy;
-            DropOverlayView?.Show(Path.GetFileName(filePath), TryFormatFileSize(filePath));
+            if (TryExtractSupportedPackFile(e, out var filePath) && filePath is not null)
+            {
+                e.Effects = WpfDragDropEffects.Copy;
+                DropOverlayView?.Show(Path.GetFileName(filePath), TryFormatFileSize(filePath));
+                e.Handled = true;
+                return;
+            }
         }
-        else
+        catch (System.Runtime.InteropServices.COMException)
         {
-            DropOverlayView?.Hide();
-            e.Effects = WpfDragDropEffects.None;
+            // An external drag source can go away while WPF requests the file list.
         }
-
+        DropOverlayView?.Hide();
+        e.Effects = WpfDragDropEffects.None;
         e.Handled = true;
     }
 
@@ -472,19 +517,22 @@ public partial class MainWindow : Window
             _vm.ShowToast(Loc.Pick("请在当前任务结束后再拖入文件。", "Wait for the current task before dropping files."), "warning");
             return;
         }
-        if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
-        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
-
-        var first = files[0];
-        var ext = Path.GetExtension(first).ToLowerInvariant();
-        if (ext is ".l4d2pack" or ".json")
+        try
         {
-            await _vm.LoadPackForImportAsync(first);
+            if (TryExtractSupportedPackFile(e, out var first) && first is not null)
+            {
+                await _vm.LoadPackForImportAsync(first);
+            }
+            else
+            {
+                _vm.ShowToast(Loc.Pick("请拖入 .l4d2pack 或 .l4d2mods.json 联机包。",
+                    "Drop a .l4d2pack or .l4d2mods.json mod pack."), "warning");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _vm.ShowToast(Loc.Pick($"暂不支持直接拖入 {ext} 文件。请拖入 .l4d2pack 或 .l4d2mods.json 联机包。",
-                $"Cannot import {ext} files. Drop a .l4d2pack or .l4d2mods.json mod pack."), "warning");
+            _vm.DiagnosticLogs.Add($"[drop] {ex.GetType().Name}: {ex.Message}");
+            _vm.ShowToast(Loc.Pick("无法读取拖入的联机包，请检查文件并重试。", "Could not read the dropped pack. Check the file and retry."), "error");
         }
     }
 
@@ -624,6 +672,11 @@ public partial class MainWindow : Window
             {
                 _vm.ApplyDraftCommand.Execute(null);
             }
+            else if (!e.IsRepeat)
+            {
+                _vm.ShowToast(_vm.HasPendingChanges ? _vm.ApplyDraftToolTip :
+                    Loc.Pick("当前没有待应用的更改。", "There are no pending changes."), "info");
+            }
 
             e.Handled = true;
             return;
@@ -672,10 +725,7 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && Keyboard.FocusedElement is not WpfTextBoxBase)
         {
-            if (_vm.CanLaunchGame && _vm.LaunchGameCommand.CanExecute(null))
-            {
-                _vm.LaunchGameCommand.Execute(null);
-            }
+            if (!e.IsRepeat) RequestShellLaunch();
 
             e.Handled = true;
         }

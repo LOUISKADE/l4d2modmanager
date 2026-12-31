@@ -475,7 +475,9 @@ public sealed partial class MainViewModel
                 var finalMsg = string.Join(" ｜ ", messageParts);
                 Activity.Record(ActivityKind.Import, $"导入联机包：{Path.GetFileName(path)}", finalMsg);
                 EndBusy(ref lease);
-                if (!await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: false) ||
+                var listChanged = result.ConfigChanges > 0 || v2Outcome?.OrderApplied == true ||
+                    v2Outcome?.AppliedOverrideRuleCount > 0;
+                if (!await ReloadAfterSwitchWriteAsync(installation, changed: listChanged) ||
                     !IsWorkshopCurrent(accountGeneration)) return;
                 if (File.Exists(path))
                 {

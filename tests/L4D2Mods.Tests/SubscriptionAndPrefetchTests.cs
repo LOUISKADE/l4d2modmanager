@@ -63,6 +63,8 @@ public sealed class SubscriptionAndPrefetchTests : IDisposable
         Assert.True(WorkshopPrefetcher.IsOfficialSteamCdnUrl("https://images.steamusercontent.com/ugc/123/ABC/"));
         Assert.False(WorkshopPrefetcher.IsOfficialSteamCdnUrl("http://cdn.steamusercontent.com/ugc/123/ABC/"));
         Assert.False(WorkshopPrefetcher.IsOfficialSteamCdnUrl("https://evil.example.com/payload.vpk"));
+        Assert.False(WorkshopPrefetcher.IsOfficialSteamCdnUrl("https://other.akamaihd.net/payload.vpk"));
+        Assert.True(WorkshopPrefetcher.IsOfficialSteamCdnUrl("https://steamuserimages-a.akamaihd.net/ugc/123/image.jpg"));
         Assert.False(WorkshopPrefetcher.IsOfficialSteamCdnUrl("file:///C:/Windows/win.ini"));
     }
 }

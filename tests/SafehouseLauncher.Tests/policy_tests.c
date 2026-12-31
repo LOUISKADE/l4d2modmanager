@@ -43,6 +43,10 @@ static LauncherContext base_ctx(void)
 
 int main(void)
 {
+    CHECK(!has_storage_override(NULL));
+    CHECK(!has_storage_override(L""));
+    CHECK(!has_storage_override(L"  \t   "));
+    CHECK(has_storage_override(L"  C:\\Portable"));
     // 1. Standard + pre-managed 0x80131506: must NOT push safe-mode / software / diagnose.
     {
         LauncherContext c = base_ctx();
@@ -215,6 +219,24 @@ int main(void)
         CHECK(has_action(&p, ACT_SAFE_MODE));
         CHECK(has_action(&p, ACT_SOFTWARE));
         CHECK(has_action(&p, ACT_COPY_DIAG));
+    }
+
+    // Diagnostics retain managed-entry evidence, even for an engine failure code.
+    {
+        LauncherContext c = base_ctx();
+        c.mode = DIAGNOSE;
+        c.childCode = EXIT_COR_EXECUTION_ENGINE;
+        c.managedReached = TRUE;
+        LauncherPlan p = buildLauncherPlan(&c);
+        CHECK(p.kind == FAIL_POST_MANAGED_EXIT);
+        CHECK(!has_action(&p, ACT_COMPAT_GUIDE));
+        CHECK(!has_action(&p, ACT_DIAGNOSE));
+        c.managedReached = FALSE;
+        c.childCode = EXIT_CLR_EXCEPTION;
+        p = buildLauncherPlan(&c);
+        CHECK(p.kind == FAIL_POST_MANAGED_EXIT);
+        CHECK(!has_action(&p, ACT_COMPAT_GUIDE));
+        CHECK(has_action(&p, ACT_SAFE_MODE));
     }
 
     if (g_failures > 0) {

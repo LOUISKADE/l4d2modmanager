@@ -41,7 +41,7 @@ public sealed class AddonListDocument
 
     public required string Sha256 { get; init; }
 
-    /// <summary>检测到的编码：utf-8 / utf-8-bom / utf-16le / utf-16be / ascii / unknown。</summary>
+    /// <summary>检测到的编码：utf-8 / utf-8-bom / utf-16le / utf-16be / ascii / ansi-{codePage} / unknown。</summary>
     public required string EncodingName { get; init; }
 
     /// <summary>换行风格：CRLF / LF / MIXED / NONE。</summary>
@@ -54,6 +54,32 @@ public sealed class AddonListDocument
 
     /// <summary>解析失败或发现歧义时的说明。只读阶段不改写，故仅提示。</summary>
     public string? Problem { get; init; }
+
+    internal bool OnlyDuplicateKeys { get; init; }
+    internal bool AmbiguousComments { get; init; }
+    // With no matching non-ASCII names, UTF-8 is a display choice only.
+    internal bool UnconfirmedNames { get; init; }
+    internal const string EncodingHelp = "请恢复对应 MOD 后刷新，或核对文件名并将清单另存为带 BOM 的 UTF-8。";
+    internal string? FileIdentity { get; set; }
+    internal long? LastWriteUtcTicks { get; set; }
+
+    /// <summary>相同字节在不同的文件库存下可能解出不同键。授权检查还须另外核对文件摘要。</summary>
+    public bool HasSameSemantics(AddonListDocument? other)
+    {
+        if (other is null || Problem is not null || other.Problem is not null || Exists != other.Exists ||
+            EncodingName != other.EncodingName || UnconfirmedNames != other.UnconfirmedNames ||
+            Entries.Count != other.Entries.Count) return false;
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            var a = Entries[i];
+            var b = other.Entries[i];
+            if (a.NormalizedKey != b.NormalizedKey || a.Enabled != b.Enabled) return false;
+        }
+        return true;
+    }
+
+    internal bool MatchesSnapshot(AddonListDocument? other) =>
+        other is not null && Sha256 == other.Sha256 && HasSameSemantics(other);
 
     private Dictionary<string, AddonListEntry>? _index;
 
@@ -69,11 +95,27 @@ public sealed class AddonListDocument
         var dict = new Dictionary<string, AddonListEntry>(StringComparer.Ordinal);
         foreach (var entry in Entries)
         {
-            // 重复键属于必须提示的歧义，保留首条但记录问题
-            dict.TryAdd(entry.NormalizedKey, entry);
+            // 重复键仍由 Problem 阻止写入，预览与显式修复均保留末项。
+            dict[entry.NormalizedKey] = entry;
         }
 
         return dict;
+    }
+
+    // Validate the logical key after unescaping. A single backslash is a separator,
+    // while a doubled one in the file may be its escaped representation.
+    internal static bool IsValidKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        var separator = true;
+        foreach (var c in key)
+        {
+            if (c == '"' || char.IsControl(c)) return false;
+            var nextSeparator = c is '/' or '\\';
+            if (separator && nextSeparator) return false;
+            separator = nextSeparator;
+        }
+        return !separator;
     }
 
     public static string Normalize(string key) =>
@@ -91,9 +133,27 @@ public sealed class AddonListReader
         "^\\s*\"(?<key>(?:[^\"\\\\]|\\\\.)*)\"\\s+\"(?<value>[^\"]*)\"",
         RegexOptions.Compiled);
 
-    private static readonly Regex InlineCommentRegex = new(@"//.*$", RegexOptions.Compiled);
+    internal const int MaxFileBytes = 8 * 1024 * 1024;
 
-    public AddonListDocument Read(string path)
+    internal static byte[] ReadBytes(FileStream file)
+    {
+        var length = file.Length;
+        if (length > MaxFileBytes) throw new IOException("清单超过 8 MiB 上限，请先检查文件内容。");
+        var raw = new byte[(int)length];
+        file.ReadExactly(raw);
+        return raw;
+    }
+
+    public AddonListDocument Read(string path) => Read(path, null);
+
+    // The watcher only observes changes. It must never hold off a game save or
+    // an editor's rename. These samples are not used to authorize writes.
+    internal AddonListDocument Observe(string path) => ReadCore(path, null, false, observeOnly: true);
+
+    internal AddonListDocument Read(string path, IEnumerable<string>? knownKeys, bool captureStamp = false) =>
+        ReadCore(path, knownKeys, captureStamp, observeOnly: false);
+
+    private static AddonListDocument ReadCore(string path, IEnumerable<string>? knownKeys, bool captureStamp, bool observeOnly)
     {
         if (!File.Exists(path))
         {
@@ -110,12 +170,30 @@ public sealed class AddonListReader
             };
         }
 
-        byte[] raw;
         try
         {
-            raw = File.ReadAllBytes(path);
+            var share = observeOnly ? FileShare.ReadWrite | FileShare.Delete : FileShare.Read;
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, share);
+            if (observeOnly)
+            {
+                var start = File.GetLastWriteTimeUtc(file.SafeFileHandle);
+                var bytes = ReadBytes(file);
+                if (bytes.Length != file.Length || start != File.GetLastWriteTimeUtc(file.SafeFileHandle))
+                    throw new IOException("清单正在写入，等待内容稳定。");
+                return Parse(path, bytes, knownKeys);
+            }
+            var doc = Parse(path, ReadBytes(file), knownKeys);
+            if (captureStamp || doc.Problem is not null)
+            {
+                if (captureStamp && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("无法校验重定向的配置文件。");
+                // Bind explicit repair to the exact problem file, including a same-byte external rewrite.
+                doc.FileIdentity = Optimization.LocalStagingService.IdentityOf(file.SafeFileHandle);
+                doc.LastWriteUtcTicks = File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks;
+            }
+            return doc;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException or ArgumentException or NotSupportedException)
         {
             return new AddonListDocument
             {
@@ -129,87 +207,252 @@ public sealed class AddonListReader
                 Problem = $"读取失败: {ex.GetType().Name}: {ex.Message}",
             };
         }
-
-        return Parse(path, raw);
     }
 
-    internal static AddonListDocument Parse(string path, byte[] raw)
+    internal static AddonListDocument Parse(string path, byte[] raw, IEnumerable<string>? knownKeys = null,
+        uint? ansiCodePage = null)
     {
-        var (text, encodingName, decodeProblem) = Decode(raw);
-        var newlineStyle = text.Contains("\r\n", StringComparison.Ordinal)
-            ? (text.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\n', StringComparison.Ordinal) ? "MIXED" : "CRLF")
-            : (text.Contains('\n', StringComparison.Ordinal) ? "LF" : "NONE");
-
-        var entries = new List<AddonListEntry>();
-        var duplicates = new List<string>();
-        var problems = new List<string>();
-        if (decodeProblem is not null)
+        var (text, name, problem) = Decode(raw);
+        var ambiguousComments = false;
+        var unconfirmedNames = false;
+        Parsed parsed;
+        if (name is "utf-8" or "no-bom")
         {
-            problems.Add(decodeProblem);
-        }
+            var acp = ansiCodePage ?? NativeAnsiCodec.ActiveCodePage;
+            var candidates = new List<Parsed>(3);
+            if (name == "utf-8") candidates.Add(ParseLines(text, name));
+            foreach (var candidate in NativeAnsiCodec.DecodeCandidates(raw, acp))
+                candidates.Add(ParseLines(candidate.Text, candidate.Name));
 
-        var structureProblem = ValidateStructure(text);
-        if (structureProblem is not null)
-        {
-            problems.Add(structureProblem);
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var lines = text.Split('\n');
-
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            var withoutComment = InlineCommentRegex.Replace(line, string.Empty);
-            var match = EntryRegex.Match(withoutComment);
-            if (!match.Success)
+            if (candidates.Count == 0)
             {
-                var trimmed = withoutComment.TrimStart();
-                if (trimmed.StartsWith('"') && !trimmed.StartsWith("\"AddonList\"", StringComparison.OrdinalIgnoreCase))
-                    problems.Add($"第 {i + 1} 行的键值不完整，已暂停自动写入。");
-                continue;
+                problem = "文件不是有效 UTF-8 或可无损还原的 ANSI/GBK，请核对原始编码。";
+                parsed = ParseLines(Encoding.Latin1.GetString(raw), "unknown");
             }
-
-            var key = match.Groups["key"].Value.Replace("\\\\", "\\", StringComparison.Ordinal);
-            var rawValue = match.Groups["value"].Value.Trim();
-            if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl)
-                || rawValue is not ("0" or "1") || withoutComment.AsSpan(match.Index + match.Length).Trim().Length != 0)
-                problems.Add($"第 {i + 1} 行的条目格式不明确，已暂停自动写入。");
-            var normalized = AddonListDocument.Normalize(key);
-
-            if (!seen.Add(normalized))
+            else
             {
-                duplicates.Add($"第 {i + 1} 行重复键: {key}");
+                var first = candidates[0];
+                // A malformed alternative cannot veto a well-formed list. Keep the primary
+                // diagnostic if none of the reversible decodings is structurally usable.
+                candidates.RemoveAll(c => c.Problem is not null && !c.OnlyDuplicates);
+                if (candidates.Count == 0)
+                    parsed = first;
+                else if (ResolveEncoding(path, candidates, knownKeys, acp, out ambiguousComments, out unconfirmedNames) is { } resolved)
+                    parsed = resolved;
+                else
+                {
+                    problem = "清单文件名无法唯一匹配本地 MOD。" + AddonListDocument.EncodingHelp;
+                    parsed = new Parsed(text, "unknown", [], null, false);
+                }
             }
-
-            entries.Add(new AddonListEntry
-            {
-                Key = key,
-                NormalizedKey = normalized,
-                RawValue = rawValue,
-                Enabled = rawValue == "1",
-                LineNumber = i + 1,
-                ValueColumn = match.Groups["value"].Index,
-                ValueLength = match.Groups["value"].Length,
-            });
         }
+        else parsed = ParseLines(text, name);
 
-        var allProblems = problems.Concat(duplicates).ToList();
+        var newlineStyle = parsed.Text.Contains("\r\n", StringComparison.Ordinal)
+            ? (parsed.Text.Replace("\r\n", string.Empty, StringComparison.Ordinal).Contains('\n') ? "MIXED" : "CRLF")
+            : (parsed.Text.Contains('\n') ? "LF" : "NONE");
         return new AddonListDocument
         {
-            Path = path,
-            Exists = true,
-            RawBytes = raw,
-            Sha256 = Convert.ToHexString(SHA256.HashData(raw)),
-            EncodingName = encodingName,
-            NewlineStyle = newlineStyle,
-            Entries = entries,
-            Text = text,
-            Problem = allProblems.Count > 0 ? string.Join("; ", allProblems) : null,
+            Path = path, Exists = true, RawBytes = raw, Sha256 = Convert.ToHexString(SHA256.HashData(raw)),
+            Text = parsed.Text, EncodingName = parsed.Encoding, NewlineStyle = newlineStyle,
+            Entries = parsed.Entries, Problem = problem ?? parsed.Problem,
+            OnlyDuplicateKeys = problem is null && parsed.OnlyDuplicates,
+            AmbiguousComments = ambiguousComments,
+            UnconfirmedNames = unconfirmedNames,
         };
     }
 
-    private static (string Text, string EncodingName, string? Problem) Decode(byte[] raw)
+    private static Parsed? ResolveEncoding(string path, List<Parsed> candidates, IEnumerable<string>? knownKeys,
+        uint acp, out bool ambiguousComments, out bool unconfirmedNames)
+    {
+        ambiguousComments = false;
+        unconfirmedNames = false;
+        var first = candidates[0];
+        if (candidates.Any(c => c.Entries.Count != first.Entries.Count)) return null;
+
+        var sameKeys = candidates.Count == 1 || candidates.Skip(1).All(c =>
+            c.Entries.Select(e => e.Key).SequenceEqual(first.Entries.Select(e => e.Key)));
+        if (sameKeys)
+        {
+            // UTF-8 is first if valid. Alternative interpretations of comments alone
+            // do not prevent adding a UTF-8 key, since all existing bytes are preserved.
+            if (first.Encoding == "utf-8") return first;
+            ambiguousComments = candidates.Any(c => c.Text != first.Text);
+            if (!first.Entries.Any(e => !Ascii.IsValid(e.Key))) return first;
+        }
+
+        HashSet<string> files;
+        try
+        {
+            files = Inventory(path, first.Entries, knownKeys)
+                .Select(AddonListDocument.Normalize).ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+
+        if (sameKeys)
+        {
+            // A mixed-encoding comment may exclude every candidate except an unrelated ACP.
+            // Matching ASCII keys says nothing about the remaining non-ASCII interpretation.
+            if (!first.Entries.Any(e => !Ascii.IsValid(e.Key) && files.Contains(e.NormalizedKey)) ||
+                !NativeAnsiCodec.TryParseAnsiCodePage(first.Encoding, out var cp)) return null;
+
+            // A genuine match on one ANSI row must not hide a different installed
+            // filename on a mixed-encoding row. Only recheck unmatched non-ASCII rows.
+            foreach (var entry in first.Entries)
+            {
+                if (Ascii.IsValid(entry.Key) || files.Contains(entry.NormalizedKey)) continue;
+                if (!NativeAnsiCodec.TryEncodeStrict(entry.Key, cp, out var bytes)) return null;
+                if (System.Text.Unicode.Utf8.IsValid(bytes) &&
+                    files.Contains(AddonListDocument.Normalize(StrictUtf8.GetString(bytes)))) return null;
+                if (NativeAnsiCodec.DecodeCandidates(bytes, acp).Any(c =>
+                    c.Name != first.Encoding && files.Contains(AddonListDocument.Normalize(c.Text)))) return null;
+            }
+            return first;
+        }
+
+        // Only differences between candidates can identify an encoding.
+        var possible = candidates.ToList();
+        var hasEvidence = false;
+        for (var i = 0; i < first.Entries.Count; i++)
+        {
+            if (candidates.All(c => c.Entries[i].Key == first.Entries[i].Key) ||
+                !candidates.Any(c => files.Contains(c.Entries[i].NormalizedKey))) continue;
+            hasEvidence = true;
+            possible.RemoveAll(c => !files.Contains(c.Entries[i].NormalizedKey));
+            if (possible.Count == 0) return null;
+        }
+        if (hasEvidence) return possible.Count == 1 ? possible[0] : null;
+
+        // Deleted MODs need not block unrelated Workshop toggles. Preserve the
+        // original bytes and restrict edits to ASCII rows shared by every parse.
+        if (first.Encoding != "utf-8" || candidates.Any(c => c.Problem is not null) ||
+            !first.Entries.Any(e => Ascii.IsValid(e.Key))) return null;
+        unconfirmedNames = true;
+        return first;
+    }
+
+    // Never use a key from the document as a path. Discovery already supplies all
+    // VPKs (including split members), but unpacked MODs also have directory keys.
+    private static IEnumerable<string> Inventory(string path, List<AddonListEntry> entries, IEnumerable<string>? knownKeys)
+    {
+        if (knownKeys is not null)
+            foreach (var key in knownKeys) yield return key;
+
+        var checkDirectories = entries.Any(e => !Ascii.IsValid(e.Key) &&
+            !e.NormalizedKey.EndsWith(".vpk", StringComparison.Ordinal));
+        if (knownKeys is not null && !checkDirectories) yield break;
+        if (!Path.IsPathFullyQualified(path) || Path.GetDirectoryName(path) is not { } folder) yield break;
+        var addons = Path.Combine(folder, "addons");
+        if (!Directory.Exists(addons)) yield break;
+
+        foreach (var prefix in new[] { "", "workshop/" })
+        {
+            if (prefix.Length > 0 && !entries.Any(e => e.NormalizedKey.StartsWith(prefix, StringComparison.Ordinal)))
+                continue;
+            var root = Path.Combine(addons, prefix);
+            if (prefix.Length > 0 && !Directory.Exists(root)) continue;
+            if (knownKeys is null)
+                foreach (var file in Directory.EnumerateFiles(root, "*.vpk"))
+                    yield return prefix + Path.GetFileName(file);
+            if (checkDirectories)
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                    yield return prefix + Path.GetFileName(dir);
+        }
+    }
+
+    private sealed record Parsed(string Text, string Encoding, List<AddonListEntry> Entries,
+        string? Problem, bool OnlyDuplicates);
+
+    private enum Section { Header, OpeningBrace, Entries, Done }
+
+    private static Parsed ParseLines(string text, string name)
+    {
+        var entries = new List<AddonListEntry>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? issue = null;
+        var duplicates = 0;
+        var section = Section.Header;
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].TrimEnd('\r');
+            var trimmed = line.Trim();
+            if (line.Any(c => char.IsControl(c) && c != '\t'))
+                issue ??= $"第 {i + 1} 行含有控制字符。";
+            if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal)) continue;
+
+            if (section == Section.Header)
+            {
+                const string header = "\"AddonList\"";
+                if (!trimmed.StartsWith(header, StringComparison.OrdinalIgnoreCase))
+                {
+                    issue ??= "缺少 AddonList 根节点。";
+                    continue;
+                }
+                section = Section.OpeningBrace;
+                trimmed = trimmed[header.Length..].TrimStart();
+                if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal)) continue;
+            }
+
+            if (section == Section.OpeningBrace && trimmed[0] == '{')
+            {
+                section = Section.Entries;
+                trimmed = trimmed[1..].TrimStart();
+                if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal)) continue;
+            }
+            if (section == Section.Entries && trimmed[0] == '}')
+            {
+                section = Section.Done;
+                trimmed = trimmed[1..].TrimStart();
+                if (trimmed.Length == 0 || trimmed.StartsWith("//", StringComparison.Ordinal)) continue;
+            }
+            if (section != Section.Entries)
+            {
+                issue ??= $"第 {i + 1} 行不在唯一的 AddonList 根块内。";
+                continue;
+            }
+
+            // An opaque single token is preserved verbatim. Never ignore braces or a broken key/value.
+            if (trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')) continue;
+
+            // Parse both quoted tokens before recognizing // as the start of a comment.
+            var match = EntryRegex.Match(line);
+            if (!match.Success)
+            {
+                issue ??= $"第 {i + 1} 行字符串未闭合或不是独立的键值行。";
+                continue;
+            }
+            var tail = line.AsSpan(match.Length).TrimStart();
+            var key = match.Groups["key"].Value.Replace("\\\\", "\\", StringComparison.Ordinal);
+            var value = match.Groups["value"];
+            var rawValue = value.Value.Trim();
+            if ((!tail.IsEmpty && !tail.StartsWith("//", StringComparison.Ordinal)) ||
+                !AddonListDocument.IsValidKey(key) || rawValue is not ("0" or "1"))
+            {
+                issue ??= $"第 {i + 1} 行条目格式不明确。";
+                continue;
+            }
+
+            var normalized = AddonListDocument.Normalize(key);
+            if (!seen.Add(normalized)) duplicates++;
+            entries.Add(new AddonListEntry
+            {
+                Key = key, NormalizedKey = normalized, RawValue = rawValue, Enabled = rawValue == "1",
+                LineNumber = i + 1, ValueColumn = value.Index, ValueLength = value.Length,
+            });
+        }
+
+        if (section != Section.Done)
+            issue ??= string.IsNullOrWhiteSpace(text) ? "文件为空（可能正在写入）" : "根块缺失或花括号未配对。";
+        var onlyDuplicates = issue is null && duplicates > 0;
+        if (onlyDuplicates) issue = $"清单含 {duplicates} 个重复键，已暂停自动写入。";
+        return new Parsed(text, name, entries, issue, onlyDuplicates);
+    }
+
+    private static (string Text, string Name, string? Problem) Decode(byte[] raw)
     {
         // 先排除 UTF-32 BOM，避免 FF FE 00 00 被误判为 UTF-16LE BOM（FF FE）
         if (raw.Length >= 4
@@ -272,101 +515,9 @@ public sealed class AddonListReader
             }
         }
 
-        var isAscii = Array.TrueForAll(raw, b => b < 0x80);
-        try
-        {
-            // 严格解码：无 BOM 的 GBK/ANSI 文件不能静默替换成 U+FFFD 后再按 UTF-8 写回。
-            return (StrictUtf8.GetString(raw), isAscii ? "ascii" : "utf-8", null);
-        }
-        catch (DecoderFallbackException)
-        {
-            return (Encoding.Latin1.GetString(raw), "unknown",
-                "文件不是有效 UTF-8（可能是 GBK/ANSI 编码）；为避免破坏原编码，仅只读展示并拒绝自动写回");
-        }
-    }
-
-    /// <summary>
-    /// 最小结构校验：根节点、括号配对、字符串闭合。半写/截断文件即使前几行可解析，
-    /// 也不能被当成「其余条目都不存在」的可信状态。未知文本行仍按原契约忽略。
-    /// </summary>
-    private static string? ValidateStructure(string text)
-    {
-        var trimmed = text.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-        if (trimmed.Length == 0)
-        {
-            return "文件为空（可能正在写入）";
-        }
-
-        if (!trimmed.StartsWith("\"AddonList\"", StringComparison.OrdinalIgnoreCase))
-        {
-            return "缺少 AddonList 根节点";
-        }
-
-        var inString = false;
-        var escaped = false;
-        var depth = 0;
-        var sawBlock = false;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (inString)
-            {
-                if (escaped)
-                {
-                    escaped = false;
-                }
-                else if (c == '\\')
-                {
-                    escaped = true;
-                }
-                else if (c == '"')
-                {
-                    inString = false;
-                }
-
-                continue;
-            }
-
-            if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
-            {
-                while (i < text.Length && text[i] != '\n')
-                {
-                    i++;
-                }
-
-                continue;
-            }
-
-            if (c == '"')
-            {
-                inString = true;
-            }
-            else if (c == '{')
-            {
-                if (sawBlock) return "配置存在多个块或嵌套块，无法确认条目所属位置。";
-                depth++;
-                sawBlock = true;
-            }
-            else if (c == '}')
-            {
-                depth--;
-                if (depth < 0)
-                {
-                    return "右花括号多于左花括号";
-                }
-            }
-        }
-
-        if (inString)
-        {
-            return "存在未闭合的字符串（文件可能被截断）";
-        }
-
-        if (depth != 0)
-        {
-            return "花括号未配对（文件可能被截断）";
-        }
-
-        return sawBlock ? null : "缺少根块";
+        if (Array.TrueForAll(raw, b => b < 0x80))
+            return (Encoding.ASCII.GetString(raw), "ascii", null);
+        try { return (StrictUtf8.GetString(raw), "utf-8", null); }
+        catch (DecoderFallbackException) { return (string.Empty, "no-bom", null); }
     }
 }

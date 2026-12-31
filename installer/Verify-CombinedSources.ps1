@@ -1,9 +1,11 @@
 ﻿#requires -Version 7.4
-# Called by ISPP only for a combined build. Never launches any of the input files.
-[CmdletBinding()]
+# ISPP must enforce the same binary contract for single and combined packages.
+[CmdletBinding(DefaultParameterSetName='Combined')]
 param(
-    [Parameter(Mandatory)][string]$StandardExe,
-    [Parameter(Mandatory)][string]$CompatibilityExe
+    [Parameter(Mandatory,ParameterSetName='Combined')][string]$StandardExe,
+    [Parameter(Mandatory,ParameterSetName='Combined')][string]$CompatibilityExe,
+    [Parameter(Mandatory,ParameterSetName='Single')][string]$DesktopExe,
+    [Parameter(Mandatory,ParameterSetName='Single')][ValidateSet('win-x64','win-x64-compat')][string]$DesktopTarget
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -42,19 +44,27 @@ function Read-PackageIdentity([string]$Path, [string]$Description) {
 
 $version = $null
 $launcherHash = $null
-foreach ($pair in @(
-    @{ Path = $StandardExe; Target = 'win-x64'; Label = 'L4D2Mods.Desktop' },
-    @{ Path = $CompatibilityExe; Target = 'win-x64-compat'; Label = 'L4D2Mods.Desktop (Compatibility)' }
-)) {
+$pairs = if ($PSCmdlet.ParameterSetName -eq 'Single') {
+    @{ Path = $DesktopExe; Target = $DesktopTarget }
+} else {
+    @{ Path = $StandardExe; Target = 'win-x64' }
+    @{ Path = $CompatibilityExe; Target = 'win-x64-compat' }
+}
+foreach ($pair in $pairs) {
     $exe = Get-Item -LiteralPath $pair.Path
     if ($exe.Name -cne 'L4D2Mods.Desktop.exe' -or $exe.Length -lt 10MB -or $exe.Length -gt 512MB) {
         throw "Expected a published single-file desktop host: $exe"
     }
     $target = & "$PSScriptRoot\..\tools\Get-DesktopTarget.ps1" -DesktopExe $exe.FullName
     if ($target -cne $pair.Target) { throw "CET target mismatch: $exe" }
-    $hostVersion = Read-PackageIdentity $exe.FullName $pair.Label
+    $label = if ($target -ceq 'win-x64-compat') { 'L4D2Mods.Desktop (Compatibility)' } else { 'L4D2Mods.Desktop' }
+    $hostVersion = Read-PackageIdentity $exe.FullName $label
     if ($hostVersion.ProductVersion -cnotmatch '^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?(?:\+[A-Za-z0-9.-]+)?$') {
         throw "Invalid desktop version: $exe"
+    }
+    $expectedFileVersion = $hostVersion.ProductVersion.Split('+')[0].Split('-')[0] + '.0'
+    if ($hostVersion.FileVersionRaw.ToString() -cne $expectedFileVersion -or $hostVersion.FileVersion -cne $expectedFileVersion) {
+        throw "Desktop file and product versions differ: $exe"
     }
     if (!$version) { $version = $hostVersion }
     if ($hostVersion.ProductVersion -cne $version.ProductVersion -or $hostVersion.FileVersion -cne $version.FileVersion) {
@@ -62,7 +72,8 @@ foreach ($pair in @(
     }
     $folder = $exe.DirectoryName
     $remove = Read-PackageIdentity "$folder\Uninstall.exe" 'L4D2 安全屋 MOD 管理器 卸载程序'
-    if ($remove.ProductVersion -cne $version.ProductVersion.Split('+')[0] -or $remove.FileVersion -cne $version.FileVersion) {
+    if ($remove.ProductVersion -cne $version.ProductVersion.Split('+')[0] -or
+        $remove.FileVersion -cne $version.FileVersion -or $remove.FileVersionRaw.ToString() -cne $expectedFileVersion) {
         throw "Uninstaller version mismatch: $folder"
     }
     $launcher = Join-Path $folder 'SafehouseLauncher.exe'

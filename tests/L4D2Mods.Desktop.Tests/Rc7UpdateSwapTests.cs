@@ -67,8 +67,46 @@ public sealed class Rc7UpdateSwapTests : IDisposable
             Assert.ThrowsAny<IOException>(() => _swap.Apply(_before, _after, () => condition != "running", () => true));
         Assert.Equal(actual, UpdateSwap.Digest(_swap.Target));
         if (condition == "backup") Assert.Equal("external", File.ReadAllText(_swap.Backup));
-        Assert.Equal(condition == "occupied" ? UpdateRecovery.Inspect : UpdateRecovery.NotApplied,
-            _swap.GetRecovery(_before, () => true));
+        Assert.Equal(UpdateRecovery.NotApplied, _swap.GetRecovery(_before, () => true));
+        Assert.False(_swap.CanResumeOriginal(_before, () => false));
+        Assert.Equal(condition is "running" or "occupied" or "candidate",
+            _swap.CanResumeOriginal(_before, () => true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Short_file_lock_during_replace_or_rollback_does_not_strand_the_update(bool onApply)
+    {
+        FileStream? handle = null;
+        using var release = new Timer(_ => handle?.Dispose());
+        void HoldTarget()
+        {
+            handle = File.OpenRead(_swap.Target);
+            release.Change(100, Timeout.Infinite);
+        }
+
+        if (onApply) HoldTarget();
+        try
+        {
+            Assert.Equal(onApply, _swap.Apply(_before, _after, () => true, () =>
+            {
+                if (!onApply) HoldTarget();
+                return onApply;
+            }));
+            Assert.Equal(onApply ? _after : _before, UpdateSwap.Digest(_swap.Target));
+            Assert.False(File.Exists(_swap.Backup));
+        }
+        finally { handle?.Dispose(); }
+    }
+
+    [Fact]
+    public void Installed_distribution_takes_precedence_over_a_portable_data_folder()
+    {
+        _root.CreateSubdirectory("portable_data");
+        Assert.Equal(AppUpdateInstaller.DistributionKind.Portable, AppUpdateInstaller.DetectDistribution(_root.FullName));
+        File.WriteAllText(Path.Combine(_root.FullName, "unins000.exe"), "marker");
+        Assert.Equal(AppUpdateInstaller.DistributionKind.Installed, AppUpdateInstaller.DetectDistribution(_root.FullName));
     }
 
     [Fact]

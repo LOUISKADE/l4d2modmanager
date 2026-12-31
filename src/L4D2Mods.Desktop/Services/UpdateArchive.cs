@@ -13,16 +13,60 @@ internal sealed class UpdateArchive
     private readonly string _path;
     private readonly string _root;
     private readonly string _folder;
-    private readonly record struct Stamp(uint Volume, uint High, uint Low, long Length, string Digest);
+    private readonly record struct Stamp(uint Volume, uint High, uint Low, long Length, string Digest)
+    {
+        internal string Identity => $"{Volume:X8}-{High:X8}-{Low:X8}";
+    }
     private readonly Stamp _stamp;
 
     private UpdateArchive(string root, string folder, string path, Stamp stamp) =>
         (_root, _folder, _path, _stamp) = (root, folder, path, stamp);
 
     internal string FilePath => _path;
+    internal DownloadedPackage Receipt => new(_path, _stamp.Identity, _stamp.Digest);
+
+    // A scanner can briefly lock a freshly renamed ZIP. Revalidate ownership on
+    // every attempt. Cancellation must still hand the verified file to Clean().
+    internal static async Task<UpdateArchive?> CaptureDownloadAsync(DirectoryInfo root, DownloadedPackage package,
+        ReleaseInfo release, UpdateTarget target)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await Task.Run(() => Capture(root, package, release, target, throwOnIoError: true))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 8)
+                {
+                    // The transfer has finished, but the scanner still owns the ZIP.
+                    // Retry cleanup only with the transfer's exact file ID and digest.
+                    if (package is { Identity: not null, Sha256: not null })
+                        _ = CleanAfterLockAsync(root, package, release, target);
+                    throw;
+                }
+                await Task.Delay(125).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task CleanAfterLockAsync(DirectoryInfo root, DownloadedPackage package,
+        ReleaseInfo release, UpdateTarget target)
+    {
+        for (int delay = 250; delay <= 4000; delay *= 2)
+        {
+            await Task.Delay(delay).ConfigureAwait(false);
+            var owned = Capture(root, package, release, target);
+            if (owned is null) continue;
+            owned.Clean();
+            if (!File.Exists(package.Path)) return;
+        }
+    }
 
     internal static UpdateArchive? Capture(DirectoryInfo root, DownloadedPackage package, ReleaseInfo release,
-        UpdateTarget? target = null)
+        UpdateTarget? target = null, bool throwOnIoError = false)
     {
         try
         {
@@ -35,17 +79,21 @@ internal sealed class UpdateArchive
                 file.Name != (target ?? UpdateTarget.Current).FileName(release.Version) ||
                 release.Size <= 0) return null;
             using var handle = OpenPackage(folder.FullName, file.FullName, delete: false);
-            if (handle.IsInvalid) return null;
+            if (handle.IsInvalid)
+            {
+                if (throwOnIoError) throw new IOException("无法打开下载的更新包。");
+                return null;
+            }
             using var stream = new FileStream(handle, FileAccess.Read);
             var stamp = ReadStamp(stream, release.Size);
             if (stamp is not { } captured ||
-                (package.Identity is { } id && id != $"{captured.Volume:X8}-{captured.High:X8}-{captured.Low:X8}") ||
+                (package.Identity is { } id && id != captured.Identity) ||
                 (package.Sha256 is { } sha && sha != captured.Digest) ||
                 (release.Digest is { } digest && !string.Equals("sha256:" + captured.Digest, digest, StringComparison.OrdinalIgnoreCase)))
                 return null;
             return new(root.FullName, folder.FullName, file.FullName, captured);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception ex) when (!throwOnIoError && (ex is IOException or UnauthorizedAccessException)) { return null; }
     }
 
     internal bool IsIntact() => CheckPackage(delete: false);

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Desktop.Coordinators;
 using L4D2Mods.Desktop.Services;
+using L4D2Mods.Infrastructure.Operations;
 
 namespace L4D2Mods.Desktop.ViewModels;
 
@@ -26,14 +27,16 @@ public sealed partial class MainViewModel
     {
         try
         {
+            var pending = _recoveryCoordinator.CopyForOperation();
             var outcome = await Task.Run(() =>
-                _recoveryCoordinator.InspectForInstallation(installation, forceOpenIfActionable));
+                pending.InspectForInstallation(installation, forceOpenIfActionable));
 
-            if (_installation is null || !OperationTargetGuard.PathsEqual(_installation.InstallRoot, installation.InstallRoot))
+            if (!ReferenceEquals(_installation, installation))
             {
                 return false;
             }
 
+            _recoveryCoordinator = pending;
             SyncStartupRecoveryProperties();
             if (outcome.HasActionableItems)
             {
@@ -78,7 +81,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void OpenStartupRecoveryDialog()
     {
-        if (_recoveryCoordinator.OpenDialogIfActionable())
+        if (!IsBusy && _recoveryCoordinator.OpenDialogIfActionable())
         {
             IsStartupRecoveryDialogOpen = true;
         }
@@ -87,6 +90,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private void DismissStartupRecoveryDialog()
     {
+        if (IsBusy) return;
         _recoveryCoordinator.DismissDialog();
         IsStartupRecoveryDialogOpen = false;
     }
@@ -106,25 +110,85 @@ public sealed partial class MainViewModel
         finally { EndBusy(ref lease); }
     }
 
+    // Recovery precedes ownership confirmation. An active, unchanged session is still required.
+    private bool CanRecoverNow()
+    {
+        if (IsBusy || _installation is null) return false;
+        if (!IsAccountCurrent())
+        {
+            MarkAccountStale();
+            ShowToast(AccountNotice, "warning");
+            return false;
+        }
+        if (IsLaunchPending || IsGameRunning || IsReadOnlyMode || _indexFault is not null || IsGameDirectoryReadOnly)
+        {
+            ShowLocalizedToast("请先退出游戏并确认目录和索引可写，再核对恢复记录。",
+                "Exit the game and check write access to the game and index before recovering.", "warning");
+            return false;
+        }
+        FlushWorkspaceBeforeTransition();
+        if (!_workspaceAutoSave.HasUnsavedChanges) return true;
+        ShowLocalizedToast("请先保存当前草稿，再恢复操作。", "Save pending edits before recovery.", "warning");
+        return false;
+    }
+
+    private async Task ReviewExternalChangeAsync(GameInstallation game, RecoveryCandidate candidate)
+    {
+        var decision = await ConfirmLocalizedAsync(() => new ConfirmRequest
+        {
+            Title = Loc.Pick("保留当前清单并归档记录？", "Keep the current list and archive this record?"),
+            Message = Loc.Pick("请先核对当前清单、快照及替换备份。归档仅停止此记录的恢复提醒，不覆盖、删除或还原任何游戏文件。确认保留当前版本后再继续。",
+                "Check the current list, snapshot and backups first. Archiving dismisses this record without replacing, deleting or restoring any game files."),
+            DetailText = candidate.JournalPath,
+            PrimaryButtonText = Loc.Pick("保留当前清单并归档", "Keep and archive"),
+            CancelButtonText = Loc.Pick("取消", "Cancel"),
+            DefaultFocus = ConfirmDefaultFocus.Cancel,
+            Tone = Tone.Pending,
+        });
+        if (decision != ConfirmResult.Primary || !ReferenceEquals(_installation, game) || !CanRecoverNow()) return;
+        var lease = BeginBusy("archive-recovery", Loc.Pick("正在核对记录…", "Checking recovery record…"));
+        try
+        {
+            var done = await Task.Run(() => new OperationRecoveryService(_workDirectory).ArchiveReviewedConflict(game, candidate));
+            if (!await RunStartupRecoveryInspectionAsync(game, forceOpenIfActionable: true)) return;
+            if (done) ShowLocalizedToast("记录已归档，清单和备份未更改。", "Record archived. List and backups preserved.", "success");
+            else ShowLocalizedToast("记录或清单已变化，请重新检查。", "Record or list changed. Review it again.", "warning");
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogs.Add($"[recovery] {ex.Message}");
+            ShowLocalizedToast("无法归档，请检查文件与权限后重试。", "Could not archive. Check files and permissions.", "warning");
+        }
+        finally { EndBusy(ref lease); }
+    }
+
     [RelayCommand]
     private async Task RecoverStartupCandidateAsync(RecoveryCandidateViewModel? item)
     {
-        if (item is null || _installation is null || IsBusy || !EnsureAccountCurrent()) return;
+        if (item is null || _installation is null || !CanRecoverNow()) return;
+        if (item.Candidate.CanArchive)
+        {
+            await ReviewExternalChangeAsync(_installation, item.Candidate);
+            return;
+        }
 
         var installation = _installation;
         var lease = BeginBusy("startup-recovery", Loc.Pick($"正在核对并恢复操作 {item.OperationId}…", $"Checking and restoring {item.OperationId}…"));
         try
         {
             var english = Loc.IsEnglish;
+            var pending = _recoveryCoordinator.CopyForOperation();
             var outcome = await Task.Run(() =>
-                _recoveryCoordinator.RecoverCandidate(installation, item.Candidate, requireGameStopped: true, english: english));
+                pending.RecoverCandidate(installation, item.Candidate, requireGameStopped: true, english: english));
 
+            if (!ReferenceEquals(_installation, installation)) return;
+            _recoveryCoordinator = pending;
             SyncStartupRecoveryProperties();
             EndBusy(ref lease);
 
             if (outcome.ShouldRefreshLibraryAndBaseline)
             {
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+                if (!await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: false)) return;
             }
 
             if (outcome.RawMessage is { Length: > 0 } raw) DiagnosticLogs.Add($"[recovery] {raw}");
@@ -144,22 +208,25 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task RecoverAllSafeStartupItemsAsync()
     {
-        if (_installation is null || IsBusy || !HasAutoRecoverableStartupItems || !EnsureAccountCurrent()) return;
+        if (_installation is null || !HasAutoRecoverableStartupItems || !CanRecoverNow()) return;
 
         var installation = _installation;
         var lease = BeginBusy("startup-recovery", Loc.Pick("正在核对并恢复可安全处理的项目…", "Checking and restoring eligible items…"));
         try
         {
             var english = Loc.IsEnglish;
+            var pending = _recoveryCoordinator.CopyForOperation();
             var outcome = await Task.Run(() =>
-                _recoveryCoordinator.RecoverAllSafe(installation, requireGameStopped: true, english: english));
+                pending.RecoverAllSafe(installation, requireGameStopped: true, english: english));
 
+            if (!ReferenceEquals(_installation, installation)) return;
+            _recoveryCoordinator = pending;
             SyncStartupRecoveryProperties();
             EndBusy(ref lease);
 
             if (outcome.ShouldRefreshLibraryAndBaseline)
             {
-                await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: true);
+                if (!await LoadAndIndexInternalAsync(installation.InstallRoot, skipPreFlush: false)) return;
             }
 
             if (outcome.RawMessage is { Length: > 0 } raw) DiagnosticLogs.Add($"[recovery] {raw}");

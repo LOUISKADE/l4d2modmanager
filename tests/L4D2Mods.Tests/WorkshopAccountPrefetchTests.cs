@@ -30,7 +30,8 @@ public sealed class WorkshopAccountPrefetchTests
     [InlineData("proxy")]
     [InlineData("update")]
     [InlineData("preview")]
-    public async Task Account_change_during_download_does_not_promote_files_to_the_next_session(string boundary)
+    [InlineData("game-start")]
+    public async Task Session_or_game_change_during_download_does_not_promote_files(string boundary)
     {
         var root = Directory.CreateTempSubdirectory("l4d2-workshop-session-");
         try
@@ -49,14 +50,16 @@ public sealed class WorkshopAccountPrefetchTests
             var preview = Path.ChangeExtension(target, ".jpg");
             File.WriteAllText(game.AddonListPath, "\"AddonList\"\n{\n\"a.vpk\" \"1\"\n}\n");
             var before = File.ReadAllBytes(game.AddonListPath);
-            if (boundary == "update") File.WriteAllText(target, "old package");
+            if (boundary is "update" or "game-start") File.WriteAllText(target, "old package");
             File.WriteAllText(preview, "old preview");
             var fixture = Path.Combine(root.FullName, "valid.vpk");
             VpkPatchWriter.WriteVpk1(fixture, new Dictionary<string, byte[]> { ["materials/test.vmt"] = "data"u8.ToArray() });
             var bytes = File.ReadAllBytes(fixture);
             var current = true;
+            var gameStopped = true;
             using var http = new HttpClient(new OfflineHandler(path =>
             {
+                if (boundary == "game-start") gameStopped = false;
                 if (boundary == "response" || (boundary == "preview" && path == "/image")) current = false;
                 return path == "/image" ? "new preview"u8.ToArray() : bytes;
             }));
@@ -65,17 +68,18 @@ public sealed class WorkshopAccountPrefetchTests
                 if (boundary is "before-install" or "proxy" or "update" && p.Stage.Contains("VPK", StringComparison.Ordinal))
                     current = false;
             });
-            var result = await new WorkshopPrefetcher(root.FullName, http, true).DownloadAndInstallAsync(game,
+            var client = new WorkshopPrefetcher(root.FullName, http, true) { GameStopped = () => gameStopped };
+            var result = await client.DownloadAndInstallAsync(game,
                 new WorkshopItemMetadata
                 {
                     WorkshopId = "7005", FileUrl = "https://fixture.invalid/vpk",
                     FileSize = bytes.Length, PreviewUrl = "https://fixture.invalid/image",
                 },
-                requireGameStopped: false, progress: progress, cancellationToken: TestContext.Current.CancellationToken,
-                installAsLocalProxy: proxy, enableInAddonList: boundary is not ("preview" or "update"),
+                requireGameStopped: boundary == "game-start", progress: progress, cancellationToken: TestContext.Current.CancellationToken,
+                installAsLocalProxy: proxy, enableInAddonList: boundary is not ("preview" or "update" or "game-start"),
                 isAccountCurrent: () => current);
 
-            Assert.False(current);
+            Assert.Equal(boundary == "game-start", current);
             if (boundary == "preview")
             {
                 Assert.Equal(bytes, File.ReadAllBytes(target));
@@ -84,8 +88,8 @@ public sealed class WorkshopAccountPrefetchTests
             else
             {
                 Assert.False(result.Success);
-                Assert.Contains("账号", result.Error);
-                if (boundary == "update") Assert.Equal("old package", File.ReadAllText(target));
+                Assert.Contains(boundary == "game-start" ? "游戏" : "账号", result.Error);
+                if (boundary is "update" or "game-start") Assert.Equal("old package", File.ReadAllText(target));
                 else Assert.False(File.Exists(target));
             }
             Assert.Equal(before, File.ReadAllBytes(game.AddonListPath));

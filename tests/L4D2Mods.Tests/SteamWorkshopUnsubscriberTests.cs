@@ -2,6 +2,9 @@ using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Steam;
+using L4D2Mods.Infrastructure.Operations;
+using L4D2Mods.Infrastructure.Optimization;
+using L4D2Mods.Infrastructure.Vpk;
 using Xunit;
 
 namespace L4D2Mods.Tests;
@@ -217,11 +220,110 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         using var lockStream = new FileStream(_installation.AddonListPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var res = await unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, requireGameStopped: false, ct: TestContext.Current.CancellationToken);
         Assert.False(res.Success);
-        Assert.True(res.CloudConfirmed);
+        Assert.False(res.CloudConfirmed);
+        Assert.Equal(0, fake.CloudCalls);
         Assert.False(res.AddonListDisabled);
         Assert.False(res.LocalFilesDeleted);
         Assert.True(File.Exists(_vpkPath));
         Assert.True(File.Exists(_jpgPath));
+    }
+
+    [Theory]
+    [InlineData("unreadable")]
+    [InlineData("stale")]
+    [InlineData("staged")]
+    public async Task Unsubscribe_requires_a_current_readable_list_without_an_active_proxy(string mode)
+    {
+        var game = _installation;
+        var fake = new FakeUgcClient();
+        if (mode == "staged")
+        {
+            VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["materials/a.vmt"] = "test"u8.ToArray() });
+            Assert.True(new LocalStagingService(_root).EnableAndSync(game, false).Success);
+        }
+        else if (mode == "stale") game = game.WithSessionCheck(() => false);
+        else File.WriteAllText(game.AddonListPath, "\"AddonList\"\n{\n\"invalid\" \"2\"\n}\n");
+
+        var before = File.ReadAllBytes(game.AddonListPath);
+        var result = await new SteamWorkshopUnsubscriber(fake, workRoot: _root)
+            .UnsubscribeAndCleanAsync(game, "555001", game.SteamLibraryRoot, TestAccount,
+                requireGameStopped: false, ct: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.False(result.CloudConfirmed);
+        Assert.Equal(0, fake.CloudCalls);
+        Assert.Equal(before, File.ReadAllBytes(game.AddonListPath));
+        Assert.True(File.Exists(_vpkPath));
+        if (mode == "staged")
+        {
+            Assert.Contains("接管", result.Error);
+            Assert.True(File.Exists(Path.Combine(game.AddonsRoot, "_lm_555001.vpk")));
+            Assert.True(new LocalStagingService(_root).DisableAndRestore(game, false).Success);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disabled_proxy_protects_original_until_owner_restores_then_unsubscribe_can_retry(bool otherWorkspace)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string proxy = "_lm_555001.vpk";
+        var proxyPath = Path.Combine(_installation.AddonsRoot, proxy);
+        VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["materials/a.vmt"] = "test"u8.ToArray() });
+        var original = File.ReadAllBytes(_vpkPath);
+        var owner = new LocalStagingService(_root);
+        Assert.True(owner.EnableAndSync(_installation, false).Success);
+        var doc = new AddonListReader().Read(_installation.AddonListPath);
+        var edit = new AddonListEditor().Compute(doc, new Dictionary<string, bool> { [proxy] = false });
+        Assert.True(new AddonListApplier(_root).Apply(_installation, edit, false, ct).Success);
+        Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find(proxy)!.Enabled);
+        var before = File.ReadAllBytes(_installation.AddonListPath);
+
+        var fake = new FakeUgcClient { OnUnsubSuccess = () => File.WriteAllText(_vdfPath, "\"UGC\" { \"subscriptions\" { } }") };
+        var unsub = new SteamWorkshopUnsubscriber(fake, workRoot: otherWorkspace ? Path.Combine(_root, "B") : _root,
+            postVdfDelay: TimeSpan.Zero);
+        Task<WorkshopUnsubscribeResult> Run() =>
+            unsub.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount, false, ct);
+
+        var refused = await Run();
+        Assert.False(refused.Success);
+        Assert.Contains("接管", refused.Error);
+        Assert.Equal(0, fake.CloudCalls);
+        Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.Equal(original, File.ReadAllBytes(_vpkPath));
+        Assert.True(File.Exists(proxyPath));
+
+        var restored = owner.DisableAndRestore(_installation, false);
+        Assert.True(restored.Success, restored.Error);
+        Assert.False(File.Exists(proxyPath));
+        var retry = await Run();
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(1, fake.CloudCalls);
+        Assert.False(File.Exists(_vpkPath));
+    }
+
+    [Fact]
+    public async Task Unsubscribe_protects_staging_across_workspaces_and_releases_on_failure()
+    {
+        VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["materials/a.vmt"] = "test"u8.ToArray() });
+        var other = new LocalStagingService(Path.Combine(_root, "B"));
+        LocalStagingOperationResult? concurrent = null;
+        var fake = new FakeUgcClient
+        {
+            OnUnsubSuccess = () => concurrent = other.EnableAndSync(_installation, false),
+            ThrowOnState = true
+        };
+        var result = await new SteamWorkshopUnsubscriber(fake, workRoot: _root)
+            .UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount,
+                false, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.True(result.CloudConfirmed);
+        Assert.NotNull(concurrent);
+        Assert.False(concurrent.Success);
+        Assert.Contains("正在进行", concurrent.Error);
+        Assert.True(other.EnableAndSync(_installation, false).Success);
+        Assert.True(other.DisableAndRestore(_installation, false).Success);
     }
 
     [Fact]
@@ -400,6 +502,18 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.Null(SteamSubscriptionReader.ResolveSubscriptionsVdfPath(_installation.SteamLibraryRoot, TestAccount));
     }
 
+    [Fact]
+    public void Preview_can_read_a_shared_file_but_cleanup_waits_for_the_writer_to_close()
+    {
+        var reader = new SteamSubscriptionReader();
+        using (File.Open(_vdfPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        {
+            Assert.Equal("555001", Assert.Single(reader.ReadFromFile(_vdfPath).Items).WorkshopId);
+            Assert.False(reader.ReadForExactAccount(_installation.SteamLibraryRoot, TestAccount).Found);
+        }
+        Assert.True(reader.ReadForExactAccount(_installation.SteamLibraryRoot, TestAccount).Found);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -459,5 +573,55 @@ public sealed class SteamWorkshopUnsubscriberTests : IDisposable
         Assert.Equal(count, result.ConfirmedIds.Count);
         Assert.Equal(mode == "bad-input" ? 0 : 1, fake.ShutdownCalls);
         Assert.NotNull(result.Error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Missing_proxy_blocks_unsubscribe_until_a_recovered_original_can_be_detached(bool otherWorkspace)
+    {
+        var fake = new FakeUgcClient { OnUnsubSuccess = () => File.WriteAllText(_vdfPath, "\"UGC\" { \"subscriptions\" { } }") };
+        var owner = new LocalStagingService(_root);
+        var service = new SteamWorkshopUnsubscriber(fake, workRoot: otherWorkspace ? Path.Combine(_root, "other") : _root,
+            postVdfDelay: TimeSpan.Zero);
+        Task<WorkshopUnsubscribeResult> Run() =>
+            service.UnsubscribeAndCleanAsync(_installation, "555001", _installation.SteamLibraryRoot, TestAccount,
+                false, TestContext.Current.CancellationToken);
+        const string proxy = "_lm_555001.vpk";
+        var proxyPath = Path.Combine(_installation.AddonsRoot, proxy);
+        VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["materials/a.vmt"] = "original"u8.ToArray() });
+        var original = File.ReadAllBytes(_vpkPath);
+        Assert.True(owner.EnableAndSync(_installation, false).Success);
+        File.Delete(_vpkPath);
+        var review = owner.DisableAndRestore(_installation, false);
+        Assert.NotNull(review.MissingOriginals);
+        Assert.True(owner.DisableAndRestore(_installation, false, review.MissingOriginals).Success);
+        var retained = owner.InspectStatus(_installation);
+        Assert.False(retained.IsActive);
+        Assert.Equal(1, retained.RetainedRecordCount);
+        var saved = File.ReadAllBytes(owner.ResolveManifestPath(_installation));
+        var stillMissing = owner.DisableAndRestore(_installation, false);
+        Assert.False(stillMissing.Success);
+        Assert.Null(stillMissing.MissingOriginals);
+        Assert.Equal(saved, File.ReadAllBytes(owner.ResolveManifestPath(_installation)));
+        Assert.False((await Run()).Success);
+        Assert.Equal(original, File.ReadAllBytes(proxyPath));
+
+        VpkPatchWriter.WriteVpk1(_vpkPath, new Dictionary<string, byte[]> { ["materials/a.vmt"] = "new version"u8.ToArray() });
+        var updated = File.ReadAllBytes(_vpkPath);
+        var blocked = await Run();
+        Assert.False(blocked.Success);
+        Assert.Equal(0, fake.CloudCalls);
+        Assert.False(owner.InspectStatus(_installation).IsActive);
+        Assert.Contains("保留", owner.InspectStatus(_installation).Summary);
+        var restored = owner.DisableAndRestore(_installation, false);
+        Assert.True(restored.Success, restored.Error);
+        Assert.False(File.Exists(proxyPath));
+        Assert.Equal(updated, File.ReadAllBytes(_vpkPath));
+        Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find("workshop/555001.vpk")!.Enabled);
+        var retry = await Run();
+        Assert.True(retry.Success, retry.Error);
+        Assert.Equal(1, fake.CloudCalls);
+        Assert.False(File.Exists(_vpkPath));
     }
 }

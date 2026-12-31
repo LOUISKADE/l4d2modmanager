@@ -433,6 +433,7 @@
     <sys:String x:Key="Str.A11y.SyncError">View sync issues</sys:String>
     <sys:String x:Key="Str.Hint.SyncError">Workshop sync did not finish. Open for details or retry.</sys:String>
     <sys:String x:Key="Str.Hint.HideAlert">Hide this alert for now</sys:String>
+    <sys:String x:Key="Str.A11y.Notices">Notifications and actions</sys:String>
     <sys:String x:Key="Str.A11y.External">Dismiss external file change alert</sys:String>
     <sys:String x:Key="Str.Hint.CloseNotice">Dismiss notification</sys:String>
     <sys:String x:Key="Str.A11y.Draft">Toggle in draft</sys:String>

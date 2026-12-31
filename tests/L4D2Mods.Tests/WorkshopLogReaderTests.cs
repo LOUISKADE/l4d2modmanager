@@ -93,7 +93,8 @@ public sealed class WorkshopLogReaderTests
             Assert.Equal(3, scan.Events.Count(e => e.Kind == "changed"));
             Assert.NotNull(scan.LastChangeUtc);
             Assert.Equal(91, scan.LastChangeItemCount);
-            Assert.Equal(22, scan.LastChangeUtc!.Value.Hour);
+            Assert.Equal(TimeSpan.Zero, scan.LastChangeUtc!.Value.Offset);
+            Assert.Equal(22, scan.LastChangeUtc.Value.ToLocalTime().Hour);
         }
         finally
         {
@@ -122,6 +123,71 @@ public sealed class WorkshopLogReaderTests
         {
             File.Delete(path);
         }
+    }
+
+    [Theory]
+    [InlineData("\n", false)]
+    [InlineData("\r\n", true)]
+    public void Tail_and_full_scan_keep_every_event_across_64KiB_while_the_writer_is_open(string nl, bool terminate)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"workshop_log_{Guid.NewGuid():N}.txt");
+        var lines = Enumerable.Range(1, 1200).Select(n =>
+            $"[2026-11-24 22:54:03] [AppID 550] Subscribed items changed. Number of items: {n} (update time: {n}) 中文").ToArray();
+        File.WriteAllText(path, string.Join(nl, lines) + (terminate ? nl : ""), new UTF8Encoding(true));
+        try
+        {
+            using var writer = File.Open(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            var reader = new WorkshopLogReader();
+            foreach (var count in new[] { 0, 1000, 1200, 1 })
+            {
+                var scan = reader.Scan(path, AppId, count, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Null(scan.Problem);
+                Assert.Equal(count == 0 ? lines : lines[^count..], scan.Events.Select(e => e.RawLine).ToArray());
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Incremental_reader_commits_only_whole_UTF8_lines_even_across_rotation_and_split_CRLF()
+    {
+        var path = Path.GetTempFileName();
+        var ct = TestContext.Current.CancellationToken;
+        var reader = new WorkshopLogReader();
+        try
+        {
+            const string complete = "[2026-11-24 22:54:03] [AppID 550] Subscribed items changed. Number of items: 91 (update time: 1)";
+            File.WriteAllText(path, complete + "\r\n", new UTF8Encoding(true));
+            var boundary = new FileInfo(path).Length;
+            var next = Encoding.UTF8.GetBytes(complete.Replace("91", "92") + new string('x', 65536) + "中文");
+            using var writer = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            writer.Write(next.AsSpan(0, next.Length - 1));
+            writer.Flush();
+
+            var first = reader.ReadFromOffset(path, 0, AppId, ct);
+            Assert.Equal(91, Assert.Single(first.Events).ItemCount);
+            Assert.Equal(boundary, first.NewOffset);
+            writer.WriteByte(next[^1]);
+            writer.WriteByte((byte)'\r');
+            writer.Flush();
+            var pending = reader.ReadFromOffset(path, first.NewOffset, AppId, ct);
+            Assert.Empty(pending.Events);
+            Assert.Equal(boundary, pending.NewOffset);
+
+            writer.WriteByte((byte)'\n');
+            writer.Flush();
+            var second = reader.ReadFromOffset(path, pending.NewOffset, AppId, ct);
+            var item = Assert.Single(second.Events);
+            Assert.Equal(92, item.ItemCount);
+            Assert.EndsWith("中文", item.RawLine);
+            Assert.Equal(writer.Length, second.NewOffset);
+            Assert.Empty(reader.ReadFromOffset(path, second.NewOffset, AppId, ct).Events);
+            writer.Dispose();
+            File.WriteAllText(path, complete + "\n", new UTF8Encoding(false));
+            var rotated = reader.ReadFromOffset(path, second.NewOffset, AppId, ct);
+            Assert.Equal(91, Assert.Single(rotated.Events).ItemCount);
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

@@ -73,7 +73,9 @@ public sealed class AddonWatcher : IAsyncDisposable
     private readonly object _watchersGate = new();
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly Dictionary<string, FileState> _states = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, byte> _directories = new(StringComparer.OrdinalIgnoreCase);
+    private int _addonsRootChanged;
+    private int _invalidListRounds;
+    private string? _lastSourceWarning;
     private readonly HashSet<string> _createdPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stopwatch _clock = new();
     private readonly TaskCompletionSource _readyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -141,6 +143,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             ++_listAcknowledgement;
             shouldRecheckDisk = !string.Equals(_lastAddonListSha, normalized, StringComparison.OrdinalIgnoreCase);
             _lastAddonListSha = _notifiedAddonListSha = normalized;
+            _invalidListRounds = 0;
             _unchangedListRounds = 0;
             _addonListDirtyForBatch = false;
         }
@@ -164,22 +167,22 @@ public sealed class AddonWatcher : IAsyncDisposable
         _clock.Reset();
 
         StreamWriter? ownedWriter = null;
-        if (_outputPath is not null)
-        {
-            var outputDir = Path.GetDirectoryName(Path.GetFullPath(_outputPath));
-            if (!string.IsNullOrEmpty(outputDir))
-            {
-                Directory.CreateDirectory(outputDir);
-            }
-
-            ownedWriter = new StreamWriter(_outputPath, append: true, new UTF8Encoding(false)) { AutoFlush = true };
-            _writer = ownedWriter;
-        }
-
         try
         {
+            if (_outputPath is not null)
+            {
+                var outputDir = Path.GetDirectoryName(Path.GetFullPath(_outputPath));
+                if (!string.IsNullOrEmpty(outputDir))
+                {
+                    Directory.CreateDirectory(outputDir);
+                }
+
+                ownedWriter = new StreamWriter(_outputPath, append: true, new UTF8Encoding(false)) { AutoFlush = true };
+                _writer = ownedWriter;
+            }
+
             TakeInitialSnapshot();
-            AttachWatchers();
+            EnsureWatchers();
             _clock.Start();
             _readyTcs.TrySetResult();
 
@@ -221,10 +224,12 @@ public sealed class AddonWatcher : IAsyncDisposable
                 // Confirm once per subsequent poll. Multiple filesystem events in
                 // one drain are not independent observations of a stable file.
                 bool pendingList;
-                lock (_addonListSync) pendingList = _addonListDirtyForBatch;
+                lock (_addonListSync)
+                    pendingList = _addonListDirtyForBatch || (_invalidListRounds > 0 && _invalidListRounds <= _stableRoundsRequired);
                 if (pendingList && OnBatchReady is not null)
                     await HandleAddonListChangeAsync("verify", confirm: true);
-                await DrainAsync();
+                await DrainAsync(cancellationToken);
+                if (cancellationToken.IsCancellationRequested) break;
 
                 var hadOverflow = Interlocked.Exchange(ref _overflowPending, 0) == 1;
                 if (hadOverflow)
@@ -233,7 +238,7 @@ public sealed class AddonWatcher : IAsyncDisposable
                     if (_lastOverflowReconcile == TimeSpan.MinValue || _clock.Elapsed - _lastOverflowReconcile >= minCooldown)
                     {
                         _overflowDirtyForBatch = true;
-                        await ReconcileAsync(isOverflowRescan: true);
+                        await ReconcileAsync(isOverflowRescan: true, cancellationToken);
                         _lastOverflowReconcile = _clock.Elapsed;
                         lastReconcile = _clock.Elapsed;
                     }
@@ -243,9 +248,10 @@ public sealed class AddonWatcher : IAsyncDisposable
                         Interlocked.Exchange(ref _overflowPending, 1);
                     }
                 }
-                else if (_verifyRemovals || _clock.Elapsed - lastReconcile >= _reconcileInterval)
+                else if (_verifyRemovals || Volatile.Read(ref _addonsRootChanged) != 0 ||
+                    _clock.Elapsed - lastReconcile >= _reconcileInterval)
                 {
-                    await ReconcileAsync(isOverflowRescan: false);
+                    await ReconcileAsync(isOverflowRescan: false, cancellationToken);
                     lastReconcile = _clock.Elapsed;
                 }
                 else
@@ -257,8 +263,12 @@ public sealed class AddonWatcher : IAsyncDisposable
                 await FlushReadyBatchAsync(cancellationToken);
             }
 
-            await DrainAsync();
-            await ReconcileAsync(isOverflowRescan: false);
+            // 只有 CLI 时间线需要补齐退出时的摘要。桌面切换安装时直接释放旧监听器。
+            if (_outputPath is not null)
+            {
+                await DrainAsync(CancellationToken.None);
+                await ReconcileAsync(isOverflowRescan: false, CancellationToken.None);
+            }
 
             _clock.Stop();
             var summary = BuildSummary();
@@ -275,9 +285,13 @@ public sealed class AddonWatcher : IAsyncDisposable
 
             return summary;
         }
+        catch (Exception error)
+        {
+            _readyTcs.TrySetException(error);
+            throw;
+        }
         finally
         {
-            _readyTcs.TrySetResult();
             DisposeWatchers();
             _writer = null;
             if (ownedWriter is not null)
@@ -314,11 +328,6 @@ public sealed class AddonWatcher : IAsyncDisposable
     /// <summary>启动时枚举一次，作为「观察前状态」基线。已存在的文件不算新增。</summary>
     private void TakeInitialSnapshot()
     {
-        foreach (var directory in EnumerateAddonDirectories())
-        {
-            _directories.TryAdd(ToRelative(directory.FullName), 0);
-        }
-
         var enumResult = EnumerateAddonFilesWithCompleteness();
         foreach (var file in enumResult.Files)
         {
@@ -345,12 +354,13 @@ public sealed class AddonWatcher : IAsyncDisposable
             };
         }
 
-        var addonList = _addonListReader.Read(_installation.AddonListPath);
-        var initialSha = addonList.Exists ? addonList.Sha256 : null;
+        var addonList = _addonListReader.Observe(_installation.AddonListPath);
+        var initialSha = addonList is { Exists: true, Problem: null } ? addonList.Sha256 : null;
         var initialKeys = addonList.Entries.Select(e => e.NormalizedKey).ToArray();
         lock (_addonListSync)
         {
-            if (_listAcknowledgement == 0) _lastAddonListSha = _notifiedAddonListSha = initialSha;
+            if (_listAcknowledgement == 0 && addonList.Problem is null)
+                _lastAddonListSha = _notifiedAddonListSha = initialSha;
             else _events.Enqueue(new RawEvent(AddonListKey, "changed"));
             _lastAddonListKeys = initialKeys;
         }
@@ -368,25 +378,28 @@ public sealed class AddonWatcher : IAsyncDisposable
         };
     }
 
-    private void AttachWatchers()
+    private void EnsureWatchers(bool restart = false)
     {
-        DisposeWatchers();
+        var addonsChanged = Interlocked.Exchange(ref _addonsRootChanged, 0) != 0;
+        EnsureWatcher(_installation.GameDataRoot, false, "gameData", restart);
+        EnsureWatcher(_installation.AddonsRoot, true, "addons", restart || addonsChanged);
+    }
 
-        // 1) addons 递归（含 workshop 子目录）
-        if (Directory.Exists(_installation.AddonsRoot))
+    private void EnsureWatcher(string root, bool recursive, string label, bool restart)
+    {
+        var exists = Directory.Exists(root);
+        FileSystemWatcher? prior;
+        lock (_watchersGate)
         {
-            TryAttach(_installation.AddonsRoot, includeSubdirectories: true, label: "addons");
+            prior = _watchers.Find(w => string.Equals(w.Path, root, StringComparison.OrdinalIgnoreCase));
+            if (prior is not null)
+            {
+                if (exists && !restart && prior.EnableRaisingEvents) return;
+                _watchers.Remove(prior);
+            }
         }
-        else
-        {
-            Live?.Invoke($"[watch] addons 目录不存在: {_installation.AddonsRoot}");
-        }
-
-        // 2) 数据根目录，只为了看 addonlist.txt（不递归，避免把整个游戏目录都盯上）
-        if (Directory.Exists(_installation.GameDataRoot))
-        {
-            TryAttach(_installation.GameDataRoot, includeSubdirectories: false, label: "gameData");
-        }
+        prior?.Dispose();
+        if (exists) TryAttach(root, recursive, label);
     }
 
     private void TryAttach(string root, bool includeSubdirectories, string label)
@@ -397,7 +410,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             watcher = new FileSystemWatcher(root)
             {
                 IncludeSubdirectories = includeSubdirectories,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024,
                 EnableRaisingEvents = false,
             };
@@ -427,7 +440,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         catch (Exception ex)
         {
             watcher?.Dispose();
-            Interlocked.Exchange(ref _overflowPending, 1);
+            // 下次定期核对再尝试挂载，避免权限错误在每轮轮询都触发递归重扫。
             Live?.Invoke($"[watch] 无法挂载监听器（{label}）: {ex.GetType().Name}: {ex.Message}");
         }
     }
@@ -470,6 +483,11 @@ public sealed class AddonWatcher : IAsyncDisposable
         else
         {
             key = ToRelative(fullPath);
+            if (key == ".")
+            {
+                if (kind != "changed") Interlocked.Exchange(ref _addonsRootChanged, 1);
+                return;
+            }
             if (key.StartsWith("..", StringComparison.Ordinal))
             {
                 // 数据根下的其他文件与我们无关
@@ -482,21 +500,7 @@ public sealed class AddonWatcher : IAsyncDisposable
             }
         }
 
-        // 目录不是「文件事件」：FileSystemWatcher 对目录的新建/删除也会触发，
-        // 不排掉就会在时间线上出现假的 created/deleted。
-        if (key != AddonListKey)
-        {
-            if (Directory.Exists(fullPath))
-            {
-                _directories.TryAdd(key, 0);
-                return;
-            }
-
-            if (_directories.ContainsKey(key))
-            {
-                return;
-            }
-        }
+        // 只根据当前文件和已有文件状态判断。目录可能随后被同名文件替换。
 
         _events.Enqueue(new RawEvent(key, kind));
     }
@@ -513,7 +517,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         return string.Equals(dir, expected, StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task DrainAsync()
+    private async Task DrainAsync(CancellationToken cancellationToken)
     {
         if (_events.IsEmpty)
         {
@@ -522,7 +526,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
         // 同一路径在这一批里合并，避免大文件写入或短时百次突发刷屏
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        while (_events.TryDequeue(out var raw))
+        while (!cancellationToken.IsCancellationRequested && _events.TryDequeue(out var raw))
         {
             if (merged.TryGetValue(raw.Key, out var existing))
             {
@@ -536,6 +540,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
         foreach (var (key, kind) in merged)
         {
+            if (cancellationToken.IsCancellationRequested) return;
             if (key == AddonListKey)
             {
                 await HandleAddonListChangeAsync("watcher");
@@ -558,7 +563,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
     private async Task EmitFileEventAsync(string relative, string kind, string source)
     {
-        if (_directories.ContainsKey(relative) || IsManagerTempPath(relative))
+        if (IsManagerTempPath(relative))
         {
             return;
         }
@@ -712,17 +717,8 @@ public sealed class AddonWatcher : IAsyncDisposable
     {
         long acknowledged;
         lock (_addonListSync) acknowledged = _listAcknowledgement;
-        var doc = _addonListReader.Read(_installation.AddonListPath);
-        if (doc.Problem is not null)
-        {
-            // addonlist.txt 处于半写/可读性异常时不误触发配置变更批次，等待下轮核对
-            lock (_addonListSync) _unchangedListRounds = 0;
-            return;
-        }
-
-        var keys = doc.Entries.Select(e => e.NormalizedKey).ToArray();
+        var doc = _addonListReader.Observe(_installation.AddonListPath);
         var currentSha = doc.Exists ? doc.Sha256 : null;
-
         string[] added;
         string[] removed;
         lock (_addonListSync)
@@ -734,6 +730,16 @@ public sealed class AddonWatcher : IAsyncDisposable
                 _events.Enqueue(new RawEvent(AddonListKey, "changed"));
                 return;
             }
+            // 半写入时保留旧摘要，持续无法读取时只提醒一次。
+            if (doc.Problem is not null)
+            {
+                _unchangedListRounds = 0;
+                if ((_invalidListRounds == 0 || confirm) && ++_invalidListRounds == _stableRoundsRequired + 1)
+                    QueueSourceWarning($"addonlist.txt 暂时无法读取，已保留上次有效配置。{doc.Problem}");
+                return;
+            }
+            _invalidListRounds = 0;
+            var keys = doc.Entries.Select(e => e.NormalizedKey).ToArray();
             if (string.Equals(currentSha, _lastAddonListSha, StringComparison.OrdinalIgnoreCase))
             {
                 if (confirm && _addonListDirtyForBatch) ++_unchangedListRounds;
@@ -774,41 +780,33 @@ public sealed class AddonWatcher : IAsyncDisposable
         _states[AddonListKey].ChangeCount++;
     }
 
-    private async Task ReconcileAsync(bool isOverflowRescan)
+    private void QueueSourceWarning(string warning)
     {
+        _sourceWarningForBatch = _sourceWarningForBatch is null ? warning : $"{_sourceWarningForBatch} {warning}";
+    }
+
+    private async Task ReconcileAsync(bool isOverflowRescan, CancellationToken cancellationToken)
+    {
+        EnsureWatchers(isOverflowRescan);
         _verifyRemovals = false;
         _reconcileRound++;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { AddonListKey };
         var backfilled = 0;
 
-        foreach (var directory in EnumerateAddonDirectories())
-        {
-            _directories.TryAdd(ToRelative(directory.FullName), 0);
-        }
-
-        var enumResult = EnumerateAddonFilesWithCompleteness();
-        if (!enumResult.LocalComplete || (!enumResult.WorkshopComplete && _hadWorkshopFiles))
-        {
-            _sourceWarningForBatch = !enumResult.LocalComplete
-                ? "addons 目录暂时不可访问或枚举失败，已跳过删除判定以防误判卸载。"
-                : "workshop 目录暂时不可访问或枚举失败，已跳过工坊文件删除判定以防误判卸载。";
-            Live?.Invoke($"[watch] {_sourceWarningForBatch}");
-        }
-
-        // 若目录之前缺失但现已恢复且监听器为空，受控补挂监听器
-        bool watchersEmpty;
-        lock (_watchersGate)
-        {
-            watchersEmpty = _watchers.Count == 0;
-        }
-
-        if (enumResult.LocalComplete && watchersEmpty)
-        {
-            AttachWatchers();
-        }
+        var enumResult = EnumerateAddonFilesWithCompleteness(cancellationToken);
+        if (cancellationToken.IsCancellationRequested) return;
+        string? warning = !enumResult.LocalComplete
+            ? "addons 目录暂时不可访问或枚举失败，已跳过删除判定以防误判卸载。"
+            : !enumResult.WorkshopComplete && _hadWorkshopFiles
+                ? "workshop 目录暂时不可访问或枚举失败，已跳过工坊文件删除判定以防误判卸载。"
+                : null;
+        if (warning is not null && warning != _lastSourceWarning) QueueSourceWarning(warning);
+        _lastSourceWarning = warning;
+        if (enumResult.WorkshopComplete) _hadWorkshopFiles = false;
 
         foreach (var file in enumResult.Files)
         {
+            if (cancellationToken.IsCancellationRequested) return;
             var relative = ToRelative(file.FullName);
             if (IsManagerTempPath(relative))
             {
@@ -886,28 +884,20 @@ public sealed class AddonWatcher : IAsyncDisposable
             }
         }
 
-        // addonlist.txt 定期核对（防止 watcher 漏事件）
-        var addonList = _addonListReader.Read(_installation.AddonListPath);
-        if (addonList.Problem is null)
-        {
-            var addonListSha = addonList.Exists ? addonList.Sha256 : null;
-            string? lastSha;
-            lock (_addonListSync)
-            {
-                lastSha = _lastAddonListSha;
-            }
-
-            if (!string.Equals(addonListSha, lastSha, StringComparison.OrdinalIgnoreCase))
-            {
-                await HandleAddonListChangeAsync(isOverflowRescan ? "overflow-reconcile" : "reconcile");
-            }
-        }
+        await HandleAddonListChangeAsync(isOverflowRescan ? "overflow-reconcile" : "reconcile");
 
         // 消失的文件：严格遵守来源完整性，目录不可访问时绝不误判为卸载/删除！
         foreach (var (relative, state) in _states)
         {
-            if (relative == AddonListKey || seen.Contains(relative) || state.Deleted)
+            if (relative == AddonListKey || seen.Contains(relative)) continue;
+            if (state.Deleted)
             {
+                // 分卷组尚未通知的删除应保留到批次发出。CLI 继续保留完整观察期统计。
+                if (_outputPath is null && !state.DirtyForBatch)
+                {
+                    _states.Remove(relative);
+                    _createdPaths.Remove(relative);
+                }
                 continue;
             }
 
@@ -968,8 +958,10 @@ public sealed class AddonWatcher : IAsyncDisposable
                 continue;
             }
 
+            var unstable = !state.Deleted && (!state.Stable || state.PendingRemoval is not null);
+            if (!unstable && !state.DirtyForBatch) continue;
             var groupKey = ComputeLogicalGroupKey(relative);
-            if (!state.Deleted && (!state.Stable || state.PendingRemoval is not null))
+            if (unstable)
             {
                 groupUnstable.Add(groupKey);
             }
@@ -1046,6 +1038,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
         _overflowDirtyForBatch = false;
         _sourceWarningForBatch = null;
+        if (hasSourceWarning) Live?.Invoke($"[watch] {warning}");
 
         changedPaths.Sort(StringComparer.OrdinalIgnoreCase);
         deletedPaths.Sort(StringComparer.OrdinalIgnoreCase);
@@ -1085,7 +1078,7 @@ public sealed class AddonWatcher : IAsyncDisposable
         }
     }
 
-    private FileEnumerationResult EnumerateAddonFilesWithCompleteness()
+    private FileEnumerationResult EnumerateAddonFilesWithCompleteness(CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(_installation.AddonsRoot))
         {
@@ -1104,10 +1097,19 @@ public sealed class AddonWatcher : IAsyncDisposable
             AttributesToSkip = FileAttributes.ReparsePoint,
         };
 
+        void AddFiles(DirectoryInfo directory, EnumerationOptions options)
+        {
+            foreach (var file in directory.EnumerateFiles("*", options))
+            {
+                if (cancellationToken.IsCancellationRequested) break;
+                files.Add(file);
+            }
+        }
+
         try
         {
             var addonsDir = new DirectoryInfo(_installation.AddonsRoot);
-            files.AddRange(addonsDir.GetFiles("*", SearchOption.TopDirectoryOnly));
+            AddFiles(addonsDir, new EnumerationOptions { IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint });
 
             foreach (var subDir in addonsDir.GetDirectories("*", new EnumerationOptions
             {
@@ -1116,6 +1118,7 @@ public sealed class AddonWatcher : IAsyncDisposable
                 AttributesToSkip = FileAttributes.ReparsePoint,
             }))
             {
+                if (cancellationToken.IsCancellationRequested) break;
                 if (subDir.Name.Equals("workshop", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -1123,7 +1126,7 @@ public sealed class AddonWatcher : IAsyncDisposable
 
                 try
                 {
-                    files.AddRange(subDir.GetFiles("*", recursiveScan));
+                    AddFiles(subDir, recursiveScan);
                 }
                 catch (Exception ex)
                 {
@@ -1138,12 +1141,11 @@ public sealed class AddonWatcher : IAsyncDisposable
             Live?.Invoke($"[watch] addons 枚举失败: {ex.GetType().Name}: {ex.Message}");
         }
 
-        if (workshopExists)
+        if (workshopExists && !cancellationToken.IsCancellationRequested)
         {
             try
             {
-                var workshopFiles = new DirectoryInfo(_installation.WorkshopAddonsRoot).GetFiles("*", recursiveScan);
-                files.AddRange(workshopFiles);
+                AddFiles(new DirectoryInfo(_installation.WorkshopAddonsRoot), recursiveScan);
                 workshopComplete = true;
             }
             catch (Exception ex)
@@ -1154,35 +1156,6 @@ public sealed class AddonWatcher : IAsyncDisposable
         }
 
         return new FileEnumerationResult(files, localComplete, workshopComplete);
-    }
-
-    private IEnumerable<DirectoryInfo> EnumerateAddonDirectories()
-    {
-        if (!Directory.Exists(_installation.AddonsRoot))
-        {
-            yield break;
-        }
-
-        DirectoryInfo[] directories;
-        try
-        {
-            directories = new DirectoryInfo(_installation.AddonsRoot).GetDirectories("*", new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint,
-            });
-        }
-        catch (Exception ex)
-        {
-            Live?.Invoke($"[watch] 目录枚举失败: {ex.GetType().Name}: {ex.Message}");
-            yield break;
-        }
-
-        foreach (var directory in directories)
-        {
-            yield return directory;
-        }
     }
 
     internal static string ComputeLogicalGroupKey(string relativePath)
@@ -1207,9 +1180,19 @@ public sealed class AddonWatcher : IAsyncDisposable
     internal static bool IsManagerTempPath(string relativePath)
     {
         var fileName = Path.GetFileName(relativePath.Replace('\\', '/'));
-        return fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-               && (fileName.StartsWith(".l4d2mods-", StringComparison.OrdinalIgnoreCase)
-                   || fileName.StartsWith(ConflictOverrideService.StagedPatchPrefix, StringComparison.OrdinalIgnoreCase));
+        if (!fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return false;
+        if (fileName.StartsWith(".l4d2mods-", StringComparison.OrdinalIgnoreCase) ||
+            fileName.StartsWith(ConflictOverrideService.StagedPatchPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var stem = fileName.AsSpan(0, fileName.Length - 4);
+        if (stem.EndsWith(".dl", StringComparison.OrdinalIgnoreCase)) stem = stem[..^3];
+        if (stem.Length < 33 || !Guid.TryParseExact(stem[^32..], "N", out _)) return false;
+        var prefix = stem[..^32];
+        return prefix.EndsWith(".vpk.", StringComparison.OrdinalIgnoreCase) ||
+               prefix.EndsWith(".jpg.", StringComparison.OrdinalIgnoreCase) ||
+               prefix.EndsWith(".restore-", StringComparison.OrdinalIgnoreCase) ||
+               (prefix.Length > 2 && prefix[0] == '.' && prefix[^1] == '.' &&
+                prefix[1..^1].IndexOfAnyExceptInRange('0', '9') < 0);
     }
 
     private static bool IsWorkshopRelativePath(string relativePath) =>

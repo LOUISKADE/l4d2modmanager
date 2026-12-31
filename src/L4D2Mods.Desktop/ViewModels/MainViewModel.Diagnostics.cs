@@ -10,6 +10,7 @@ using L4D2Mods.Infrastructure.Diagnostics;
 using L4D2Mods.Infrastructure.Environment;
 using L4D2Mods.Infrastructure.Persistence;
 using L4D2Mods.Infrastructure.Scanning;
+using L4D2Mods.Infrastructure.Steam;
 using L4D2Mods.Infrastructure.Verification;
 
 namespace L4D2Mods.Desktop.ViewModels;
@@ -17,16 +18,16 @@ namespace L4D2Mods.Desktop.ViewModels;
 public sealed partial class MainViewModel
 {
     // ==================== DATA DIRECTORY & ENVIRONMENT HEALTH ====================
-    public string DataRootPathText => AppDataPaths.ResolveRoot().RootDirectory;
+    public string DataRootPathText => _workDirectory;
 
-    public string DataRootModeText => AppDataPaths.ResolveRoot().Mode switch
+    public string DataRootModeText => _usesCustomDataRoot ? Loc.Pick("指定工作目录", "Custom work directory") : AppDataPaths.ResolveRoot().Mode switch
     {
         "portable" => Loc.Pick("便携模式 (portable_data)", "Portable Mode (portable_data)"),
         "env-override" => Loc.Pick("环境变量覆盖目录", "Environment Override"),
         _ => Loc.Pick("标准用户目录 (%LOCALAPPDATA%)", "Standard User Data (%LOCALAPPDATA%)"),
     };
 
-    public string? DataRootWarningText => AppDataPaths.ResolveRoot().Warning is { } warning
+    public string? DataRootWarningText => !_usesCustomDataRoot && AppDataPaths.ResolveRoot().Warning is { } warning
         ? Loc.Pick(warning, "Portable data is not writable. Check permissions before saving changes.")
         : null;
     public bool HasDataRootWarning => !string.IsNullOrWhiteSpace(DataRootWarningText);
@@ -146,7 +147,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task CleanupBrokenPlaceholdersAsync()
     {
-        if (IsBusy || _installation is not { } installation || !HasTrustedSnapshot) return;
+        if (!CanChangeWorkspace() || _installation is not { } installation || !HasTrustedSnapshot) return;
         var budget = LatestMemoryBudget;
         var targets = BrokenDraftTargets();
         if (targets.Length == 0)
@@ -156,7 +157,7 @@ public sealed partial class MainViewModel
         }
 
         var names = string.Join(Environment.NewLine, targets.Select(m => m.DisplayName));
-        var result = await _dialogService.ConfirmAsync(new ConfirmRequest
+        var result = await ConfirmLocalizedAsync(() => new ConfirmRequest
         {
             Title = Loc.Pick($"将 {targets.Length} 个异常包标记为待停用？", $"Stage {targets.Length} flagged mods for disabling?"),
             Message = Loc.Pick("只更新草稿。已选的其他改动会保留，不会删除文件或写入游戏。请核对全部待应用项后，再点击「应用更改」。",
@@ -175,8 +176,9 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (!CanChangeWorkspace()) return;
         foreach (var mod in targets) mod.SetDraftSilent(false);
-        RecalculatePending();
+        if (!TryRecalculatePending()) return;
         ShowToast(Loc.Pick($"已将 {targets.Length} 个异常包标记为待停用。请核对全部 {PendingChangeCount} 项改动后再应用。",
             $"Staged {targets.Length} flagged mods. Review all pending changes ({PendingChangeCount}) before applying."), "info");
     }
@@ -355,6 +357,7 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task ChooseGameFolderAsync()
     {
+        if (IsBusy) return;
         var folder = _fileDialogService.PickFolder(Loc.Pick("选择 Left 4 Dead 2 安装目录（或 left4dead2 子目录）", "Choose Left 4 Dead 2 or its left4dead2 subfolder"));
         if (!string.IsNullOrWhiteSpace(folder))
         {
@@ -380,7 +383,12 @@ public sealed partial class MainViewModel
     [RelayCommand]
     private async Task RunWriteCheckAsync()
     {
-        if (_installation is null) return;
+        if (_installation is null || IsBusy) return;
+        if (IsGameRunning || IsLaunchPending || !SteamLocator.IsGameConfirmedStopped())
+        {
+            ShowLocalizedToast("请确认游戏已退出，再测试写入权限。", "Exit the game before testing write access.", "warning");
+            return;
+        }
         var installation = _installation;
         var (cap, problem) = await Task.Run(() => GameProbe.ProbeWriteCapability(installation.AddonsRoot));
         if (!ReferenceEquals(_installation, installation)) return;
@@ -487,7 +495,7 @@ public sealed partial class MainViewModel
         var report = LatestCrashReport;
         if (includePrivateDetails)
         {
-            var choice = await _dialogService.ConfirmAsync(new ConfirmRequest
+            var choice = await ConfirmLocalizedAsync(() => new ConfirmRequest
             {
                 Title = Loc.Pick("导出含原始日志的完整报告？", "Export a report with raw logs?"),
                 Message = Loc.Pick("压缩包可能包含电脑用户名、本机路径、Steam 账号、MOD 名称和聊天内容。仅在本机排查时使用，分享前请检查。",
@@ -558,6 +566,24 @@ public sealed partial class MainViewModel
                     "Left 4 Dead 2 folder not detected yet; click 'Change Folder…' above to select it manually."),
             });
         }
+        else if (_baselineDocument?.Problem is { } listProblem)
+        {
+            Capabilities.Add(new CapabilityRowViewModel
+            {
+                Code = "L4D2",
+                Name = Loc.Pick("游戏目录与配置", "Game Directory & Config"),
+                Status = Loc.Pick("清单异常", "List Issue"),
+                Usable = false,
+                Evidence = _baselineDocument.Path,
+                CustomBadgeText = Loc.Pick("清单异常", "List Issue"),
+                CustomBadgeTone = Tone.Danger,
+                Note = Loc.Pick(
+                    $"addonlist.txt 读取异常：{listProblem}",
+                    $"addonlist.txt issue: {listProblem}"),
+                ActionLabel = Loc.Pick("检查并修复", "Repair list"),
+                ActionCommand = RepairAddonListCommand,
+            });
+        }
         else if (HasUnverifiedAccess)
         {
             Capabilities.Add(new CapabilityRowViewModel
@@ -570,6 +596,8 @@ public sealed partial class MainViewModel
                 CustomBadgeText = WriteCapabilityBadgeText,
                 CustomBadgeTone = Tone.Neutral,
                 Note = Loc.Pick("已找到游戏。扫描不会写入目录，点击「测写权限」可检查 addons 的写入权限。", "Game detected. Scanning is read-only. Use Test Write to check the addons folder."),
+                ActionLabel = Loc.Pick("测写权限", "Test Write"),
+                ActionCommand = RunWriteCheckCommand,
             });
         }
         else if (IsGameDirectoryReadOnly)
@@ -586,6 +614,8 @@ public sealed partial class MainViewModel
                 Note = Loc.Pick(
                     "游戏目录当前无写入权限，仅支持只读查看；检查文件夹权限或关闭占用后点击「测写权限」。",
                     "Game folder is currently read-only; check folder permissions and click 'Test Write'."),
+                ActionLabel = Loc.Pick("重新测写", "Retest Write"),
+                ActionCommand = RunWriteCheckCommand,
             });
         }
         else
@@ -638,36 +668,26 @@ public sealed partial class MainViewModel
         // 3. Steamworks 官方接口运行库与 Steam 客户端状态
         var hasSteamApiDll = File.Exists(Path.Combine(AppContext.BaseDirectory, "steam_api64.dll"))
                              || File.Exists(Path.Combine(AppContext.BaseDirectory, "Native", "win-x64", "steam_api64.dll"));
-        var isSteamRunning = false;
-        try
-        {
-            var processes = System.Diagnostics.Process.GetProcessesByName("steam");
-            isSteamRunning = processes.Length > 0;
-            foreach (var process in processes) process.Dispose();
-        }
-        catch
-        {
-            // 忽略受限环境进程枚举异常
-        }
+        var verifiedSteamSession = CanUseAccountSubscriptions;
 
         Capabilities.Add(new CapabilityRowViewModel
         {
             Code = "STEAM",
             Name = Loc.Pick("Steamworks 工坊接口", "Steamworks Workshop Bridge"),
             Status = hasSteamApiDll
-                ? (isSteamRunning ? "online" : "standby")
+                ? (verifiedSteamSession ? "online" : "standby")
                 : "offline",
-            Usable = hasSteamApiDll && isSteamRunning,
+            Usable = hasSteamApiDll && verifiedSteamSession,
             Evidence = hasSteamApiDll ? "steam_api64.dll" : "missing",
             CustomBadgeText = hasSteamApiDll
-                ? (isSteamRunning ? Loc.Pick("已检测到", "Detected") : Loc.Pick("待启动 Steam", "Start Steam"))
+                ? (verifiedSteamSession ? Loc.Pick("已检测到", "Detected") : Loc.Pick("待确认会话", "Check sign-in"))
                 : Loc.Pick("仅离线模式", "Offline Only"),
-            CustomBadgeTone = hasSteamApiDll ? (isSteamRunning ? Tone.Ok : Tone.Patched) : Tone.Neutral,
+            CustomBadgeTone = hasSteamApiDll ? (verifiedSteamSession ? Tone.Ok : Tone.Patched) : Tone.Neutral,
             Note = hasSteamApiDll
-                ? (isSteamRunning
+                ? (verifiedSteamSession
                     ? Loc.Pick(
-                        "已检测到接口文件和 Steam 进程，订阅与退订仍需 Steam 确认账号和连接状态。",
-                        "Steam process and library found. Account and connection are checked when used.")
+                        "已检测到接口文件和 Steam 会话，订阅与退订仍需 Steam 确认账号和连接状态。",
+                        "Steam session and library found. Account and connection are checked when used.")
                     : Loc.Pick(
                         "已内置 steam_api64.dll；本地管理随时可用，需要工坊订阅或云端退订时启动 Steam 即可。",
                         "steam_api64.dll bundled; start Steam whenever you need Workshop subscribe or cloud unsubscribe."))

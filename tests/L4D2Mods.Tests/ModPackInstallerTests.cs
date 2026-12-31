@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using L4D2Mods.Core.Environment;
 using L4D2Mods.Core.Packing;
+using L4D2Mods.Infrastructure.Configuration;
 using L4D2Mods.Infrastructure.Packing;
 using L4D2Mods.Infrastructure.Persistence;
 using Xunit;
@@ -281,6 +282,48 @@ public sealed class ModPackInstallerTests : IDisposable
         Assert.Contains(result.Steps, s => s.Kind == "skip" && s.Note is not null && s.Note.Contains("NeedDownload"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Same_bytes_changed_config_meaning_requires_fresh_plan_even_during_extraction(bool duringExtraction)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string name = "800000011.vpk";
+        var pack = MakePack(name, "packed"u8.ToArray());
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, name);
+        var original = Path.Combine(_installation.AddonsRoot, "小.vpk");
+        var replacement = Path.Combine(_installation.AddonsRoot, "С.vpk"); // D0 A1 in UTF-8
+        var bytes = "\"AddonList\"\n{\n\"С.vpk\" \"0\"\n}\n"u8.ToArray();
+        File.WriteAllBytes(_installation.AddonListPath, bytes);
+        File.WriteAllText(original, "installed");
+        var importer = new ModPackImporter();
+        var preview = importer.BuildPlan(pack, _installation);
+        Assert.Equal("小.vpk", Assert.Single(preview.ConfigSnapshot!.Entries).Key);
+
+        void Flip() => File.Move(original, replacement);
+        if (!duringExtraction) Flip();
+        var installer = new ModPackInstaller(_workDir) { AfterPayloadWrite = duringExtraction ? _ => Flip() : null };
+        var result = installer.Install(pack, _installation, true, requireGameStopped: false,
+            cancellationToken: ct, expectedPlan: preview);
+        Assert.False(result.Success);
+        Assert.Equal(duringExtraction ? "install" : "plan", result.Stage);
+        Assert.Contains("重新加载", result.Error);
+        Assert.Equal(bytes, File.ReadAllBytes(_installation.AddonListPath));
+        Assert.Empty(Directory.EnumerateFiles(_installation.WorkshopAddonsRoot));
+
+        var updated = importer.BuildPlan(pack, _installation);
+        Assert.Equal(preview.ConfigSha256, updated.ConfigSha256);
+        Assert.Equal(preview.Items, updated.Items);
+        Assert.Equal("С.vpk", Assert.Single(updated.ConfigSnapshot!.Entries).Key);
+        var retry = new ModPackInstaller(_workDir).Install(pack, _installation, true, requireGameStopped: false,
+            cancellationToken: ct, expectedPlan: updated);
+        Assert.True(retry.Success, retry.Error);
+        Assert.True(File.Exists(target));
+        var final = new AddonListReader().Read(_installation.AddonListPath);
+        Assert.False(final.Find("С.vpk")!.Enabled);
+        Assert.True(final.Find("workshop/" + name)!.Enabled);
+    }
+
     private sealed class ChangeDuringPreflight(Action change) : IDiskSpaceProbe
     {
         private bool _changed;
@@ -347,5 +390,38 @@ public sealed class ModPackInstallerTests : IDisposable
         Assert.Contains("重新加载", result.Error);
         Assert.Equal(before, File.ReadAllBytes(_installation.AddonListPath));
         Assert.Equal(!config, File.Exists(target));
+    }
+
+    [Theory]
+    [InlineData("_00_l4d2mods_override.vpk")]
+    [InlineData("_01_L4D2MODS_VMT_FIX.VPK")]
+    [InlineData("_lm_101.vpk")]
+    public void Manifest_only_reuse_cannot_disable_a_managed_file(string name)
+    {
+        var file = Path.Combine(_installation.AddonsRoot, name);
+        File.WriteAllText(file, "managed");
+        var config = _installation.AddonListPath;
+        File.WriteAllText(config, $"\"AddonList\"\n{{\n\"{name}\" \"1\"\n}}\n");
+        var original = File.ReadAllBytes(config);
+        var manifest = new ModPackManifest
+        {
+            Name = "fixture",
+            Items = [new ModPackItem
+            {
+                Key = "local:fixture", Source = "local", Enabled = false, Title = "fixture",
+                Members = [new ModPackMember { Name = name, Payload = null, Bytes = new FileInfo(file).Length,
+                    Sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))).ToLowerInvariant() }],
+            }],
+        };
+        var pack = Path.Combine(_root, "fixture.l4d2mods.json");
+        File.WriteAllText(pack, ModPackExporter.SerializeManifest(manifest));
+        var inspection = new ModPackInspector().Inspect(pack);
+        Assert.Contains(inspection.Issues, i => i.Code == "managed-member");
+        Assert.Null(new ModPackImporter().BuildPlan(pack, _installation, manifest).Manifest);
+        var result = new ModPackInstaller(_workDir).Install(pack, _installation, commit: true,
+            requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(original, File.ReadAllBytes(config));
+        Assert.Equal("managed", File.ReadAllText(file));
     }
 }

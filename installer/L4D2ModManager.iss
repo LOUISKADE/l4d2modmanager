@@ -17,12 +17,11 @@
   #error Unexpected Safehouse launcher description
 #endif
 #define LauncherHash GetSHA256OfFile(LauncherFile)
-#ifndef CompatSourceDir
-  #define VerifyLauncherArgs "-NoProfile -NonInteractive -File ..\tools\Get-LauncherVersion.ps1 -LauncherExe """ + LauncherFile + """"
-  #if Exec("pwsh.exe", VerifyLauncherArgs, SourcePath, 1, 0) != 0
-    #error Launcher image failed the build identity check
-  #endif
-#endif
+#define LauncherFileVersion GetVersionNumbersString(LauncherFile)
+#define LauncherProduct GetStringFileInfo(LauncherFile, "ProductVersion")
+#define RemoveFile SourceDir + "\Uninstall.exe"
+#define RemoveFileVersion GetVersionNumbersString(RemoveFile)
+#define RemoveProduct GetStringFileInfo(RemoveFile, "ProductVersion")
 
 #define HostLabel GetStringFileInfo(ExeFile, "FileDescription")
 #ifdef CompatSourceDir
@@ -57,6 +56,12 @@
   #define HostTitle ""
 #else
   #error Unexpected desktop host
+#endif
+#ifndef CompatSourceDir
+  #define VerifySingleArgs "-NoProfile -NonInteractive -File .\Verify-CombinedSources.ps1 -DesktopExe """ + ExeFile + """ -DesktopTarget " + HostTarget
+  #if Exec("pwsh.exe", VerifySingleArgs, SourcePath, 1, 0) != 0
+    #error Single host, launcher or uninstaller verification failed
+  #endif
 #endif
 #define RawFileVer GetVersionNumbersString(ExeFile)
 #define MyAppProductVersion GetStringFileInfo(ExeFile, "ProductVersion")
@@ -145,17 +150,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 #ifdef CompatSourceDir
-Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Check: not UseCompatibilityHost
-Source: "{#CompatSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
-Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not UseCompatibilityHost
-Source: "{#CompatSourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: UseCompatibilityHost
-Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: not UseCompatibilityHost
-Source: "{#CompatSourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination; Check: UseCompatibilityHost
+Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(0); Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(0); Check: UseCompatibilityHost
+Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(1); Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(1); Check: UseCompatibilityHost
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyDestination(2); Check: not UseCompatibilityHost
+Source: "{#CompatSourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyDestination(2); Check: UseCompatibilityHost
 #else
-Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(0)
+Source: "{#SourceDir}\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: VerifyDestination(1)
 ; The uninstall event below removes only the exact launcher supplied by this build.
-Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyLauncherDestination
+Source: "{#SourceDir}\{#LauncherName}"; DestDir: "{app}"; Flags: ignoreversion uninsneveruninstall; BeforeInstall: VerifyDestination(2)
 #endif
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: onlyifdoesntexist
@@ -176,8 +181,9 @@ Filename: "{app}\{#LauncherName}"; WorkingDir: "{app}"; Description: "{cm:Launch
 #endif
 
 [Code]
-#ifdef CompatSourceDir
 var
+  ApprovedTargets: array[0..2] of String;
+#ifdef CompatSourceDir
   HostPage: TInputOptionWizardPage;
 
 procedure InitializeWizard;
@@ -195,9 +201,7 @@ function UseCompatibilityHost: Boolean;
 begin
   Result := False;
   if WizardSilent then begin
-#ifdef IsolatedSmoke
     Result := ExpandConstant('{param:Host|standard}') = 'compat';
-#endif
     exit;
   end;
   if HostPage <> nil then Result := HostPage.SelectedValueIndex = 1;
@@ -234,7 +238,7 @@ begin
   Result := Buf;
 end;
 
-function ProductLabel(const Dir, Name: String): String;
+function ProductLabel(const Dir, Name: String; var ProductVersion: String): String;
 var
   FullPath, LangCp: String;
   Handle, Size, TransPtr: DWORD;
@@ -259,33 +263,156 @@ begin
     CopyMemoryWord(CodePage, TransPtr + 2, 2);
     LangCp := Format('%.4x%.4x', [LangId, CodePage]);
   end;
-  if ReadVersionString(Data, LangCp, 'ProductName') = 'L4D2ModManager' then
+  if ReadVersionString(Data, LangCp, 'ProductName') = 'L4D2ModManager' then begin
+    ProductVersion := ReadVersionString(Data, LangCp, 'ProductVersion');
     Result := ReadVersionString(Data, LangCp, 'FileDescription');
+  end;
 end;
 
-function LauncherAttributes(const Name: String): LongWord;
+function PathAttributes(const Name: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
-function LauncherDestinationAllowed(const Dir: String): Boolean;
+function MissingPath: Boolean;
 var
-  Attr, ErrorCode: LongWord;
+  Err: LongWord;
 begin
-  Result := False;
-  Attr := LauncherAttributes(AddBackslash(Dir) + '{#LauncherName}');
-  if Attr = $FFFFFFFF then begin
-    ErrorCode := DLLGetLastError;
-    { Only file or directory absence is valid for an upgrade from a pre-launcher version. }
-    Result := (ErrorCode = 2) or (ErrorCode = 3);
-    exit;
-  end;
-  if (Attr and $410) <> 0 then exit;  { directory or reparse point }
-  Result := ProductLabel(Dir, '{#LauncherName}') = 'Safehouse Launcher';
+  Err := DLLGetLastError;
+  Result := (Err = 2) or (Err = 3);
 end;
 
-procedure VerifyLauncherDestination;
+function PlainDirectoryChain(Dir: String): Boolean;
+var
+  Attr: LongWord;
+  Parent: String;
 begin
-  if not LauncherDestinationAllowed(ExpandConstant('{app}')) then
-    RaiseException('启动器目标发生变化。请保留原文件，核对安装目录后重试。');
+  Result := False;
+  while Dir <> '' do begin
+    Attr := PathAttributes(Dir);
+    if Attr = $FFFFFFFF then begin
+      if not MissingPath then exit;
+    end else if (Attr and $410) <> $10 then exit;
+    Parent := ExtractFileDir(Dir);
+    if Parent = Dir then break;
+    Dir := Parent;
+  end;
+  Result := True;
+end;
+
+{ Build metadata does not affect precedence. A stable release outranks any RC
+  with the same four version fields. Parse RC numbers numerically, including 10+. }
+function RcNumber(Version: String): Integer;
+var
+  Sep: Integer;
+begin
+  Sep := Pos('+', Version);
+  if Sep > 0 then Delete(Version, Sep, Length(Version));
+  Sep := Pos('-', Version);
+  if Sep = 0 then begin
+    Result := 0;
+    exit;
+  end;
+  Result := -1;
+  if Copy(Version, Sep, 4) <> '-rc.' then exit;
+  Version := Copy(Version, Sep + 4, Length(Version));
+  Result := StrToIntDef(Version, -1);
+  if (Result <= 0) or (IntToStr(Result) <> Version) then Result := -1;
+end;
+
+function IsDowngrade(Installed, Incoming: Int64; InstalledText, IncomingText: String): Boolean;
+var
+  Order, OldRc, NewRc: Integer;
+begin
+  NewRc := RcNumber(IncomingText);
+  Result := True;
+  if NewRc < 0 then exit;
+  Order := ComparePackedVersion(Installed, Incoming);
+  Result := Order > 0;
+  if Order <> 0 then exit;
+  OldRc := RcNumber(InstalledText);
+  Result := (NewRc > 0) and ((OldRc <= 0) or (OldRc > NewRc));
+end;
+
+#ifdef IsolatedSmoke
+{ Exercise the real comparison in every isolated installer run, before any writes. }
+procedure CheckDowngradePolicy;
+var
+  Current, Older: Int64;
+begin
+  if not StrToVersion('3.5.4.0', Current) or not StrToVersion('3.5.3.0', Older) then
+    RaiseException('Invalid version fixture');
+  if not IsDowngrade(Current, Current, '3.5.4', '3.5.4-rc.0') or
+     not IsDowngrade(Current, Current, '3.5.4', '3.5.4-beta') or
+     not IsDowngrade(Older, Current, '3.5.3', '3.5.4-alpha') or
+     not IsDowngrade(Current, Current, '3.5.4+build', '3.5.4-rc.1') or
+     not IsDowngrade(Current, Current, '3.5.4-rc.10+rev', '3.5.4-rc.2') or
+     not IsDowngrade(Current, Older, '3.5.4-rc.1', '3.5.3') or
+     IsDowngrade(Current, Current, '3.5.4-rc.1', '3.5.4') or
+     IsDowngrade(Current, Current, '3.5.4-rc.2', '3.5.4-rc.10') or
+     IsDowngrade(Current, Current, '3.5.4+rev1', '3.5.4+rev2') or
+     IsDowngrade(Older, Current, '3.5.3', '3.5.4-rc.1') then
+    RaiseException('Component downgrade policy failed');
+end;
+#endif
+
+function InspectDestination(const Dir: String; Component: Integer;
+  var LabelText, Stamp, Downgrades: String): Boolean;
+var
+  Name, TargetVersion, TargetProduct, Path, Product: String;
+  Attr: LongWord;
+  Installed, Incoming: Int64;
+begin
+  Result := False;
+  LabelText := '';
+  Stamp := '';
+  case Component of
+    0: begin
+      Name := '{#MyAppExeName}';
+      TargetVersion := '{#RawFileVer}';
+      TargetProduct := '{#MyAppVersion}';
+    end;
+    1: begin
+      Name := 'Uninstall.exe';
+      TargetVersion := '{#RemoveFileVersion}';
+      TargetProduct := '{#RemoveProduct}';
+    end;
+    2: begin
+      Name := '{#LauncherName}';
+      TargetVersion := '{#LauncherFileVersion}';
+      TargetProduct := '{#LauncherProduct}';
+    end;
+  else
+    exit;
+  end;
+  Path := AddBackslash(Dir) + Name;
+  Attr := PathAttributes(Path);
+  if Attr = $FFFFFFFF then begin
+    Result := MissingPath;
+    exit;
+  end;
+  if (Attr and $410) <> 0 then exit;
+  LabelText := ProductLabel(Dir, Name, Product);
+  case Component of
+    0: if (LabelText <> 'L4D2Mods.Desktop') and (LabelText <> 'L4D2Mods.Desktop (Compatibility)') then exit;
+    1: if LabelText <> 'L4D2 安全屋 MOD 管理器 卸载程序' then exit;
+    2: if LabelText <> 'Safehouse Launcher' then exit;
+  end;
+  if not GetPackedVersion(Path, Installed) or not StrToVersion(TargetVersion, Incoming) then exit;
+  Stamp := LabelText + '|' + VersionToStr(Installed) + '|' + Product;
+  if IsDowngrade(Installed, Incoming, Product, TargetProduct) then begin
+    if Product = '' then Product := VersionToStr(Installed);
+    Downgrades := Downgrades + #13#10 + Name + '  ' + Product + ' → ' + TargetProduct;
+  end;
+  Result := True;
+end;
+
+procedure VerifyDestination(Component: Integer);
+var
+  Dir, LabelText, Stamp, Notice: String;
+begin
+  Dir := ExpandConstant('{app}');
+  if not PlainDirectoryChain(Dir) or not InspectDestination(Dir, Component, LabelText, Stamp, Notice)
+    or (Stamp <> ApprovedTargets[Component]) then
+    RaiseException('安装目标已变化，请核对目录、文件归属和版本后重试。');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -295,7 +422,8 @@ var
 begin
   if CurUninstallStep <> usPostUninstall then exit;
   Launcher := ExpandConstant('{app}\{#LauncherName}');
-  Attr := LauncherAttributes(Launcher);
+  if not PlainDirectoryChain(ExpandConstant('{app}')) then exit;
+  Attr := PathAttributes(Launcher);
   if (Attr = $FFFFFFFF) or ((Attr and $410) <> 0) then exit;
   try
     FileHash := GetSHA256OfFile(Launcher);
@@ -304,7 +432,11 @@ begin
        or (CompareText(FileHash, '{#CompatLauncherHash}') = 0)
 #endif
        then begin
-      if not DeleteFile(Launcher) then begin
+      if DeleteFile(Launcher) then begin
+        { Never remove residual user files. RemoveDir only succeeds for an empty directory. }
+        if PlainDirectoryChain(ExpandConstant('{app}')) then
+          RemoveDir(ExpandConstant('{app}'));
+      end else begin
         Log('Could not delete verified SafehouseLauncher.exe (possibly in use); preserving it.');
         if not UninstallSilent then
           MsgBox('未能移除 SafehouseLauncher.exe（文件可能正在使用中），其余组件已卸载。请关闭相关程序后手动删除该文件。', mbInformation, MB_OK);
@@ -317,20 +449,23 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Dir, LabelText, Notice: String;
-  HasHost: Boolean;
+  Dir, LabelText, OtherLabel, Notice, Downgrades: String;
 begin
+#ifdef IsolatedSmoke
+  CheckDowngradePolicy;
+#endif
   Dir := ExpandConstant('{app}');
-  Result := '目标目录有无法确认归属的同名程序。已保留原文件，请选择其他目录。';
-  if not LauncherDestinationAllowed(Dir) then exit;
-  HasHost := FileExists(AddBackslash(Dir) + '{#MyAppExeName}');
-  LabelText := '';
-  if HasHost then begin
-    LabelText := ProductLabel(Dir, '{#MyAppExeName}');
-    if (LabelText <> 'L4D2Mods.Desktop') and (LabelText <> 'L4D2Mods.Desktop (Compatibility)') then exit;
-  end;
-  if FileExists(AddBackslash(Dir) + 'Uninstall.exe') then begin
-    if ProductLabel(Dir, 'Uninstall.exe') <> 'L4D2 安全屋 MOD 管理器 卸载程序' then exit;
+  Result := '目标目录有重定向、同名占位或归属和版本无法确认的文件。已保留原件，请核对后重试。';
+  if not PlainDirectoryChain(Dir) then exit;
+  Downgrades := '';
+  if not InspectDestination(Dir, 0, LabelText, ApprovedTargets[0], Downgrades) then exit;
+  if not InspectDestination(Dir, 1, OtherLabel, ApprovedTargets[1], Downgrades) then exit;
+  if not InspectDestination(Dir, 2, OtherLabel, ApprovedTargets[2], Downgrades) then exit;
+  if Downgrades <> '' then begin
+    Result := '已安装的组件版本较新，已取消降级。请使用新版安装包。' + Downgrades;
+    if WizardSilent then exit;
+    if MsgBox('以下组件将降级，旧版本可能无法读取新版设置。' + Downgrades + #13#10 +
+      '确认继续降级吗？', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then exit;
   end;
 
   Result := '';

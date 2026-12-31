@@ -259,7 +259,7 @@ public sealed partial class MainViewModel
                 ? Loc.Pick($"恢复停用 {off} 项", $"Restored {off} disabled entries")
                 : Loc.Pick($"补齐 {edit.Changes.Count} 个工坊清单条目", $"Restored {edit.Changes.Count} Workshop entries"));
             EndBusy(ref lease);
-            if (await LoadAndIndexInternalAsync(game.InstallRoot, skipPreFlush: false, acknowledgedListDigest: result.AfterSha256))
+            if (await ReloadAfterSwitchWriteAsync(game, acknowledgedListDigest: result.AfterSha256))
                 ShowLocalizedToast("清单已更新，可撤销上次写入。", "List updated. Undo is available.", "success");
         }
         catch (Exception ex) { ShowOperationError("清单核对失败", "Workshop list check failed.", ex.Message); }

@@ -242,6 +242,38 @@ public sealed class BatchDLibraryScanCoordinatorTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Read_only_scan_compares_live_files_and_leaves_the_persistent_snapshot_untouched(bool verify)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_installA.AddonsRoot, "replace.vpk");
+        var other = Path.Combine(_installA.AddonsRoot, "other.vpk");
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"replace.vpk\" \"1\"\n\"other.vpk\" \"1\"\n}\n");
+        VpkPatchWriter.WriteVpk1(file, new Dictionary<string, byte[]> { ["sound/old.wav"] = "old"u8.ToArray() });
+        VpkPatchWriter.WriteVpk1(other, new Dictionary<string, byte[]> { ["sound/new.wav"] = "x"u8.ToArray() });
+        var request = new LibraryScanRequest { Installation = _installA, DatabasePath = _dbPath, VerifyDigests = false };
+        var scan = new LibraryScanCoordinator();
+        var before = await scan.ScanAsync(request, ct);
+        using var owner = new IndexStore(_dbPath);
+        owner.Initialize();
+        var warm = await scan.ScanAsync(request, ct);
+        Assert.True(warm.IsIndexReadOnly);
+        Assert.Equal(0, warm.VpkMetrics.PhysicalOpens);
+        var timestamp = File.GetLastWriteTimeUtc(file);
+        VpkPatchWriter.WriteVpk1(file, new Dictionary<string, byte[]> { ["sound/new.wav"] = Encoding.UTF8.GetBytes(verify ? "new" : "replacement") });
+        if (verify) File.SetLastWriteTimeUtc(file, timestamp);
+        var after = await scan.ScanAsync(request with { VerifyDigests = verify }, ct);
+        Assert.True(after.IsIndexReadOnly);
+        Assert.Equal(verify ? 2 : 1, after.VpkMetrics.PhysicalOpens);
+        Assert.Equal("sound/new.wav", Assert.Single(after.ConflictReport!.Conflicts).EntryPath);
+        Assert.NotEqual(before.Mods.Single(m => m.PrimaryPath == file).DirectoryDigest,
+            after.Mods.Single(m => m.PrimaryPath == file).DirectoryDigest);
+        var cached = owner.LoadVpkEntryCache(before.MatchedInstallationId!.Value);
+        Assert.Contains(cached.Values, v => v.Entries.Any(e => e.Path == "sound/old.wav"));
+    }
+
     [Fact]
     public async Task ScanAsync_supports_custom_conflict_analyzer_and_propagates_cancellation()
     {
@@ -347,5 +379,45 @@ public sealed class BatchDLibraryScanCoordinatorTests : IDisposable
         var sample = store.LoadVpkEntryCache(id).First().Value;
         store.SaveVpkEntryCache(id, [sample with { CapturedEpoch = -1, Entries = [] }]);
         Assert.NotEmpty(store.LoadVpkEntryCache(id)[sample.StableKey].Entries);
+    }
+
+    [Fact]
+    public void Bundle_inputs_cannot_be_replaced_after_the_eligibility_check()
+    {
+        var first = Path.Combine(_installA.AddonsRoot, "first.vpk");
+        var second = Path.Combine(_installA.AddonsRoot, "second.vpk");
+        VpkPatchWriter.WriteVpk1(first, new Dictionary<string, byte[]> { ["sound/first.wav"] = "f"u8.ToArray() });
+        VpkPatchWriter.WriteVpk1(second, new Dictionary<string, byte[]> { ["sound/second.wav"] = "s"u8.ToArray() });
+        File.WriteAllText(_installA.AddonListPath, "\"AddonList\"\n{\n\"first.vpk\" \"1\"\n\"second.vpk\" \"1\"\n}\n");
+        var checkedFiles = false;
+        var service = new L4D2Mods.Infrastructure.Optimization.VpkBundleService(_root)
+        {
+            AfterEligibilityCheck = () =>
+            {
+                Assert.Throws<IOException>(() => File.Move(first, first + ".other"));
+                Assert.Throws<IOException>(() => File.AppendAllText(second, "changed"));
+                checkedFiles = true;
+            },
+        };
+        var result = service.BuildBundles(_installA, false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, result.Error);
+        Assert.True(checkedFiles);
+        File.Move(first, first + ".released");
+    }
+
+    [Theory]
+    [InlineData("materials/n\0ame.vtf")]
+    [InlineData("sound\0dir/test.wav")]
+    [InlineData("foo.vm\0t")]
+    public void Embedded_nul_is_rejected_before_any_vpk_output_or_payload_read(string entry)
+    {
+        var path = Path.Combine(_installA.AddonsRoot, "owned.vpk");
+        File.WriteAllText(path, "existing");
+        Assert.Throws<InvalidDataException>(() => VpkPatchWriter.WriteVpk1(path, new Dictionary<string, byte[]> { [entry] = "test"u8.ToArray() }));
+        Assert.Throws<InvalidDataException>(() => VpkPatchWriter.WriteVpk1Streaming(path,
+            [new VpkStreamingSource { EntryPath = entry, Length = 1, OpenRead = () => throw new InvalidOperationException() }],
+            TestContext.Current.CancellationToken));
+        Assert.Equal("existing", File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(_installA.AddonsRoot, "*.tmp"));
     }
 }

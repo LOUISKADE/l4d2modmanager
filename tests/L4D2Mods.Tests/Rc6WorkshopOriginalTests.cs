@@ -83,6 +83,51 @@ public sealed class Rc6WorkshopOriginalTests : IDisposable
     }
 
     [Theory]
+    [InlineData("confirm")]
+    [InlineData("list-changed")]
+    [InlineData("original-restored")]
+    [InlineData("proxy-replaced")]
+    public void Missing_original_requires_review_then_restores_other_items_without_deleting_the_local_copy(string mode)
+    {
+        var service = new LocalStagingService(_root.FullName);
+        Assert.True(service.EnableAndSync(_game, false).Success);
+        var bytes = File.ReadAllBytes(Proxy);
+        File.Delete(Original);
+        var preview = service.DisableAndRestore(_game, false);
+        Assert.False(preview.Success);
+        Assert.NotNull(preview.MissingOriginals);
+        Assert.Equal("913", preview.MissingOriginals.WorkshopIds);
+        switch (mode)
+        {
+            case "list-changed": File.AppendAllText(_game.AddonListPath, "// external edit"); break;
+            case "original-restored": WritePackage(Original, "new version"); break;
+            case "proxy-replaced": File.Delete(Proxy); File.WriteAllText(Proxy, "untracked"); break;
+        }
+        var before = File.ReadAllBytes(_game.AddonListPath);
+        var approved = service.DisableAndRestore(_game, false, preview.MissingOriginals);
+        var other = Path.Combine(_game.AddonsRoot, "_lm_912.vpk");
+        if (mode != "confirm")
+        {
+            Assert.False(approved.Success);
+            Assert.Equal(before, File.ReadAllBytes(_game.AddonListPath));
+            Assert.True(File.Exists(other));
+            Assert.True(File.Exists(Proxy));
+            return;
+        }
+        Assert.True(approved.Success, approved.Error);
+        Assert.Equal(1, approved.RestoredCount);
+        Assert.NotEmpty(approved.Warnings);
+        Assert.Equal(bytes, File.ReadAllBytes(Proxy));
+        Assert.False(File.Exists(other));
+        var list = new AddonListReader().Read(_game.AddonListPath);
+        Assert.False(list.Find("_lm_913.vpk")!.Enabled);
+        Assert.True(list.Find(@"workshop\912.vpk")!.Enabled);
+        Assert.False(list.Find(@"workshop\913.vpk")!.Enabled);
+        Assert.False(service.InspectStatus(_game).IsActive);
+        Assert.False(new OperationRecoveryService(_root.FullName).InspectReadOnly(_game).HasActionableItems);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void R01_initial_sync_rejects_unrestorable_sources(bool emptyEntry)

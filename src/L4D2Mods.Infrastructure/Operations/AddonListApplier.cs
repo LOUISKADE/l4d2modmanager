@@ -22,6 +22,8 @@ public static class ApplyStage
     public const string Verified = "verified";
     public const string RolledBack = "rolled-back";
     public const string Failed = "failed";
+    public const string NotApplied = "not-applied";
+    public const string Displaced = "displaced-review";
 }
 
 /// <summary>
@@ -49,6 +51,10 @@ public sealed record ApplyJournal
     public string? BeforeFileIdentity { get; init; }
     public string? Error { get; init; }
     public IReadOnlyList<string> Log { get; init; } = Array.Empty<string>();
+
+    // Deserialization creates a new list. Compare all persisted fields except
+    // diagnostic text, which does not authorize a write or choose a path.
+    internal bool MatchesOperation(ApplyJournal other) => (this with { Log = other.Log }) == other;
 }
 
 public sealed record ApplyResult
@@ -88,6 +94,7 @@ public sealed class AddonListApplier
 
     private readonly string _workDir;
     internal Action<string>? BeforeJournalFlush { get; init; }
+    internal Func<bool> GameStopped { get; init; } = SteamLocator.IsGameConfirmedStopped;
     /// <summary>Optional last-moment session check for user actions. Roll back interrupted writes independently.</summary>
     public Func<bool>? CanCommit { get; init; }
 
@@ -144,9 +151,9 @@ public sealed class AddonListApplier
             return Fail(ApplyStage.Prepared, "操作已取消，未写入配置。", log, operationId, journalPath);
         }
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !GameStopped())
         {
-            return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
+            return Fail(ApplyStage.Prepared, "游戏正在运行或尚未确认退出，请先关闭游戏后重试。", log, operationId, journalPath);
         }
 
         if (edit.Warnings.Count > 0)
@@ -171,7 +178,7 @@ public sealed class AddonListApplier
 
         // 所有 addonlist.txt 写入者（主窗口、联机包安装、插件、工坊预下载、退订）共用这一把进程间锁。
         // 锁必须在读取 before 快照之前拿到，否则两个进程可以同时通过基线复核。
-        using var writeLock = WriteLock.TryAcquire(ConfigLockTargetPath(_workDir), "addonlist");
+        using var writeLock = WriteLock.TryAcquireForTarget(ConfigLockTargetPath(_workDir), "addonlist", installation.AddonListPath);
         if (!writeLock.IsHeld)
         {
             return Fail(ApplyStage.Prepared,
@@ -207,9 +214,9 @@ public sealed class AddonListApplier
             return Fail(ApplyStage.Prepared, "操作已取消，未写入配置。", log, operationId, journalPath);
         }
 
-        if (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2"))
+        if (requireGameStopped && !GameStopped())
         {
-            return Fail(ApplyStage.Prepared, "游戏正在运行；基础版只在退出后或下次启动前应用。", log, operationId, journalPath);
+            return Fail(ApplyStage.Prepared, "游戏正在运行或尚未确认退出，请先关闭游戏后重试。", log, operationId, journalPath);
         }
 
         if (edit.Warnings.Count > 0)
@@ -232,7 +239,7 @@ public sealed class AddonListApplier
             };
         }
 
-        if (LibraryFileTransaction.ConfigWriteBlocker(_workDir, installation.InstallRoot, parent) is { } blocked)
+        if (LibraryFileTransaction.ConfigWriteBlocker(_workDir, installation.InstallRoot, parent, preAllocatedOperationId) is { } blocked)
             return Fail(ApplyStage.Prepared, blocked, log, operationId, journalPath);
 
         bool beforeExists = File.Exists(target);
@@ -246,9 +253,9 @@ public sealed class AddonListApplier
             if (beforeExists)
             {
                 using var original = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
-                beforeBytes = File.ReadAllBytes(target);
+                beforeBytes = AddonListReader.ReadBytes(original);
                 beforeSha = Convert.ToHexString(SHA256.HashData(beforeBytes));
-                beforeIdentity = LocalStagingService.IdentityOf(target);
+                beforeIdentity = LocalStagingService.IdentityOf(original.SafeFileHandle);
                 beforeWriteTicks = File.GetLastWriteTimeUtc(original.SafeFileHandle).Ticks;
                 log.Add($"原文件 {beforeBytes.Length} 字节，sha256={Short(beforeSha)}");
             }
@@ -264,6 +271,16 @@ public sealed class AddonListApplier
 
         if (edit.BaselineSha256 is not null && edit.BaselineSha256 != beforeSha)
             return Fail(ApplyStage.Prepared, "配置在编辑后已改变，请刷新后重试。", log, operationId, journalPath);
+
+        if (edit.RepairSource is { } reviewed)
+        {
+            if (!beforeExists || beforeSha is null || beforeWriteTicks is not long ticks ||
+                !new ConfigStamp(beforeSha, beforeIdentity, ticks).MatchesRepair(target, reviewed))
+                return Fail(ApplyStage.Prepared, "无法确认原清单的文件标识或修改时间，请刷新后重新检查。", log, operationId, journalPath);
+            try { installation.VerifySessionForWrite(); }
+            catch (IOException ex) { return Fail(ApplyStage.Prepared, ex.Message, log, operationId, journalPath); }
+            log.Add("用户已确认清单修复预览。");
+        }
 
         var journal = new ApplyJournal
         {
@@ -282,12 +299,15 @@ public sealed class AddonListApplier
         ApplyResult? SaveProgress(ApplyJournal current)
         {
             if (WriteJournal(journalPath, current) is not { } error) return null;
-            if (current.Stage is ApplyStage.Prepared or ApplyStage.SnapshotTaken)
+            if (current.Stage == ApplyStage.Prepared)
                 return Fail(current.Stage, error, log, operationId, journalPath);
 
             var replaced = current.Stage is ApplyStage.ConfigWritten or ApplyStage.Verified;
             return FailWithRollback(replaced ? ApplyStage.ConfigWritten : current.Stage, error, log, journalPath, current);
         }
+        ApplyResult NotApplied(string phase, string reason) =>
+            FailWithRollback(phase, reason, log, journalPath, journal);
+
         if (SaveProgress(journal) is { } prepareFailure) return prepareFailure;
 
         // 1) 快照
@@ -307,7 +327,7 @@ public sealed class AddonListApplier
                 var verify = File.ReadAllBytes(pendingSnapshot);
                 if (Convert.ToHexString(SHA256.HashData(verify)) != beforeSha)
                 {
-                    return Fail(ApplyStage.Prepared, "快照写后校验不一致。", log, operationId, journalPath);
+                    return NotApplied(ApplyStage.Prepared, "快照写后校验不一致。");
                 }
 
                 File.Move(pendingSnapshot, snapshotPath);
@@ -315,7 +335,7 @@ public sealed class AddonListApplier
             }
             catch (Exception ex)
             {
-                return Fail(ApplyStage.Prepared, $"写快照失败：{ex.GetType().Name}: {ex.Message}", log, operationId, journalPath);
+                return NotApplied(ApplyStage.Prepared, $"写快照失败：{ex.GetType().Name}: {ex.Message}");
             }
             finally { TryDelete(pendingSnapshot); }
         }
@@ -332,11 +352,11 @@ public sealed class AddonListApplier
         var targetDir = Path.GetDirectoryName(target);
         if (string.IsNullOrEmpty(targetDir))
         {
-            return Fail(ApplyStage.SnapshotTaken, "目标目录无法解析。", log, operationId, journalPath);
+            return NotApplied(ApplyStage.SnapshotTaken, "目标目录无法解析。");
         }
 
         var stagedPath = Path.Combine(targetDir, $".l4d2mods-{operationId}.tmp");
-        var backup = beforeIdentity is null ? null : Path.Combine(targetDir, $".l4d2mods-{operationId}.bak");
+        var backup = !beforeExists ? null : Path.Combine(targetDir, $".l4d2mods-{operationId}.bak");
         string? stagedIdentity = null;
         long stagedWriteTicks;
 
@@ -347,7 +367,7 @@ public sealed class AddonListApplier
             // Allow identity lookup, but exclude replacement or modification until the stamp is recorded.
             using (var stream = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             {
-                stagedIdentity = LocalStagingService.IdentityOf(stagedPath);
+                stagedIdentity = LocalStagingService.IdentityOf(stream.SafeFileHandle);
                 stream.Write(edit.Bytes);
                 stream.Flush(flushToDisk: true);
             }
@@ -370,11 +390,12 @@ public sealed class AddonListApplier
         if (SaveProgress(journal) is { } stageFailure) return stageFailure;
 
         // 3) 校验暂存内容
+        AddonListDocument stagedDocument;
         try
         {
-            var stagedDocument = new AddonListReader().Read(stagedPath);
+            stagedDocument = new AddonListReader().Read(stagedPath);
             var stagedSha = stagedDocument.Sha256;
-            if (!stagedDocument.Exists || stagedDocument.Problem is not null ||
+            if (!stagedDocument.Exists || stagedDocument.Problem is not null || stagedDocument.Text != edit.Text ||
                 edit.Changes.Any(change => stagedDocument.Find(change.Key)?.Enabled != change.To) ||
                 edit.RemovedKeys.Any(key => stagedDocument.Find(key) is not null))
             {
@@ -399,21 +420,27 @@ public sealed class AddonListApplier
         if (SaveProgress(journal) is { } checkFailure) return checkFailure;
 
         // 4) 写前基线复核 + 原子替换
-        if (cancellationToken.IsCancellationRequested || (requireGameStopped && SteamLocator.IsProcessRunning("left4dead2")))
+        bool attempted = false;
+        void CheckCommit()
         {
-            return FailWithRollback(ApplyStage.StagedVerified, "写入已取消或游戏已启动，未替换配置。",
-                log, journalPath, journal);
+            if (cancellationToken.IsCancellationRequested || (requireGameStopped && !GameStopped()))
+                throw new IOException("操作已取消或无法确认游戏已退出，未替换配置。");
+            installation.VerifySessionForWrite();
+            attempted = true;
         }
 
         try
         {
-            installation.VerifySessionForWrite();
             if (LibraryStamp.Read(stagedPath) != new LibraryStamp(edit.NewSha256, stagedIdentity)
                 || File.GetLastWriteTimeUtc(stagedPath).Ticks != stagedWriteTicks)
                 throw new IOException("暂存文件已被移走、替换或修改，未写入配置。");
+            installation.VerifySessionForWrite();
             if (beforeExists)
             {
-                var current = ConfigStamp.Read(target);
+                // Keep writers out during the last checks. Close before Replace for removable volumes.
+                // The displaced file is still verified separately, including races after the close.
+                using var pin = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                var current = ConfigStamp.Read(target, pin);
                 if (current.Sha256 != beforeSha || current.LastWriteUtcTicks != beforeWriteTicks
                     || (beforeIdentity is not null && current.Identity != beforeIdentity))
                 {
@@ -422,9 +449,11 @@ public sealed class AddonListApplier
                         log, journalPath, journal);
                 }
 
-                // 无稳定文件标识时只使用已核对的快照，不创建无法验证归属的额外备份。
+                // 保留替换瞬间的前像，文件标识不可用时仍需核验摘要和时间。
                 if (backup is not null && (LibraryStamp.Read(backup) is not null || new FileInfo(backup).LinkTarget is not null))
                     throw new IOException("替换备份路径已被占用。");
+                CheckCommit();
+                pin.Dispose();
                 File.Replace(stagedPath, target, backup, ignoreMetadataErrors: true);
             }
             else
@@ -436,6 +465,7 @@ public sealed class AddonListApplier
                         log, journalPath, journal);
                 }
 
+                CheckCommit();
                 File.Move(stagedPath, target);
             }
 
@@ -444,7 +474,31 @@ public sealed class AddonListApplier
         catch (Exception ex)
         {
             return FailWithRollback(ApplyStage.StagedVerified, $"替换失败：{ex.GetType().Name}: {ex.Message}",
-                log, journalPath, journal);
+                log, journalPath, journal, attempted);
+        }
+
+        // Never report success or restore the older snapshot over an unreviewed displaced version.
+        if (backup is not null)
+        {
+            try
+            {
+                var displaced = ConfigStamp.Read(backup);
+                if (displaced.Sha256 != beforeSha || (beforeIdentity is not null && displaced.Identity != beforeIdentity) ||
+                    displaced.LastWriteUtcTicks != beforeWriteTicks)
+                    throw new IOException("替换时原件发生变化。");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                var error = $"替换时无法确认原件，已停止清理和回滚。请核对清单及替换备份 {backup}。{ex.Message}";
+                log.Add(error);
+                var failed = journal with { Stage = ApplyStage.Displaced, Error = error, Log = log.ToArray() };
+                if (WriteJournal(journalPath, failed) is { } fault) log.Add(fault);
+                return new ApplyResult
+                {
+                    Success = false, Stage = ApplyStage.Displaced, Error = error, Log = log,
+                    JournalPath = journalPath, SnapshotPath = snapshotPath, OperationId = operationId,
+                };
+            }
         }
 
         journal = journal with { Stage = ApplyStage.ConfigWritten, Log = log.ToArray() };
@@ -453,25 +507,17 @@ public sealed class AddonListApplier
         // 5) 读回校验
         try
         {
-            var after = ConfigStamp.Read(target);
-            var afterSha = after.Sha256;
-
-            if (!after.MatchesWrite(journal))
+            // Stamp and parse the same open file. Re-enumerate ambiguous names after the swap.
+            var reparsed = new AddonListReader().Read(target, knownKeys: null, captureStamp: true);
+            if (reparsed.LastWriteUtcTicks is not long ticks ||
+                !new ConfigStamp(reparsed.Sha256, reparsed.FileIdentity, ticks).MatchesWrite(journal) ||
+                !stagedDocument.HasSameSemantics(reparsed))
             {
-                return FailWithRollback(ApplyStage.ConfigWritten,
-                    "读回时配置内容、文件标识或修改时间已变化。",
+                return FailWithRollback(ApplyStage.ConfigWritten, reparsed.Problem ?? "复核时清单内容、文件标识、修改时间或条目已变化。",
                     log, journalPath, journal);
             }
 
-            // 再解析一遍，确认写出来的还是合法 KV
-            var reparsed = new AddonListReader().Read(target);
-            if (!reparsed.Exists || reparsed.Problem is not null || reparsed.Sha256 != afterSha)
-            {
-                return FailWithRollback(ApplyStage.ConfigWritten, reparsed.Problem ?? "复核时目标配置已变化。",
-                    log, journalPath, journal);
-            }
-
-            log.Add($"读回校验通过 sha256={Short(afterSha)}，条目 {reparsed.Entries.Count}");
+            log.Add($"读回校验通过 sha256={Short(reparsed.Sha256)}，条目 {reparsed.Entries.Count}");
         }
         catch (Exception ex)
         {
@@ -520,12 +566,15 @@ public sealed class AddonListApplier
             return Fail(ApplyStage.Failed, $"journal 不存在：{journalPath}", log, "-", journalPath);
         }
 
-        if (cancellationToken.IsCancellationRequested || SteamLocator.IsProcessRunning("left4dead2"))
+        if (cancellationToken.IsCancellationRequested || !GameStopped())
             return Fail(ApplyStage.Failed, "操作已取消或游戏正在运行，未撤销配置。", log, "-", journalPath);
         if (!IsPathWithinDirectory(journalPath, Path.Combine(_workDir, "journal")))
             return Fail(ApplyStage.Failed, "请使用当前工作区的写入记录。", log, "-", journalPath);
 
-        using var writeLock = WriteLock.TryAcquire(ConfigLockTargetPath(_workDir), "addonlist-revert");
+        expectedTargetPath ??= ReadJournal(journalPath)?.TargetPath;
+        if (string.IsNullOrWhiteSpace(expectedTargetPath))
+            return Fail(ApplyStage.Failed, "无法核对撤销记录的目标。", log, "-", journalPath);
+        using var writeLock = WriteLock.TryAcquireForTarget(ConfigLockTargetPath(_workDir), "addonlist-revert", expectedTargetPath);
         if (!writeLock.IsHeld)
         {
             return Fail(ApplyStage.Failed,
@@ -546,7 +595,10 @@ public sealed class AddonListApplier
         CancellationToken cancellationToken = default,
         bool userUndo = false,
         ConfigStamp? reviewedTarget = null,
-        bool reviewedMissing = false)
+        bool reviewedMissing = false,
+        bool requireGameStopped = true,
+        GameInstallation? session = null,
+        ApplyJournal? expectedJournal = null)
     {
         var log = new List<string>();
 
@@ -570,6 +622,8 @@ public sealed class AddonListApplier
             return Fail(ApplyStage.Failed, "journal 为空或缺少目标路径。", log, "-", journalPath);
         }
 
+        if (expectedJournal is not null && !journal.MatchesOperation(expectedJournal))
+            return Fail(ApplyStage.Failed, "关联的配置日志已变化，请重新核对。", log, journal.OperationId, journalPath);
         if (cancellationToken.IsCancellationRequested ||
             !string.Equals(Path.GetFileName(journal.TargetPath), "addonlist.txt", StringComparison.OrdinalIgnoreCase))
             return Fail(ApplyStage.Failed, "已取消或目标不是 addonlist.txt。", log, journal.OperationId, journalPath);
@@ -586,6 +640,14 @@ public sealed class AddonListApplier
         log.Add($"回滚操作 {journal.OperationId}（当前阶段 {journal.Stage}）");
 
         var target = journal.TargetPath;
+        if (ReviewBarrier(journal, target, _workDir) is { } barrier)
+            return Fail(ApplyStage.Failed, barrier, log, journal.OperationId, journalPath);
+        bool MayRestore()
+        {
+            if (requireGameStopped && !GameStopped() || userUndo && CanCommit?.Invoke() == false) return false;
+            session?.VerifySessionForWrite();
+            return true;
+        }
         var targetDir = Path.GetDirectoryName(target);
         var snapshotDir = Path.Combine(_workDir, "snapshots");
 
@@ -674,12 +736,12 @@ public sealed class AddonListApplier
                     return Fail(ApplyStage.Failed, "目标目录无法解析，无法回滚。", log, journal.OperationId, journalPath);
                 }
 
-                RestoreSnapshot(journal, written, cancellationToken, userUndo ? CanCommit : null);
+                RestoreSnapshot(journal, written, cancellationToken, MayRestore);
                 log.Add($"已恢复为 {Short(journal.BeforeSha256)}");
             }
             else if (written is not null)
             {
-                if (cancellationToken.IsCancellationRequested || (userUndo && CanCommit?.Invoke() == false) || ConfigStamp.Read(target) != written)
+                if (cancellationToken.IsCancellationRequested || !MayRestore() || ConfigStamp.Read(target) != written)
                     return Fail(ApplyStage.Failed, "已取消或配置发生变化，未删除文件。", log, journal.OperationId, journalPath);
                 // 原来不存在 → 删掉我们创建的文件
                 if (File.Exists(target))
@@ -696,6 +758,14 @@ public sealed class AddonListApplier
 
         if (!TryDeleteOwnedStaged(journal, journalPath, targetDir))
             log.Add("暂存文件无法确认归属或被占用，已保留现场。");
+        if (File.Exists(journal.ReplaceBackupPath) && !string.IsNullOrEmpty(journal.BeforeFileIdentity))
+        {
+            try { DeleteVerifiedBackup(journal, target, _workDir); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                log.Add($"配置已还原，替换副本留待复核：{ex.Message}");
+            }
+        }
 
         var closeError = WriteJournal(journalPath, journal with
         {
@@ -722,7 +792,8 @@ public sealed class AddonListApplier
     /// <summary>
     /// 供已持有锁的恢复流程调用：当目标文件已确认匹配 AfterSha256 且仅剩未收口日志/暂存时，收口为 Verified 并清理受控暂存。
     /// </summary>
-    internal bool FinalizeVerifiedWithLockHeld(string journalPath, string? expectedTargetPath = null)
+    internal bool FinalizeVerifiedWithLockHeld(string journalPath, string? expectedTargetPath = null,
+        ApplyJournal? expectedJournal = null)
     {
         var journal = ReadJournal(journalPath);
         if (journal is null || string.IsNullOrWhiteSpace(journal.TargetPath))
@@ -739,6 +810,8 @@ public sealed class AddonListApplier
             return false;
         }
 
+        if (expectedJournal is not null && !journal.MatchesOperation(expectedJournal)) return false;
+        if (journal.Stage == ApplyStage.NotApplied || ReviewBarrier(journal, journal.TargetPath, _workDir) is not null) return false;
         var targetDir = Path.GetDirectoryName(journal.TargetPath);
         if (!TryDeleteOwnedStaged(journal, journalPath, targetDir)) return false;
 
@@ -787,11 +860,21 @@ public sealed class AddonListApplier
         public static ConfigStamp Read(string path)
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return Read(path, stream);
+        }
+
+        internal static ConfigStamp Read(string path, FileStream stream)
+        {
             if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("不自动修改重定向的配置文件。");
-            return new ConfigStamp(Convert.ToHexString(SHA256.HashData(stream)), LocalStagingService.IdentityOf(path),
+            return new ConfigStamp(Convert.ToHexString(SHA256.HashData(stream)), LocalStagingService.IdentityOf(stream.SafeFileHandle),
                 File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks);
         }
+
+        // An unavailable file ID may stay unavailable, but a known ID must not disappear.
+        public bool MatchesRepair(string path, AddonListDocument preview) =>
+            Identity == preview.FileIdentity && LastWriteUtcTicks == preview.LastWriteUtcTicks &&
+            Sha256 == preview.Sha256 && string.Equals(path, preview.Path, StringComparison.OrdinalIgnoreCase);
 
         public bool MatchesWrite(ApplyJournal journal) =>
             string.Equals(Sha256, journal.AfterSha256, StringComparison.OrdinalIgnoreCase)
@@ -845,7 +928,8 @@ public sealed class AddonListApplier
         string error,
         List<string> log,
         string journalPath,
-        ApplyJournal journal)
+        ApplyJournal journal,
+        bool attempted = false)
     {
         var target = journal.TargetPath;
         var snapshotPath = journal.SnapshotPath;
@@ -853,19 +937,19 @@ public sealed class AddonListApplier
 
         var rollbackSucceeded = false;
         // Before replacement there is nothing to restore; the current file may belong to an external writer.
-        if (stage is ApplyStage.Staged or ApplyStage.StagedVerified)
+        var aborted = false;
+        if (stage is not ApplyStage.ConfigWritten)
         {
-            if (!TryDeleteOwnedStaged(journal, journalPath, Path.GetDirectoryName(target)))
-                log.Add("暂存文件无法确认归属或被占用，已保留现场。");
-            try
+            // After a failed OS replacement, an intact source and no displaced file prove no commit.
+            var untouched = !attempted || (OwnsStaged(journal, journalPath, Path.GetDirectoryName(target)) &&
+                (journal.ReplaceBackupPath is null || !Path.Exists(journal.ReplaceBackupPath)));
+            aborted = untouched && TryDeleteOwnedStaged(journal, journalPath, Path.GetDirectoryName(target));
+            if (attempted && aborted)
             {
-                rollbackSucceeded = journal.BeforeExists
-                    ? journal.BeforeSha256 is not null && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))) == journal.BeforeSha256
-                    : !File.Exists(target);
+                try { rollbackSucceeded = LibraryStamp.Read(target)?.Digest == journal.BeforeSha256; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            log.Add("未替换目标配置，保留磁盘内容。");
+            log.Add(aborted ? "未提交，已关闭本次写入记录，保留当前磁盘内容。" : "暂存或替换结果不明，已保留现场。");
         }
         else
         {
@@ -884,6 +968,7 @@ public sealed class AddonListApplier
                         {
                             VerifyBackup(journal, target, _workDir);
                             var original = ConfigStamp.Read(backup);
+                            if (!GameStopped()) throw new IOException("无法确认游戏退出，保留配置待恢复。");
                             if (original.Identity != journal.BeforeFileIdentity || original.Sha256 != journal.BeforeSha256
                                 || original.LastWriteUtcTicks != journal.BeforeLastWriteUtcTicks
                                 || ConfigStamp.Read(target) != current)
@@ -892,12 +977,13 @@ public sealed class AddonListApplier
                             if (ConfigStamp.Read(target) != original)
                                 throw new IOException("回滚后的配置与原文件不一致，请核对快照。");
                         }
-                        else RestoreSnapshot(journal, current, CancellationToken.None);
+                        else RestoreSnapshot(journal, current, CancellationToken.None, GameStopped);
                         rollbackSucceeded = true;
                         log.Add("已按快照回滚，并校验哈希与修改时间。");
                     }
                     else
                     {
+                        if (!GameStopped() || ConfigStamp.Read(target) != current) throw new IOException("游戏或清单状态变化，保留配置待恢复。");
                         File.Delete(target);
                         rollbackSucceeded = true;
                         log.Add("原本不存在，已删除中途产生的文件。");
@@ -922,12 +1008,13 @@ public sealed class AddonListApplier
         {
             try
             {
-                var existing = JsonSerializer.Deserialize<ApplyJournal>(File.ReadAllText(journalPath), JsonOptions);
-                if (existing is not null)
+                var existing = ReadJournal(journalPath);
+                if (existing?.OperationId == journal.OperationId && existing.TargetPath == journal.TargetPath)
                 {
-                    var closeError = WriteJournal(journalPath, existing with
+                    // The last successful progress write may precede staging.
+                    var closeError = WriteJournal(journalPath, journal with
                     {
-                        Stage = rollbackSucceeded ? ApplyStage.RolledBack : ApplyStage.Failed,
+                        Stage = aborted ? ApplyStage.NotApplied : rollbackSucceeded ? ApplyStage.RolledBack : ApplyStage.Failed,
                         FinishedUtc = DateTimeOffset.Now,
                         Error = error,
                         Log = log.ToArray(),
@@ -953,24 +1040,52 @@ public sealed class AddonListApplier
         };
     }
 
+    // Older journals (and crashes before the new stage was flushed) may only say "failed" or "staged".
+    // The displaced file is evidence: never restore an older snapshot until it has been accounted for.
+    internal static string? ReviewBarrier(ApplyJournal journal, string target, string work)
+    {
+        const string reason = "替换前的清单与快照不一致或无法核实。请手动核对当前清单、替换备份和快照。";
+        if (journal.Stage == ApplyStage.Displaced) return reason;
+        if (journal.ReplaceBackupPath is not { } backup) return null;
+        if (string.IsNullOrEmpty(journal.OperationId) || !journal.OperationId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ||
+            !string.Equals(backup, Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-{journal.OperationId}.bak"),
+                StringComparison.OrdinalIgnoreCase))
+            return reason;
+        try
+        {
+            try { _ = File.GetAttributes(backup); }
+            catch (FileNotFoundException) { return null; }
+            VerifyBackup(journal, target, work);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return reason;
+        }
+    }
+
     // 仅清理本次原子替换移出的旧文件。独立快照仍保留，供日后撤销。
     internal static void VerifyBackup(ApplyJournal journal, string target, string work)
     {
         var id = journal.OperationId;
         if (string.IsNullOrWhiteSpace(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') ||
-            !journal.BeforeExists || string.IsNullOrEmpty(journal.BeforeFileIdentity) ||
+            !journal.BeforeExists || (string.IsNullOrEmpty(journal.BeforeFileIdentity) && journal.BeforeLastWriteUtcTicks is null) ||
             journal.BeforeSha256 is not { Length: 64 } ||
             !string.Equals(journal.TargetPath, target, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(journal.ReplaceBackupPath, Path.Combine(Path.GetDirectoryName(target)!, $".l4d2mods-{id}.bak"), StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(journal.SnapshotPath, Path.Combine(work, "snapshots", id + ".addonlist.txt"), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("替换备份记录与安装位置不匹配。");
-        if (LibraryStamp.Read(journal.ReplaceBackupPath!) != new LibraryStamp(journal.BeforeSha256, journal.BeforeFileIdentity)
+        var original = ConfigStamp.Read(journal.ReplaceBackupPath!);
+        if (original.Sha256 != journal.BeforeSha256 || (journal.BeforeFileIdentity is not null && original.Identity != journal.BeforeFileIdentity)
+            || journal.BeforeLastWriteUtcTicks is { } ticks && original.LastWriteUtcTicks != ticks
             || LibraryStamp.Read(journal.SnapshotPath!)?.Digest != journal.BeforeSha256)
             throw new IOException("备份或配置快照已更改，保留原件。");
     }
 
     internal static void DeleteVerifiedBackup(ApplyJournal journal, string target, string work)
     {
+        if (string.IsNullOrEmpty(journal.BeforeFileIdentity))
+            throw new IOException("无法证明备份归属，保留替换副本。");
         VerifyBackup(journal, target, work);
         File.Delete(journal.ReplaceBackupPath!);
     }

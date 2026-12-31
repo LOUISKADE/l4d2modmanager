@@ -202,4 +202,69 @@ public sealed class SafehousePluginTests : IDisposable
         Assert.Equal(a, File.ReadAllBytes(path));
         Assert.Equal(b, File.ReadAllBytes(other));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Coop_updates_from_another_workspace_wait_for_the_same_cfg_directory(bool remove)
+    {
+        var cfg = Path.Combine(_installation.GameDataRoot, "cfg");
+        var autoexec = Path.Combine(cfg, "autoexec.cfg");
+        var service = new SafehousePluginService(Path.Combine(_root, "current"));
+        File.WriteAllText(autoexec, "user preferences");
+        if (remove) Assert.True(service.InstallCoopFastJoin(_installation, false).Success);
+        var before = File.ReadAllBytes(autoexec);
+        PluginOperationResult Change() => remove
+            ? service.RemoveCoopFastJoin(_installation, false)
+            : service.InstallCoopFastJoin(_installation, false);
+
+        using (var gate = L4D2Mods.Infrastructure.Indexing.WriteLock.TryAcquireForTarget(
+            Path.Combine(_root, "other", "safehouse_coop_cfg.lock"), "other workspace", cfg))
+        {
+            Assert.True(gate.IsHeld);
+            Assert.False(Change().Success);
+            Assert.Equal(before, File.ReadAllBytes(autoexec));
+        }
+        Assert.True(Change().Success);
+        Assert.Equal(!remove, service.IsCoopFastJoinInstalled(_installation));
+    }
+
+    [Fact]
+    public async Task Coop_config_directory_link_rejects_both_operations_then_allows_a_retry()
+    {
+        var service = new SafehousePluginService(_root);
+        var cfg = Path.Combine(_installation.GameDataRoot, "cfg");
+        var outside = Path.Combine(_root, "other-cfg");
+        File.WriteAllText(Path.Combine(cfg, "autoexec.cfg"), "user preferences");
+        Assert.True(service.InstallCoopFastJoin(_installation, false).Success);
+        Directory.Move(cfg, outside);
+        var original = File.ReadAllBytes(Path.Combine(outside, "autoexec.cfg"));
+
+        // A junction needs no symlink privilege. Both paths belong to this fixture.
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "pwsh.exe",
+            WorkingDirectory = _root,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path 'left4dead2/cfg' -Target (Join-Path $PWD 'other-cfg') -ErrorAction Stop | Out-Null" },
+        });
+        Assert.NotNull(process);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, process.ExitCode);
+        Assert.True(File.GetAttributes(cfg).HasFlag(FileAttributes.ReparsePoint));
+        try
+        {
+            Assert.Equal(CoopFastJoinState.Unavailable, service.GetCoopFastJoinState(_installation));
+            Assert.False(service.RemoveCoopFastJoin(_installation, false).Success);
+            Assert.False(service.InstallCoopFastJoin(_installation, false).Success);
+            Assert.Equal(original, File.ReadAllBytes(Path.Combine(outside, "autoexec.cfg")));
+        }
+        finally { Directory.Delete(cfg, recursive: false); }
+
+        Directory.Move(outside, cfg);
+        Assert.True(service.RemoveCoopFastJoin(_installation, false).Success);
+        Assert.Equal("user preferences", File.ReadAllText(Path.Combine(cfg, "autoexec.cfg")));
+    }
 }

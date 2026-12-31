@@ -13,12 +13,12 @@ namespace L4D2Mods.Infrastructure.Operations;
 internal sealed partial class LibraryFileTransaction
 {
     private sealed record PreparationHeader(string Id, string Root, LibraryOperation Kind, DateTimeOffset Started);
-    private sealed record StagedEntry(string Key, LibraryStamp? Stamp);
+    private sealed record StagedEntry(string Key, LibraryStamp? Stamp, string? WritingIdentity = null);
     private string PreparationPath => Path.ChangeExtension(PathOfJournal, ".prepare");
     private FileStream? _preparing;
     private readonly Dictionary<string, LibraryStamp?> _staged = new(StringComparer.OrdinalIgnoreCase);
 
-    private void RecordStaging(string key, LibraryStamp? stamp)
+    private void RecordStaging(string key, LibraryStamp? stamp, string? writingIdentity = null)
     {
         if (_preparing is null)
         {
@@ -27,9 +27,22 @@ internal sealed partial class LibraryFileTransaction
             JsonSerializer.Serialize(_preparing, new PreparationHeader(_id, Root, _kind, DateTimeOffset.UtcNow));
             _preparing.WriteByte((byte)'\n');
         }
-        JsonSerializer.Serialize(_preparing, new StagedEntry(key, stamp));
+        JsonSerializer.Serialize(_preparing, new StagedEntry(key, stamp, writingIdentity));
         _preparing.WriteByte((byte)'\n');
-        _preparing.Flush();
+        _preparing.Flush(flushToDisk: writingIdentity is not null);
+    }
+
+    private void RemoveSupersededPreparation()
+    {
+        if (!File.Exists(PreparationPath)) return;
+        if (File.GetAttributes(PreparationPath).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("暂存记录已被替换。");
+        using var stream = new FileStream(PreparationPath, FileMode.Open, FileAccess.Read, FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        var header = JsonSerializer.Deserialize<PreparationHeader>(reader.ReadLine() ?? "");
+        if (header is null || header.Id != _id || header.Root != Root || header.Kind != _kind)
+            throw new InvalidDataException("暂存记录与正式计划不符。");
+        File.Delete(PreparationPath);
     }
 
     private void EndPreparation(bool discardRecord)
@@ -104,11 +117,11 @@ internal sealed partial class LibraryFileTransaction
                 var header = JsonSerializer.Deserialize<PreparationHeader>(reader.ReadLine() ?? "");
                 if (header is null || header.Id != id ||
                     !string.Equals(header.Root, GameInstallation.NormalizeInstallRoot(game.InstallRoot), StringComparison.OrdinalIgnoreCase)
-                    || header.Kind is not (LibraryOperation.Import or LibraryOperation.Bundle or LibraryOperation.Staging or LibraryOperation.VmtFix))
+                    || header.Kind is not (LibraryOperation.Import or LibraryOperation.Bundle or LibraryOperation.Staging or LibraryOperation.VmtFix or LibraryOperation.Prefetch))
                     throw new InvalidDataException("暂存记录与游戏目录不匹配。");
                 item = item with { StartedUtc = header.Started, ReviewFingerprint = fingerprint };
                 using var tx = new LibraryFileTransaction(game, work, header);
-                var pending = new Dictionary<string, LibraryStamp?>(StringComparer.OrdinalIgnoreCase);
+                var pending = new Dictionary<string, StagedEntry>(StringComparer.OrdinalIgnoreCase);
                 while (reader.ReadLine() is { } line)
                 {
                     var entry = JsonSerializer.Deserialize<StagedEntry>(line);
@@ -116,9 +129,10 @@ internal sealed partial class LibraryFileTransaction
                         throw new InvalidDataException("暂存记录缺少文件信息。");
                     // Derive the path from the installed library, never from a supplied directory.
                     var temp = tx.SidePath(entry.Key, "new");
-                    if (entry.Stamp is not null && (!pending.TryGetValue(temp, out var previous) || previous is not null))
+                    if ((entry.Stamp is not null || entry.WritingIdentity is not null) &&
+                        (!pending.TryGetValue(temp, out var previous) || previous.Stamp is not null))
                         throw new InvalidDataException("暂存事件顺序有误。");
-                    pending[temp] = entry.Stamp;
+                    pending[temp] = entry;
                 }
 
                 var verified = new List<KeyValuePair<string, LibraryStamp?>>();
@@ -126,17 +140,25 @@ internal sealed partial class LibraryFileTransaction
                 {
                     var current = LibraryStamp.Read(pair.Key);
                     if (current is null) continue;
-                    if (current != pair.Value)
+                    var entry = pair.Value;
+                    var owned = entry.Stamp is not null
+                        ? current == entry.Stamp
+                        : entry.WritingIdentity is not null && entry.WritingIdentity == current.Identity;
+                    if (!owned)
                         return item with
                         {
                             Status = RecoveryItemStatus.ExternalModified, ReviewFile = pair.Key,
                             Detail = $"写入未完成或文件已改变。已保留 {Path.GetFileName(pair.Key)}。请先核对或移走该临时文件，再次检查。",
                         };
-                    verified.Add(pair);
+                    verified.Add(new(pair.Key, current));
                 }
                 item = item with
                 {
                     Status = RecoveryItemStatus.CleanupOnly,
+                    // An interrupted stream has no final digest in the log.
+                    // Bind approval to its verified identity and current bytes.
+                    ReviewFingerprint = Convert.ToHexString(SHA256.HashData(
+                        JsonSerializer.SerializeToUtf8Bytes(new { fingerprint, verified }))),
                     Detail = $"确认后仅清理 {verified.Count} 个已核对的临时文件及暂存记录。不会修改游戏配置或原始 MOD。",
                 };
                 if (approved is null) return item;

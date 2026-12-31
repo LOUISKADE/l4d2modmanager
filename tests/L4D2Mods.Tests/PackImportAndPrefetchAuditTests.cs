@@ -377,4 +377,84 @@ public sealed class PackImportAndPrefetchAuditTests : IDisposable
         Assert.Equal(0, plan2.PlannedConfigChanges);
         Assert.False(plan2.HasEffectiveChanges);
     }
+
+    private sealed class CancelPreview(byte[] payload, CancellationTokenSource stop) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".jpg", StringComparison.Ordinal))
+            {
+                stop.Cancel();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) });
+        }
+    }
+
+    [Fact]
+    public async Task Prefetch_preview_cancel_keeps_the_committed_result_and_the_next_download_can_run()
+    {
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, "7010.vpk");
+        var source = Path.Combine(_root, "source.vpk");
+        VpkPatchWriter.WriteVpk1(source, new Dictionary<string, byte[]> { ["test/a.txt"] = [1, 2, 3] });
+        var bytes = File.ReadAllBytes(source);
+        using var token = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var http = new HttpClient(new CancelPreview(bytes, token));
+        var service = new WorkshopPrefetcher(_root, http, true);
+        var meta = new WorkshopItemMetadata
+        {
+            WorkshopId = "7010", FileUrl = "http://localhost/7010.vpk", PreviewUrl = "http://localhost/p.jpg", FileSize = bytes.Length,
+        };
+        var result = await service.DownloadAndInstallAsync(_installation, meta, requireGameStopped: false,
+            cancellationToken: token.Token);
+        Assert.True(token.IsCancellationRequested);
+        Assert.True(result.Success, result.Error);
+        Assert.True(result.ConfigApplied);
+        Assert.NotNull(result.Warning);
+        Assert.Equal(bytes, File.ReadAllBytes(target));
+        var config = new AddonListReader().Read(_installation.AddonListPath);
+        Assert.True(config.Find("workshop/7010.vpk")!.Enabled);
+        var again = await service.DownloadAndInstallAsync(_installation, meta with { PreviewUrl = null },
+            requireGameStopped: false, desiredEnabledState: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(again.Success, again.Error);
+        Assert.False(new AddonListReader().Read(_installation.AddonListPath).Find("workshop/7010.vpk")!.Enabled);
+        Assert.Empty(new OperationRecoveryService(_root).InspectReadOnly(_installation).ActionableItems);
+    }
+
+    [Fact]
+    public async Task Prefetch_backup_busy_after_commit_is_only_cleanup_and_does_not_rollback()
+    {
+        var target = Path.Combine(_installation.WorkshopAddonsRoot, "7011.vpk");
+        File.WriteAllText(target, "prior");
+        var source = Path.Combine(_root, "payload.vpk");
+        VpkPatchWriter.WriteVpk1(source, new Dictionary<string, byte[]> { ["test/a.txt"] = [3, 4] });
+        var bytes = File.ReadAllBytes(source);
+        using var http = new HttpClient(new ByteHandler(bytes));
+        FileStream? held = null;
+        try
+        {
+            var service = new WorkshopPrefetcher(_root, http, true, diskSpaceProbe: null, beforeJournalFlush: stage =>
+            {
+                if (stage != ApplyStage.Verified) return;
+                var path = Assert.Single(Directory.GetFiles(_installation.WorkshopAddonsRoot, "7011.vpk.*.bak"));
+                held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            });
+            var meta = new WorkshopItemMetadata { WorkshopId = "7011", FileUrl = "http://localhost/7011.vpk", FileSize = bytes.Length };
+            var result = await service.DownloadAndInstallAsync(_installation, meta, desiredEnabledState: true,
+                requireGameStopped: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, result.Error);
+            Assert.NotNull(held);
+            Assert.NotNull(result.Warning);
+        }
+        finally { held?.Dispose(); }
+        var recovery = new OperationRecoveryService(_root);
+        var item = Assert.Single(recovery.InspectReadOnly(_installation).ActionableItems);
+        Assert.Equal(RecoveryItemStatus.CleanupOnly, item.Status);
+        var completed = recovery.Recover(_installation, item, false);
+        Assert.True(completed.Success, completed.Message);
+        Assert.False(completed.ChangedTargetFiles);
+        Assert.Equal(bytes, File.ReadAllBytes(target));
+        Assert.True(new AddonListReader().Read(_installation.AddonListPath).Find("workshop/7011.vpk")!.Enabled);
+        Assert.Empty(recovery.InspectReadOnly(_installation).ActionableItems);
+    }
 }

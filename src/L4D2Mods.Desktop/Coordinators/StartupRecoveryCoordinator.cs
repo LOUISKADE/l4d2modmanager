@@ -59,6 +59,10 @@ public sealed class StartupRecoveryCoordinator
         _recoveryService = recoveryService ?? throw new ArgumentNullException(nameof(recoveryService));
     }
 
+    // Reports and presentation lists are replaced as a whole. Background work
+    // uses a private copy so the UI can keep reading the last completed report.
+    internal StartupRecoveryCoordinator CopyForOperation() => (StartupRecoveryCoordinator)MemberwiseClone();
+
     public StartupRecoveryReport? LatestReport { get; private set; }
     public IReadOnlyList<RecoveryItemPresentation> ActionableItems { get; private set; } = Array.Empty<RecoveryItemPresentation>();
     public string? InspectedInstallRoot { get; private set; }
